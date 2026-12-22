@@ -2959,6 +2959,87 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agents/{id}/mcp-servers/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Report MCP server backend status (runtime only)
+         * @description Runtime-only report from the agent's MCP proxy: each server's state (`connected`, `zero_tools`, `failed`, `needs_reconnect`) and, when connected, the tool names it advertises before the allowlist filter. Servers are matched by name; unknown names are ignored, and every other server of the agent loses its status. Read back as `backendStatus` on GET /agents/{id}/mcp-servers. Carries names only, never a setting or credential. Accepted only for the agent's own runtime-kind token: tools-kind tokens, other agents' tokens, admin keys and sessions get 403.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["PutMcpServerStatusBody"];
+                };
+            };
+            responses: {
+                /** @description Status stored */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["McpServerStatusReportResult"];
+                    };
+                };
+                /** @description Bad request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Not the agent's runtime-kind token */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Invalid state or server name */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description MCP server status not configured */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/agents/{id}/mcp-servers/{serverId}": {
         parameters: {
             query?: never;
@@ -8661,6 +8742,23 @@ export interface components {
              * @enum {string}
              */
             source?: "template" | "custom";
+            /** @description The agent's MCP proxy's last report for this server (state and advertised tool names); null when there is none, including for a disabled server. Never carries a setting or credential. */
+            backendStatus?: {
+                state: components["schemas"]["McpServerBackendState"];
+                /**
+                 * @description Tool names the server advertises, before the allowlist filter. Empty unless `connected` or `zero_tools`.
+                 * @example [
+                 *       "read_file",
+                 *       "search"
+                 *     ]
+                 */
+                tools: string[];
+                /**
+                 * Format: date-time
+                 * @example 2026-01-01T00:00:00.000Z
+                 */
+                reportedAt: string;
+            } | null;
             /**
              * Format: date-time
              * @example 2026-01-01T00:00:00.000Z
@@ -8672,6 +8770,11 @@ export interface components {
              */
             updatedAt: string;
         };
+        /**
+         * @description `connected`: exposes at least one allowlisted tool. `zero_tools`: connected, but no advertised tool is allowlisted (a blank allowlist exposes none). `failed`: connecting or listing tools failed. `needs_reconnect`: the server answered 401 and re-resolving did not help.
+         * @enum {string}
+         */
+        McpServerBackendState: "connected" | "zero_tools" | "failed" | "needs_reconnect";
         AgentMcpServerWrapper: {
             server: components["schemas"]["AgentMcpServer"];
         };
@@ -8749,6 +8852,27 @@ export interface components {
             allowBroadcast: boolean;
             /** @description Max calls per minute (positive integer); null keeps the runtime default. */
             rateLimitPerMin: number | null;
+        };
+        McpServerStatusReportResult: {
+            /**
+             * @description How many of the agent's servers the report matched.
+             * @example 1
+             */
+            updated: number;
+        };
+        PutMcpServerStatusBody: {
+            servers: {
+                /** @example files */
+                name: string;
+                state: components["schemas"]["McpServerBackendState"];
+                /**
+                 * @description Advertised tool names, before the allowlist filter. Malformed names are dropped, the list is capped at 500.
+                 * @example [
+                 *       "read_file"
+                 *     ]
+                 */
+                tools: string[];
+            }[];
         };
         UpdateAgentMcpServerBody: {
             name?: string;

@@ -455,4 +455,167 @@ describeOrSkip("agent MCP servers", () => {
       );
     });
   });
+  describe("PUT /agents/{id}/mcp-servers/status (MCP setup UX 2.1)", () => {
+    const status = () => `/agents/${agentId}/mcp-servers/status`;
+    const report = (servers: unknown[]) => ({ servers });
+    type Listed = {
+      servers: Array<{
+        name: string;
+        backendStatus: { state: string; tools: string[] } | null;
+      }>;
+    };
+    const listed = async (key = ADMIN_KEY) => {
+      const res = await call(key, "GET", base());
+      expect(res.status).toBe(200);
+      const text = await res.text();
+      expect(text).not.toContain(SECRET);
+      return (JSON.parse(text) as Listed).servers.map((s) => [
+        s.name,
+        s.backendStatus && {
+          state: s.backendStatus.state,
+          tools: s.backendStatus.tools,
+        },
+      ]);
+    };
+
+    beforeEach(async () => {
+      await create();
+      await create({
+        name: "search",
+        transport: "http",
+        url: "https://mcp.example.com/rpc",
+        toolAllowlist: [],
+        credentials: { Authorization: SECRET },
+      });
+    });
+
+    it("stores the runtime key's report and returns it on the masked list", async () => {
+      const res = await call(
+        runtimeKey,
+        "PUT",
+        status(),
+        report([
+          { name: "files", state: "connected", tools: ["read_file", "write"] },
+          { name: "search", state: "zero_tools", tools: ["query"] },
+          { name: "unknown", state: "failed", tools: [] },
+        ]),
+      );
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ updated: 2 });
+      expect(await listed()).toEqual([
+        ["files", { state: "connected", tools: ["read_file", "write"] }],
+        ["search", { state: "zero_tools", tools: ["query"] }],
+      ]);
+      // Readable like other MCP server reads (the tools key's masked list).
+      expect(await listed(toolsKey)).toEqual(await listed());
+      // Stored rows hold names, states and tool names only.
+      const rows = await prisma.agentMcpServerBackendStatus.findMany({
+        where: { server: { agentId } },
+      });
+      expect(rows).toHaveLength(2);
+      expect(JSON.stringify(rows)).not.toContain(SECRET);
+    });
+
+    it("replaces the previous report: a server missing from it loses its status", async () => {
+      await call(
+        runtimeKey,
+        "PUT",
+        status(),
+        report([
+          { name: "files", state: "connected", tools: ["read_file"] },
+          { name: "search", state: "zero_tools", tools: [] },
+        ]),
+      );
+      const res = await call(
+        runtimeKey,
+        "PUT",
+        status(),
+        report([{ name: "files", state: "needs_reconnect", tools: ["x"] }]),
+      );
+      expect(res.status).toBe(200);
+      expect(await listed()).toEqual([
+        ["files", { state: "needs_reconnect", tools: [] }],
+        ["search", null],
+      ]);
+    });
+
+    it("shows no status for a disabled server and drops it on delete", async () => {
+      await call(
+        runtimeKey,
+        "PUT",
+        status(),
+        report([{ name: "files", state: "failed", tools: [] }]),
+      );
+      await prisma.agentMcpServer.updateMany({
+        where: { agentId, name: "files" },
+        data: { enabled: false },
+      });
+      expect((await listed())[0]).toEqual(["files", null]);
+      await prisma.agentMcpServer.deleteMany({
+        where: { agentId, name: "files" },
+      });
+      expect(
+        await prisma.agentMcpServerBackendStatus.count({
+          where: { server: { agentId } },
+        }),
+      ).toBe(0);
+    });
+
+    it("refuses every caller but the agent's own runtime key, storing nothing", async () => {
+      const body = report([{ name: "files", state: "failed", tools: [] }]);
+      for (const key of [toolsKey, otherRuntimeKey, otherToolsKey, ADMIN_KEY]) {
+        const res = await call(key, "PUT", status(), body);
+        expect(res.status).toBe(403);
+      }
+      expect((await call(null, "PUT", status(), body)).status).toBe(401);
+      expect(
+        await prisma.agentMcpServerBackendStatus.count({
+          where: { server: { agentId } },
+        }),
+      ).toBe(0);
+    });
+
+    it("another agent's report never touches this agent's servers", async () => {
+      await call(
+        runtimeKey,
+        "PUT",
+        status(),
+        report([{ name: "files", state: "connected", tools: ["a"] }]),
+      );
+      const res = await call(
+        otherRuntimeKey,
+        "PUT",
+        `/agents/${otherAgentId}/mcp-servers/status`,
+        report([]),
+      );
+      expect(res.status).toBe(200);
+      expect((await listed())[0]).toEqual([
+        "files",
+        { state: "connected", tools: ["a"] },
+      ]);
+    });
+
+    it("rejects an invalid state (400) or server name (422)", async () => {
+      expect(
+        (
+          await call(
+            runtimeKey,
+            "PUT",
+            status(),
+            report([{ name: "files", state: "bogus", tools: [] }]),
+          )
+        ).status,
+      ).toBe(400);
+      expect(
+        (
+          await call(
+            runtimeKey,
+            "PUT",
+            status(),
+            report([{ name: "bad name", state: "failed", tools: [] }]),
+          )
+        ).status,
+      ).toBe(422);
+    });
+  });
 });

@@ -225,6 +225,7 @@ model AgentMcpServer {
   source               String   @default("custom")
   oauthConnection      McpOAuthConnection?
   oauthRequests        McpOAuthRequest[]
+  backendStatus        AgentMcpServerBackendStatus?
   createdAt            DateTime @default(now())
   updatedAt            DateTime @updatedAt
 
@@ -287,6 +288,19 @@ model AgentRuntimeCredential {
 // MCP-OAUTH-1.1: the OAuth connection for an AgentMcpServer with
 // authType = 'oauth', one per server. The client secret and tokens are
 // AES-256-GCM encrypted (TokenCrypto) and never returned by a read path.
+
+// MCP setup UX 2.1: the proxy's latest report of an MCP server's backend
+// state and the tool names it advertises (before the allowlist filter). One
+// row per reported server, replaced by each runtime report (PUT
+// /agents/{id}/mcp-servers/status); a server missing from a report loses its
+// row. Never holds a setting or credential. `state` is CHECK-constrained.
+model AgentMcpServerBackendStatus {
+  serverId   String         @id
+  server     AgentMcpServer @relation(fields: [serverId], references: [id], onDelete: Cascade)
+  state      String // 'connected' | 'zero_tools' | 'failed' | 'needs_reconnect'
+  tools      String[]       @default([])
+  reportedAt DateTime
+}
 
 model McpOAuthConnection {
   id                       String         @id @default(cuid())

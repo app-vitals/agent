@@ -6,9 +6,11 @@
 
 import { describe, expect, it } from "bun:test";
 import {
+  MAX_REPORTED_MCP_TOOLS,
   serializeAgentMcpServer,
   toAgentMcpServerView,
   validateMcpServerInput,
+  validateMcpServerStatusReport,
 } from "./agent-mcp-server-contract.ts";
 import { AgentMcpServerService } from "./agent-mcp-servers.ts";
 import { UnprocessableEntityError } from "./errors.ts";
@@ -155,6 +157,108 @@ describe("masking", () => {
   ] as const)("maps row authType %p to view authType %p", (input, expected) => {
     const view = toAgentMcpServerView({ ...row, authType: input });
     expect(view.authType).toBe(expected);
+  });
+});
+
+describe("backend status (MCP setup UX 2.1)", () => {
+  const row = {
+    id: "m1",
+    agentId: "a1",
+    name: "files",
+    transport: "stdio",
+    command: "mcp-files",
+    args: [],
+    url: null,
+    toolAllowlist: ["read"],
+    enabled: true,
+    credentialsEncrypted: "ciphertext-not-for-reads",
+    credentialKeys: ["API_KEY"],
+    authorizedBy: null,
+    identityLabel: null,
+    createdAt: new Date("2026-01-01T00:00:00Z"),
+    updatedAt: new Date("2026-01-02T00:00:00Z"),
+  };
+  const reportedAt = new Date("2026-01-03T00:00:00Z");
+
+  it("carries the reported state and tools on the view and the wire", () => {
+    const view = toAgentMcpServerView({
+      ...row,
+      backendStatus: {
+        state: "connected",
+        tools: ["read", "write"],
+        reportedAt,
+      },
+    });
+    expect(view.backendStatus).toEqual({
+      state: "connected",
+      tools: ["read", "write"],
+      reportedAt,
+    });
+    const wire = serializeAgentMcpServer(view);
+    expect(wire.backendStatus).toEqual({
+      state: "connected",
+      tools: ["read", "write"],
+      reportedAt: "2026-01-03T00:00:00.000Z",
+    });
+    expect(JSON.stringify(wire)).not.toContain("ciphertext");
+  });
+
+  it("is null when never reported, for a disabled server, or an unknown state", () => {
+    expect(toAgentMcpServerView(row).backendStatus).toBeNull();
+    expect(
+      serializeAgentMcpServer(toAgentMcpServerView(row)).backendStatus,
+    ).toBeNull();
+    const status = { state: "connected", tools: ["read"], reportedAt };
+    expect(
+      toAgentMcpServerView({ ...row, enabled: false, backendStatus: status })
+        .backendStatus,
+    ).toBeNull();
+    expect(
+      toAgentMcpServerView({
+        ...row,
+        backendStatus: { ...status, state: "bogus" },
+      }).backendStatus,
+    ).toBeNull();
+  });
+
+  it("validates a report: well-formed unique tool names, capped; first name wins", () => {
+    const tools = Array.from(
+      { length: MAX_REPORTED_MCP_TOOLS + 3 },
+      (_, i) => `t${i}`,
+    );
+    expect(
+      validateMcpServerStatusReport([
+        {
+          name: "files",
+          state: "connected",
+          tools: ["read", "read", "bad name", "[REDACTED]", "a.b-c_d"],
+        },
+        { name: "down", state: "failed", tools: ["ignored"] },
+        { name: "files", state: "failed", tools: [] },
+        { name: "big", state: "zero_tools", tools },
+      ]),
+    ).toEqual([
+      { name: "files", state: "connected", tools: ["read", "a.b-c_d"] },
+      { name: "down", state: "failed", tools: [] },
+      {
+        name: "big",
+        state: "zero_tools",
+        tools: tools.slice(0, MAX_REPORTED_MCP_TOOLS),
+      },
+    ]);
+  });
+
+  it("rejects a report with an unknown state or an invalid name (422)", () => {
+    expect(() =>
+      validateMcpServerStatusReport([
+        { name: "files", state: "bogus" as never, tools: [] },
+      ]),
+    ).toThrow(UnprocessableEntityError);
+    expect(() =>
+      validateMcpServerStatusReport([
+        { name: "bad name", state: "failed", tools: [] },
+      ]),
+    ).toThrow(UnprocessableEntityError);
   });
 });
 

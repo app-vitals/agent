@@ -303,6 +303,105 @@ describe("renderMcpServersCard states and labels (CFGUX-10.4)", () => {
   });
 });
 
+describe("renderMcpServersCard backend status (MCP setup UX 2.1)", () => {
+  const reportedAt = "2026-01-01T00:00:00.000Z";
+  const tools = Array.from({ length: 12 }, (_, i) => `tool_${i}`);
+  const cell = (html: string) =>
+    html.match(/<td data-backend-status[^>]*>([\s\S]*?)<\/td>/)?.[1] ?? "";
+
+  test("shows state and tool count for a connected server", () => {
+    const html = renderMcpServersCard(
+      "agent-1",
+      [{ ...stdio, backendStatus: { state: "connected", tools, reportedAt } }],
+      false,
+    );
+    expect(html).toContain('data-backend-state="connected"');
+    expect(cell(html)).toContain("connected, 12 tools");
+    expect(cell(html)).toContain("tool_11");
+  });
+
+  test("connected with a blank allowlist points out that no tools are exposed", () => {
+    const html = renderMcpServersCard(
+      "agent-1",
+      [
+        {
+          ...stdio,
+          toolAllowlist: [],
+          backendStatus: { state: "zero_tools", tools, reportedAt },
+        },
+      ],
+      false,
+    );
+    expect(html).toContain('data-backend-state="zero_tools"');
+    expect(cell(html)).toContain("connected, 12 tools");
+    expect(cell(html)).toContain("no tools exposed: the allowlist is blank");
+  });
+
+  test("connected but nothing allowlisted is advertised: points at the allowlist", () => {
+    const html = renderMcpServersCard(
+      "agent-1",
+      [
+        {
+          ...stdio,
+          toolAllowlist: ["missing"],
+          backendStatus: { state: "zero_tools", tools: ["other"], reportedAt },
+        },
+      ],
+      false,
+    );
+    expect(cell(html)).toContain("connected, 1 tool");
+    expect(cell(html)).toContain(
+      "no tools exposed: no advertised tool is on the allowlist",
+    );
+  });
+
+  test("shows failed to connect and needs reconnect", () => {
+    const html = renderMcpServersCard(
+      "agent-1",
+      [
+        { ...stdio, backendStatus: { state: "failed", tools: [], reportedAt } },
+        {
+          ...stdio,
+          id: "s3",
+          name: "other",
+          backendStatus: { state: "needs_reconnect", tools: [], reportedAt },
+        },
+      ],
+      false,
+    );
+    expect(html).toContain('data-backend-state="failed"');
+    expect(html).toContain("failed to connect");
+    expect(html).toContain('data-backend-state="needs_reconnect"');
+    expect(html).toContain("needs reconnect");
+  });
+
+  test("an enabled server with no report reads as not reported; a disabled one shows nothing", () => {
+    const html = renderMcpServersCard("agent-1", [stdio], false);
+    expect(html).toContain('data-backend-state="unknown"');
+    expect(html).toContain("not reported yet");
+    const off = renderMcpServersCard("agent-1", [http], false);
+    expect(off).not.toContain("data-backend-state=");
+  });
+
+  test("escapes reported tool names", () => {
+    const html = renderMcpServersCard(
+      "agent-1",
+      [
+        {
+          ...stdio,
+          backendStatus: {
+            state: "connected",
+            tools: ["<script>x</script>"],
+            reportedAt,
+          },
+        },
+      ],
+      false,
+    );
+    expect(html).not.toContain("<script>x</script>");
+  });
+});
+
 describe("form parsing", () => {
   test("parseCredentialLines splits on the first =", () => {
     expect(parseCredentialLines("A=1\n\nB=x=y\r\n")).toEqual({

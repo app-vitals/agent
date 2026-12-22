@@ -36,6 +36,8 @@ const FIXED_MESSAGES = new Set([
   "registry response is malformed; keeping current",
   "backend registry list failed; keeping current backends",
   "onToolListChanged threw",
+  "onStatusChange threw",
+  "status report failed",
 ]);
 
 /** Name-only warnings; the name must match NAME or the line is dropped. */

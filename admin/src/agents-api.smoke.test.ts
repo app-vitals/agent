@@ -14,6 +14,11 @@ import type { Prisma } from "../prisma/client/client.ts";
 import { getOwnerAgentSpecialty } from "./account-agent-create.ts";
 import type { PatchAgentCronRunInput } from "./agent-cron-runs.ts";
 import { AgentEnvService } from "./agent-envs.ts";
+import {
+  type McpServerStatusReportEntry,
+  toAgentMcpServerView,
+  validateMcpServerStatusReport,
+} from "./agent-mcp-server-contract.ts";
 import type {
   AgentProvisioner,
   ProvisionResult,
@@ -7773,6 +7778,191 @@ describe("admin API — baked marketplaces report", () => {
       },
     });
     expect(stored()).toEqual([]);
+  });
+});
+
+// ─── PUT /agents/:id/mcp-servers/status (MCP setup UX 2.1) ───────────────────
+
+describe("admin API — MCP server status report", () => {
+  const STATUS_URL = `/agents/${AGENT_ID}/mcp-servers/status`;
+  const LIST_URL = `/agents/${AGENT_ID}/mcp-servers`;
+  const CRED = "sk-smoke-fake-backend-credential";
+  let cookie: string;
+
+  beforeAll(async () => {
+    cookie = await makeSessionCookie();
+  });
+
+  /** In-memory MCP servers built on the real contract mapping. */
+  function makeStatusDeps(
+    kind: "runtime" | "tools",
+    tokenAgentId = AGENT_ID,
+    withReport = true,
+  ) {
+    const now = new Date("2026-01-01T00:00:00Z");
+    const statuses = new Map<
+      string,
+      { state: string; tools: string[]; reportedAt: Date }
+    >();
+    const row = (name: string, toolAllowlist: string[]) => ({
+      id: `id-${name}`,
+      agentId: AGENT_ID,
+      name,
+      transport: "http",
+      command: null,
+      args: [],
+      url: "https://mcp.example.com/mcp",
+      toolAllowlist,
+      enabled: true,
+      credentialsEncrypted: `cipher-${CRED}`,
+      credentialKeys: ["Authorization"],
+      authorizedBy: null,
+      identityLabel: null,
+      createdAt: now,
+      updatedAt: now,
+    });
+    const rows = [row("docs", ["search"]), row("files", [])];
+    const base = makeDepsWithTokenValidation(async () => ({
+      agentId: tokenAgentId,
+      kind,
+    }));
+    const service = {
+      list: async () =>
+        rows.map((r) =>
+          toAgentMcpServerView({
+            ...r,
+            backendStatus: statuses.get(r.name) ?? null,
+          }),
+        ),
+      listResolved: async () => [],
+      create: async () => {
+        throw new Error("unused");
+      },
+      update: async () => {
+        throw new Error("unused");
+      },
+      delete: async () => false,
+      ...(withReport
+        ? {
+            reportStatus: async (
+              _agentId: string,
+              entries: McpServerStatusReportEntry[],
+            ) => {
+              statuses.clear();
+              for (const e of validateMcpServerStatusReport(entries)) {
+                statuses.set(e.name, { ...e, reportedAt: now });
+              }
+              return statuses.size;
+            },
+          }
+        : {}),
+    };
+    const deps: AdminDeps = {
+      ...base,
+      agentMcpServerService: service as AdminDeps["agentMcpServerService"],
+    };
+    return { app: createAdminApp(deps), statuses };
+  }
+
+  const put = (
+    app: ReturnType<typeof createAdminApp>,
+    body: unknown,
+    headers: Record<string, string> = {
+      Authorization: `Bearer ${VALID_BEARER_TOKEN}`,
+    },
+  ) =>
+    app.request(STATUS_URL, {
+      method: "PUT",
+      body: JSON.stringify(body),
+      headers: { "Content-Type": "application/json", ...headers },
+    });
+
+  const report = {
+    servers: [
+      { name: "docs", state: "connected", tools: ["search", "fetch"] },
+      { name: "files", state: "zero_tools", tools: ["read"] },
+    ],
+  };
+
+  it("stores the runtime key's report; the masked list returns it without credentials", async () => {
+    const { app } = makeStatusDeps("runtime");
+    const res = await put(app, report);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ updated: 2 });
+
+    const list = await app.request(LIST_URL, {
+      headers: { Cookie: `admin_session=${cookie}` },
+    });
+    expect(list.status).toBe(200);
+    const text = await list.text();
+    expect(text).not.toContain(CRED);
+    expect(text).not.toContain("cipher-");
+    const { servers } = JSON.parse(text) as {
+      servers: Array<{
+        name: string;
+        credentials: Record<string, string>;
+        backendStatus: unknown;
+      }>;
+    };
+    expect(servers.map((s) => [s.name, s.backendStatus])).toEqual([
+      [
+        "docs",
+        {
+          state: "connected",
+          tools: ["search", "fetch"],
+          reportedAt: "2026-01-01T00:00:00.000Z",
+        },
+      ],
+      [
+        "files",
+        {
+          state: "zero_tools",
+          tools: ["read"],
+          reportedAt: "2026-01-01T00:00:00.000Z",
+        },
+      ],
+    ]);
+    expect(servers[0]?.credentials).toEqual({ Authorization: "***" });
+  });
+
+  it("refuses the tools key, another agent's key and an admin session (403)", async () => {
+    for (const { app, statuses } of [
+      makeStatusDeps("tools"),
+      makeStatusDeps("runtime", "other-agent"),
+    ]) {
+      expect((await put(app, report)).status).toBe(403);
+      expect(statuses.size).toBe(0);
+    }
+    const { app, statuses } = makeStatusDeps("runtime");
+    const res = await put(app, report, { Cookie: `admin_session=${cookie}` });
+    expect(res.status).toBe(403);
+    expect(statuses.size).toBe(0);
+    expect((await put(app, report, {})).status).toBe(401);
+  });
+
+  it("rejects an unknown state or an extra field (400)", async () => {
+    const { app } = makeStatusDeps("runtime");
+    expect(
+      (
+        await put(app, {
+          servers: [{ name: "docs", state: "bogus", tools: [] }],
+        })
+      ).status,
+    ).toBe(400);
+    expect(
+      (
+        await put(app, {
+          servers: [
+            { name: "docs", state: "failed", tools: [], url: "https://x" },
+          ],
+        })
+      ).status,
+    ).toBe(400);
+  });
+
+  it("answers 503 when the service cannot store status", async () => {
+    const { app } = makeStatusDeps("runtime", AGENT_ID, false);
+    expect((await put(app, report)).status).toBe(503);
   });
 });
 

@@ -14,6 +14,7 @@ import {
   type BackendConnector,
   type BackendRegistry,
   BackendUnauthorizedError,
+  deriveBackendState,
   isValidBackendName,
   McpProxy,
   namespacedToolName,
@@ -650,6 +651,215 @@ describe("McpProxy audit log", () => {
       outcome: "ok",
     });
     expect(lines[0]).not.toContain(SECRET);
+    await proxy.close();
+  });
+});
+
+// ─── Backend status ───────────────────────────────────────────────────────────
+
+describe("deriveBackendState", () => {
+  it("is connected when at least one advertised tool is allowed", () => {
+    expect(
+      deriveBackendState({
+        outcome: "connected",
+        advertised: ["read", "write"],
+        allowed: ["read"],
+      }),
+    ).toBe("connected");
+  });
+
+  it("is zero_tools when connected but the allowlist matches nothing", () => {
+    expect(
+      deriveBackendState({
+        outcome: "connected",
+        advertised: ["read"],
+        allowed: [],
+      }),
+    ).toBe("zero_tools");
+    expect(
+      deriveBackendState({
+        outcome: "connected",
+        advertised: [],
+        allowed: ["read"],
+      }),
+    ).toBe("zero_tools");
+  });
+
+  it("is failed after a connect or list failure", () => {
+    expect(deriveBackendState({ outcome: "connect_failed" })).toBe("failed");
+    expect(deriveBackendState({ outcome: "list_failed" })).toBe("failed");
+  });
+
+  it("is needs_reconnect on a 401 and stays so while connecting keeps failing", () => {
+    expect(deriveBackendState({ outcome: "unauthorized" })).toBe(
+      "needs_reconnect",
+    );
+    expect(
+      deriveBackendState({
+        outcome: "connect_failed",
+        previous: "needs_reconnect",
+      }),
+    ).toBe("needs_reconnect");
+    expect(
+      deriveBackendState({
+        outcome: "connected",
+        advertised: ["read"],
+        allowed: ["read"],
+        previous: "needs_reconnect",
+      }),
+    ).toBe("connected");
+  });
+});
+
+describe("McpProxy backend status", () => {
+  it("reports each enabled backend's state and advertised tools (before the allowlist)", async () => {
+    const t = setup(
+      [
+        cfg("alpha", ["read"]),
+        cfg("beta", []),
+        cfg("gamma", ["x"]),
+        cfg("off", ["read"], false),
+      ],
+      {
+        ...twoBackends,
+        gamma: { tools: [], failConnect: true },
+      },
+    );
+    await t.proxy.start();
+    expect(t.proxy.backendStatus()).toEqual([
+      {
+        name: "alpha",
+        state: "connected",
+        tools: ["read", "write", "delete"],
+      },
+      { name: "beta", state: "zero_tools", tools: ["search"] },
+      { name: "gamma", state: "failed", tools: [] },
+    ]);
+    const all = JSON.stringify(t.proxy.backendStatus());
+    expect(all).not.toContain(SECRET);
+    await t.proxy.close();
+  });
+
+  it("is failed when listing tools fails", async () => {
+    const registry = new FakeRegistry([cfg("alpha", ["read"])]);
+    const proxy = new McpProxy({
+      registry,
+      connector: {
+        connect: async () => ({
+          listTools: async () => {
+            throw new Error(`list failed ${SECRET}`);
+          },
+          callTool: async () => ({ content: [] }),
+          close: async () => {},
+        }),
+      },
+      audit: () => {},
+      log: () => {},
+    });
+    await proxy.start();
+    expect(proxy.backendStatus()).toEqual([
+      { name: "alpha", state: "failed", tools: [] },
+    ]);
+    await proxy.close();
+  });
+
+  it("is needs_reconnect when connecting answers 401", async () => {
+    const registry = new FakeRegistry([cfg("alpha", ["read"])]);
+    const proxy = new McpProxy({
+      registry,
+      connector: {
+        connect: async () => {
+          throw new BackendUnauthorizedError();
+        },
+      },
+      audit: () => {},
+      log: () => {},
+    });
+    await proxy.start();
+    expect(proxy.backendStatus()).toEqual([
+      { name: "alpha", state: "needs_reconnect", tools: [] },
+    ]);
+    await proxy.close();
+  });
+
+  it("drops a backend's status when it is removed or disabled, and follows a recovery", async () => {
+    const backends: Record<string, FakeBackend> = {
+      alpha: { tools: [tool("read")], failConnect: true },
+      beta: { tools: [tool("search")] },
+    };
+    const t = setup(
+      [cfg("alpha", ["read"]), cfg("beta", ["search"])],
+      backends,
+    );
+    await t.proxy.start();
+    expect(t.proxy.backendStatus().map((s) => s.state)).toEqual([
+      "failed",
+      "connected",
+    ]);
+    backends.alpha.failConnect = false;
+    t.registry.configs = [
+      cfg("alpha", ["read"]),
+      cfg("beta", ["search"], false),
+    ];
+    await t.proxy.sync();
+    expect(t.proxy.backendStatus()).toEqual([
+      { name: "alpha", state: "connected", tools: ["read"] },
+    ]);
+    await t.proxy.close();
+  });
+
+  it("marks needs_reconnect after a failed 401 recovery and notifies", async () => {
+    const registry = new ReresolvableRegistry([cfg("alpha", ["read"])]);
+    let connects = 0;
+    let changes = 0;
+    const proxy = new McpProxy({
+      registry,
+      connector: {
+        async connect() {
+          connects++;
+          return {
+            listTools: async () => [tool("read")],
+            callTool: async () => {
+              throw new BackendUnauthorizedError();
+            },
+            close: async () => {},
+          };
+        },
+      },
+      audit: () => {},
+      log: () => {},
+      onStatusChange: () => {
+        changes++;
+      },
+    });
+    await proxy.start();
+    const before = changes;
+    expect(before).toBeGreaterThan(0);
+    const result = await proxy.callTool("alpha__read", {});
+    expect(result.isError).toBe(true);
+    expect(connects).toBe(2);
+    expect(proxy.backendStatus()).toEqual([
+      { name: "alpha", state: "needs_reconnect", tools: ["read"] },
+    ]);
+    expect(changes).toBeGreaterThan(before);
+    await proxy.close();
+  });
+
+  it("keeps syncing when onStatusChange throws", async () => {
+    const registry = new FakeRegistry([cfg("alpha", ["read"])]);
+    const logs: string[] = [];
+    const proxy = new McpProxy({
+      registry,
+      connector: new FakeConnector(twoBackends),
+      audit: () => {},
+      log: (m) => logs.push(m),
+      onStatusChange: () => {
+        throw new Error("listener bug");
+      },
+    });
+    await proxy.start();
+    expect(proxy.backendStatus()[0]?.state).toBe("connected");
+    expect(logs).toContain("mcp-proxy: onStatusChange threw");
     await proxy.close();
   });
 });
