@@ -256,6 +256,34 @@ describe("base dependency detection with real git", () => {
   });
 });
 
+describe("base Prisma generate with its own dependencies", () => {
+  test("a base with its own install runs its own prisma binary, not the shared one", async () => {
+    const dest = mkdtempSync(join(tmpdir(), "bc-ownprisma-"));
+    try {
+      const marker = join(dest, "own-prisma-ran");
+      mkdirSync(join(dest, "admin/prisma/schema"), { recursive: true });
+      writeFileSync(
+        join(dest, "admin/prisma/schema/schema.prisma"),
+        "// stub schema\n",
+      );
+      mkdirSync(join(dest, "node_modules/.bin"), { recursive: true });
+      writeFileSync(
+        join(dest, "node_modules/.bin/prisma"),
+        `#!/bin/sh\necho "$PWD $*" > "${marker}"\n`,
+        { mode: 0o755 },
+      );
+      const deps = await realExportsDeps(repo, { ...process.env });
+      deps.linkIntoCheckout?.(dest, "base", { ownDependencies: true });
+      expect(existsSync(marker)).toBe(true);
+      expect(readFileSync(marker, "utf8")).toContain(
+        "generate --schema=prisma/schema",
+      );
+    } finally {
+      rmSync(dest, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("installing base dependencies with real bun", () => {
   // A dead registry proves neither case needs network: workspace-only installs resolve locally.
   const offlineEnv = {
