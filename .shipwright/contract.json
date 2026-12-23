@@ -10,6 +10,7 @@
     "lib",
     "runtime",
     "admin/src",
-    "admin/package.json"
+    "admin/package.json",
+    "agent-types"
   ]
 }

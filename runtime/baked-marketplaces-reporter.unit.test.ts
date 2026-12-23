@@ -75,3 +75,48 @@ describe("reportBakedMarketplaces", () => {
     ).resolves.toBeUndefined();
   });
 });
+
+describe("reportBakedMarketplaces — runtime-aware", () => {
+  function dualRoot(): string {
+    const root = mkdtempSync(join(tmpdir(), "baked-dual-"));
+    roots.push(root);
+    for (const n of ["both", "claude-only", "codex-only"]) {
+      if (n !== "codex-only") {
+        mkdirSync(join(root, n, ".claude-plugin"), { recursive: true });
+        writeFileSync(
+          join(root, n, ".claude-plugin", "marketplace.json"),
+          "{}",
+        );
+      }
+      if (n !== "claude-only") {
+        mkdirSync(join(root, n, ".agents", "plugins"), { recursive: true });
+        writeFileSync(
+          join(root, n, ".agents", "plugins", "marketplace.json"),
+          "{}",
+        );
+      }
+    }
+    return root;
+  }
+
+  async function namesFor(env: Record<string, string | undefined>) {
+    const { calls, fetchFn } = harness();
+    await reportBakedMarketplaces({ ...base, root: dualRoot(), fetchFn, env });
+    return (JSON.parse(calls[0].init?.body as string).names as string[]).sort();
+  }
+
+  test("Claude runtime lists only .claude-plugin marketplaces", async () => {
+    expect(await namesFor({ SHIPWRIGHT_AGENT_RUNTIME: "claude" })).toEqual([
+      "both",
+      "claude-only",
+    ]);
+    expect(await namesFor({})).toEqual(["both", "claude-only"]);
+  });
+
+  test("Codex runtime lists only .agents/plugins marketplaces", async () => {
+    expect(await namesFor({ SHIPWRIGHT_AGENT_RUNTIME: "codex" })).toEqual([
+      "both",
+      "codex-only",
+    ]);
+  });
+});

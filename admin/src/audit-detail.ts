@@ -9,11 +9,11 @@
  * Env and token detail carries key names or ids only.
  */
 
-export const AUDIT_DETAIL_MAX_STRING = 200;
-export const AUDIT_DETAIL_MAX_LIST = 50;
+export const AUDIT_DETAIL_MAX_STRING: number = 200;
+export const AUDIT_DETAIL_MAX_LIST: number = 50;
 
 /** Non-secret setting names whose new scalar value may be recorded. */
-export const AUDIT_DETAIL_CHANGED_ALLOWLIST = [
+export const AUDIT_DETAIL_CHANGED_ALLOWLIST: readonly string[] = [
   "name",
   "displayName",
   "description",
@@ -23,14 +23,14 @@ export const AUDIT_DETAIL_CHANGED_ALLOWLIST = [
   "timezone",
   "schedule",
   "role",
-] as const;
+];
 
 /**
  * Further non-secret setting names recorded in `changes` (before and after)
  * for agent settings. Kept apart from the list above so that list's type
  * stays unchanged.
  */
-export const AUDIT_DETAIL_SETTINGS_ALLOWLIST = [
+export const AUDIT_DETAIL_SETTINGS_ALLOWLIST: readonly string[] = [
   "selfHosted",
   "specialty",
   "restrictSlackToMembers",
@@ -40,10 +40,15 @@ export const AUDIT_DETAIL_SETTINGS_ALLOWLIST = [
   "maxFindings",
   "cleanupMergedWorktrees",
   "cleanupAfterDays",
+  "reviewOnRequest",
+  "reviewRetentionDays",
   "repoCount",
   "reviewAuthorAllowlistCount",
   "patchAuthorAllowlistCount",
-] as const;
+  "maxAgents",
+  "plan",
+  "trialExpiresAt",
+];
 
 export type AuditChangedScalar = string | number | boolean | null;
 
@@ -67,10 +72,17 @@ export interface AuditDetail {
   /** Env var NAMES whose secret flag turned on or off. */
   envSecretOn?: string[];
   envSecretOff?: string[];
+  /**
+   * CFGUX-10.5: names of shared credentials (template item keys) the event
+   * rotated; never values.
+   */
+  rotated?: string[];
   /** Token id (never the token string). */
   tokenId?: string;
   /** Token kind, e.g. `api` or `chat` (never the token string). */
   kind?: string;
+  /** Member the event concerns: an email address or a membership id. */
+  member?: string;
   /** Token label (free text; dropped when it looks secret-bearing). */
   label?: string;
   /** Allowlisted non-secret settings and their new scalar values. */
@@ -90,6 +102,7 @@ const LIST_KEYS = [
   "envDeleted",
   "envSecretOn",
   "envSecretOff",
+  "rotated",
 ] as const;
 const ALLOWED = new Set<string>([
   ...AUDIT_DETAIL_CHANGED_ALLOWLIST,
@@ -105,6 +118,14 @@ const SECRET_PREFIX = new RegExp(`^${SECRET_PREFIX_SOURCE}`, "i");
 const SECRET_TOKEN = new RegExp(`(^|[^A-Za-z0-9])${SECRET_PREFIX_SOURCE}`, "i");
 /** `NAME=value` pairs in free text may carry a value. */
 const KEY_VALUE = /[A-Za-z0-9_]+\s*=\s*\S/;
+
+/** A member reference is an email address or an identifier-shaped id. */
+const MEMBER_EMAIL =
+  /^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,}$/;
+
+function isSafeMember(s: string): boolean {
+  return (MEMBER_EMAIL.test(s) && !SECRET_PREFIX.test(s)) || isSafeIdent(s);
+}
 
 function isSafeIdent(s: string): boolean {
   return SAFE_IDENT.test(s) && !SECRET_PREFIX.test(s);
@@ -159,6 +180,9 @@ export function sanitizeAuditDetail(input: unknown): AuditDetail {
       else dropped.push(key);
     } else if (key === "kind") {
       if (typeof value === "string" && isSafeIdent(value)) out.kind = value;
+      else dropped.push(key);
+    } else if (key === "member") {
+      if (typeof value === "string" && isSafeMember(value)) out.member = value;
       else dropped.push(key);
     } else if (key === "label") {
       if (typeof value === "string" && isSafeChangedText(value))

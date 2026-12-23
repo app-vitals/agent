@@ -10,7 +10,10 @@ const spec = JSON.parse(
 
 /** Top-level keys of the generated `paths` interface (4-space-indented quoted keys). */
 function generatedPathKeys(): Set<string> {
-  const src = readFileSync(new URL("./admin-types.ts", import.meta.url), "utf8");
+  const src = readFileSync(
+    new URL("./admin-types.ts", import.meta.url),
+    "utf8",
+  );
   const start = src.indexOf("export interface paths {");
   const end = src.indexOf("\n}\n", start);
   const body = src.slice(start, end);

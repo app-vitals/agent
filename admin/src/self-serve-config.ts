@@ -11,7 +11,7 @@
  * @deprecated The contact address is no longer used; kept as an export so
  * existing consumers keep compiling.
  */
-export const DEFAULT_SELF_SERVE_CONTACT_EMAIL = "";
+export const DEFAULT_SELF_SERVE_CONTACT_EMAIL: string = "";
 
 /** Structural env shape — accepts `process.env` or a plain test object. */
 type SelfServeEnv = Readonly<Record<string, string | undefined>>;

@@ -104,10 +104,7 @@ describeOrSkip("ensureAccountMember (integration)", () => {
       creator: ADMIN,
     });
     expect(ambiguous).toMatchObject({ ok: false, code: "ambiguous_account" });
-    await prisma.agent.update({
-      where: { id: agentId },
-      data: { accountId: null },
-    });
+    await prisma.agent.delete({ where: { id: agentId } });
     await prisma.account.deleteMany();
     const none = await ensureAccountMember(prisma, {
       email: "n@x.com",

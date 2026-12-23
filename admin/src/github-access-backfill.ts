@@ -126,7 +126,7 @@ export interface WorkItem {
 }
 
 const MAX_ERROR_LENGTH = 500;
-export const DEFAULT_ACCESS_MAX_ATTEMPTS = 5;
+export const DEFAULT_ACCESS_MAX_ATTEMPTS: number = 5;
 
 /** 1m, 2m, 4m, ... capped at 1h. */
 export function defaultAccessBackoffMs(attempts: number): number {

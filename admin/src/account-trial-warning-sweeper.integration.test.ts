@@ -16,6 +16,7 @@ import {
 import { AccountService } from "./accounts.ts";
 import { FixedClock } from "./clock.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
+import { defaultAccountId } from "./test-support/fixture-account.ts";
 import type { SendSlackWarningParams } from "./trial-expiry-warning-sweeper.ts";
 
 const TEST_DB = process.env.DATABASE_URL_ADMIN_TEST;
@@ -64,6 +65,13 @@ describeOrSkip("AccountTrialWarningSweeper (integration)", () => {
           return env ? { env, agentId, allowedTools: [] } : null;
         },
       },
+      // The bot token lives in the runtime credential record only.
+      runtimeCredentials: {
+        resolve: async (agentId: string): Promise<Record<string, string>> => {
+          const token = slackEnv.get(agentId)?.SLACK_BOT_TOKEN;
+          return token ? { SLACK_BOT_TOKEN: token } : {};
+        },
+      },
       sendSlackMessage: async (p) => {
         sends.push(p);
         return sendOk(p);
@@ -100,7 +108,11 @@ describeOrSkip("AccountTrialWarningSweeper (integration)", () => {
     name = "bot",
   ): Promise<string> {
     const a = await prisma.agent.create({
-      data: { name, specialty: "coding", accountId },
+      data: {
+        name,
+        specialty: "coding",
+        accountId: accountId ?? (await defaultAccountId(prisma)),
+      },
     });
     if (slack) {
       slackEnv.set(a.id, {
@@ -138,6 +150,20 @@ describeOrSkip("AccountTrialWarningSweeper (integration)", () => {
       expect((await sweeper.tick()).warned).toBe(0);
     }
     expect(sends).toHaveLength(1);
+  });
+
+  it("posts with the runtime credential record's bot token when one is stored", async () => {
+    const acc = await makeAccount({ trialExpiresAt: days(2) });
+    const agent = await makeAgent(acc);
+    const sweeper = makeSweeper({
+      runtimeCredentials: {
+        resolve: async (id): Promise<Record<string, string>> =>
+          id === agent ? { SLACK_BOT_TOKEN: "xoxb-from-record" } : {},
+      },
+    });
+
+    expect((await sweeper.tick()).warned).toBe(1);
+    expect(sends.map((x) => x.botToken)).toEqual(["xoxb-from-record"]);
   });
 
   it("posts once via each of the account's agents' own alert channel", async () => {

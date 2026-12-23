@@ -23,7 +23,14 @@ describe("ApiError", () => {
 });
 
 describe.each(CASES)("%s", (name, status, defaultMessage) => {
-  const Ctor = (errors as unknown as Record<string, new (m?: string) => InstanceType<typeof ApiError>>)[name]!;
+  const Ctor = (
+    errors as unknown as Record<
+      string,
+      new (
+        m?: string,
+      ) => InstanceType<typeof ApiError>
+    >
+  )[name]!;
 
   it("maps to its HTTP status with a default message", () => {
     const err = new Ctor();

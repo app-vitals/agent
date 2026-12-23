@@ -43,6 +43,10 @@ interface FakeAgentRow {
   maxFindings: number;
   cleanupMergedWorktrees: boolean;
   cleanupAfterDays: number;
+  reviewOnRequest: boolean;
+  reviewRetentionDays: number;
+  /** CFGUX-8.1: template setting values last applied (JSON object). */
+  templateApplied?: Record<string, unknown> | null;
 }
 
 /** Projects a row down to just the keys named in a Prisma-style `select` object. */
@@ -86,6 +90,7 @@ function makeFakePrisma(
         reviewAuthorAllowlist?: string[];
         patchAuthorAllowlist?: string[];
         restrictSlackToMembers?: boolean;
+        templateApplied?: Record<string, unknown>;
       };
     }): Promise<FakeAgentRow> {
       const row: FakeAgentRow = {
@@ -106,6 +111,11 @@ function makeFakePrisma(
         maxFindings: 5,
         cleanupMergedWorktrees: true,
         cleanupAfterDays: 14,
+        reviewOnRequest: true,
+        reviewRetentionDays: 30,
+        ...(data.templateApplied !== undefined
+          ? { templateApplied: data.templateApplied }
+          : {}),
       };
       rows.set(row.id, row);
       return row;
@@ -181,6 +191,8 @@ function makeFakePrisma(
         maxFindings?: number;
         cleanupMergedWorktrees?: boolean;
         cleanupAfterDays?: number;
+        reviewOnRequest?: boolean;
+        reviewRetentionDays?: number;
       };
       select?: Partial<Record<keyof FakeAgentRow, boolean>>;
     }): Promise<FakeAgentRow> {
@@ -218,6 +230,12 @@ function makeFakePrisma(
         }),
         ...(data.cleanupAfterDays !== undefined && {
           cleanupAfterDays: data.cleanupAfterDays,
+        }),
+        ...(data.reviewOnRequest !== undefined && {
+          reviewOnRequest: data.reviewOnRequest,
+        }),
+        ...(data.reviewRetentionDays !== undefined && {
+          reviewRetentionDays: data.reviewRetentionDays,
         }),
         updatedAt: new Date("2024-01-02"),
       };
@@ -263,7 +281,11 @@ function fakeRegistry(
   return {
     getType(specialty: string): SpecialtyType {
       const required = requiredEnvByType[specialty] ?? [];
-      return { ...SPECIALIST_TYPE, requiredEnv: required };
+      return {
+        ...SPECIALIST_TYPE,
+        requiredEnv: required,
+        requiredEnvByRuntime: undefined,
+      };
     },
     tryGetType(specialty: string): SpecialtyType | undefined {
       if (!(specialty in requiredEnvByType)) return undefined;
@@ -297,6 +319,8 @@ function seedRow(overrides: Partial<FakeAgentRow> = {}): FakeAgentRow {
     maxFindings: 5,
     cleanupMergedWorktrees: true,
     cleanupAfterDays: 14,
+    reviewOnRequest: true,
+    reviewRetentionDays: 30,
     ...overrides,
   };
 }
@@ -309,6 +333,7 @@ describe("AgentService.create", () => {
     const service = new AgentService(prisma as never);
 
     const agent = await service.create({
+      accountId: "acct-1",
       name: "New Agent",
       slackId: "U123",
       selfHosted: true,
@@ -320,11 +345,32 @@ describe("AgentService.create", () => {
     expect(agent.id).toBeDefined();
   });
 
+  it("persists templateApplied so getDetail returns it", async () => {
+    const prisma = makeFakePrisma() as unknown as FakePrisma;
+    const service = new AgentService(
+      prisma as never,
+      fakeRegistry({ coding: [] }),
+    );
+
+    const agent = await service.create({
+      accountId: "acct-1",
+      name: "Templated",
+      templateApplied: { restrictSlackToMembers: true },
+    });
+
+    expect((await service.getDetail(agent.id))?.templateApplied).toEqual({
+      restrictSlackToMembers: true,
+    });
+  });
+
   it("defaults slackId to null and selfHosted to false when omitted", async () => {
     const prisma = makeFakePrisma() as unknown as FakePrisma;
     const service = new AgentService(prisma as never);
 
-    const agent = await service.create({ name: "Plain Agent" });
+    const agent = await service.create({
+      accountId: "acct-1",
+      name: "Plain Agent",
+    });
 
     expect(agent.slackId).toBeNull();
     expect(agent.selfHosted).toBe(false);
@@ -335,6 +381,7 @@ describe("AgentService.create", () => {
     const service = new AgentService(prisma as never);
 
     const agent = await service.create({
+      accountId: "acct-1",
       name: "New Agent",
       reviewAuthorAllowlist: ["octocat", "hubot"],
     });
@@ -346,7 +393,10 @@ describe("AgentService.create", () => {
     const prisma = makeFakePrisma() as unknown as FakePrisma;
     const service = new AgentService(prisma as never);
 
-    const agent = await service.create({ name: "Plain Agent" });
+    const agent = await service.create({
+      accountId: "acct-1",
+      name: "Plain Agent",
+    });
 
     expect(agent.reviewAuthorAllowlist).toEqual([]);
   });
@@ -358,7 +408,10 @@ describe("AgentService.create", () => {
       fakeRegistry({ coding: ["CLAUDE_CODE_OAUTH_TOKEN"] }),
     );
 
-    const agent = await service.create({ name: "New Agent" });
+    const agent = await service.create({
+      accountId: "acct-1",
+      name: "New Agent",
+    });
 
     expect(agent.missingRequiredEnv).toEqual(["CLAUDE_CODE_OAUTH_TOKEN"]);
   });
@@ -370,7 +423,10 @@ describe("AgentService.create", () => {
       fakeRegistry({ coding: [] }),
     );
 
-    const agent = await service.create({ name: "New Agent" });
+    const agent = await service.create({
+      accountId: "acct-1",
+      name: "New Agent",
+    });
 
     expect(agent.missingRequiredEnv).toEqual([]);
     expect(agent.missingRequiredEnv).not.toBeUndefined();
@@ -489,6 +545,8 @@ describe("AgentService.getDetail", () => {
       maxFindings: 5,
       cleanupMergedWorktrees: true,
       cleanupAfterDays: 14,
+      reviewOnRequest: true,
+      reviewRetentionDays: 30,
     });
   });
 
@@ -516,6 +574,22 @@ describe("AgentService.getDetail", () => {
     expect(detail?.maxFindings).toBe(3);
     expect(detail?.cleanupMergedWorktrees).toBe(false);
     expect(detail?.cleanupAfterDays).toBe(30);
+  });
+
+  it("returns templateApplied so the template setting drift can classify apply", async () => {
+    const row = seedRow({
+      id: "a1",
+      templateApplied: { restrictSlackToMembers: false },
+    });
+    const prisma = makeFakePrisma([row]) as unknown as FakePrisma;
+    const service = new AgentService(
+      prisma as never,
+      fakeRegistry({ coding: [] }),
+    );
+
+    const detail = await service.getDetail("a1");
+
+    expect(detail?.templateApplied).toEqual({ restrictSlackToMembers: false });
   });
 
   it("defaults specialty to 'coding' when the row was seeded without an explicit value", async () => {
@@ -748,6 +822,8 @@ describe("AgentService.getById", () => {
       maxFindings: 5,
       cleanupMergedWorktrees: true,
       cleanupAfterDays: 14,
+      reviewOnRequest: true,
+      reviewRetentionDays: 30,
     });
   });
 
@@ -785,6 +861,8 @@ describe("AgentService.getById", () => {
       maxFindings: 5,
       cleanupMergedWorktrees: true,
       cleanupAfterDays: 14,
+      reviewOnRequest: true,
+      reviewRetentionDays: 30,
     });
   });
 
@@ -959,6 +1037,92 @@ describe("AgentService.listOptions", () => {
 
 // ─── updateFields ───────────────────────────────────────────────────────────
 
+describe("AgentService.updateFields policy validation (CFGUX-8.3)", () => {
+  const service = () =>
+    new AgentService(
+      makeFakePrisma([seedRow({ id: "a1" })]) as never,
+      fakeRegistry({}),
+    );
+
+  it("rejects the values the template registry rejects", async () => {
+    for (const input of [
+      { minConfidence: 101 },
+      { maxFindings: 0 },
+      { cleanupAfterDays: -1 },
+      { cleanupAfterDays: 1.5 },
+      { reviewRetentionDays: 3651 },
+      { autoPostReviews: "yes" },
+      { allowSelfReview: 1 },
+    ]) {
+      await expect(
+        service().updateFields("a1", input as never),
+      ).rejects.toBeInstanceOf(UnprocessableEntityError);
+    }
+  });
+
+  it("accepts in-range values", async () => {
+    const updated = await service().updateFields("a1", {
+      minConfidence: 0,
+      cleanupAfterDays: 0,
+      maxFindings: 1,
+    });
+    expect(updated.cleanupAfterDays).toBe(0);
+  });
+});
+
+describe("author allowlist validation on agent update (CFGUX-10.1)", () => {
+  const keys = ["reviewAuthorAllowlist", "patchAuthorAllowlist"] as const;
+  const methods = ["updateFields", "updateSelfHosted"] as const;
+
+  function setup(method: (typeof methods)[number]) {
+    const row = seedRow({ id: "a1" });
+    const prisma = makeFakePrisma([row]) as unknown as FakePrisma;
+    const service = new AgentService(prisma as never, fakeRegistry({}));
+    const call = (input: Record<string, unknown>) =>
+      method === "updateFields"
+        ? service.updateFields("a1", input as never)
+        : service.updateSelfHosted("a1", {
+            selfHosted: false,
+            ...input,
+          } as never);
+    return { call, row };
+  }
+
+  for (const method of methods) {
+    for (const key of keys) {
+      for (const bad of [["not a login!"], ["-octocat"], "octocat", [42]]) {
+        it(`${method} rejects ${key} ${JSON.stringify(bad)} and leaves the row untouched`, async () => {
+          const { call, row } = setup(method);
+          const before = [...row[key]];
+          await expect(call({ [key]: bad })).rejects.toBeInstanceOf(
+            UnprocessableEntityError,
+          );
+          expect(row[key]).toEqual(before);
+        });
+      }
+
+      it(`${method} names ${key} in the error`, async () => {
+        const { call } = setup(method);
+        await expect(call({ [key]: ["octocat", "bad login"] })).rejects.toThrow(
+          `${key} entries must be valid GitHub logins (invalid: "bad login")`,
+        );
+      });
+
+      it(`${method} accepts a valid ${key}`, async () => {
+        const { call } = setup(method);
+        const updated = await call({
+          [key]: ["octocat", "dev-user_abc", "app/dependabot"],
+        });
+        expect(updated[key]).toEqual([
+          "octocat",
+          "dev-user_abc",
+          "app/dependabot",
+        ]);
+      });
+    }
+  }
+});
+
 describe("AgentService.updateFields", () => {
   it("updates only the provided fields and returns the full detail record", async () => {
     const row = seedRow({
@@ -1059,6 +1223,8 @@ describe("AgentService.updateFields", () => {
       maxFindings: 5,
       cleanupMergedWorktrees: true,
       cleanupAfterDays: 14,
+      reviewOnRequest: true,
+      reviewRetentionDays: 30,
     });
   });
 
@@ -1140,6 +1306,16 @@ interface CreateAgentHarnessCalls {
     name: string;
     specialty?: string;
     selfHosted?: boolean;
+    accountId?: string;
+    reviewOnRequest?: boolean;
+    autoPostReviews?: boolean;
+    allowSelfReview?: boolean;
+    cleanupMergedWorktrees?: boolean;
+    minConfidence?: number;
+    maxFindings?: number;
+    cleanupAfterDays?: number;
+    reviewRetentionDays?: number;
+    templateApplied?: Record<string, unknown>;
   }>;
   deleted: string[];
   toolsAdded: Array<{ agentId: string; pattern: string }>;
@@ -1148,6 +1324,7 @@ interface CreateAgentHarnessCalls {
   updateFieldsCalls: Array<{ id: string; fields: UpdateAgentFieldsInput }>;
   envPatched: Array<{ agentId: string; env: Record<string, string> }>;
   provisioned: string[];
+  provisionedWithServices: Array<{ agentId: string; services: unknown }>;
   reconciled: string[];
 }
 
@@ -1174,6 +1351,7 @@ function makeCreateAgentHarness(
     updateFieldsCalls: [],
     envPatched: [],
     provisioned: [],
+    provisionedWithServices: [],
     reconciled: [],
   };
   const agents = new Map<string, AgentDetail>();
@@ -1195,12 +1373,23 @@ function makeCreateAgentHarness(
         createdAt: new Date("2024-01-01"),
         updatedAt: new Date("2024-01-01"),
         missingRequiredEnv: [],
+        services: input.services ?? null,
       };
       agents.set(id, detail);
       calls.created.push({
         name: input.name,
         specialty: input.specialty,
         selfHosted: input.selfHosted,
+        accountId: input.accountId,
+        reviewOnRequest: input.reviewOnRequest,
+        autoPostReviews: input.autoPostReviews,
+        allowSelfReview: input.allowSelfReview,
+        cleanupMergedWorktrees: input.cleanupMergedWorktrees,
+        minConfidence: input.minConfidence,
+        maxFindings: input.maxFindings,
+        cleanupAfterDays: input.cleanupAfterDays,
+        reviewRetentionDays: input.reviewRetentionDays,
+        templateApplied: input.templateApplied,
       });
       return detail;
     },
@@ -1268,6 +1457,11 @@ function makeCreateAgentHarness(
       calls.provisioned.push(agentId);
       return { resourceName: "r", secretName: "s", deploymentName: "d" };
     },
+    provisionWithServices: async (agentId, { services }) => {
+      if (opts.provisionImpl) await opts.provisionImpl(agentId);
+      calls.provisionedWithServices.push({ agentId, services });
+      return { resourceName: "r", secretName: "s", deploymentName: "d" };
+    },
   };
 
   const specialtyRegistry = fakeCreateSpecialtyTypes(opts.manifests);
@@ -1294,6 +1488,7 @@ function baseCreateAgentInput(
   return {
     name: "Test Agent",
     specialty: "coding",
+    accountId: "acct-1",
     runtime: undefined,
     reposRaw: undefined,
     authorAllowlistRaw: undefined,
@@ -1305,6 +1500,116 @@ function baseCreateAgentInput(
     ...overrides,
   };
 }
+
+describe("createAgent() reviewOnRequest template setting", () => {
+  function withTemplate(
+    harness: ReturnType<typeof makeCreateAgentHarness>,
+    settings: Record<string, unknown>,
+  ) {
+    const resolveCalls: unknown[] = [];
+    harness.deps.templateReconcile = {
+      resolveSettings: async (scope: unknown) => {
+        resolveCalls.push(scope);
+        return settings;
+      },
+      reconcile: async () => ({}),
+    } as never;
+    return resolveCalls;
+  }
+
+  it("a new agent takes the template's reviewOnRequest value", async () => {
+    const h = makeCreateAgentHarness();
+    withTemplate(h, { reviewOnRequest: false });
+    const result = await createAgent(h.deps, baseCreateAgentInput());
+    expect(result.ok).toBe(true);
+    expect(h.calls.created[0]?.reviewOnRequest).toBe(false);
+  });
+
+  it("an explicit reviewOnRequest wins over the template", async () => {
+    const h = makeCreateAgentHarness();
+    withTemplate(h, { reviewOnRequest: false });
+    await createAgent(h.deps, baseCreateAgentInput({ reviewOnRequest: true }));
+    expect(h.calls.created[0]?.reviewOnRequest).toBe(true);
+  });
+
+  it("an explicit restrictSlackToMembers is not overridden by the template", async () => {
+    const h = makeCreateAgentHarness();
+    withTemplate(h, { restrictSlackToMembers: true, reviewOnRequest: false });
+    const result = await createAgent(
+      h.deps,
+      baseCreateAgentInput({ restrictSlackToMembersRaw: "false" }),
+    );
+    if (!result.ok) throw new Error("expected success");
+    expect(result.restrictSlackToMembers).toBe(false);
+  });
+
+  it("records the seeded template values as the applied record", async () => {
+    const h = makeCreateAgentHarness();
+    withTemplate(h, { restrictSlackToMembers: true, reviewOnRequest: false });
+    await createAgent(h.deps, baseCreateAgentInput());
+    expect(h.calls.created[0]?.templateApplied).toEqual({
+      restrictSlackToMembers: true,
+      reviewOnRequest: false,
+    });
+  });
+
+  it("does not record a key an explicit value overrode, nor any without a template", async () => {
+    const h = makeCreateAgentHarness();
+    withTemplate(h, { restrictSlackToMembers: true, reviewOnRequest: false });
+    await createAgent(h.deps, baseCreateAgentInput({ reviewOnRequest: true }));
+    expect(h.calls.created[0]?.templateApplied).toEqual({
+      restrictSlackToMembers: true,
+    });
+    const h2 = makeCreateAgentHarness();
+    withTemplate(h2, {});
+    await createAgent(h2.deps, baseCreateAgentInput());
+    expect(h2.calls.created[0]?.templateApplied).toBeUndefined();
+  });
+
+  it("seeds the policy fields from the template and records them (CFGUX-8.3)", async () => {
+    const h = makeCreateAgentHarness();
+    const policy = {
+      autoPostReviews: false,
+      allowSelfReview: true,
+      cleanupMergedWorktrees: false,
+      minConfidence: 90,
+      maxFindings: 9,
+      cleanupAfterDays: 3,
+      reviewRetentionDays: 7,
+    };
+    withTemplate(h, policy);
+    await createAgent(h.deps, baseCreateAgentInput());
+    expect(h.calls.created[0]).toMatchObject(policy);
+    expect(h.calls.created[0]?.templateApplied).toEqual(policy);
+  });
+
+  it("an explicit reviewRetentionDays wins over the template and is not recorded", async () => {
+    const h = makeCreateAgentHarness();
+    withTemplate(h, { reviewRetentionDays: 7, maxFindings: 9 });
+    await createAgent(
+      h.deps,
+      baseCreateAgentInput({ reviewRetentionDays: 45 }),
+    );
+    expect(h.calls.created[0]?.reviewRetentionDays).toBe(45);
+    expect(h.calls.created[0]?.maxFindings).toBe(9);
+    expect(h.calls.created[0]?.templateApplied).toEqual({ maxFindings: 9 });
+  });
+
+  it("a detached agent ignores the template", async () => {
+    const h = makeCreateAgentHarness();
+    const resolveCalls = withTemplate(h, { reviewOnRequest: false });
+    await createAgent(h.deps, baseCreateAgentInput({ templateDetached: true }));
+    expect(resolveCalls).toEqual([]);
+    expect(h.calls.created[0]?.reviewOnRequest).toBeUndefined();
+  });
+
+  it("without a template setting the column default applies (unset)", async () => {
+    const h = makeCreateAgentHarness();
+    withTemplate(h, {});
+    await createAgent(h.deps, baseCreateAgentInput());
+    expect(h.calls.created[0]?.reviewOnRequest).toBeUndefined();
+  });
+});
 
 describe("createAgent() specialtyDefaults hook", () => {
   it("seeds tools and plugins from the hook instead of the type", async () => {
@@ -1404,7 +1709,7 @@ describe("createAgent()", () => {
     expect(calls.created).toHaveLength(1);
   });
 
-  it("does not set accountId when none is supplied (regression)", async () => {
+  it("always passes the account to agentService.create", async () => {
     const { deps } = makeCreateAgentHarness();
     let seen: Record<string, unknown> | undefined;
     const origCreate = deps.agentService.create;
@@ -1415,7 +1720,72 @@ describe("createAgent()", () => {
 
     await createAgent(deps, baseCreateAgentInput());
 
-    expect(seen && "accountId" in seen).toBe(false);
+    expect(seen?.accountId).toBe("acct-1");
+  });
+
+  it("returns account_required and creates nothing when no account is supplied", async () => {
+    const { deps, calls } = makeCreateAgentHarness();
+
+    const result = await createAgent(
+      deps,
+      baseCreateAgentInput({ accountId: undefined }),
+    );
+
+    expect(result).toMatchObject({
+      ok: false,
+      errorCode: "account_required",
+    });
+    expect(calls.created).toEqual([]);
+  });
+
+  it.each([
+    ["no account exists", [] as { id: string }[]],
+    ["several accounts exist", [{ id: "a" }, { id: "b" }]],
+  ])(
+    "rejects a platform admin who names no account when %s",
+    async (_label, accounts) => {
+      const { deps, calls } = makeCreateAgentHarness();
+      const fakeTx = { account: { findMany: async () => accounts } };
+      deps.agentService.runTransaction = (async (
+        fn: (tx: unknown) => unknown,
+      ) => fn(fakeTx)) as typeof deps.agentService.runTransaction;
+
+      const result = await createAgent(
+        deps,
+        baseCreateAgentInput({
+          accountId: undefined,
+          memberCreator: { platformAdmin: true, ownerOfAccountId: null },
+        }),
+      );
+
+      expect(result).toMatchObject({
+        ok: false,
+        errorCode: "account_required",
+      });
+      expect(calls.created).toEqual([]);
+    },
+  );
+
+  it("gives a platform admin who names no account the only account", async () => {
+    const { deps, calls } = makeCreateAgentHarness();
+    const fakeTx = {
+      account: { findMany: async () => [{ id: "only-acct" }] },
+      $queryRaw: async () => [{ status: "active", maxAgents: 0 }],
+      agent: { count: async () => 0 },
+    };
+    deps.agentService.runTransaction = (async (fn: (tx: unknown) => unknown) =>
+      fn(fakeTx)) as typeof deps.agentService.runTransaction;
+
+    const result = await createAgent(
+      deps,
+      baseCreateAgentInput({
+        accountId: undefined,
+        memberCreator: { platformAdmin: true, ownerOfAccountId: null },
+      }),
+    );
+
+    expect(result.ok).toBe(true);
+    expect(calls.created[0]).toMatchObject({ accountId: "only-acct" });
   });
 
   it("passes a trimmed, lower-cased ownerEmail to agentService.create (PAI-1.2)", async () => {
@@ -1736,6 +2106,73 @@ describe("createAgent()", () => {
     );
   });
 
+  it("agentRuntime codex seeds the runtime, model and key rows and no Claude default", async () => {
+    const { deps, calls } = makeCreateAgentHarness();
+    const result = await createAgent(
+      deps,
+      baseCreateAgentInput({
+        agentRuntime: "codex",
+        codexApiKey: "cx-key",
+        codexModel: "gpt-x",
+      }),
+    );
+    expect(result.ok).toBe(true);
+    const env = calls.envPatched[0]?.env ?? {};
+    expect(env.SHIPWRIGHT_AGENT_RUNTIME).toBe("codex");
+    expect(env.CODEX_API_KEY).toBe("cx-key");
+    expect(env.CODEX_MODEL).toBe("gpt-x");
+    expect(env.ANTHROPIC_MODEL).toBeUndefined();
+  });
+
+  it("agentRuntime claude (or absent) behaves exactly as today", async () => {
+    const { deps, calls } = makeCreateAgentHarness();
+    await createAgent(deps, baseCreateAgentInput({ agentRuntime: "claude" }));
+    expect(calls.envPatched[0]?.env).toEqual({ ...DEFAULT_AGENT_ENV });
+  });
+
+  it("agentRuntime claude ignores Codex fields", async () => {
+    const { deps, calls } = makeCreateAgentHarness();
+    await createAgent(
+      deps,
+      baseCreateAgentInput({ agentRuntime: "claude", codexApiKey: "cx-key" }),
+    );
+    expect(calls.envPatched[0]?.env.CODEX_API_KEY).toBeUndefined();
+  });
+
+  it("rejects an unknown agentRuntime before creating anything", async () => {
+    const { deps } = makeCreateAgentHarness();
+    const result = await createAgent(
+      deps,
+      baseCreateAgentInput({ agentRuntime: "gemini" }),
+    );
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error("expected failure");
+    expect(result.errorMessage).toContain("claude, codex");
+  });
+
+  it("codex under federation still allows the Codex key for in-cluster agents, Claude credentials stay rejected", async () => {
+    const harness = makeCreateAgentHarness({ canProvision: true });
+    const deps = { ...harness.deps, anthropicFederationEnabled: true };
+    const ok = await createAgent(
+      deps,
+      baseCreateAgentInput({
+        runtime: "in-cluster",
+        agentRuntime: "codex",
+        codexApiKey: "cx-key",
+      }),
+    );
+    expect(ok.ok).toBe(true);
+    const blocked = await createAgent(
+      deps,
+      baseCreateAgentInput({
+        runtime: "in-cluster",
+        agentRuntime: "codex",
+        anthropicApiKey: "k",
+      }),
+    );
+    expect(blocked.ok).toBe(false);
+  });
+
   it("provisions Kubernetes resources when runtime=in-cluster and the provisioner allows it", async () => {
     const { deps, calls } = makeCreateAgentHarness({ canProvision: true });
 
@@ -1747,7 +2184,39 @@ describe("createAgent()", () => {
     expect(result.ok).toBe(true);
     if (!result.ok) throw new Error("expected success");
     expect(calls.provisioned).toEqual([result.agent.id]);
+    expect(calls.provisionedWithServices).toEqual([]);
     expect(calls.deleted).toEqual([]);
+  });
+
+  it("CFGUX-8.6: provisions template-seeded services with a new in-cluster agent", async () => {
+    const { deps, calls } = makeCreateAgentHarness({ canProvision: true });
+    const pinned = {
+      db: {
+        image: `ghcr.io/acme/db@sha256:${"a".repeat(64)}`,
+        environment: {},
+        ports: [],
+        volumes: [],
+      },
+    };
+    deps.templateReconcile = {
+      reconcile: async () => {},
+      resolveSettings: async () => ({ services: pinned }),
+    } as unknown as CreateAgentDeps["templateReconcile"];
+
+    const result = await createAgent(
+      deps,
+      baseCreateAgentInput({ runtime: "in-cluster" }),
+    );
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error("expected success");
+    expect(calls.provisioned).toEqual([]);
+    expect(calls.provisionedWithServices).toEqual([
+      {
+        agentId: result.agent.id,
+        services: [{ name: "db", ...pinned.db }],
+      },
+    ]);
   });
 
   it("provision_failed: a provisioning failure deletes the already-created agent row (compensating delete, not a DB rollback) and skips cron reconcile", async () => {
@@ -1824,7 +2293,7 @@ describe("review threshold validation", () => {
         const row = seedRow({ id: "a1" });
         const prisma = makeFakePrisma([row]) as unknown as FakePrisma;
         const service = new AgentService(prisma as never, fakeRegistry({}));
-        const call = (input: Record<string, number>) =>
+        const call = (input: Record<string, number | boolean>) =>
           method === "updateFields"
             ? service.updateFields("a1", input)
             : service.updateSelfHosted("a1", { selfHosted: false, ...input });
@@ -1868,6 +2337,34 @@ describe("review threshold validation", () => {
           expect(updated.maxFindings).toBe(ok);
         });
       }
+
+      for (const bad of [-1, 3651, 1.5, Number.NaN]) {
+        it(`rejects reviewRetentionDays ${bad}`, async () => {
+          const { call, row } = setup();
+          const before = row.reviewRetentionDays;
+          await expect(
+            call({ reviewRetentionDays: bad }),
+          ).rejects.toBeInstanceOf(UnprocessableEntityError);
+          expect(row.reviewRetentionDays).toBe(before);
+        });
+      }
+
+      for (const ok of [0, 1, 30, 3650]) {
+        it(`accepts reviewRetentionDays ${ok}`, async () => {
+          const { call } = setup();
+          const updated = await call({ reviewRetentionDays: ok });
+          expect(updated.reviewRetentionDays).toBe(ok);
+        });
+      }
+
+      it("updates reviewOnRequest, and leaves both review settings untouched when omitted", async () => {
+        const { call } = setup();
+        const updated = await call({ reviewOnRequest: false });
+        expect(updated.reviewOnRequest).toBe(false);
+        expect(updated.reviewRetentionDays).toBe(30);
+        const unchanged = await call({});
+        expect(unchanged.reviewOnRequest).toBe(false);
+      });
 
       it("leaves thresholds untouched when omitted", async () => {
         const { call, row } = setup();

@@ -338,7 +338,14 @@ function harness(
   const agent: InstallationAgentRecord | null =
     opts.agent === null
       ? null
-      : { id: "ag", githubUsername: "octo", appId: 7, ...opts.agent, repos };
+      : {
+          id: "ag",
+          githubUsername: "octo",
+          appId: 7,
+          accountId: "acct",
+          ...opts.agent,
+          repos,
+        };
   const installation: Pick<
     InstallationReposPort,
     "listInstalled" | "addRepos" | "removeRepos"
@@ -723,6 +730,7 @@ describe("skippedOrgs detail", () => {
       agents: {
         get: async () => ({
           id: "ag",
+          accountId: "acct",
           githubUsername: "octo",
           appId: 7,
           repos: ["acme/a"],
@@ -872,6 +880,7 @@ describe("GithubSyncService.installRepoChoices", () => {
       agents: {
         get: async () => ({
           id: "ag",
+          accountId: "acct",
           githubUsername: username ?? null,
           appId: 7,
           repos: [],

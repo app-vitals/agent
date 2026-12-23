@@ -20,7 +20,7 @@ export interface CronHelp {
 }
 
 /** Longest summary a tooltip shows; the same limit the help catalogue uses. */
-export const CRON_HELP_MAX_SUMMARY_LENGTH = 280;
+export const CRON_HELP_MAX_SUMMARY_LENGTH: number = 280;
 
 /** Resolves a cron's name to its help, or undefined when there is none. */
 export type CronHelpLookup = (cronName: string) => CronHelp | undefined;

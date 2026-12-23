@@ -32,6 +32,12 @@
  *     (unlike provision()'s rollback path, a deliberate full deprovision DOES
  *     remove the PVC) and swallows NotFoundError (404) so tearing down an
  *     absent / half-absent agent is a no-op rather than an error.
+ *   - Service pods (AENV-3.3, config.serviceEnvironment): provision() creates
+ *     each configured service's Deployment, Service, NetworkPolicy and
+ *     credential Secret plus the per-agent connection Secret before the agent
+ *     Deployment; a full reconcile pass drift-corrects them, deletes removed
+ *     services and keeps the agent's injected env in sync; deprovision()
+ *     deletes them all. Agents without services make no extra calls.
  *   - removeAnthropicIdentity() (perAgent mode, called by agent deletion after
  *     deprovision()) archives the federation rule, then the Anthropic service
  *     account, then deletes the ServiceAccount — strictly in that order,
@@ -40,13 +46,17 @@
  *     goes, so a retry only redoes what is left.
  */
 
+import { createHash } from "node:crypto";
+import type { NormalizedService } from "@app-vitals/agent-lib/services-validator";
 import type {
   AgentAnthropicIdentity,
   AgentAnthropicIdentityService,
 } from "./agent-anthropic-identity.ts";
 import {
+  type AccountImageSource,
   type AgentImageMap,
   type AgentImageRef,
+  type AssignedAccountImage,
   resolveImage,
 } from "./agent-image-map.ts";
 import {
@@ -58,6 +68,7 @@ import {
   ANTHROPIC_TOKEN_VOLUME,
   buildAgentDeploymentManifest,
   buildAgentSecretManifest,
+  buildImagePullSecretSpec,
   CLAUDE_POLICY_HASH_ANNOTATION,
   CLAUDE_POLICY_MOUNT_PATH,
   CLAUDE_POLICY_VOLUME,
@@ -82,14 +93,35 @@ import type {
   KubernetesContainer,
   KubernetesDeployment,
   KubernetesEnvVar,
+  KubernetesNetworkingClient,
+  KubernetesNetworkingObject,
+  KubernetesSecret,
   PvcSpec,
   SecretSpec,
 } from "./kubernetes-client.ts";
+import { secretBody } from "./kubernetes-client.ts";
 import type { PodServiceAccountConfig } from "./pod-service-account-config.ts";
 import {
   provisionableIntegrations,
   type ServiceIntegration,
 } from "./service-integration.ts";
+import {
+  buildServiceConnectionEnv,
+  DEFAULT_SERVICE_RESOURCES,
+  type RenderedServiceEnvironment,
+  renderServiceEnvironment,
+  SERVICE_ENV_HASH_ENV,
+  type ServiceCredentialGenerator,
+  type ServiceResourceDefaults,
+  serviceConnectionSecretName,
+  serviceCredentialSecretName,
+  serviceResourceName,
+} from "./service-manifests.ts";
+import {
+  deploymentReadiness,
+  type ReadinessDeployment,
+  type ServiceReadiness,
+} from "./service-readiness.ts";
 
 // ─── Interface ──────────────────────────────────────────────────────────────
 
@@ -167,6 +199,25 @@ export interface ReconcileTarget extends Partial<AgentAnthropicIdentity> {
    * never clear anything).
    */
   previousPodServiceAccountName?: string | null;
+  /**
+   * The agent's configured services (AENV-3.3). Absent: reconcile leaves the
+   * agent's service objects and injected env alone. Present (empty included):
+   * a full pass creates, corrects and deletes service objects to match and
+   * keeps the agent's injected connection env in sync. Ignored under
+   * `policyOnly` and when the provisioner has no `serviceEnvironment`.
+   */
+  services?: readonly NormalizedService[];
+}
+
+/** Options for provisionWithServices(): provision()'s options plus the services. */
+export interface ProvisionWithServicesOptions {
+  slug?: string;
+  accountId?: string | null;
+  podServiceAccountName?: string | null;
+  /** Selects the agent's image (SHIPWRIGHT_AGENT_IMAGES). */
+  specialty?: string;
+  /** The agent's configured services, created before its Deployment. */
+  services?: readonly NormalizedService[];
 }
 
 export interface AgentProvisioner {
@@ -191,6 +242,17 @@ export interface AgentProvisioner {
     },
   ): Promise<ProvisionResult>;
   /**
+   * provision() for an agent with configured services (AENV-3.3): creates each
+   * service's objects and the injected-env Secret before the agent Deployment.
+   * A separate member (not a new `provision` option) keeps provision()'s
+   * signature unchanged. Optional: provisioners without a service environment
+   * (the no-op one, test doubles) need not implement it.
+   */
+  provisionWithServices?(
+    agentId: string,
+    opts: ProvisionWithServicesOptions,
+  ): Promise<ProvisionResult>;
+  /**
    * Delete the agent's Deployment, Secret, and PVC. Tolerates already-absent
    * resources (idempotent). `opts.slug` mirrors provision()'s shape and is
    * used to resolve the PVC name when a `pvcName` template is configured.
@@ -207,6 +269,21 @@ export interface AgentProvisioner {
    * (the no-op one, test doubles) need not implement it.
    */
   removeAnthropicIdentity?(agentId: string): Promise<void>;
+  /**
+   * Restart one of the agent's service pods (AENV-3.3), discarding its
+   * ephemeral data. Throws NotFoundError when the agent has no such service.
+   * Optional: provisioners without service pods need not implement it.
+   */
+  resetService?(agentId: string, service: string): Promise<void>;
+  /**
+   * Readiness of the named services of the agent (AENV-3.4), in the order
+   * given: ready, not ready, or missing (no pod). Optional: provisioners
+   * without service pods need not implement it.
+   */
+  serviceReadiness?(
+    agentId: string,
+    services: readonly string[],
+  ): Promise<ServiceReadiness[]>;
   /**
    * Reconcile K8s Deployment state against a list of known agent IDs.
    * Re-provisions agents whose Deployments are missing; surfaces orphaned
@@ -254,6 +331,13 @@ export interface KubernetesAgentProvisionerConfig {
    * the restrictions apply only on deployments with open signup.
    */
   tenantPodRestrictions?: boolean;
+  /**
+   * Where an agent's assigned account image comes from (AENV-1.4). An assigned
+   * image wins over the specialty map and the default, runs by digest, and, if
+   * its registry has a credential, gets a per-agent pull Secret. Unset: no
+   * agent has an account image.
+   */
+  accountImages?: AccountImageSource;
   /** Namespace the agent resources live in. */
   namespace: string;
   /** Agent container image (without tag). */
@@ -355,21 +439,39 @@ export interface KubernetesAgentProvisionerConfig {
    * means the value is never rendered, even if set in the DB.
    */
   podServiceAccount?: PodServiceAccountConfig;
+  /**
+   * Run agent containers with a read-only root filesystem (emptyDir /tmp and
+   * $HOME). Off when unset. Sourced from SHIPWRIGHT_K8S_AGENT_READ_ONLY_ROOTFS.
+   */
+  readOnlyRootFilesystem?: boolean;
+  /**
+   * Per-agent service pods (AENV-3.3). Unset: services are never created,
+   * corrected or deleted, and agents run exactly as before.
+   */
+  serviceEnvironment?: KubernetesAgentProvisionerServiceEnvironment;
+}
+
+export interface KubernetesAgentProvisionerServiceEnvironment {
+  /** Service and NetworkPolicy operations (usually the same client). */
+  networking: KubernetesNetworkingClient;
+  /** Draws each service's per-environment credential. */
+  credentialGenerator: ServiceCredentialGenerator;
+  /** Service container requests/limits; DEFAULT_SERVICE_RESOURCES when unset. */
+  resources?: ServiceResourceDefaults;
 }
 
 // ─── perAgent identity ──────────────────────────────────────────────────────
 
 /** Read/save of an agent's owner and identity IDs (AgentAnthropicIdentityService). */
-export type AgentIdentityStore = Pick<
-  AgentAnthropicIdentityService,
-  "get" | "set"
->;
+export interface AgentIdentityStore {
+  get: AgentAnthropicIdentityService["get"];
+  set: AgentAnthropicIdentityService["set"];
+}
 
 /** Idempotent identity-name allocation (AnthropicIdentityNameAllocator). */
-export type AgentIdentityNameSource = Pick<
-  AnthropicIdentityNameAllocator,
-  "allocate"
->;
+export interface AgentIdentityNameSource {
+  allocate: AnthropicIdentityNameAllocator["allocate"];
+}
 
 export interface PerAgentIdentityConfig {
   /** Anthropic Admin API client (the admin pod's own federated sign-in). */
@@ -393,9 +495,9 @@ export interface PerAgentIdentityConfig {
 }
 
 /** OAuth scope of every per-agent federation rule. */
-export const PER_AGENT_RULE_SCOPE = "workspace:inference";
+export const PER_AGENT_RULE_SCOPE: string = "workspace:inference";
 /** Lifetime of the Anthropic access tokens a per-agent rule mints. */
-export const PER_AGENT_RULE_TOKEN_LIFETIME_SECONDS = 600;
+export const PER_AGENT_RULE_TOKEN_LIFETIME_SECONDS: number = 600;
 
 /** The token subject Kubernetes stamps on a pod's projected ServiceAccount token. */
 export function serviceAccountSubject(
@@ -809,6 +911,103 @@ export function podIdentityPatch(
   return undefined;
 }
 
+// ─── Service pods (AENV-3.3) ─────────────────────────────────────────────────
+
+/** Hash of the desired manifest, stamped on each service object. */
+const SPEC_HASH_ANNOTATION = "shipwright.dev/spec-hash";
+/** Pod template annotation a reset bumps (what `kubectl rollout restart` sets). */
+const RESTARTED_AT_ANNOTATION = "kubectl.kubernetes.io/restartedAt";
+const SERVICE_LABEL = "shipwright.dev/service";
+const AGENT_ID_LABEL = "shipwright.dev/agent-id";
+
+/** Selects an agent's service objects (not its own Deployment). */
+function serviceObjectSelector(agentId: string): string {
+  return `app.kubernetes.io/managed-by=shipwright-admin,shipwright.dev/agent-id=${agentId},${SERVICE_LABEL}`;
+}
+
+interface HashedObject {
+  metadata: { name: string; [key: string]: unknown };
+}
+
+function specHashOf(obj: HashedObject): string | undefined {
+  const annotations = obj.metadata.annotations as
+    | Record<string, string>
+    | undefined;
+  return annotations?.[SPEC_HASH_ANNOTATION];
+}
+
+/** A copy of `obj` carrying a hash of its own content as an annotation. */
+function stampSpecHash<T extends HashedObject>(obj: T): T {
+  const hash = createHash("sha256")
+    .update(JSON.stringify(obj))
+    .digest("hex")
+    .slice(0, 16);
+  const annotations = (obj.metadata.annotations ?? {}) as Record<
+    string,
+    string
+  >;
+  return {
+    ...obj,
+    metadata: {
+      ...obj.metadata,
+      annotations: { ...annotations, [SPEC_HASH_ANNOTATION]: hash },
+    },
+  };
+}
+
+/** Get/create/delete for one kind of service object. */
+interface ServiceObjectOps<T extends HashedObject> {
+  get(name: string): Promise<T>;
+  create(manifest: T): Promise<unknown>;
+  delete(name: string): Promise<void>;
+}
+
+/** The agent's service objects as rendered, hash-stamped, plus its env. */
+interface DesiredServiceEnvironment {
+  rendered: RenderedServiceEnvironment;
+  /** Services whose credential Secret already exists (and was reused). */
+  existingCredentials: Set<string>;
+  /** Services whose existing credential could not be reused (replaced). */
+  replacedCredentials: Set<string>;
+  /** Plain values of the per-agent connection Secret. */
+  connectionData: Record<string, string>;
+  /** Env the agent container gets (secretKeyRefs + content hash). */
+  env: KubernetesEnvVar[];
+}
+
+/** True for agent env entries injected for services (refs + hash). */
+function isServiceEnvEntry(e: KubernetesEnvVar, secretName: string): boolean {
+  return (
+    e.name === SERVICE_ENV_HASH_ENV ||
+    e.valueFrom?.secretKeyRef?.name === secretName
+  );
+}
+
+function decodeSecretData(secret: KubernetesSecret): string[] {
+  return Object.values(secret.data ?? {}).map((v) =>
+    Buffer.from(v, "base64").toString("utf-8"),
+  );
+}
+
+/**
+ * True when a live Secret differs from `spec` (type or any data key).
+ * Compares encoded values only; never logs them.
+ */
+function secretDiffers(
+  namespace: string,
+  live: KubernetesSecret,
+  spec: SecretSpec,
+): boolean {
+  const want = secretBody(namespace, spec);
+  if (live.type !== want.type) return true;
+  const liveData = live.data ?? {};
+  const keys = new Set([...Object.keys(liveData), ...Object.keys(want.data)]);
+  for (const key of keys) {
+    if (liveData[key] !== want.data[key]) return true;
+  }
+  return false;
+}
+
 function isConflict(err: unknown): boolean {
   return err instanceof ConflictError;
 }
@@ -895,18 +1094,423 @@ export class KubernetesAgentProvisioner implements AgentProvisioner {
   }
 
   /** The image an agent of `specialty` runs (see resolveImage). */
-  private resolveImage(specialty?: string | null): AgentImageRef {
+  private resolveImage(
+    specialty?: string | null,
+    assigned?: AssignedAccountImage | null,
+  ): AgentImageRef {
     return resolveImage(
       { repository: this.config.image, tag: this.config.imageTag },
       this.config.images,
       specialty,
+      assigned,
     );
+  }
+
+  /** The agent's assigned account image, or null (none / not configured). */
+  private async assignedImageOf(
+    agentId: string,
+  ): Promise<AssignedAccountImage | null> {
+    return (await this.config.accountImages?.get(agentId)) ?? null;
+  }
+
+  /** Name of the agent's image pull Secret (derived from the agent name). */
+  private pullSecretNameFor(resourceName: string): string {
+    return `${resourceName}-pull`;
+  }
+
+  /** The desired pull Secret spec, or null when the image needs none. */
+  private pullSecretSpecFor(
+    resourceName: string,
+    assigned: AssignedAccountImage | null,
+  ): SecretSpec | null {
+    const cred = assigned?.pullCredential;
+    if (!cred) return null;
+    return buildImagePullSecretSpec({
+      name: this.pullSecretNameFor(resourceName),
+      registry: cred.registry,
+      username: cred.username,
+      password: cred.password,
+    });
+  }
+
+  /**
+   * True when the live Secret differs from `spec` (type or any data
+   * key), or does not exist. Compares encoded values only; never logs them.
+   */
+  private async secretContentDrifted(spec: SecretSpec): Promise<boolean> {
+    let live: KubernetesSecret;
+    try {
+      live = await this.k8s.getSecret(this.config.namespace, spec.name);
+    } catch (err) {
+      if (isNotFound(err)) return true;
+      throw err;
+    }
+    return secretDiffers(this.config.namespace, live, spec);
+  }
+
+  /**
+   * Create the pull Secret for an assigned image whose registry has a
+   * credential. Returns true when this call created it. An existing Secret
+   * whose content differs (registry change, credential rotation) is replaced.
+   */
+  private async ensurePullSecret(
+    resourceName: string,
+    assigned: AssignedAccountImage | null,
+  ): Promise<boolean> {
+    const spec = this.pullSecretSpecFor(resourceName, assigned);
+    if (!spec) return false;
+    return this.ensureSecretContent(spec);
+  }
+
+  /**
+   * Create a Secret, or replace an existing one whose content differs from
+   * `spec`. Returns true when this call created it (no Secret existed).
+   */
+  private async ensureSecretContent(spec: SecretSpec): Promise<boolean> {
+    try {
+      await this.k8s.createSecret(this.config.namespace, spec);
+      return true;
+    } catch (err) {
+      if (!isConflict(err)) throw err;
+    }
+    if (!(await this.secretContentDrifted(spec))) return false;
+    // The client has no update verb; delete then recreate. A pull runs only
+    // when a pod starts, so the brief gap only delays a pull already failing.
+    try {
+      await this.k8s.deleteSecret(this.config.namespace, spec.name);
+    } catch (err) {
+      if (!isNotFound(err)) throw err;
+    }
+    await this.k8s.createSecret(this.config.namespace, spec);
+    return false;
   }
 
   private pvcNameFor(resourceName: string, slug?: string): string {
     return this.config.pvcName
       ? this.config.pvcName(slug ? sanitizeAgentName(slug) : resourceName)
       : `${resourceName}-home`;
+  }
+
+  // ─── Service pods (AENV-3.3) ───────────────────────────────────────────────
+
+  /**
+   * Render the agent's desired service objects, reusing each service's
+   * existing credential (read from its Secret) so a re-render never rotates a
+   * running service's password, and build the agent's connection env from
+   * them. Reads only; writes nothing.
+   */
+  private async desiredServiceEnvironment(
+    agentId: string,
+    accountId: string | null | undefined,
+    services: readonly NormalizedService[],
+    agentCredentials: readonly string[],
+  ): Promise<DesiredServiceEnvironment> {
+    const cfg = this.config
+      .serviceEnvironment as KubernetesAgentProvisionerServiceEnvironment;
+    const namespace = this.config.namespace;
+    const existing: Record<string, string> = {};
+    for (const svc of services) {
+      try {
+        const secret = await this.k8s.getSecret(
+          namespace,
+          serviceCredentialSecretName(agentId, svc.name),
+        );
+        const value = secret.data?.credential;
+        if (value !== undefined) {
+          existing[svc.name] = Buffer.from(value, "base64").toString("utf-8");
+        }
+      } catch (err) {
+        if (!isNotFound(err)) throw err;
+      }
+    }
+    const rendered = renderServiceEnvironment({
+      agent: {
+        id: agentId,
+        namespace,
+        tenant:
+          this.config.tenantPodRestrictions === true && Boolean(accountId),
+      },
+      services,
+      resources: cfg.resources ?? DEFAULT_SERVICE_RESOURCES,
+      credentialGenerator: cfg.credentialGenerator,
+      agentCredentials,
+      existingCredentials: existing,
+    });
+    const credentials: Record<string, string> = {};
+    services.forEach((svc, i) => {
+      const data = rendered.secrets[i]?.data.credential;
+      if (data !== undefined) {
+        credentials[svc.name] = Buffer.from(data, "base64").toString("utf-8");
+      }
+    });
+    const connection = buildServiceConnectionEnv({
+      agentId,
+      namespace,
+      services,
+      credentials,
+      secretName: serviceConnectionSecretName(agentId),
+    });
+    return {
+      rendered: {
+        deployments: rendered.deployments.map(stampSpecHash),
+        services: rendered.services.map(stampSpecHash),
+        networkPolicies: rendered.networkPolicies.map(stampSpecHash),
+        secrets: rendered.secrets,
+      },
+      existingCredentials: new Set(
+        services
+          .filter((svc) => existing[svc.name] === credentials[svc.name])
+          .map((svc) => svc.name),
+      ),
+      replacedCredentials: new Set(
+        services
+          .filter(
+            (svc) =>
+              existing[svc.name] !== undefined &&
+              existing[svc.name] !== credentials[svc.name],
+          )
+          .map((svc) => svc.name),
+      ),
+      connectionData: connection.secretData,
+      env: connection.env,
+    };
+  }
+
+  /**
+   * Create a service object, or replace it when its spec hash differs from
+   * the desired one. Replacement is delete-then-create (service pods hold
+   * only ephemeral data); a create that conflicts with an object still being
+   * deleted is left to the next pass. Returns true when it wrote.
+   */
+  private async ensureServiceObject<T extends HashedObject>(
+    desired: T,
+    ops: ServiceObjectOps<T>,
+  ): Promise<boolean> {
+    const name = desired.metadata.name;
+    try {
+      const live = await ops.get(name);
+      if (specHashOf(live) === specHashOf(desired)) return false;
+      await ops.delete(name);
+    } catch (err) {
+      if (!isNotFound(err)) throw err;
+    }
+    try {
+      await ops.create(desired);
+    } catch (err) {
+      if (!isConflict(err)) throw err;
+      console.warn(
+        `[provisioner] service object ${name} is still being replaced; the next reconcile creates it`,
+      );
+    }
+    return true;
+  }
+
+  private deploymentOps(): ServiceObjectOps<KubernetesDeployment> {
+    const ns = this.config.namespace;
+    return {
+      get: (name) => this.k8s.getDeployment(ns, name),
+      create: (m) => this.k8s.createDeploymentManifest(ns, m),
+      delete: (name) => this.deleteDeploymentBestEffort(name),
+    };
+  }
+
+  private networkingOps(
+    kind: "Service" | "NetworkPolicy",
+  ): ServiceObjectOps<KubernetesNetworkingObject> {
+    const ns = this.config.namespace;
+    const net = (
+      this.config
+        .serviceEnvironment as KubernetesAgentProvisionerServiceEnvironment
+    ).networking;
+    return kind === "Service"
+      ? {
+          get: (name) => net.getService(ns, name),
+          create: (m) => net.createService(ns, m),
+          delete: (name) => net.deleteService(ns, name),
+        }
+      : {
+          get: (name) => net.getNetworkPolicy(ns, name),
+          create: (m) => net.createNetworkPolicy(ns, m),
+          delete: (name) => net.deleteNetworkPolicy(ns, name),
+        };
+  }
+
+  /**
+   * Write the desired service environment: missing credential Secrets, the
+   * connection Secret (replaced when its content differs), then each
+   * Deployment, Service and NetworkPolicy (created or replaced on drift).
+   */
+  private async applyServiceEnvironment(
+    agentId: string,
+    desired: DesiredServiceEnvironment,
+  ): Promise<void> {
+    const ns = this.config.namespace;
+    const { rendered } = desired;
+    for (const secret of rendered.secrets) {
+      const labels = secret.metadata.labels as
+        | Record<string, string>
+        | undefined;
+      const service = labels?.[SERVICE_LABEL];
+      if (service !== undefined && desired.existingCredentials.has(service)) {
+        continue;
+      }
+      // An existing credential that was not reused (it equalled an agent
+      // credential) is replaced; an absent one is created.
+      if (service !== undefined && desired.replacedCredentials.has(service)) {
+        await this.deleteSecretBestEffort(secret.metadata.name);
+      }
+      await this.k8s.createSecret(ns, {
+        name: secret.metadata.name,
+        type: secret.type,
+        stringData: Object.fromEntries(
+          Object.entries(secret.data).map(([k, v]) => [
+            k,
+            Buffer.from(v, "base64").toString("utf-8"),
+          ]),
+        ),
+      });
+    }
+    // Read first, so a steady-state pass writes nothing.
+    const connection: SecretSpec = {
+      name: serviceConnectionSecretName(agentId),
+      stringData: desired.connectionData,
+    };
+    let liveConnection: KubernetesSecret | undefined;
+    try {
+      liveConnection = await this.k8s.getSecret(ns, connection.name);
+    } catch (err) {
+      if (!isNotFound(err)) throw err;
+    }
+    if (!liveConnection || secretDiffers(ns, liveConnection, connection)) {
+      if (liveConnection) await this.deleteSecretBestEffort(connection.name);
+      await this.k8s.createSecret(ns, connection);
+    }
+    for (const dep of rendered.deployments) {
+      await this.ensureServiceObject(dep, this.deploymentOps());
+    }
+    for (const svc of rendered.services) {
+      await this.ensureServiceObject(svc, this.networkingOps("Service"));
+    }
+    for (const pol of rendered.networkPolicies) {
+      await this.ensureServiceObject(pol, this.networkingOps("NetworkPolicy"));
+    }
+  }
+
+  /**
+   * Delete the agent's service objects whose names are not in `keep`, and the
+   * credential Secret of every service they belonged to.
+   */
+  private async pruneServiceObjects(
+    agentId: string,
+    keep: ReadonlySet<string>,
+  ): Promise<void> {
+    const ns = this.config.namespace;
+    const net = (
+      this.config
+        .serviceEnvironment as KubernetesAgentProvisionerServiceEnvironment
+    ).networking;
+    const selector = serviceObjectSelector(agentId);
+    const removed = new Set<string>();
+    for (const name of await this.k8s.listDeployments(ns, selector)) {
+      if (keep.has(name)) continue;
+      // Re-check the labels before deleting: only ever an agent's service
+      // Deployment, never its own (which carries no service label).
+      let labels: Record<string, string> | undefined;
+      try {
+        labels = (await this.k8s.getDeployment(ns, name)).metadata.labels;
+      } catch (err) {
+        if (!isNotFound(err)) throw err;
+        continue;
+      }
+      const service = labels?.[SERVICE_LABEL];
+      if (!service || labels?.[AGENT_ID_LABEL] !== agentId) continue;
+      removed.add(service);
+      await this.deleteDeploymentBestEffort(name);
+    }
+    const lists: Array<
+      [
+        () => Promise<KubernetesNetworkingObject[]>,
+        (name: string) => Promise<void>,
+      ]
+    > = [
+      [
+        () => net.listServices(ns, selector),
+        (name) => net.deleteService(ns, name),
+      ],
+      [
+        () => net.listNetworkPolicies(ns, selector),
+        (name) => net.deleteNetworkPolicy(ns, name),
+      ],
+    ];
+    for (const [list, remove] of lists) {
+      for (const obj of await list()) {
+        if (keep.has(obj.metadata.name)) continue;
+        const service = obj.metadata.labels?.[SERVICE_LABEL];
+        if (service) removed.add(service);
+        await remove(obj.metadata.name);
+      }
+    }
+    for (const service of removed) {
+      await this.deleteSecretBestEffort(
+        serviceCredentialSecretName(agentId, service),
+      );
+    }
+  }
+
+  /** The values of the agent's token Secret (empty when it is absent). */
+  private async agentCredentialsOf(agentId: string): Promise<string[]> {
+    try {
+      return decodeSecretData(
+        await this.k8s.getSecret(
+          this.config.namespace,
+          this.secretNameFor(this.resourceName(agentId)),
+        ),
+      );
+    } catch (err) {
+      if (isNotFound(err)) return [];
+      throw err;
+    }
+  }
+
+  async serviceReadiness(
+    agentId: string,
+    services: readonly string[],
+  ): Promise<ServiceReadiness[]> {
+    return Promise.all(
+      services.map(async (service) => {
+        try {
+          const deployment = await this.k8s.getDeployment(
+            this.config.namespace,
+            serviceResourceName(agentId, service),
+          );
+          return {
+            service,
+            state: deploymentReadiness(deployment as ReadinessDeployment),
+          };
+        } catch (err) {
+          if (isNotFound(err)) return { service, state: "missing" as const };
+          throw err;
+        }
+      }),
+    );
+  }
+
+  async resetService(agentId: string, service: string): Promise<void> {
+    await this.k8s.patchDeployment(
+      this.config.namespace,
+      serviceResourceName(agentId, service),
+      {
+        spec: {
+          template: {
+            metadata: {
+              annotations: {
+                [RESTARTED_AT_ANNOTATION]: new Date().toISOString(),
+              },
+            },
+          },
+        },
+      },
+    );
   }
 
   /**
@@ -973,14 +1577,20 @@ export class KubernetesAgentProvisioner implements AgentProvisioner {
     federation: AgentAnthropicFederation | undefined,
     podServiceAccountName?: string | null,
     specialty?: string,
-  ) {
+    assigned?: AssignedAccountImage | null,
+    serviceEnv?: readonly KubernetesEnvVar[],
+  ): KubernetesDeployment {
     const resourceName = this.resourceName(agentId);
-    const { repository, tag } = this.resolveImage(specialty);
-    return buildAgentDeploymentManifest({
+    const { repository, tag, digest } = this.resolveImage(specialty, assigned);
+    const manifest = buildAgentDeploymentManifest({
       agentId,
       namespace: this.config.namespace,
       image: repository,
       imageTag: tag,
+      ...(digest ? { imageDigest: digest } : {}),
+      ...(assigned?.pullCredential
+        ? { imagePullSecretName: this.pullSecretNameFor(resourceName) }
+        : {}),
       apiUrl: this.config.apiUrl,
       pvcName: this.pvcNameFor(resourceName, slug),
       secretName: this.secretNameFor(resourceName),
@@ -988,6 +1598,9 @@ export class KubernetesAgentProvisioner implements AgentProvisioner {
       replicas: this.config.replicas,
       resources: this.config.resources,
       podLabels: this.config.podLabels,
+      ...(this.config.readOnlyRootFilesystem
+        ? { readOnlyRootFilesystem: true }
+        : {}),
       voice: this.config.voice,
       serviceIntegrations: provisionableIntegrations(
         this.config.serviceIntegrations,
@@ -1001,6 +1614,17 @@ export class KubernetesAgentProvisioner implements AgentProvisioner {
         ? { podServiceAccountName }
         : {}),
     });
+    // Service connection env (AENV-3.3) is appended after the manifest's own
+    // entries; a name the manifest already sets keeps the manifest's value.
+    const container = manifest.spec.template.spec.containers[0];
+    if (serviceEnv && serviceEnv.length > 0 && container) {
+      const taken = new Set((container.env ?? []).map((e) => e.name));
+      container.env = [
+        ...(container.env ?? []),
+        ...serviceEnv.filter((e) => !taken.has(e.name)),
+      ];
+    }
+    return manifest;
   }
 
   async provision(
@@ -1011,6 +1635,13 @@ export class KubernetesAgentProvisioner implements AgentProvisioner {
       podServiceAccountName?: string | null;
       specialty?: string;
     },
+  ): Promise<ProvisionResult> {
+    return this.provisionWithServices(agentId, opts ?? {});
+  }
+
+  async provisionWithServices(
+    agentId: string,
+    opts: ProvisionWithServicesOptions,
   ): Promise<ProvisionResult> {
     const resourceName = this.resourceName(agentId);
     const secretName = this.secretNameFor(resourceName);
@@ -1217,18 +1848,12 @@ export class KubernetesAgentProvisioner implements AgentProvisioner {
   /** Steps 2–4: token(s) → Secret → Deployment (the original provision flow). */
   private async provisionSecretAndDeployment(
     agentId: string,
-    opts:
-      | {
-          slug?: string;
-          accountId?: string | null;
-          podServiceAccountName?: string | null;
-          specialty?: string;
-        }
-      | undefined,
+    opts: ProvisionWithServicesOptions | undefined,
     result: ProvisionResult,
     federation: AgentAnthropicFederation | undefined,
   ): Promise<ProvisionResult> {
     const { secretName } = result;
+    const assigned = await this.assignedImageOf(agentId);
 
     // 2. Token — mint only when the Secret does NOT already exist. If the Secret
     //    is already present (a prior provision completed or partially ran), we
@@ -1237,8 +1862,15 @@ export class KubernetesAgentProvisioner implements AgentProvisioner {
     //    undefined. Only mint a fresh token when we're about to write a new Secret.
     let secretCreated = false;
     let secretAlreadyExists = false;
+    // The agent's own credentials (AENV-3.3: a service credential must never
+    // equal one): the existing Secret's values, or the tokens minted below.
+    const agentCredentials: string[] = [];
     try {
-      await this.k8s.getSecret(this.config.namespace, secretName);
+      agentCredentials.push(
+        ...decodeSecretData(
+          await this.k8s.getSecret(this.config.namespace, secretName),
+        ),
+      );
       secretAlreadyExists = true;
     } catch (err) {
       if (!isNotFound(err)) throw err;
@@ -1281,6 +1913,11 @@ export class KubernetesAgentProvisioner implements AgentProvisioner {
 
       const { rawToken } = await this.tokens.create(agentId, "k8s-provision");
       result.rawToken = rawToken;
+      agentCredentials.push(
+        rawToken,
+        ...integrationTokens.map((t) => t.rawToken),
+        ...(csRawToken !== undefined ? [csRawToken] : []),
+      );
 
       // 3. Secret — must exist before the Deployment that references it.
       //    A 409 here is unexpected (we just confirmed it was absent), but treat
@@ -1308,6 +1945,28 @@ export class KubernetesAgentProvisioner implements AgentProvisioner {
     //    roll the Secret back (best-effort) so a retry starts clean and never
     //    leaks a half-provisioned state. The PVC is NOT rolled back (data safety).
     //    Also revoke any integration and chat-service tokens minted in THIS call.
+    // The image pull Secret (account image with a registry credential) is
+    // created before the Deployment that references it.
+    // Service pods (AENV-3.3): their objects and the connection Secret the
+    // agent's env references exist before the agent Deployment. Not rolled
+    // back on a later failure: they are retry-safe and deprovision removes them.
+    let serviceEnv: KubernetesEnvVar[] | undefined;
+    const services = opts?.services ?? [];
+    if (this.config.serviceEnvironment && services.length > 0) {
+      const desired = await this.desiredServiceEnvironment(
+        agentId,
+        opts?.accountId,
+        services,
+        agentCredentials,
+      );
+      await this.applyServiceEnvironment(agentId, desired);
+      serviceEnv = desired.env;
+    }
+    const pullSecretCreated = await this.ensurePullSecret(
+      result.resourceName,
+      assigned,
+    );
+    const pullSecretName = this.pullSecretNameFor(result.resourceName);
     try {
       await this.k8s.createDeploymentManifest(
         this.config.namespace,
@@ -1318,9 +1977,12 @@ export class KubernetesAgentProvisioner implements AgentProvisioner {
           federation,
           opts?.podServiceAccountName,
           opts?.specialty,
+          assigned,
+          serviceEnv,
         ),
       );
     } catch (err) {
+      if (pullSecretCreated) await this.deleteSecretBestEffort(pullSecretName);
       if (isConflict(err)) {
         // Deployment already exists — idempotent success. But if we minted and
         // created a NEW Secret in THIS call, the pre-existing Deployment isn't
@@ -1400,7 +2062,80 @@ export class KubernetesAgentProvisioner implements AgentProvisioner {
     // agents don't leak storage indefinitely.
     await this.deleteDeploymentBestEffort(resourceName);
     await this.deleteSecretBestEffort(secretName);
+    await this.deleteSecretBestEffort(this.pullSecretNameFor(resourceName));
     await this.deletePvcBestEffort(pvcName);
+    // Service pods (AENV-3.3): every service object, credential Secret and
+    // the connection Secret. Listed, not derived, so services removed from
+    // the row since the last reconcile go too.
+    if (this.config.serviceEnvironment) {
+      await this.pruneServiceObjects(agentId, new Set());
+      await this.deleteSecretBestEffort(serviceConnectionSecretName(agentId));
+    }
+  }
+
+  /**
+   * Reconcile an existing agent's service pods (AENV-3.3) and return the
+   * agent-env side: the desired service env entries, delete directives for
+   * injected entries no longer wanted, and whether the connection Secret is
+   * to be deleted once the Deployment no longer references it. Undefined (no
+   * calls made) when services are not managed for this pass or agent, or the
+   * agent has none and never had any injected.
+   */
+  private async reconcileServicesFor(
+    agent: ReconcileTarget,
+    current: KubernetesContainer | undefined,
+    policyOnly: boolean,
+    dryRun: boolean,
+  ): Promise<
+    | {
+        env: KubernetesEnvVar[];
+        deletes: object[];
+        removeConnectionSecret: boolean;
+      }
+    | undefined
+  > {
+    const services = agent.services;
+    if (policyOnly || !this.config.serviceEnvironment || !services) {
+      return undefined;
+    }
+    const secretName = serviceConnectionSecretName(agent.id);
+    const liveInjected = (current?.env ?? []).filter((e) =>
+      isServiceEnvEntry(e, secretName),
+    );
+    if (services.length === 0 && liveInjected.length === 0) return undefined;
+
+    let env: KubernetesEnvVar[] = [];
+    if (services.length > 0) {
+      const desired = await this.desiredServiceEnvironment(
+        agent.id,
+        agent.accountId,
+        services,
+        await this.agentCredentialsOf(agent.id),
+      );
+      if (!dryRun) {
+        await this.applyServiceEnvironment(agent.id, desired);
+        const r = desired.rendered;
+        await this.pruneServiceObjects(
+          agent.id,
+          new Set(
+            [...r.deployments, ...r.services, ...r.networkPolicies].map(
+              (o) => o.metadata.name,
+            ),
+          ),
+        );
+      }
+      env = desired.env;
+    } else if (!dryRun) {
+      await this.pruneServiceObjects(agent.id, new Set());
+    }
+    const wanted = new Set(env.map((e) => e.name));
+    return {
+      env,
+      deletes: liveInjected
+        .filter((e) => !wanted.has(e.name))
+        .map((e) => ({ name: e.name, $patch: "delete" })),
+      removeConnectionSecret: services.length === 0,
+    };
   }
 
   async reconcile(
@@ -1466,6 +2201,7 @@ export class KubernetesAgentProvisioner implements AgentProvisioner {
               accountId: agent.accountId,
               podServiceAccountName: agent.podServiceAccountName,
               specialty: agent.specialty,
+              ...(agent.services ? { services: agent.services } : {}),
             });
           }
           recreated.push(agent.id);
@@ -1525,6 +2261,13 @@ export class KubernetesAgentProvisioner implements AgentProvisioner {
             }
             migrated.push(agent.id);
           }
+          const assigned = await this.assignedImageOf(agent.id);
+          const services = await this.reconcileServicesFor(
+            agent,
+            current,
+            policyOnly,
+            dryRun,
+          );
           const desiredDeployment = this.deploymentManifestFor(
             agent.id,
             agent.slug,
@@ -1532,7 +2275,33 @@ export class KubernetesAgentProvisioner implements AgentProvisioner {
             desiredFederation,
             agent.podServiceAccountName,
             agent.specialty,
+            assigned,
+            services?.env,
           );
+          // Image pull Secret wiring (AENV-1.4): the Deployment must reference
+          // the agent's pull Secret exactly when its image needs one.
+          const pullSecretName = this.pullSecretNameFor(resourceName);
+          const wantsPullSecret = assigned?.pullCredential !== undefined;
+          const livePullSecrets = (
+            (deployment.spec.template.spec.imagePullSecrets ?? []) as Array<{
+              name?: string;
+            }>
+          ).map((e) => e.name);
+          const pullSecretDrift =
+            !policyOnly &&
+            (wantsPullSecret
+              ? !livePullSecrets.includes(pullSecretName)
+              : livePullSecrets.includes(pullSecretName));
+          // The Secret's content must match too: a registry move or a
+          // credential rotation otherwise leaves stale auth behind.
+          const desiredPullSecret = this.pullSecretSpecFor(
+            resourceName,
+            assigned,
+          );
+          const pullSecretContentDrift =
+            !policyOnly &&
+            desiredPullSecret !== null &&
+            (await this.secretContentDrifted(desiredPullSecret));
           const desired = desiredDeployment.spec.template.spec.containers[0];
           const desiredLabels = desiredDeployment.spec.template.metadata.labels;
           // Manage only configured keys; preserve labels owned by other actors.
@@ -1568,10 +2337,14 @@ export class KubernetesAgentProvisioner implements AgentProvisioner {
             current !== undefined &&
             desired !== undefined &&
             containerDrifted(current, desired);
+          const serviceEnvDeletes = services?.deletes ?? [];
           if (
             desired &&
             (labelsDrifted ||
               containerDrift ||
+              serviceEnvDeletes.length > 0 ||
+              pullSecretDrift ||
+              pullSecretContentDrift ||
               policy ||
               federation ||
               podIdentity)
@@ -1595,6 +2368,7 @@ export class KubernetesAgentProvisioner implements AgentProvisioner {
                   ...(federation?.env ?? []).filter(
                     (e) => !desiredEnvNames.has((e as { name: string }).name),
                   ),
+                  ...serviceEnvDeletes,
                 ];
             const container = {
               name: desired.name,
@@ -1640,6 +2414,9 @@ export class KubernetesAgentProvisioner implements AgentProvisioner {
                 ? { annotations: policy.annotations }
                 : {}),
             };
+            if (!dryRun && wantsPullSecret) {
+              await this.ensurePullSecret(resourceName, assigned);
+            }
             if (!dryRun)
               await this.k8s.patchDeployment(
                 this.config.namespace,
@@ -1663,6 +2440,15 @@ export class KubernetesAgentProvisioner implements AgentProvisioner {
                         : {}),
                       spec: {
                         ...serviceAccount,
+                        ...(pullSecretDrift
+                          ? {
+                              imagePullSecrets: [
+                                wantsPullSecret
+                                  ? { name: pullSecretName }
+                                  : { name: pullSecretName, $patch: "delete" },
+                              ],
+                            }
+                          : {}),
                         ...(includeContainer
                           ? { containers: [container] }
                           : {}),
@@ -1672,7 +2458,16 @@ export class KubernetesAgentProvisioner implements AgentProvisioner {
                   },
                 },
               );
+            if (!dryRun && !wantsPullSecret && pullSecretDrift) {
+              await this.deleteSecretBestEffort(pullSecretName);
+            }
             updated.push(agent.id);
+          }
+          // The connection Secret goes only after no env references it.
+          if (!dryRun && services?.removeConnectionSecret) {
+            await this.deleteSecretBestEffort(
+              serviceConnectionSecretName(agent.id),
+            );
           }
         } catch (err) {
           failed.push({
@@ -1820,6 +2615,17 @@ export class NoopAgentProvisioner implements AgentProvisioner {
     _opts?: { slug?: string },
   ): Promise<void> {
     // intentionally a no-op
+  }
+
+  async resetService(_agentId: string, _service: string): Promise<void> {
+    // intentionally a no-op
+  }
+
+  async serviceReadiness(
+    _agentId: string,
+    services: readonly string[],
+  ): Promise<ServiceReadiness[]> {
+    return services.map((service) => ({ service, state: "missing" as const }));
   }
 
   async reconcile(

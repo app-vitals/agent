@@ -7,7 +7,7 @@ import {
   sweepAuditRoutes,
 } from "./audit-route-sweep.ts";
 
-/** A fake app: one mapped, one exempt and one baseline route, plus reads. */
+/** A fake app: two mapped routes and one exempt route, plus reads. */
 function fakeApp(extra?: (app: Hono) => void): Hono {
   const app = new Hono();
   app.use("*", async (_c, next) => next());
@@ -26,15 +26,20 @@ const ACTIONS: AuditActionEntry[] = [
     action: "thing.create",
     targetType: "thing",
   },
+  {
+    method: "DELETE",
+    path: "/things/:id",
+    action: "thing.delete",
+    targetType: "thing",
+    targetParam: "id",
+  },
 ];
 const EXEMPT = [{ method: "POST", path: "/logout", reason: "session only" }];
-const BASELINE = ["DELETE /things/:id"];
 
 const opts = (app: Hono) => ({
   routes: app.routes,
   actions: ACTIONS,
   exempt: EXEMPT,
-  baseline: BASELINE,
 });
 
 describe("mutatingRouteKeys", () => {
@@ -48,7 +53,7 @@ describe("mutatingRouteKeys", () => {
 });
 
 describe("audit route sweep", () => {
-  it("passes when every route is mapped, exempt or baselined", () => {
+  it("passes when every route is mapped or exempt", () => {
     const r = sweepAuditRoutes(opts(fakeApp()));
     expect(r.checked).toBe(3);
     expect(() => assertAuditCoverage(opts(fakeApp()))).not.toThrow();
@@ -77,20 +82,8 @@ describe("audit route sweep", () => {
     expect(() => assertAuditCoverage(o)).toThrow("match no route");
   });
 
-  it("fails for a stale baseline entry (route gone)", () => {
-    const o = { ...opts(fakeApp()), baseline: [...BASELINE, "POST /gone"] };
-    expect(sweepAuditRoutes(o).staleBaseline).toEqual(["POST /gone"]);
-    expect(() => assertAuditCoverage(o)).toThrow("POST /gone");
-  });
-
-  it("fails for a baseline entry that is now mapped (baseline only shrinks)", () => {
-    const o = { ...opts(fakeApp()), baseline: [...BASELINE, "POST /things"] };
-    expect(sweepAuditRoutes(o).staleBaseline).toEqual(["POST /things"]);
-    expect(() => assertAuditCoverage(o)).toThrow("may only shrink");
-  });
-
-  it("fails when a route removed from the baseline is not mapped", () => {
-    const o = { ...opts(fakeApp()), baseline: [] };
+  it("fails for a mutating route that is neither mapped nor exempt", () => {
+    const o = { ...opts(fakeApp()), actions: [ACTIONS[0]] };
     expect(sweepAuditRoutes(o).unmapped).toEqual(["DELETE /things/:id"]);
     expect(() => assertAuditCoverage(o)).toThrow("DELETE /things/:id");
   });

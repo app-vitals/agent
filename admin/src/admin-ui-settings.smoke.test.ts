@@ -48,7 +48,7 @@ const memberAccounts = (
   }) as never;
 
 describe("GET /admin/settings", () => {
-  it("redirects an admin to GitHub Enterprise when registered", async () => {
+  it("redirects an admin to the first Account item (Templates) when registered", async () => {
     const app = createAdminUIApp(
       makeMockDeps({ githubEnterpriseApi: ghe, templateService }),
     );
@@ -56,9 +56,7 @@ describe("GET /admin/settings", () => {
       headers: { cookie: await adminCookie() },
     });
     expect(res.status).toBe(302);
-    expect(res.headers.get("location")).toBe(
-      "/admin/settings/github-enterprise",
-    );
+    expect(res.headers.get("location")).toBe("/admin/settings/templates");
   });
 
   it("redirects an admin to Templates when only templates are wired", async () => {
@@ -155,7 +153,7 @@ describe("settings shell pages", () => {
     );
   });
 
-  it("renders Templates in the shell and hides the GHE item from owners", async () => {
+  it("renders Templates in the shell and shows the GHE item to owners", async () => {
     const app = createAdminUIApp(
       makeMockDeps({
         githubEnterpriseApi: ghe,
@@ -176,7 +174,7 @@ describe("settings shell pages", () => {
     expect(html).toContain(
       'href="/admin/settings/templates" aria-current="page">Templates',
     );
-    expect(html).not.toContain(
+    expect(html).toContain(
       'class="settings-nav-link" href="/admin/settings/github-enterprise"',
     );
   });
@@ -277,11 +275,11 @@ describe("GET /admin/settings with accounts (SGL-2.3)", () => {
     expect(res.headers.get("location")).toBe("/admin/notifications");
   });
 
-  it("skips Account for an admin without an account, landing on Accounts", async () => {
+  it("skips Account for an admin without an account, landing on Templates", async () => {
     const res = await build(null).request("/admin/settings", {
       headers: { cookie: await adminCookie() },
     });
     expect(res.status).toBe(302);
-    expect(res.headers.get("location")).toBe("/admin/accounts");
+    expect(res.headers.get("location")).toBe("/admin/settings/templates");
   });
 });

@@ -7,7 +7,9 @@ const SKILL_MD_PATH = join(import.meta.dir, "SKILL.md");
 let content: string;
 
 beforeAll(() => {
-  content = existsSync(SKILL_MD_PATH) ? readFileSync(SKILL_MD_PATH, "utf-8") : "";
+  content = existsSync(SKILL_MD_PATH)
+    ? readFileSync(SKILL_MD_PATH, "utf-8")
+    : "";
 });
 
 describe("SKILL.md — file and frontmatter", () => {
@@ -111,7 +113,9 @@ describe("SKILL.md — Sentry cross-check", () => {
   });
 
   it("never prints the token or org values", () => {
-    expect(content).toContain("Never print, log, or persist the literal values");
+    expect(content).toContain(
+      "Never print, log, or persist the literal values",
+    );
   });
 
   it("queries issues and the ourlogs dataset", () => {

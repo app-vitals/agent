@@ -186,7 +186,7 @@ export function parseBackendSettings(
 
 // ─── Redaction ────────────────────────────────────────────────────────────────
 
-export const REDACTED = "[REDACTED]";
+export const REDACTED: string = "[REDACTED]";
 
 /**
  * Every value that must never reach Claude: each credential env value, each
@@ -462,7 +462,7 @@ async function connectRemote(
 // ─── Stdio lockdown ───────────────────────────────────────────────────────────
 
 /** Printed to stderr by the lockdown preload when it cannot lock down. */
-export const LOCKDOWN_FAILED_MARKER = "MCP_PROXY_LOCKDOWN_FAILED";
+export const LOCKDOWN_FAILED_MARKER: string = "MCP_PROXY_LOCKDOWN_FAILED";
 
 const DEFAULT_PRELOAD = fileURLToPath(
   new URL("./mcp-proxy-lockdown.ts", import.meta.url),

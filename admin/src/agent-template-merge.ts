@@ -23,6 +23,7 @@ import type {
 } from "./specialty-defaults.ts";
 import type { SpecialtyTypeResolver } from "./specialty-types.ts";
 
+// biome-ignore lint/plugin: literal type kept on purpose: other types and callers derive from it (typeof/keyof).
 export const TEMPLATE_LAYERS = [
   "specialty-default",
   "deployment",
@@ -50,9 +51,23 @@ export interface MergedTemplateItem extends TemplateLayerItem {
 
 /** The resolved template: per kind, key → winning item (first-seen order). */
 export type MergedTemplate = Record<
-  AgentTemplateItemKind,
+  Exclude<
+    AgentTemplateItemKind,
+    "phaseMethodology" | "repo" | "member" | "mcpServer" | "credentialRoute"
+  >,
   Map<string, MergedTemplateItem>
->;
+> & {
+  /** Optional so the exported shape stays additive for consumers. */
+  phaseMethodology?: Map<string, MergedTemplateItem>;
+  /** CFGUX-8.4: optional for the same reason. */
+  repo?: Map<string, MergedTemplateItem>;
+  /** CFGUX-10.2: optional for the same reason. */
+  member?: Map<string, MergedTemplateItem>;
+  /** CFGUX-10.3: optional for the same reason. */
+  mcpServer?: Map<string, MergedTemplateItem>;
+  /** CFGUX-10.5: optional for the same reason. */
+  credentialRoute?: Map<string, MergedTemplateItem>;
+};
 
 export interface TemplateLayerForScopeOptions {
   accountId: string | null;
@@ -73,13 +88,21 @@ export function templateLayerForScope(
 export function mergeTemplateLayers(
   layers: readonly TemplateLayerInput[],
 ): MergedTemplate {
-  const merged: MergedTemplate = {
+  const merged: Record<
+    AgentTemplateItemKind,
+    Map<string, MergedTemplateItem>
+  > = {
     env: new Map(),
     tool: new Map(),
     plugin: new Map(),
     cron: new Map(),
     marketplace: new Map(),
     setting: new Map(),
+    phaseMethodology: new Map(),
+    repo: new Map(),
+    member: new Map(),
+    mcpServer: new Map(),
+    credentialRoute: new Map(),
   };
   const ordered = [...layers].sort(
     (a, b) =>

@@ -3,37 +3,165 @@
  * GET/POST /admin/settings/templates — the Settings > Templates editor
  * (ATP-2.3). A thin UI over AgentTemplateService (the same service behind the
  * ATP-1.3 /templates API), called directly with the same actor rules: platform
- * admins edit every scope (including deployment-wide); an account member sees
+ * admins edit any account's scopes; an account member sees
  * and edits only their own account's scopes; everyone else gets 403. Service
  * errors (denylisted env key, unknown specialty, bad payload) are shown inline.
  */
 
 import type { Context, Hono, MiddlewareHandler } from "hono";
 import { accountIdFromScope } from "./account-agent-create.ts";
-import { stageConfigAudit } from "./audit-config-detail.ts";
+import type { AccountImageService } from "./account-images.ts";
 import type { AccountMemberService } from "./account-members.ts";
 import type { AccountService } from "./accounts.ts";
 import type { AdminUIEnv } from "./admin-ui.ts";
+import {
+  isUnknownAccountId,
+  selectedSingleAdminAccountId,
+} from "./admin-ui-account-selection.ts";
+import type { AgentSection } from "./admin-ui-pages.ts";
 import type { SettingsNav } from "./admin-ui-settings-layout.ts";
 import {
   ADMIN_TEMPLATES_PATH as BASE,
+  parseTemplateSection,
   renderTemplatesPage,
   type TemplateItemRow,
   type TemplateScopeOption,
 } from "./admin-ui-templates-pages.ts";
+import { getTemplateField } from "./agent-template-fields.ts";
 import {
   AGENT_TEMPLATE_ITEM_KINDS,
   type AgentTemplateItemKind,
 } from "./agent-template-items.ts";
+import { resolveSpecialtyDefaultSet } from "./agent-template-merge.ts";
 import type {
   AgentTemplateService,
   TemplateActor,
   TemplateItemInput,
   TemplateView,
 } from "./agent-templates.ts";
+import { stageConfigAudit } from "./audit-config-detail.ts";
 import type { CallerScopeResolver } from "./caller-scope.ts";
-import { ApiError, ForbiddenError } from "./errors.ts";
+import { ApiError, ForbiddenError, NotFoundError } from "./errors.ts";
+import type { SpecialtyDefaultsResolver } from "./specialty-defaults.ts";
 import type { SpecialtyTypeResolver } from "./specialty-types.ts";
+
+/** Maps the phaseMethodology form fields to the item payload (pure). */
+export function phaseMethodologyPayloadFromForm(form: FormData): {
+  subagentType: string;
+} {
+  return { subagentType: (form.get("subagentType")?.toString() ?? "").trim() };
+}
+
+/**
+ * CFGUX-10.6: maps the credentialRoute form fields to the item payload
+ * (pure). The literal is write-only: typed text is the new value; a blank
+ * field with the keep flag (posted for a saved route) sends the mask, which
+ * keeps the stored value; a blank field otherwise omits it (the service
+ * answers 422).
+ */
+export function credentialRoutePayloadFromForm(
+  form: FormData,
+): Record<string, unknown> {
+  const text = (k: string) => form.get(k)?.toString() ?? "";
+  const list = (raw: string, sep: RegExp) =>
+    raw
+      .split(sep)
+      .map((v) => v.trim())
+      .filter((v) => v !== "");
+  const typed = text("credentialValue");
+  const payload: Record<string, unknown> = {
+    // `routeKind`: the form's own `kind` field is the template item kind.
+    kind: text("routeKind").trim(),
+    upstream: text("upstream").trim(),
+    policy: {
+      methods: list(text("methods"), /[,\s]+/),
+      paths: list(text("paths"), /\r?\n/),
+    },
+    enabled: form.get("enabled") !== null,
+  };
+  if (typed !== "") payload.credentialValue = typed;
+  else if (form.get("keepCredential") !== null) payload.credentialValue = "***";
+  return payload;
+}
+
+/**
+ * CFGUX-10.3: maps the mcpServer form fields to the item payload (pure).
+ * Fields the transport does not use are dropped so the agent API rules see
+ * only what applies; credentials are `NAME=value` lines and settings JSON.
+ */
+export function mcpServerPayloadFromForm(
+  form: FormData,
+): Record<string, unknown> {
+  const text = (name: string) => (form.get(name)?.toString() ?? "").trim();
+  const list = (name: string) =>
+    text(name)
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l !== "");
+  const transport = text("transport");
+  const authType = text("authType") || "none";
+  const payload: Record<string, unknown> = {
+    transport,
+    toolAllowlist:
+      transport === "builtin"
+        ? form
+            .getAll("toolAllowlist")
+            .flatMap((v) => v.toString().split(/[\r\n,]+/))
+            .map((t) => t.trim())
+            .filter((t) => t !== "")
+        : list("toolAllowlist"),
+    enabled: form.get("enabled") !== null,
+  };
+  if (transport === "stdio") {
+    payload.command = text("command") || null;
+    payload.args = list("args");
+  }
+  if (transport === "http") payload.url = text("url") || null;
+  if (transport !== "builtin") payload.authType = authType;
+  if (transport !== "builtin" && authType === "header") {
+    const credentials: Record<string, string> = {};
+    for (const line of list("credentials")) {
+      const at = line.indexOf("=");
+      // A line without "=" is a name with an empty value.
+      if (at < 0) credentials[line] = "";
+      else credentials[line.slice(0, at).trim()] = line.slice(at + 1).trim();
+    }
+    // CFGUX-10.4: blank credentials keep the stored set (the mask for every
+    // saved name); any text replaces the whole set.
+    if (Object.keys(credentials).length === 0) {
+      for (const name of form.getAll("keepCredential")) {
+        credentials[name.toString()] = "***";
+      }
+    }
+    payload.credentials = credentials;
+  }
+  if (transport === "builtin" && form.has("allowChannels")) {
+    // The built-in Slack form: structured fields (channel ids split on lines
+    // or commas; a blank rate limit means the runtime default).
+    const ids = (name: string) =>
+      text(name)
+        .split(/[\r\n,]+/)
+        .map((l) => l.trim())
+        .filter((l) => l !== "");
+    const rate = text("rateLimitPerMin");
+    payload.settings = {
+      allowChannels: ids("allowChannels"),
+      denyChannels: ids("denyChannels"),
+      allowBroadcast: form.get("allowBroadcast") !== null,
+      rateLimitPerMin: rate === "" ? null : Number(rate),
+    };
+  } else if (transport === "builtin") {
+    const raw = text("settings");
+    if (raw !== "") {
+      try {
+        payload.settings = JSON.parse(raw) as unknown;
+      } catch {
+        throw new ApiError(422, "settings must be a JSON object");
+      }
+    }
+  }
+  return payload;
+}
 
 export interface AdminTemplatesRouteDeps {
   requireAuth: MiddlewareHandler<AdminUIEnv>;
@@ -46,9 +174,15 @@ export interface AdminTemplatesRouteDeps {
   members?: Pick<AccountMemberService, "getByEmail">;
   /** Settings sidebar nav (SGL-2.2). */
   settingsNav?: SettingsNav;
-  /** Optional: without it admins can only pick deployment-wide. */
+  /** Optional: without it admins have no account to pick. */
   accounts?: Pick<AccountService, "listWithCounts" | "getWithCounts">;
-  specialtyRegistry: Pick<SpecialtyTypeResolver, "listTypes">;
+  /** Navbar account cookie name; the page follows that selection. */
+  accountCookieName?: string;
+  specialtyRegistry: Pick<SpecialtyTypeResolver, "listTypes" | "tryGetType">;
+  /** CFGUX-8.5: the account's images for the image select; absent hides the select. */
+  accountImages?: Pick<AccountImageService, "list">;
+  /** Extension specialist defaults; falls back to the built-in type. */
+  specialtyDefaults?: SpecialtyDefaultsResolver;
   html: (content: string, opts?: { status?: number }) => Response;
 }
 
@@ -62,7 +196,7 @@ const isKind = (v: string): v is AgentTemplateItemKind =>
   (AGENT_TEMPLATE_ITEM_KINDS as readonly string[]).includes(v);
 
 interface Scope {
-  /** "" = deployment-wide. */
+  /** The account being edited. */
   accountId: string;
   /** "" = every agent type. */
   specialty: string;
@@ -95,9 +229,7 @@ export function registerAdminTemplatesRoutes(
   ): Scope {
     if (actor.kind === "account") {
       if (accountId !== "" && accountId !== actor.accountId) {
-        throw new ForbiddenError(
-          "cannot manage another account's or deployment-wide templates",
-        );
+        throw new ForbiddenError("cannot manage another account's templates");
       }
       return { accountId: actor.accountId, specialty };
     }
@@ -120,49 +252,41 @@ export function registerAdminTemplatesRoutes(
   }
 
   /**
-   * With several accounts a deployment-wide template cannot be created or
-   * changed, so an admin who did not name an account lands on the first one.
-   * An explicit empty accountId still opens the deployment-wide scope (its
-   * templates stay readable and removable).
+   * An admin edits one account: explicit param (or the form's hidden field),
+   * else the navbar cookie, else the first account by name.
    */
   async function defaultedAccount(
+    c: Context<AdminUIEnv>,
     actor: TemplateActor,
     requested: string | undefined,
+    /** Writes: an unknown named account is a 404, not the first account. */
+    strict = false,
   ): Promise<string> {
-    if (requested !== undefined || actor.kind === "account") {
-      return requested ?? "";
+    if (actor.kind === "account") return requested ?? "";
+    if (!deps.accounts) return requested ?? "";
+    const accounts = await deps.accounts.listWithCounts();
+    if (strict && isUnknownAccountId(accounts, requested)) {
+      throw new NotFoundError("account not found");
     }
-    const accounts = (await deps.accounts?.listWithCounts()) ?? [];
-    return accounts.length > 1 ? (accounts[0]?.id ?? "") : "";
+    return (
+      selectedSingleAdminAccountId(
+        c,
+        accounts,
+        deps.accountCookieName,
+        requested || undefined,
+      ) ?? ""
+    );
   }
 
   async function accountOptions(
     actor: TemplateActor,
-    selected: string,
-  ): Promise<{
-    options: TemplateScopeOption[];
-    deploymentWideBlocked: boolean;
-  }> {
+  ): Promise<TemplateScopeOption[]> {
     if (actor.kind === "account") {
       const acct = await deps.accounts?.getWithCounts(actor.accountId);
-      return {
-        options: [
-          { value: actor.accountId, label: acct?.name ?? actor.accountId },
-        ],
-        deploymentWideBlocked: false,
-      };
+      return [{ value: actor.accountId, label: acct?.name ?? actor.accountId }];
     }
     const accounts = (await deps.accounts?.listWithCounts()) ?? [];
-    const blocked = accounts.length > 1;
-    return {
-      options: [
-        ...(!blocked || selected === ""
-          ? [{ value: "", label: "Deployment-wide (all accounts)" }]
-          : []),
-        ...accounts.map((a) => ({ value: a.id, label: a.name })),
-      ],
-      deploymentWideBlocked: blocked,
-    };
+    return accounts.map((a) => ({ value: a.id, label: a.name }));
   }
 
   function specialtyOptions(): TemplateScopeOption[] {
@@ -178,25 +302,48 @@ export function registerAdminTemplatesRoutes(
     c: Context<AdminUIEnv>,
     actor: TemplateActor,
     scope: Scope,
-    flash: { error?: string; notice?: string; status?: number } = {},
+    flash: {
+      error?: string;
+      notice?: string;
+      status?: number;
+      section?: AgentSection;
+    } = {},
+    override?: string,
   ): Promise<Response> {
     const template = await findTemplate(actor, scope);
-    const scopes = await accountOptions(actor, scope.accountId);
+    const builtinDefaults =
+      scope.specialty === ""
+        ? undefined
+        : resolveSpecialtyDefaultSet(
+            scope.specialty,
+            deps.specialtyRegistry,
+            deps.specialtyDefaults,
+          );
+    const accountImages =
+      deps.accountImages && scope.accountId !== ""
+        ? (await deps.accountImages.list(scope.accountId)).map((i) => ({
+            id: i.id,
+            label: `${i.repository}:${i.tag}`,
+            selectable: i.digest !== null,
+          }))
+        : undefined;
     return deps.html(
       renderTemplatesPage({
         userEmail: c.var.userEmail,
         isAdmin: c.var.isAdmin === true,
         ...(deps.settingsNav ? { nav: deps.settingsNav } : {}),
-        accountOptions: scopes.options,
-        deploymentWideBlocked:
-          scopes.deploymentWideBlocked && scope.accountId === "",
+        accountOptions: await accountOptions(actor),
         specialtyOptions: specialtyOptions(),
         accountId: scope.accountId,
         specialty: scope.specialty,
         items: (template?.items ?? []) as TemplateItemRow[],
         templateExists: template !== undefined,
+        ...(accountImages ? { accountImages } : {}),
+        ...(builtinDefaults ? { builtinDefaults } : {}),
+        ...(override ? { override } : {}),
         ...(flash.error ? { error: flash.error } : {}),
         ...(flash.notice ? { notice: flash.notice } : {}),
+        ...(flash.section ? { openSection: flash.section } : {}),
       }),
       { status: flash.status ?? 200 },
     );
@@ -242,11 +389,41 @@ export function registerAdminTemplatesRoutes(
             ref: orNull(field(form, "ref")),
           },
         };
-      case "setting":
+      case "setting": {
+        const raw = form.get("value")?.toString() ?? "";
+        // An integer field takes the typed number (NaN or blank fails the
+        // registry validation); a text field takes the trimmed string; every other setting is on/off.
+        const type = getTemplateField(key)?.type;
+        // Services text keeps its leading indentation: only trailing space goes.
+        const value =
+          key === "services"
+            ? raw.trimEnd()
+            : type === "list"
+              ? raw
+                  .split(/\r?\n/)
+                  .map((l) => l.trim())
+                  .filter((l) => l !== "")
+              : type === "integer"
+                ? raw.trim() === ""
+                  ? Number.NaN
+                  : Number(raw)
+                : type === "text"
+                  ? raw.trim()
+                  : raw === "true";
+        return { kind, key, payload: { value } };
+      }
+      case "repo":
+      case "member":
+        return { kind, key, payload: {} };
+      case "mcpServer":
+        return { kind, key, payload: mcpServerPayloadFromForm(form) };
+      case "credentialRoute":
+        return { kind, key, payload: credentialRoutePayloadFromForm(form) };
+      case "phaseMethodology":
         return {
           kind,
           key,
-          payload: { value: form.get("value")?.toString() === "true" },
+          payload: phaseMethodologyPayloadFromForm(form),
         };
       case "cron":
         return {
@@ -289,10 +466,18 @@ export function registerAdminTemplatesRoutes(
     };
     let scope: Scope;
     try {
-      scope = resolveScope(actor, requested.accountId, requested.specialty);
-    } catch {
+      scope = resolveScope(
+        actor,
+        await defaultedAccount(c, actor, requested.accountId, true),
+        requested.specialty,
+      );
+    } catch (err) {
+      if (err instanceof NotFoundError) {
+        return new Response("Account not found", { status: 404 });
+      }
       return new Response("Forbidden", { status: 403 });
     }
+    const section = parseTemplateSection(field(form, "section"));
     try {
       await run(actor, scope, form);
     } catch (err) {
@@ -300,6 +485,7 @@ export function registerAdminTemplatesRoutes(
         return renderPage(c, actor, scope, {
           error: err.message,
           status: err.statusCode,
+          ...(section ? { section } : {}),
         });
       }
       throw err;
@@ -308,6 +494,7 @@ export function registerAdminTemplatesRoutes(
       ...(scope.accountId !== "" ? { accountId: scope.accountId } : {}),
       ...(scope.specialty !== "" ? { specialty: scope.specialty } : {}),
       notice,
+      ...(section ? { section } : {}),
     });
     return c.redirect(`${BASE}?${qs}`, 302);
   }
@@ -323,29 +510,75 @@ export function registerAdminTemplatesRoutes(
     try {
       scope = resolveScope(
         actor,
-        await defaultedAccount(actor, c.req.query("accountId")?.trim()),
+        await defaultedAccount(
+          c,
+          actor,
+          c.req.query("account")?.trim() ?? c.req.query("accountId")?.trim(),
+        ),
         c.req.query("specialty")?.trim() ?? "",
       );
     } catch {
       return new Response("Forbidden", { status: 403 });
     }
     const key = c.req.query("notice");
-    return renderPage(c, actor, scope, {
-      ...(key && NOTICES[key] ? { notice: NOTICES[key] } : {}),
-    });
+    const section = parseTemplateSection(c.req.query("section"));
+    return renderPage(
+      c,
+      actor,
+      scope,
+      {
+        ...(key && NOTICES[key] ? { notice: NOTICES[key] } : {}),
+        ...(section ? { section } : {}),
+      },
+      c.req.query("override"),
+    );
   });
 
   app.post(`${BASE}/items`, deps.requireAuth, (c) =>
     mutate(c, "saved", async (actor, scope, form) => {
       const item = itemFromForm(form);
       const template = await findTemplate(actor, scope);
+      // The image select's "Platform default" and an emptied services editor:
+      // the template carries no value, so the item is removed.
+      const value = item.payload?.value;
+      if (
+        item.kind === "setting" &&
+        (item.key === "imageId" ||
+          item.key === "services" ||
+          getTemplateField(item.key)?.type === "list") &&
+        (value === "" || (Array.isArray(value) && value.length === 0))
+      ) {
+        if (
+          template?.items.some(
+            (i) => i.kind === "setting" && i.key === item.key,
+          )
+        ) {
+          stageConfigAudit(
+            c,
+            { keys: [item.kind], ids: [item.key] },
+            { targetId: template.id },
+          );
+          await deps.templateService.deleteItem(
+            actor,
+            template.id,
+            "setting",
+            item.key,
+          );
+        }
+        return;
+      }
       stageConfigAudit(
         c,
         { keys: [item.kind], ids: [item.key] },
         { targetId: template?.id },
       );
       if (template) {
-        await deps.templateService.putItem(actor, template.id, item);
+        const saved = await deps.templateService.putItem(
+          actor,
+          template.id,
+          item,
+        );
+        stageConfigAudit(c, { rotated: saved.rotated });
       } else {
         const created = await deps.templateService.replace(
           actor,

@@ -19,6 +19,7 @@
  * two routes that need it.
  */
 
+import type { RoutePolicyRule } from "@app-vitals/agent-lib/route-policy";
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import type { IsAdminSession } from "./admin-session.ts";
 import type { AgentCronJob } from "./agent-cron-jobs.ts";
@@ -126,6 +127,9 @@ export interface AgentConfigResponse {
   maxFindings: number;
   cleanupMergedWorktrees: boolean;
   cleanupAfterDays: number;
+  /** Review request/retention settings; defaults (true, 30) when absent from the stored row; optional so older fixtures compile. */
+  reviewOnRequest?: boolean;
+  reviewRetentionDays?: number;
   /**
    * COS-43.1: feature flags the runtime acts on. Optional so fixtures built
    * before it keep compiling; the live handler always populates it.
@@ -181,6 +185,8 @@ interface AgentServiceLike {
     maxFindings: number;
     cleanupMergedWorktrees: boolean;
     cleanupAfterDays: number;
+    reviewOnRequest?: boolean;
+    reviewRetentionDays?: number;
   } | null>;
 }
 
@@ -200,10 +206,51 @@ interface AgentMarketplaceServiceLike {
   >;
 }
 
+/** One desired phase-methodology entry of a template. */
+export interface PhaseMethodologyTemplateEntry {
+  phase: string;
+  subagentType: string;
+}
+
+/**
+ * What a template apply/reset did to the agent's template-tracked phase rows.
+ * Optional return of applyTemplate/resetTemplate: a port that returns void
+ * reports zero counts.
+ */
+export interface PhaseMethodologyApplyResult {
+  created?: number;
+  updated?: number;
+  adopted?: number;
+  deleted?: number;
+  /** Phases left alone because a custom row differs from the template. */
+  conflicts?: string[];
+}
+
 export interface AgentPhaseMethodologyServiceLike {
   list(
     agentId: string,
   ): Promise<Array<{ phase: string; subagentType: string | null }>>;
+  /**
+   * Optional (additive). Throws an Error (its message is returned to the
+   * caller as a 422) for an unknown phase or an invalid subagent type. Absent
+   * means every phaseMethodology template item is accepted unchecked.
+   */
+  validate?(phase: string, value: string): void;
+  /** Optional (additive). Applies a template's entries to an agent. */
+  applyTemplate?(
+    agentId: string,
+    desired: PhaseMethodologyTemplateEntry[],
+  ): Promise<void | PhaseMethodologyApplyResult>;
+  /**
+   * Optional (additive). Resets an agent's entries to a template's. `desired`
+   * is always the full merged template list; `only` (optional, additive)
+   * narrows the custom-row drop to that one phase.
+   */
+  resetTemplate?(
+    agentId: string,
+    desired: PhaseMethodologyTemplateEntry[],
+    only?: string,
+  ): Promise<void | PhaseMethodologyApplyResult>;
 }
 
 export interface AgentRuntimeDeps {
@@ -234,6 +281,8 @@ export interface AgentRuntimeDeps {
   isAdminSession?: IsAdminSession;
   /** Extension-declared tools-token rules (tools-token-policy.ts). */
   toolsTokenPolicy?: readonly ToolsTokenPolicyRule[];
+  /** Extension-declared runtime-token allow rules (tools-token-policy.ts). */
+  runtimeTokenPolicy?: readonly RoutePolicyRule[];
   /** Token service for per-agent bearer token validation. */
   agentTokenService: Pick<AgentTokenService, "validate">;
   /** WIF-2.1: Anthropic federation is enabled; defaults to false. */
@@ -328,7 +377,10 @@ export function createAgentRuntimeApp(deps: AgentRuntimeDeps): OpenAPIHono {
     adminApiKeys: deps.adminApiKeys,
     isAdminSession: deps.isAdminSession,
     agentTokenService: deps.agentTokenService,
-  })({ toolsTokenPolicy: deps.toolsTokenPolicy });
+  })({
+    toolsTokenPolicy: deps.toolsTokenPolicy,
+    runtimeTokenPolicy: deps.runtimeTokenPolicy,
+  });
 
   // ─── GET /:id/config ─────────────────────────────────────────────────────
   //     Reachable from root as GET /agents/:id/config (Hono v4 strips prefix)
@@ -454,6 +506,8 @@ export function createAgentRuntimeApp(deps: AgentRuntimeDeps): OpenAPIHono {
       maxFindings: agent.maxFindings,
       cleanupMergedWorktrees: agent.cleanupMergedWorktrees,
       cleanupAfterDays: agent.cleanupAfterDays,
+      reviewOnRequest: agent.reviewOnRequest ?? true,
+      reviewRetentionDays: agent.reviewRetentionDays ?? 30,
       features: {
         repoAccessCheck: deps.repoAccessCheckEnabled === true,
       },

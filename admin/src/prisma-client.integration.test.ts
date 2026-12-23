@@ -15,6 +15,7 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import type { PrismaClient } from "../prisma/client/client.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
+import { defaultAccountId } from "./test-support/fixture-account.ts";
 
 const TEST_DB = process.env.DATABASE_URL_ADMIN_TEST;
 
@@ -43,7 +44,10 @@ describeOrSkip("createAdminPrismaClient (integration)", () => {
     prisma = createAdminPrismaClient(TEST_DB as string);
 
     const created = await prisma.agent.create({
-      data: { name: "Adapter Boot Agent" },
+      data: {
+        accountId: await defaultAccountId(prisma),
+        name: "Adapter Boot Agent",
+      },
     });
     try {
       const found = await prisma.agent.findUnique({

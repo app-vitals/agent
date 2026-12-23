@@ -7,8 +7,8 @@
  */
 import { sign, verify } from "hono/jwt";
 
-export const SETUP_RESUME_COOKIE = "setup_resume";
-export const SETUP_RESUME_TTL_SECONDS = 900; // 15 min: covers the xapp-token form
+export const SETUP_RESUME_COOKIE: string = "setup_resume";
+export const SETUP_RESUME_TTL_SECONDS: number = 900; // 15 min: covers the xapp-token form
 
 export interface SetupResume {
   agentId: string;

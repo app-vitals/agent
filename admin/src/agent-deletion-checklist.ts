@@ -59,13 +59,15 @@ const NAMED_KEY_INSTRUCTIONS: Record<string, string> = {
   ANTHROPIC_API_KEY: "Revoke/rotate this key in the Anthropic console.",
   CLAUDE_CODE_OAUTH_TOKEN:
     "Revoke this token via `claude auth logout` or the Anthropic console.",
+  CODEX_API_KEY:
+    "Revoke this key on the OpenAI platform API keys page (https://platform.openai.com/api-keys).",
 };
 
 /**
  * Build the manual-steps checklist for the given `AgentEnv` rows.
  *
  * Bucketing:
- * - Named/standard keys (GH_TOKEN, ANTHROPIC_API_KEY, CLAUDE_CODE_OAUTH_TOKEN)
+ * - Named/standard keys (GH_TOKEN, ANTHROPIC_API_KEY, CLAUDE_CODE_OAUTH_TOKEN, CODEX_API_KEY)
  *   get a specific instruction.
  * - Slack-app-managed keys (SLACK_APP_ID, SLACK_SIGNING_SECRET,
  *   SLACK_BOT_TOKEN) are excluded — handled by the Slack app deletion step.

@@ -6,7 +6,8 @@
  * the declared action map (audit-actions.ts) and passes one event to the
  * recorder. Outcome rules (auditOutcome): 2xx and console redirects are
  * success, 403 is denied, 5xx is failed; 401, a redirect to login or carrying
- * an `error` query parameter, and every other 4xx record nothing.
+ * an error query parameter (`error`, or a card-scoped one such as
+ * `routeError`), and every other 4xx record nothing.
  *
  * Handlers may attach typed detail with `auditDetail(c, detail)`; the detail
  * passes through the guard in audit-detail.ts inside the recorder. Nothing in
@@ -19,6 +20,7 @@ import { getAuditContext } from "./audit-context.ts";
 import type { AuditDetail } from "./audit-detail.ts";
 import type { AuditOutcome, AuditRecorder } from "./audit-recorder.ts";
 
+// biome-ignore lint/plugin: literal type kept on purpose: other types and callers derive from it (typeof/keyof).
 export const AUDIT_MUTATING_METHODS = [
   "POST",
   "PUT",
@@ -27,7 +29,7 @@ export const AUDIT_MUTATING_METHODS = [
 ] as const;
 export type AuditMutatingMethod = (typeof AUDIT_MUTATING_METHODS)[number];
 
-export const AUDIT_DEFAULT_LOGIN_PATH = "/admin/login";
+export const AUDIT_DEFAULT_LOGIN_PATH: string = "/admin/login";
 
 const AUDIT_DETAIL_VAR = "auditDetail";
 const AUDIT_TARGET_VAR = "auditTarget";
@@ -38,6 +40,8 @@ export interface AuditTargetOverride {
   agentId?: string;
   /** Id of the record acted on. */
   targetId?: string;
+  /** Account the event concerns, when the route path carries none. */
+  accountId?: string;
 }
 
 export interface AuditDescribeInput {
@@ -160,6 +164,12 @@ export function extractPathParams(
   return out;
 }
 
+/**
+ * Query parameters that mark a console redirect as a rejected submission.
+ * `error` is the page banner; the others are card-scoped inline errors.
+ */
+const REJECTED_REDIRECT_PARAMS = ["error", "routeError"] as const;
+
 function isLoginLocation(location: string, loginPath: string): boolean {
   return location === loginPath || location.startsWith(`${loginPath}/`);
 }
@@ -169,8 +179,9 @@ export function auditOutcome(input: AuditOutcomeInput): AuditOutcome | null {
   if (status >= 200 && status < 300) return "success";
   if (status >= 300 && status < 400) {
     // Console form posts answer with a redirect on success. A redirect to the
-    // login page means unauthenticated; one carrying `error` is a rejected
-    // submission. Both are skipped like 401 and 4xx.
+    // login page means unauthenticated; one carrying an error parameter
+    // (REJECTED_REDIRECT_PARAMS) is a rejected submission. Both are skipped
+    // like 401 and 4xx.
     if (!input.location) return "success";
     let url: URL;
     try {
@@ -183,7 +194,9 @@ export function auditOutcome(input: AuditOutcomeInput): AuditOutcome | null {
     ) {
       return null;
     }
-    if (url.searchParams.has("error")) return null;
+    if (REJECTED_REDIRECT_PARAMS.some((k) => url.searchParams.has(k))) {
+      return null;
+    }
     return "success";
   }
   if (status === 403) return "denied";
@@ -206,11 +219,11 @@ export function auditDetail(c: Context, detail: AuditDetail): void {
 
 /**
  * Stage the target of a create, where the id only exists after the handler
- * ran. Fills only what the route path did not provide.
+ * ran. Fills only what the route path did not provide; later calls merge over earlier ones.
  */
 export function auditTarget(c: Context, target: AuditTargetOverride): void {
   try {
-    c.set(AUDIT_TARGET_VAR, target);
+    c.set(AUDIT_TARGET_VAR, { ...(pendingTarget(c) ?? {}), ...target });
   } catch {
     // never affect the handler
   }
@@ -343,7 +356,7 @@ async function recordFor(
 
   const staged = pendingTarget(c);
   const agentId = match.agentId ?? staged?.agentId ?? null;
-  let accountId = await match.accountId;
+  let accountId = (await match.accountId) ?? staged?.accountId ?? null;
   if (accountId === null && !match.agentId && agentId) {
     try {
       accountId = (await opts.resolveAgentAccountId?.(agentId)) ?? null;

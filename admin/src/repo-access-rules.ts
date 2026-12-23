@@ -63,7 +63,7 @@ export function accessSkipReason(
 }
 
 /** Why cached access data cannot justify removals: a crawl or a repo answer is missing. */
-export const INCOMPLETE_ACCESS_REASON = "access data is incomplete";
+export const INCOMPLETE_ACCESS_REASON: string = "access data is incomplete";
 
 /** Why cached access data cannot justify removals: it is older than the freshness bound. */
 export function staleAccessReason(oldestChecked: Date | undefined): string {

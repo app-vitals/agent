@@ -8,10 +8,12 @@
 
 import { afterEach, describe, expect, test } from "bun:test";
 import { renderZeroQuotaNotice } from "./admin-ui-account-pages.ts";
+import { getHelpEntry, INLINE_HELP } from "./admin-ui-help-catalogue.ts";
 import {
   AGENT_SECTIONS,
   type AgentDetail,
   type AgentListItem,
+  type AgentSection,
   agentSectionPath,
   type CronJobItem,
   deriveAgentSetupSteps,
@@ -31,11 +33,13 @@ import {
   renderNewLocalAgentPage,
   renderProvisionCompletePage,
   renderProvisionXappTokenPage,
+  renderTemplateSyncPage,
   settingsRedirectSection,
   type TokenItem,
   type ToolItem,
 } from "./admin-ui-pages.ts";
 import { baseStyles, renderAdminToolbar } from "./admin-ui-styles.ts";
+import type { TemplateReconcilePreview } from "./agent-template-reconcile.ts";
 import type { ChatMessage, ChatThread } from "./http-chat-client.ts";
 
 /**
@@ -791,6 +795,24 @@ describe("renderNewLocalAgentPage", () => {
     );
   });
 
+  test("renders selected on the default option only", () => {
+    const html = renderNewLocalAgentPage(USER_NAME, [
+      { name: "specialist", displayName: "Specialist Agent" },
+      { ...CODING_TYPE, isDefault: true },
+    ]);
+    expect(html).toContain(
+      '<option value="coding" selected>Coding Agent</option>',
+    );
+    expect(html).toContain(
+      '<option value="specialist">Specialist Agent</option>',
+    );
+  });
+
+  test("renders no selected type option when none is marked default", () => {
+    const html = renderNewLocalAgentPage(USER_NAME, [CODING_TYPE]);
+    expect(html).not.toContain('<option value="coding" selected>');
+  });
+
   test("renders exactly one option per registry type, value=name label=displayName", () => {
     const html = renderNewLocalAgentPage(USER_NAME, [CODING_TYPE]);
     expect(html).toContain('<option value="coding">Coding Agent</option>');
@@ -1287,9 +1309,25 @@ describe("renderAgentDetailPage — connect-later actions", () => {
     expect(render({})).toContain("Requires a Slack app configuration token");
   });
 
-  test("Connect Slack action is hidden once SLACK_APP_TOKEN is set", () => {
-    const html = render({ SLACK_APP_TOKEN: "xoxe.xoxp-abc" });
+  test("Connect Slack action is hidden once the record holds SLACK_APP_TOKEN", () => {
+    const html = renderAgentDetailPage(
+      AGENT,
+      {},
+      [],
+      [],
+      [],
+      [],
+      [],
+      USER_NAME,
+      true,
+      { timezone: "UTC", runtimeCredentialNames: ["SLACK_APP_TOKEN"] },
+    );
     expect(html).not.toContain("Connect Slack<");
+  });
+
+  test("Connect Slack action stays visible with only a bundle SLACK_APP_TOKEN (the runtime ignores it)", () => {
+    const html = render({ SLACK_APP_TOKEN: "xapp-abc" });
+    expect(html).toContain("Connect Slack<");
   });
 
   test("GitHub card holds the connect-github forms; Slack card holds connect-slack and the restrict form but no GitHub actions", () => {
@@ -1521,6 +1559,28 @@ describe("renderAgentDetailPage — missingRequiredEnv badge", () => {
     const html = render(["CLAUDE_CODE_OAUTH_TOKEN", "GH_TOKEN"]);
     expect(html).toContain("CLAUDE_CODE_OAUTH_TOKEN");
     expect(html).toContain("GH_TOKEN");
+  });
+
+  test("a Codex agent missing its key names CODEX_API_KEY in the banner and counts one", () => {
+    const html = render(["CODEX_API_KEY"]);
+    expect(html).toContain("Missing required env var:");
+    expect(html).toContain("CODEX_API_KEY");
+    // Scope to the alert: the env editor card always carries a Claude token form.
+    const banner =
+      html.match(/<div class="alert alert-warning"[\s\S]*?<\/div>/)?.[0] ?? "";
+    expect(banner).toContain("CODEX_API_KEY");
+    expect(banner).not.toContain("CLAUDE_CODE_OAUTH_TOKEN");
+  });
+
+  test("an any-of group renders as one 'A or B' badge and counts once", () => {
+    const html = render(["CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY"]);
+    expect(html).toContain("Missing required env var:");
+    expect(html).not.toContain("Missing required env vars:");
+    expect(html).toContain("CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY");
+  });
+
+  test("a satisfied Claude or Codex agent (empty list) shows no warning", () => {
+    expect(render([])).not.toContain("Missing required env var");
   });
 
   test("empty missingRequiredEnv renders no badge/callout", () => {
@@ -2360,7 +2420,7 @@ describe("renderAgentDetailPage — sections", () => {
       {
         timezone: "UTC",
         extensionCardsHtml: ['<div id="ext-header">H</div>'],
-        configurationCardsHtml: ['<div id="ext-config">C</div>'],
+        sectionCardsHtml: { environment: ['<div id="ext-config">C</div>'] },
         ...(section ? { section } : {}),
         ...opts,
       },
@@ -2382,28 +2442,28 @@ describe("renderAgentDetailPage — sections", () => {
     expect(
       agentSectionPath("a1", "access", { success: "ok", warning: "a&b=c" }),
     ).toBe("/admin/agents/a1/access?success=ok&warning=a%26b%3Dc");
-    expect(agentSectionPath("a1", "extensions", { error: undefined })).toBe(
-      "/admin/agents/a1/extensions",
+    expect(agentSectionPath("a1", "integrations", { error: undefined })).toBe(
+      "/admin/agents/a1/integrations",
     );
     expect(agentSectionPath("a1", "automation", {})).toBe(
       "/admin/agents/a1/automation",
     );
   });
 
-  test("settingsRedirectSection: Slack access form goes to access, policy form to configuration", () => {
+  test("settingsRedirectSection: Slack access form goes to access, policy form to policy", () => {
     const slack = new FormData();
     slack.set("restrictSlackToMembers", "false");
     expect(settingsRedirectSection(slack)).toBe("access");
     const policy = new FormData();
     policy.set("minConfidence", "70");
-    expect(settingsRedirectSection(policy)).toBe("configuration");
+    expect(settingsRedirectSection(policy)).toBe("policy");
   });
 
-  test("defaults to General", () => {
+  test("defaults to Overview", () => {
     expect(render(undefined)).toBe(render("general"));
   });
 
-  test("General: header info, Sync Manifest, stat strip, header extension cards, Danger zone", () => {
+  test("Overview: header info, Sync Manifest, stat strip, header extension cards, Danger zone", () => {
     const html = render("general");
     expect(html).toContain("Sync Manifest");
     expect(html).toContain('class="stat-strip"');
@@ -2414,16 +2474,40 @@ describe("renderAgentDetailPage — sections", () => {
     expect(html).not.toContain('id="env-vars"');
     expect(html).not.toContain('id="ext-config"');
     expect(html).not.toContain("Agent Policy");
+    expect(html).toContain("Runtime:");
+    expect(html).toContain("Type:");
   });
 
-  test("General: Danger zone is last, after the stat strip", () => {
+  test("Overview: Runtime shows self-hosted or in-cluster from agent.selfHosted", () => {
+    const runtimeOf = (selfHosted: boolean): string | undefined => {
+      const html = renderAgentDetailSection(
+        { ...AGENT, selfHosted },
+        {},
+        [],
+        [],
+        [],
+        [],
+        [],
+        USER_NAME,
+        true,
+        { timezone: "UTC", section: "general" },
+      );
+      return html.match(
+        /<span data-agent-runtime[^>]*>Runtime: <span class="mono">([^<]*)<\/span>/,
+      )?.[1];
+    };
+    expect(runtimeOf(true)).toBe("self-hosted");
+    expect(runtimeOf(false)).toBe("in-cluster");
+  });
+
+  test("Overview: Danger zone is last, after the stat strip", () => {
     const html = render("general");
     expect(html.indexOf("Danger Zone")).toBeGreaterThan(
       html.indexOf('class="stat-strip"'),
     );
   });
 
-  test("General: Danger zone hidden when canManage is false", () => {
+  test("Overview: Danger zone hidden when canManage is false", () => {
     const html = render("general", { canManage: false }, false);
     expect(html).not.toContain("Danger Zone");
   });
@@ -2438,13 +2522,12 @@ describe("renderAgentDetailPage — sections", () => {
     expect(html).not.toContain("Agent Policy");
   });
 
-  test("Configuration renders env vars, repos, config extension cards, policy in order", () => {
-    const html = render("configuration");
+  test("Environment & repos renders env vars, repos and config extension cards, no policy", () => {
+    const html = render("environment");
     const idx = [
       'id="env-vars"',
       '<div class="card-title">Repos',
       'id="ext-config"',
-      '<div class="card-title">Agent Policy',
     ].map((m) => html.indexOf(m));
     expect(idx.every((i) => i > -1)).toBe(true);
     expect([...idx].sort((x, y) => x - y)).toEqual(idx);
@@ -2452,6 +2535,47 @@ describe("renderAgentDetailPage — sections", () => {
     expect(html).not.toContain('class="stat-strip"');
     expect(html).not.toContain("Danger Zone");
     expect(html).not.toContain('id="ext-header"');
+    expect(html).not.toContain('<div class="card-title">Agent Policy');
+    expect(html).not.toContain('<div class="card-title">Tools');
+  });
+
+  test("Policy renders only the Agent Policy card", () => {
+    const html = render("policy");
+    expect(html).toContain('<div class="card-title">Agent Policy');
+    expect(html).toContain('action="/admin/agents/agent-123/settings"');
+    expect(html).not.toContain('id="env-vars"');
+    expect(html).not.toContain("Danger Zone");
+    expect(html).not.toContain("Task Store Tokens");
+  });
+
+  test("Overview holds the Agent template card, no other tab does", () => {
+    const withTpl = { template: { detached: false } };
+    for (const section of AGENT_SECTIONS) {
+      const html = render(section, withTpl);
+      const has = html.includes("template/detach");
+      expect(has).toBe(section === "general");
+    }
+  });
+
+  test("no tab names a retired section", () => {
+    for (const section of AGENT_SECTIONS) {
+      const html = render(section);
+      expect(html).not.toContain("Configuration tab");
+      expect(html).not.toContain("Extensions tab");
+      expect(html).not.toContain("/agent-123/configuration");
+      expect(html).not.toContain("/agent-123/extensions");
+    }
+  });
+
+  test("section list and labels", () => {
+    expect([...AGENT_SECTIONS]).toEqual([
+      "general",
+      "automation",
+      "environment",
+      "integrations",
+      "access",
+      "policy",
+    ]);
   });
 
   test("Access renders identity, members, allowlists, Slack, GitHub and tokens", () => {
@@ -2483,8 +2607,8 @@ describe("renderAgentDetailPage — sections", () => {
     expect(html).toContain("Task Store Tokens");
   });
 
-  test("Extensions renders tools, plugins, marketplaces", () => {
-    const html = render("extensions");
+  test("Integrations renders tools, plugins, marketplaces", () => {
+    const html = render("integrations");
     expect(html).toContain('action="/admin/agents/agent-123/tools"');
     expect(html).toContain('action="/admin/agents/agent-123/plugins"');
     expect(html).toContain('action="/admin/agents/agent-123/marketplaces"');
@@ -2494,15 +2618,16 @@ describe("renderAgentDetailPage — sections", () => {
     expect(html).not.toContain("Task Store Tokens");
   });
 
-  test("sidebar lists all five sections with the current one active", () => {
+  test("sidebar lists all six sections with the current one active", () => {
     for (const section of AGENT_SECTIONS) {
       const html = render(section);
       for (const label of [
-        "General",
+        "Overview",
         "Automation",
-        "Configuration",
-        "Access",
-        "Extensions",
+        "Environment &amp; repos",
+        "Integrations",
+        "Access &amp; identity",
+        "Policy",
       ]) {
         expect(html).toContain(`>${label}</a>`);
       }
@@ -2640,6 +2765,37 @@ describe("renderAgentDetailPage — stat strip", () => {
       /<div class="stat-tile"[^>]*>[\s\S]*?missing env vars[\s\S]*?<span[^>]*>\s*2\s*<\/span>/,
     );
   });
+
+  test.each([
+    ["codex missing its key", ["CODEX_API_KEY"], 1],
+    [
+      "claude missing the any-of group",
+      ["CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY"],
+      1,
+    ],
+    ["codex or claude satisfied", [], 0],
+  ])(
+    "missing-env-vars count under each runtime: %s",
+    (_name, missing, count) => {
+      const html = renderAgentDetailPage(
+        { ...AGENT, missingRequiredEnv: missing },
+        {},
+        [],
+        [],
+        [],
+        [],
+        [],
+        USER_NAME,
+        true,
+        { timezone: "UTC" },
+      );
+      expect(html).toMatch(
+        new RegExp(
+          `<div class="stat-tile[^"]*"[^>]*>[\\s\\S]*?missing env vars[\\s\\S]*?<span[^>]*>\\s*${count}\\s*</span>`,
+        ),
+      );
+    },
+  );
 
   test("members count equals members array length", () => {
     const html = render();
@@ -4351,24 +4507,47 @@ describe("renderAgentDetailPage — canManage gating (SSP-4.3)", () => {
     expect(html).not.toContain("/members");
   });
 
-  test("non-admin with canManage: all three cards render", () => {
+  test("non-admin with canManage: management cards render, Danger Zone does not", () => {
     const html = render(false, { canManage: true });
-    expect(html).toContain("Danger Zone");
+    expect(html).not.toContain("Danger Zone");
     expect(html).toContain('<div class="card-title">Slack</div>');
     expect(html).toContain(`/admin/agents/${AGENT.id}/members`);
   });
 
-  test("admin defaults to canManage", () => {
+  test("admin defaults to canManage and canAdminister", () => {
     expect(render(true)).toContain("Danger Zone");
+  });
+
+  test("canAdminister alone gates the Danger Zone", () => {
+    expect(render(false, { canManage: true, canAdminister: true })).toContain(
+      "Danger Zone",
+    );
+    expect(
+      render(false, { canManage: true, canAdminister: false }),
+    ).not.toContain("Danger Zone");
+    expect(render(true, { canAdminister: false })).not.toContain("Danger Zone");
+  });
+
+  test("member (canManage, no canAdminister) sees MCP add form and no delete-agent form", () => {
+    const html = render(false, {
+      canManage: true,
+      section: "integrations",
+      mcpServers: [],
+    });
+    expect(html).toMatch(
+      /<form[^>]*action="\/admin\/agents\/[^"]*mcp-servers"/i,
+    );
+    expect(html).not.toContain(`/admin/agents/${AGENT.id}/delete`);
   });
 
   test("without canManage no section renders a POST form; with it they do", () => {
     const sections = [
       "general",
       "automation",
-      "configuration",
+      "environment",
+      "integrations",
       "access",
-      "extensions",
+      "policy",
     ] as const;
     for (const section of sections) {
       const member = render(false, { section });
@@ -4460,15 +4639,74 @@ describe("renderNewLocalAgentPage — self-serve account user (SSP-4.2)", () => 
 });
 
 describe("renderAgentsPage zero-quota notice (SSP-3.2)", () => {
-  test("replaces the create CTA with the notice and a disabled button", () => {
-    const html = renderAgentsPage([], "u@x.com", true, "UTC", {
+  test("replaces the create CTA with the notice and no button", () => {
+    const html = renderAgentsPage([], "u@x.com", false, "UTC", {
       zeroQuotaNotice: renderZeroQuotaNotice(),
     });
     expect(html).toContain("This account has reached its agent limit.");
-    expect(html).toContain("disabled");
-    expect(html).not.toContain(
-      '<a href="/admin/agents/new" class="btn btn-primary">',
-    );
+    expect(html).not.toContain("disabled");
+    expect(html).not.toContain("+ New agent");
+    expect(html).not.toContain("Create one");
+  });
+});
+
+describe("renderAgentsPage create button per viewer (config-ux-2.6)", () => {
+  const NEW =
+    '<a href="/admin/agents/new" class="btn btn-primary">+ New agent</a>';
+  const LIMIT = "This account has reached its agent limit.";
+  const agent = {
+    id: "a1",
+    name: "Agent One",
+    slackId: null,
+    createdAt: new Date("2024-01-01"),
+  } as never;
+
+  test("platform admin always sees the button", () => {
+    const html = renderAgentsPage([agent], "u@x.com", true, "UTC");
+    expect(html).toContain(NEW);
+    expect(html).not.toContain(LIMIT);
+  });
+
+  test("owner below the limit sees the button", () => {
+    const html = renderAgentsPage([agent], "u@x.com", false, "UTC", {
+      canCreateAgent: true,
+    });
+    expect(html).toContain(NEW);
+    expect(html).not.toContain(LIMIT);
+  });
+
+  test("owner at the limit sees the notice and no button", () => {
+    const html = renderAgentsPage([agent], "u@x.com", false, "UTC", {
+      canCreateAgent: false,
+      zeroQuotaNotice: renderZeroQuotaNotice(),
+    });
+    expect(html).toContain(LIMIT);
+    expect(html).not.toContain("+ New agent");
+  });
+
+  test("owner at zero with no agents sees the notice, no button, no create link", () => {
+    const html = renderAgentsPage([], "u@x.com", false, "UTC", {
+      canCreateAgent: false,
+      zeroQuotaNotice: renderZeroQuotaNotice(),
+    });
+    expect(html).toContain(LIMIT);
+    expect(html).not.toContain("+ New agent");
+    expect(html).not.toContain("Create one");
+  });
+
+  test("member never sees the button, notice or create link", () => {
+    const html = renderAgentsPage([], "u@x.com", false, "UTC", {
+      canCreateAgent: false,
+    });
+    expect(html).not.toContain("+ New agent");
+    expect(html).not.toContain(LIMIT);
+    expect(html).not.toContain("Create one");
+  });
+
+  test("empty state offers Create one only to viewers who can create", () => {
+    expect(
+      renderAgentsPage([], "u@x.com", false, "UTC", { canCreateAgent: true }),
+    ).toContain("Create one");
   });
 });
 
@@ -4479,6 +4717,34 @@ describe("renderNewLocalAgentPage — Anthropic federation (WIF-2.1)", () => {
     const html = renderNewLocalAgentPage(USER_NAME, types);
     expect(html).toContain('name="claudeCodeOauthToken"');
     expect(html).toContain('name="anthropicApiKey"');
+  });
+
+  test("offers a runtime selector defaulting to claude with Codex fields", () => {
+    const html = renderNewLocalAgentPage(USER_NAME, types);
+    expect(html).toMatch(
+      /<input type="radio" name="agentRuntime" value="claude" checked/,
+    );
+    expect(html).toMatch(
+      /<input type="radio" name="agentRuntime" value="codex"/,
+    );
+    expect(html).toContain('name="codexApiKey"');
+    expect(html).toMatch(/<input[^>]*name="codexApiKey"[^>]*type="password"/);
+    expect(html).toContain('name="codexModel"');
+  });
+
+  test("federation hides Claude fields but keeps the Codex ones", () => {
+    const html = renderNewLocalAgentPage(USER_NAME, types, {
+      anthropicFederationEnabled: true,
+    });
+    expect(html).toContain('name="codexApiKey"');
+  });
+
+  test("prerequisites name the credential for each runtime", () => {
+    const html = renderNewLocalAgentPage(USER_NAME, types, {
+      selfServe: { remaining: 1, max: 2 },
+    });
+    expect(html).toContain("Claude API key or OAuth token");
+    expect(html).toContain("Codex API key");
   });
 
   test("omits the Claude credential fields when federation is enabled", () => {
@@ -4538,11 +4804,12 @@ describe("renderAgentDetailPage — platform-only page (no extension cards)", ()
 
   test("still renders every platform section nav entry", () => {
     for (const group of [
-      "General",
+      "Overview",
       "Automation",
-      "Configuration",
-      "Access",
-      "Extensions",
+      "Environment &amp; repos",
+      "Integrations",
+      "Access &amp; identity",
+      "Policy",
     ]) {
       expect(html).toContain(`>${group}</a>`);
     }
@@ -4550,11 +4817,11 @@ describe("renderAgentDetailPage — platform-only page (no extension cards)", ()
 });
 
 describe("renderAgentDetailPage — configuration card slots", () => {
-  const render = (configurationCardsHtml?: string[]) =>
+  const render = (environment?: string[]) =>
     renderAgentDetailPage(AGENT, {}, [], [], [], [], [], USER_NAME, true, {
       timezone: "UTC",
       now: new Date("2025-01-15T00:00:00Z"),
-      ...(configurationCardsHtml ? { configurationCardsHtml } : {}),
+      ...(environment ? { sectionCardsHtml: { environment } } : {}),
     });
 
   test("no or empty configuration cards renders the page byte-identically", () => {
@@ -4590,7 +4857,7 @@ describe("renderAgentDetailPage — configuration card slots", () => {
       {
         timezone: "UTC",
         extensionCardsHtml: ['<div class="card">hdr</div>'],
-        configurationCardsHtml: ['<div class="card">cfg</div>'],
+        sectionCardsHtml: { environment: ['<div class="card">cfg</div>'] },
       },
     );
     // Header cards live on General; config cards render only on Configuration.
@@ -4599,6 +4866,66 @@ describe("renderAgentDetailPage — configuration card slots", () => {
     expect(html.indexOf("hdr")).toBeLessThan(statStrip);
     expect(html).not.toContain(">cfg<");
   });
+});
+
+describe("renderAgentDetailSection — deprecated configurationCardsHtml", () => {
+  const env = (extra: Record<string, unknown>) =>
+    renderAgentDetailSection(AGENT, {}, [], [], [], [], [], USER_NAME, true, {
+      timezone: "UTC",
+      section: "environment",
+      ...extra,
+    });
+
+  test("legacy cards still render in the environment section", () => {
+    const html = env({
+      configurationCardsHtml: ['<div id="legacy-cfg">L</div>'],
+    });
+    expect(html).toContain('id="legacy-cfg"');
+  });
+
+  test("renders after sectionCardsHtml.environment when both are given", () => {
+    const html = env({
+      sectionCardsHtml: { environment: ['<div id="new-env">N</div>'] },
+      configurationCardsHtml: ['<div id="legacy-cfg">L</div>'],
+    });
+    expect(html.indexOf('id="new-env"')).toBeGreaterThan(-1);
+    expect(html.indexOf('id="legacy-cfg"')).toBeGreaterThan(
+      html.indexOf('id="new-env"'),
+    );
+  });
+});
+
+describe("renderAgentDetailSection — extension cards per section", () => {
+  const section = (s: AgentSection) =>
+    renderAgentDetailSection(AGENT, {}, [], [], [], [], [], USER_NAME, true, {
+      timezone: "UTC",
+      section: s,
+      sectionCardsHtml: {
+        environment: ['<div id="x-env">e</div>'],
+        integrations: ['<div id="x-int">i</div>'],
+        access: ['<div id="x-acc">a</div>'],
+        policy: ['<div id="x-pol">p</div>'],
+      },
+    });
+  const ids = ["x-env", "x-int", "x-acc", "x-pol"];
+
+  for (const [s, own] of [
+    ["environment", "x-env"],
+    ["integrations", "x-int"],
+    ["access", "x-acc"],
+    ["policy", "x-pol"],
+  ] as const) {
+    test(`${s}: renders its own card at the end and no other section's`, () => {
+      const html = section(s);
+      expect(html).toContain(`id="${own}"`);
+      for (const id of ids.filter((i) => i !== own)) {
+        expect(html).not.toContain(`id="${id}"`);
+      }
+      expect(html.indexOf(`id="${own}"`)).toBeGreaterThan(
+        html.lastIndexOf('class="card"'),
+      );
+    });
+  }
 });
 
 describe("queue-activity links (AEP-3.6)", () => {
@@ -4883,6 +5210,29 @@ describe("deriveAgentSetupSteps with the GitHub App table (multi-github-apps 1.5
   });
 });
 
+describe("deriveAgentSetupSteps with the runtime credential record", () => {
+  const slack = (steps: ReturnType<typeof deriveAgentSetupSteps>) =>
+    steps.find((st) => st.id === "slack")?.connected;
+
+  test("SLACK_APP_TOKEN in the record counts as connected", () => {
+    expect(
+      slack(deriveAgentSetupSteps("a1", {}, null, ["SLACK_APP_TOKEN"])),
+    ).toBe(true);
+  });
+
+  test("a bundle-only key does not count (the runtime ignores it), and neither is not connected", () => {
+    expect(
+      slack(deriveAgentSetupSteps("a1", { SLACK_APP_TOKEN: "***" }, null, [])),
+    ).toBe(false);
+    expect(
+      slack(deriveAgentSetupSteps("a1", { SLACK_APP_TOKEN: "***" }, null)),
+    ).toBe(false);
+    expect(
+      slack(deriveAgentSetupSteps("a1", {}, null, ["SLACK_BOT_TOKEN"])),
+    ).toBe(false);
+  });
+});
+
 // ─── renderAgentDetailPage — per-cron help tooltips ──────────────────────────
 
 describe("renderAgentDetailPage — cron help tooltips", () => {
@@ -4973,21 +5323,17 @@ describe("renderAgentDetailPage — help tooltips", () => {
     );
   const count = (html: string, needle: string) => html.split(needle).length - 1;
   const EXPECTED: Record<(typeof AGENT_SECTIONS)[number], string[]> = {
-    general: [],
+    general: ["template-following-detached", "template-row-source"],
     automation: [
       "cron-system-vs-custom",
       "cron-schedule",
       "cron-precheck",
       "cron-target",
     ],
-    configuration: [
-      "template-following-detached",
-      "template-row-source",
-      "repo-uncovered",
-      "agent-policy",
-    ],
+    environment: ["repo-uncovered"],
     access: ["owner-identities", "task-store-tokens"],
-    extensions: [
+    policy: ["agent-policy"],
+    integrations: [
       "tools-pattern",
       "plugins",
       "marketplace-ref",
@@ -5003,8 +5349,8 @@ describe("renderAgentDetailPage — help tooltips", () => {
     }
   }
 
-  test("extensions section tools-pattern tip carries the unscoped Bash warning", () => {
-    const html = renderSection("extensions");
+  test("integrations section tools-pattern tip carries the unscoped Bash warning", () => {
+    const html = renderSection("integrations");
     expect(html).toContain("Unscoped Bash and the web tools");
   });
 
@@ -5036,6 +5382,7 @@ describe("renderAgentDetailSection: template setting drift", () => {
     detached: boolean;
     settingDrift?: {
       key: "restrictSlackToMembers";
+      action: "apply" | "leave" | "adopt" | "unchanged";
       agentValue: boolean;
       templateValue: boolean;
     }[];
@@ -5044,34 +5391,222 @@ describe("renderAgentDetailSection: template setting drift", () => {
       timezone: "UTC",
       template: { detached: template.detached },
       templateSettingDrift: template.settingDrift,
-      section: "configuration",
+      section: "general",
     });
   const DRIFT = [
     {
       key: "restrictSlackToMembers" as const,
+      action: "apply" as const,
       agentValue: false,
       templateValue: true,
     },
   ];
 
-  test("drift shows the note and the apply button", () => {
+  test("drift shows the note and the Sync link, never an apply button", () => {
     const html = render({ detached: false, settingDrift: DRIFT });
     expect(html).toContain('id="template-setting-drift"');
     expect(html).toContain("Restrict Slack to members");
-    expect(html).toContain(`/admin/agents/${AGENT.id}/template/apply-settings`);
-    expect(html).toContain("Apply template settings");
+    expect(html).toContain(`href="/admin/agents/${AGENT.id}/template/sync"`);
+    expect(html).not.toContain("apply-settings");
+    expect(html).not.toContain("Apply template settings");
   });
 
-  test("no drift hides both", () => {
+  test("a setting customized on the agent does not show the apply note", () => {
+    const html = render({
+      detached: false,
+      settingDrift: DRIFT.map((d) => ({ ...d, action: "leave" as const })),
+    });
+    expect(html).not.toContain("template-setting-drift");
+  });
+
+  test("following shows Sync, Reset and Stop following", () => {
+    const html = render({ detached: false, settingDrift: [] });
+    expect(html).toContain("Sync with template");
+    expect(html).toContain(`href="/admin/agents/${AGENT.id}/template/reset"`);
+    expect(html).toContain("Stop following template");
+    expect(html).not.toContain("Detach from template");
+    expect(html).not.toContain("Reset all to template");
+  });
+
+  test("no drift hides the note", () => {
     const html = render({ detached: false, settingDrift: [] });
     expect(html).not.toContain("template-setting-drift");
     expect(html).not.toContain("apply-settings");
   });
 
-  test("detached hides both even with drift", () => {
+  test("detached hides the note, offers Sync and Follow again", () => {
     const html = render({ detached: true, settingDrift: DRIFT });
     expect(html).not.toContain("template-setting-drift");
     expect(html).not.toContain("apply-settings");
+    expect(html).toContain("Sync with template");
+    expect(html).toContain("Follow template again");
+    expect(html).not.toContain("Stop following template");
+    expect(html).not.toContain(`/template/reset"`);
+  });
+
+  test("an entry without an action counts as apply", () => {
+    const html = render({
+      detached: false,
+      settingDrift: DRIFT.map(({ action: _a, ...d }) => d) as never,
+    });
+    expect(html).toContain('id="template-setting-drift"');
+  });
+});
+
+// ─── renderTemplateSyncPage: MCP servers (CFGUX-10.3) ─────────────────────────
+
+describe("renderTemplateSyncPage: MCP servers", () => {
+  const zero = { created: 0, updated: 0, adopted: 0, deleted: 0 };
+  const render = (preview: Partial<TemplateReconcilePreview>) =>
+    renderTemplateSyncPage(USER_NAME, {
+      agent: { id: AGENT.id, name: AGENT.name },
+      detached: false,
+      preview: {
+        agentId: AGENT.id,
+        status: "reconciled",
+        counts: { env: zero, tool: zero, plugin: zero, cron: zero },
+        systemCrons: { created: 0, updated: 0, deleted: 0 },
+        conflicts: [],
+        toolsEmptyGuarded: false,
+        settings: [],
+        leftAlone: { env: 0, tool: 0, plugin: 0, cron: 0, marketplace: 0 },
+        ...preview,
+      } as TemplateReconcilePreview,
+    });
+
+  test("shows the MCP server row when the preview reports it", () => {
+    const html = render({
+      counts: {
+        env: zero,
+        tool: zero,
+        plugin: zero,
+        cron: zero,
+        mcpServer: { created: 2, updated: 1, adopted: 0, deleted: 1 },
+      },
+      leftAlone: {
+        env: 0,
+        tool: 0,
+        plugin: 0,
+        cron: 0,
+        marketplace: 0,
+        mcpServer: 3,
+      },
+    });
+    expect(html).toContain('data-kind="mcpServer" data-left-alone="3"');
+    expect(html).toContain("<td>MCP servers</td>");
+    expect(html).toContain("<td>2</td><td>1</td><td>0</td><td>1</td>");
+  });
+
+  test("omits the row for a result without MCP server counts", () => {
+    expect(render({})).not.toContain('data-kind="mcpServer"');
+  });
+
+  test("shows the credential route row and names a rotation, never a value (CFGUX-10.5)", () => {
+    const html = render({
+      counts: {
+        env: zero,
+        tool: zero,
+        plugin: zero,
+        cron: zero,
+        credentialRoute: { created: 1, updated: 2, adopted: 0, deleted: 0 },
+      },
+      leftAlone: {
+        env: 0,
+        tool: 0,
+        plugin: 0,
+        cron: 0,
+        marketplace: 0,
+        credentialRoute: 1,
+      },
+      rotated: [{ kind: "credentialRoute", key: "widgets" }],
+    });
+    expect(html).toContain('data-kind="credentialRoute" data-left-alone="1"');
+    expect(html).toContain("<td>Credential routes</td>");
+    expect(html).toContain('id="template-sync-rotated"');
+    expect(html).toContain('data-key="widgets"');
+    expect(html).toContain("credential rotated");
+  });
+
+  test("omits the credential route row and rotations when not reported", () => {
+    const html = render({});
+    expect(html).not.toContain('data-kind="credentialRoute"');
+    expect(html).not.toContain("template-sync-rotated");
+  });
+});
+
+// ─── renderTemplateSyncPage: settings ─────────────────────────────────────────
+
+describe("renderTemplateSyncPage: settings", () => {
+  const zero = { created: 0, updated: 0, adopted: 0, deleted: 0 };
+  const render = (settings: TemplateReconcilePreview["settings"]) =>
+    renderTemplateSyncPage(USER_NAME, {
+      agent: { id: AGENT.id, name: AGENT.name },
+      detached: false,
+      preview: {
+        agentId: AGENT.id,
+        status: "reconciled",
+        counts: { env: zero, tool: zero, plugin: zero, cron: zero },
+        systemCrons: { created: 0, updated: 0, deleted: 0 },
+        conflicts: [],
+        toolsEmptyGuarded: false,
+        settings,
+        leftAlone: { env: 0, tool: 0, plugin: 0, cron: 0, marketplace: 0 },
+      },
+    });
+
+  test("shows apply, leave and adopt and hides unchanged", () => {
+    const html = render([
+      {
+        key: "restrictSlackToMembers",
+        action: "apply",
+        agentValue: false,
+        templateValue: true,
+      },
+      {
+        key: "reviewOnRequest",
+        action: "leave",
+        agentValue: false,
+        templateValue: true,
+      },
+      {
+        key: "restrictSlackToMembers",
+        action: "adopt",
+        agentValue: true,
+        templateValue: true,
+      },
+      {
+        key: "reviewOnRequest",
+        action: "unchanged",
+        agentValue: true,
+        templateValue: true,
+      },
+    ]);
+    const items = html.match(/<li data-setting-action="[^"]+">.*?<\/li>/g);
+    expect(items?.length).toBe(3);
+    expect(items?.[0]).toContain('data-setting-action="apply"');
+    expect(items?.[0]).toContain("Restrict Slack to members");
+    expect(items?.[0]).toContain("will become");
+    expect(items?.[1]).toContain('data-setting-action="leave"');
+    expect(items?.[1]).toContain("Review on request");
+    expect(items?.[1]).toContain("customized on the agent");
+    expect(items?.[1]).toContain("left as is");
+    expect(items?.[2]).toContain('data-setting-action="adopt"');
+    expect(items?.[2]).toContain("recorded as applied");
+    expect(html).not.toContain('data-setting-action="unchanged"');
+    expect(html).not.toContain("No settings differ from the template.");
+  });
+
+  test("only unchanged settings show the no-difference note", () => {
+    const html = render([
+      {
+        key: "reviewOnRequest",
+        action: "unchanged",
+        agentValue: true,
+        templateValue: true,
+      },
+    ]);
+    expect(html).toContain("No settings differ from the template.");
+    expect(html).not.toContain("data-setting-action");
   });
 });
 
@@ -5117,5 +5652,379 @@ describe("page-level help tooltips", () => {
 
   test("the agent page header has no page tooltip without help", () => {
     expect(detail()).not.toContain("data-page-help");
+  });
+});
+
+// ─── renderAgentDetailSection — source labels (config-ux 6.3) ────────────────
+
+describe("renderAgentDetailSection — source labels", () => {
+  const render = (
+    section: (typeof AGENT_SECTIONS)[number],
+    layerOf?: (kind: string, key: string) => never,
+  ) =>
+    renderAgentDetailSection(
+      AGENT,
+      {},
+      [
+        SYSTEM_CRON,
+        { ...CUSTOM_CRON, name: "tpl-cron", source: "template" },
+        { ...CUSTOM_CRON, name: "mine", source: "custom" },
+      ],
+      [{ ...TOOL_ENABLED, source: "template" }],
+      [TOKEN_ACTIVE],
+      [{ ...PLUGIN_ENABLED, source: "custom" }],
+      [],
+      USER_NAME,
+      true,
+      {
+        timezone: "UTC",
+        template: { detached: false, ...(layerOf ? { layerOf } : {}) },
+        section,
+      },
+    );
+
+  test("system crons are Built-in; template and custom crons use the new strings", () => {
+    const html = render(
+      "automation",
+      (kind, key) =>
+        (kind === "cron" && key === "tpl-cron"
+          ? "account"
+          : undefined) as never,
+    );
+    expect(html).toContain('data-source="built-in">Built-in<');
+    expect(html).toContain('data-source="template">Template<');
+    expect(html).toContain('data-source="custom">Custom<');
+    expect(html).not.toContain(">template</span>");
+    expect(html).not.toContain(">custom</span>");
+  });
+
+  test("a template tool won by the specialist default is Built-in", () => {
+    const html = render(
+      "integrations",
+      (kind) => (kind === "tool" ? "specialty-default" : undefined) as never,
+    );
+    expect(html).toContain('data-source="built-in">Built-in<');
+  });
+});
+
+describe("renderTemplateSyncPage: repos (CFGUX-8.4)", () => {
+  const zero = { created: 0, updated: 0, adopted: 0, deleted: 0 };
+  const render = (repos?: TemplateReconcilePreview["repos"]) =>
+    renderTemplateSyncPage(USER_NAME, {
+      agent: { id: AGENT.id, name: AGENT.name },
+      detached: false,
+      preview: {
+        agentId: AGENT.id,
+        status: "reconciled",
+        counts: { env: zero, tool: zero, plugin: zero, cron: zero },
+        systemCrons: { created: 0, updated: 0, deleted: 0 },
+        conflicts: [],
+        toolsEmptyGuarded: false,
+        settings: [],
+        ...(repos ? { repos } : {}),
+        leftAlone: { env: 0, tool: 0, plugin: 0, cron: 0, marketplace: 0 },
+      },
+    });
+
+  test("lists added, removed-on-agent and no-longer-in-template repos", () => {
+    const html = render({
+      add: ["acme/new"],
+      removedOnAgent: ["acme/gone"],
+      noLongerInTemplate: ["acme/old"],
+      nextApplied: [],
+    });
+    expect(html).toMatch(
+      /data-repo-action="add"[^>]*>.*acme\/new.*will be added/,
+    );
+    expect(html).toContain("left alone (removed on the agent)");
+    expect(html).toContain("no longer in template; remove it manually");
+  });
+
+  test("renders no Repos section when nothing applies", () => {
+    expect(render()).not.toContain("template-sync-repos");
+    expect(
+      render({
+        add: [],
+        removedOnAgent: [],
+        noLongerInTemplate: [],
+        nextApplied: [],
+      }),
+    ).not.toContain("template-sync-repos");
+  });
+});
+
+describe("renderTemplateSyncPage: members (CFGUX-10.2)", () => {
+  const zero = { created: 0, updated: 0, adopted: 0, deleted: 0 };
+  const render = (members?: TemplateReconcilePreview["members"]) =>
+    renderTemplateSyncPage(USER_NAME, {
+      agent: { id: AGENT.id, name: AGENT.name },
+      detached: false,
+      preview: {
+        agentId: AGENT.id,
+        status: "reconciled",
+        counts: { env: zero, tool: zero, plugin: zero, cron: zero },
+        systemCrons: { created: 0, updated: 0, deleted: 0 },
+        conflicts: [],
+        toolsEmptyGuarded: false,
+        settings: [],
+        ...(members ? { members } : {}),
+        leftAlone: { env: 0, tool: 0, plugin: 0, cron: 0, marketplace: 0 },
+      },
+    });
+
+  test("lists added, cannot-add, removed-on-agent and no-longer-in-template members", () => {
+    const html = render({
+      add: ["new@example.com"],
+      cannotAdd: ["stranger@example.com"],
+      removedOnAgent: ["gone@example.com"],
+      noLongerInTemplate: ["old@example.com"],
+      nextApplied: [],
+    });
+    expect(html).toContain('id="template-sync-members"');
+    expect(html).toMatch(
+      /data-member-action="add"[^>]*>.*new@example\.com.*will be added/,
+    );
+    expect(html).toMatch(
+      /data-member-action="cannot-add"[^>]*>.*stranger@example\.com.*cannot be added \(no account membership\); not applied/,
+    );
+    expect(html).toMatch(
+      /data-member-action="removed-on-agent"[^>]*>.*gone@example\.com.*left alone \(removed on the agent\)/,
+    );
+    expect(html).toMatch(
+      /data-member-action="no-longer-in-template"[^>]*>.*old@example\.com.*no longer in template; remove manually/,
+    );
+  });
+
+  test("escapes member emails", () => {
+    const html = render({
+      add: ["<b>x@example.com"],
+      cannotAdd: [],
+      removedOnAgent: [],
+      noLongerInTemplate: [],
+      nextApplied: [],
+    });
+    expect(html).toContain("&lt;b&gt;x@example.com");
+    expect(html).not.toContain("<b>x@example.com");
+  });
+
+  test("renders no Members section when nothing applies", () => {
+    expect(render()).not.toContain("template-sync-members");
+    expect(
+      render({
+        add: [],
+        cannotAdd: [],
+        removedOnAgent: [],
+        noLongerInTemplate: [],
+        nextApplied: [],
+      }),
+    ).not.toContain("template-sync-members");
+  });
+});
+
+describe("renderAgentDetailPage — inline help sentences", () => {
+  const html = renderAgentDetailPage(
+    AGENT,
+    {},
+    [],
+    [],
+    [],
+    [],
+    [],
+    USER_NAME,
+    true,
+    {
+      timezone: "UTC",
+      githubApp: {
+        appId: "123",
+        slug: null,
+        clientId: null,
+        installationId: null,
+      },
+    },
+  );
+  const inlineIds = [
+    "restrict-slack-to-members",
+    "review-author-allowlist",
+    "patch-author-allowlist",
+    "policy-auto-post-reviews",
+    "policy-allow-self-review",
+    "policy-cleanup-merged-worktrees",
+    "policy-review-on-request",
+    "policy-min-confidence",
+    "policy-max-findings",
+    "policy-cleanup-after-days",
+    "policy-review-retention-days",
+    "policy-signed-commits",
+  ] as const;
+
+  for (const id of inlineIds) {
+    test(`shows the inline sentence for ${id}`, () => {
+      expect(html).toContain(`data-inline-help="${id}"`);
+      expect(html).toContain(INLINE_HELP[id]);
+    });
+  }
+
+  test("tooltips still render beside the inline sentences", () => {
+    for (const id of ["restrict-slack-to-members", "agent-policy"] as const) {
+      expect(html).toContain(`id="help-${id}"`);
+    }
+  });
+
+  test("the allowlist sentences state the empty-list behaviour found in code", () => {
+    expect(INLINE_HELP["review-author-allowlist"]).toContain("empty list");
+    expect(INLINE_HELP["patch-author-allowlist"]).toContain("only its own");
+    expect(getHelpEntry("review-author-allowlist")?.summary).toContain(
+      "empty list means every author",
+    );
+    expect(getHelpEntry("patch-author-allowlist")?.summary).not.toContain(
+      "never patched",
+    );
+  });
+});
+
+// ─── renderAgentDetailPage — Codex runtime ───────────────────────────────────
+
+describe("renderAgentDetailPage — Codex runtime", () => {
+  const CUSTOM_TOOL: ToolItem = {
+    id: "t1",
+    pattern: "Bash(git:*)",
+    enabled: true,
+    source: "custom",
+    createdAt: new Date("2025-01-15T00:00:00Z"),
+  };
+  const TEMPLATE_TOOL: ToolItem = {
+    ...CUSTOM_TOOL,
+    id: "t2",
+    source: "template",
+  };
+  const render = (env: Record<string, string>, tools: ToolItem[]): string =>
+    renderAgentDetailPage(AGENT, env, [], tools, [], [], [], USER_NAME, true, {
+      timezone: "UTC",
+    });
+
+  test("shows the runtime selector with the current runtime selected", () => {
+    const html = render({ SHIPWRIGHT_AGENT_RUNTIME: "codex" }, []);
+    expect(html).toContain('id="agent-runtime-select"');
+    expect(html).toContain('<option value="codex" selected>');
+  });
+
+  test("Plugins card carries a runtime caveat on codex but not claude", () => {
+    const codex = render({ SHIPWRIGHT_AGENT_RUNTIME: "codex" }, []);
+    expect(codex).toContain('data-plugin-runtime-caveat="codex"');
+    expect(render({ SHIPWRIGHT_AGENT_RUNTIME: "claude" }, [])).not.toContain(
+      "data-plugin-runtime-caveat",
+    );
+    expect(render({}, [])).not.toContain("data-plugin-runtime-caveat");
+  });
+
+  test("shows a Codex model input and a secret Codex API key input", () => {
+    const html = render(
+      {
+        SHIPWRIGHT_AGENT_RUNTIME: "codex",
+        CODEX_MODEL: "codex-model-x",
+        CODEX_API_KEY: "***",
+      },
+      [],
+    );
+    expect(html).toContain(
+      '<input type="hidden" name="key" value="CODEX_MODEL" />\n        <input type="hidden" name="secret" value="false" />',
+    );
+    expect(html).toMatch(
+      /id="agent-codex-model" name="value" type="text"[^>]*value="codex-model-x"/,
+    );
+    expect(html).toContain(
+      '<input type="hidden" name="key" value="CODEX_API_KEY" />\n        <input type="hidden" name="secret" value="true" />',
+    );
+    expect(html).toContain(
+      'id="agent-codex-api-key" name="value" type="password"',
+    );
+    expect(html).toContain("Set \u2014 enter a new value to replace");
+    // The masked value is never echoed back into the password input.
+    expect(html).not.toMatch(/id="agent-codex-api-key"[^>]*value="/);
+  });
+
+  test("shows the selected runtime's group and tucks the other away", () => {
+    const codex = render({ SHIPWRIGHT_AGENT_RUNTIME: "codex" }, []);
+    expect(codex).toContain(
+      'id="runtime-fields-codex" data-runtime-group="codex" style="display:"',
+    );
+    expect(codex).toContain(
+      'id="runtime-fields-claude" data-runtime-group="claude" style="display:none"',
+    );
+    const claude = render({}, []);
+    expect(claude).toContain(
+      'id="runtime-fields-claude" data-runtime-group="claude" style="display:"',
+    );
+    expect(claude).toContain(
+      'id="runtime-fields-codex" data-runtime-group="codex" style="display:none"',
+    );
+    expect(claude).toContain("data-runtime-group");
+    expect(claude).toMatch(/id="agent-runtime-select"[^>]*onchange=/);
+  });
+
+  test("shows the Claude fields with credentials masked", () => {
+    const html = render(
+      {
+        ANTHROPIC_MODEL: "model-a",
+        ANTHROPIC_FALLBACK_MODEL: "model-b",
+        ANTHROPIC_EFFORT_LEVEL: "high",
+        ANTHROPIC_API_KEY: "***",
+      },
+      [],
+    );
+    expect(html).toMatch(/id="agent-claude-model"[^>]*value="model-a"/);
+    expect(html).toMatch(
+      /id="agent-claude-fallback-model"[^>]*value="model-b"/,
+    );
+    expect(html).toMatch(/id="agent-claude-effort"[^>]*value="high"/);
+    expect(html).toContain(
+      'id="agent-claude-api-key" name="value" type="password"',
+    );
+    expect(html).toContain(
+      'id="agent-claude-oauth-token" name="value" type="password"',
+    );
+    expect(html).not.toMatch(/id="agent-claude-api-key"[^>]*value="/);
+    expect(html).not.toMatch(/id="agent-claude-oauth-token"[^>]*value="/);
+  });
+
+  test("hides the Claude credential fields under federation", () => {
+    const html = renderAgentDetailPage(
+      AGENT,
+      { ANTHROPIC_MODEL: "model-a" },
+      [],
+      [],
+      [],
+      [],
+      [],
+      USER_NAME,
+      true,
+      { timezone: "UTC", anthropicFederationEnabled: true },
+    );
+    expect(html).toContain('id="agent-claude-model"');
+    expect(html).not.toContain('id="agent-claude-api-key"');
+    expect(html).not.toContain('id="agent-claude-oauth-token"');
+    expect(html).toContain('id="agent-codex-api-key"');
+  });
+
+  test("warns for runtime codex with a custom tool row", () => {
+    const html = render({ SHIPWRIGHT_AGENT_RUNTIME: "codex" }, [CUSTOM_TOOL]);
+    expect(html).toContain('id="codex-tool-rule-warning"');
+    expect(html).toContain("the container is the boundary");
+  });
+
+  test("no warning for runtime claude, or when unset", () => {
+    expect(
+      render({ SHIPWRIGHT_AGENT_RUNTIME: "claude" }, [CUSTOM_TOOL]),
+    ).not.toContain("codex-tool-rule-warning");
+    expect(render({}, [CUSTOM_TOOL])).not.toContain("codex-tool-rule-warning");
+  });
+
+  test("no warning for runtime codex with no custom tool rows", () => {
+    expect(render({ SHIPWRIGHT_AGENT_RUNTIME: "codex" }, [])).not.toContain(
+      "codex-tool-rule-warning",
+    );
+    expect(
+      render({ SHIPWRIGHT_AGENT_RUNTIME: "codex" }, [TEMPLATE_TOOL]),
+    ).not.toContain("codex-tool-rule-warning");
   });
 });

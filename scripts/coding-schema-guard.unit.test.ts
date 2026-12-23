@@ -13,12 +13,7 @@ const ROOT = resolve(import.meta.dir, "..");
 const PLATFORM_DIRS = ["runtime", "admin", "lib", "chat"];
 const NON_PRODUCTION = /\.(?:unit|integration|smoke|e2e)\.test\.|\.fixtures\./;
 
-const CODING_MODELS = [
-  "AgentWorkQueueSnapshot",
-  "AgentPhaseMethodology",
-  "SessionFollow",
-  "SessionAlertState",
-];
+const CODING_MODELS = ["AgentWorkQueueSnapshot", "AgentPhaseMethodology"];
 const CODING_COLUMNS = [
   "reviewAuthorAllowlist",
   "patchAuthorAllowlist",
@@ -26,12 +21,22 @@ const CODING_COLUMNS = [
   "allowSelfReview",
   "minConfidence",
   "maxFindings",
+  "reviewOnRequest",
+  "reviewRetentionDays",
 ];
 
-/** Agents API plumbing, audit settings detail and the extension seam that may carry coding columns. */
+/**
+ * Agents API plumbing, audit settings detail, template settings plumbing
+ * (the template field registry, its shared policy validators and the templates console page) and the
+ * extension seam that may carry coding columns.
+ */
 const COLUMN_ALLOWLIST = new Set([
   "admin/src/admin-ui-pages.ts",
+  "admin/src/admin-ui-templates-pages.ts",
   "admin/src/admin-ui.ts",
+  "admin/src/agent-template-coverage.ts",
+  "admin/src/agent-policy-validators.ts",
+  "admin/src/agent-template-fields.ts",
   "admin/src/agents-api.ts",
   "admin/src/agents.ts",
   "admin/src/api.ts",

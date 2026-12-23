@@ -1,5 +1,7 @@
 # App Vitals Agent
 
+![agent readiness: Level 1](docs/readiness-badges/level-1.svg)
+
 An open-source platform for running always-on AI agents: the agent runtime, the admin service that provisions and configures agents, and the libraries they share.
 
 | Directory | Package | What it is |
@@ -7,10 +9,11 @@ An open-source platform for running always-on AI agents: the agent runtime, the 
 | `runtime/` | `@app-vitals/agent-runtime` | The agent process: startup sequence, Slack and cron handling, Claude Code sessions, health probe |
 | `admin/` | `@app-vitals/agent-admin` | CRUD API and UI for agents, env vars, cron jobs, tokens, tools and plugins (Hono + Prisma + Postgres) |
 | `lib/` | `@app-vitals/agent-lib` | Small modules shared by the runtime and the admin |
+| `chat/` | `@app-vitals/agent-chat` (private) | Chat service: Postgres-backed Thread/Message store and scoped tokens; see [docs/chat-service.md](docs/chat-service.md) |
 | `agent-types/` | | Agent-type definitions and the JSON schema they validate against |
 | `charts/agent-platform/` | | Helm library chart with the templates shared by platform deployments; see [docs/library-chart.md](docs/library-chart.md) |
 
-All three packages ship TypeScript source and are MIT licensed.
+The runtime, admin and lib packages ship TypeScript source; all of it is MIT licensed.
 
 ## Images
 
@@ -18,12 +21,14 @@ All three packages ship TypeScript source and are MIT licensed.
 |---|---|
 | `ghcr.io/app-vitals/agent` | `runtime/Dockerfile` |
 | `ghcr.io/app-vitals/agent-admin` | `admin/Dockerfile` |
+| `ghcr.io/app-vitals/agent-chat` | `chat/Dockerfile` |
 
-Build either one from the repository root:
+Build any of them from the repository root:
 
 ```bash
 docker build -f runtime/Dockerfile -t agent .
 docker build -f admin/Dockerfile -t agent-admin .
+docker build -f chat/Dockerfile -t agent-chat .
 ```
 
 ### Building on the runtime image
@@ -41,7 +46,7 @@ CI enforces the contract with `runtime/base-image-contract.smoke.test.ts`.
 bun install
 bun run lint
 bun run typecheck
-bun run check:boundary   # no import may leave runtime/, admin/, lib/ and agent-types/; plus the coding-vs-platform gate
+bun run check:boundary   # no import may leave runtime/, admin/, chat/, lib/ and agent-types/; plus the coding-vs-platform gate
 bun run test               # unit layer
 bun run test:integration
 bun run test:smoke

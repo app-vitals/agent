@@ -23,6 +23,17 @@ describe("sanitizeAuditDetail", () => {
     ).toEqual({ envKeys: ["FOO", "BAR"], ids: ["a", "b"], tokenId: "tok_1" });
   });
 
+  test("keeps rotated credential names and drops value-shaped ones (CFGUX-10.5)", () => {
+    expect(sanitizeAuditDetail({ rotated: ["widgets"] })).toEqual({
+      rotated: ["widgets"],
+    });
+    const out = sanitizeAuditDetail({
+      rotated: ["widgets", "KEY=made-up-value"],
+    });
+    expect(out.rotated).toEqual(["widgets"]);
+    expect(out.dropped).toContain("rotated");
+  });
+
   test("drops over-long identifiers and caps list size", () => {
     const long = "x".repeat(AUDIT_DETAIL_MAX_STRING + 50);
     const out = sanitizeAuditDetail({
@@ -177,5 +188,28 @@ describe("sanitizeAuditDetail changes (before/after)", () => {
 
   test("non-object changes is dropped", () => {
     expect(sanitizeAuditDetail({ changes: [] }).dropped).toEqual(["changes"]);
+  });
+});
+
+describe("sanitizeAuditDetail member", () => {
+  test("keeps an email address or an id and records role changes", () => {
+    expect(sanitizeAuditDetail({ member: "a.b+c@x.com" }).member).toBe(
+      "a.b+c@x.com",
+    );
+    expect(sanitizeAuditDetail({ member: "mem_123" }).member).toBe("mem_123");
+    expect(
+      sanitizeAuditDetail({
+        changes: { role: { before: "member", after: null } },
+      }).changes,
+    ).toEqual({ role: { before: "member", after: null } });
+  });
+
+  test("drops free text and secret-prefixed values", () => {
+    const out = sanitizeAuditDetail({ member: "token=abc def" });
+    expect(out.member).toBeUndefined();
+    expect(out.dropped).toEqual(["member"]);
+    expect(sanitizeAuditDetail({ member: "sk-abc@x.com" }).member).toBe(
+      undefined,
+    );
   });
 });

@@ -1,0 +1,50 @@
+language js(typescript)
+
+// An exported const's declared type is its contract. An unannotated const
+// initialised with a literal infers a narrow type (`1`, `readonly ["a"]`,
+// `{ a: number }`) that silently changes when the value does, which the
+// breaking-change classifier cannot attribute to a declaration change.
+// Annotate data consts with a wide type (`export const A: number = 1`).
+//
+// Flags an exported const with no type annotation whose initializer is a
+// string, number, boolean or template literal, an array or object literal,
+// or an `as const` / `satisfies` expression wrapping one of those. Consts
+// initialised by a call, annotated consts, non-exported consts and generated
+// files are left alone. Keep a literal type only when another type is derived
+// from the const, and exempt that declaration with a `biome-ignore` comment
+// that gives the reason.
+JsExport(export_clause=JsVariableDeclarationClause(declaration=JsVariableDeclaration(declarators=$decls))) where {
+  $decls <: some bubble JsVariableDeclarator(variable_annotation=$ann, initializer=JsInitializerClause(expression=$init)) as $decl where {
+    $init <: or {
+      or {
+        JsStringLiteralExpression(),
+        JsNumberLiteralExpression(),
+        JsBooleanLiteralExpression(),
+        JsTemplateExpression(),
+        JsArrayExpression(),
+        JsObjectExpression(),
+        JsUnaryExpression(argument=JsNumberLiteralExpression())
+      },
+      TsAsExpression(expression=or {
+        JsStringLiteralExpression(),
+        JsNumberLiteralExpression(),
+        JsBooleanLiteralExpression(),
+        JsTemplateExpression(),
+        JsArrayExpression(),
+        JsObjectExpression(),
+        JsUnaryExpression(argument=JsNumberLiteralExpression())
+      }),
+      TsSatisfiesExpression(expression=or {
+        JsStringLiteralExpression(),
+        JsNumberLiteralExpression(),
+        JsBooleanLiteralExpression(),
+        JsTemplateExpression(),
+        JsArrayExpression(),
+        JsObjectExpression(),
+        JsUnaryExpression(argument=JsNumberLiteralExpression())
+      })
+    },
+    $ann <: not TsTypeAnnotation(),
+    register_diagnostic(span=$decl, message="An exported const's declared type is its contract; annotate it with a wide type (`export const A: number = 1`). Keep a literal type only when a type is derived from it, with a biome-ignore giving the reason.", severity="error")
+  }
+}

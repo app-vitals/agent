@@ -46,7 +46,7 @@ path into another package.
 | `secret-env-vars` | `SECRET_ENV_VARS`: canonical list of secret-shaped env var names. Sentry scrubbing and admin's env storage (masks these keys in `GET /agents/:id/envs`) both read it. Add new secret names here. |
 | `clone-plan` | `computeMissingClones(repos, reposDir, exists)` lists repos not yet cloned under `repos/<basename>`. `findRepoNameCollisions(repos)` flags a later repo whose basename matches an earlier one under a different owner (case-insensitive), since the folder is keyed by basename alone. Both are pure. |
 | `org-repo` | `isOrgRepo(s)`: exactly one `/` with non-empty org and repo parts. |
-| `github-login` | `isGithubLogin(s)`: GitHub username rules (alphanumeric plus single hyphens, no leading/trailing hyphen, max 39), also accepting `app/<slug>` bot logins. |
+| `github-login` | `isGithubLogin(s)`: GitHub username rules (alphanumeric plus single hyphens, no leading/trailing hyphen, max 39), plus one optional `_<alphanumeric>` managed-user suffix (e.g. `dev-user_abc`, counted in the 39), also accepting `app/<slug>` bot logins. |
 | `request-context` | `Caller` (`{name, scope}`; scope `"*"` is unrestricted) and `callerLabel(caller, scopeKind?)` for log lines (`"anonymous"` when absent). Auth semantics live in `docs/agent-api.md`. |
 
 ### Notifications
@@ -74,6 +74,13 @@ path into another package.
 | Module | What it provides |
 |---|---|
 | `route-auth-sweep` | `sweepRouteAuth(app, {publicRoutes, loginPath})` sends each route of an app (a structural `SweepApp`, so hono apps fit as-is) an unauthenticated request and reports routes that answer with anything other than 401, 403 or a redirect to the login path, plus public-list entries that match no route. `assertRoutesAuthenticated` throws with the list of open or stale routes. Routes are probed with `:param` and `*` placeholders filled in (`fillPathParams`). Use it in a test to catch a route that was mounted without auth. |
+| `route-policy` | `ruleMatches(rule, method, path)` and `normalizePolicyPath(path)`: the one method/path matcher (`{name}` is one segment, `subpaths` matches anything below). Used by admin's tools-token policy table and by the runtime credential broker's route policies. |
+
+### Plugin generation
+
+| Module | What it provides |
+|---|---|
+| `plugin-gen` | Provider-neutral plugin markdown generator. Templates use a closed tag set: `{% plugin_root %}`, `{% cmd <plugin>:<name> %}`, `{% config_dir %}`, `{% context_file %}`, `{% product %}`, `{% args %}` and `{% include <name> %}` (renders `fragments/<target>/<name>.md` next to the manifest, tags included; cycles are errors). Any other `{%` throws a `PluginGenError` naming `<file>:<line>`; frontmatter passes through unchanged unless the target sets the optional `frontmatter` hook. `registerTarget(target)` adds a `PluginTarget` (`name`, `tokens` {`pluginRoot` (string or `(outPath) => string`), `configDir`, `command(plugin, name)`, optional `contextFile`, `product`, `args`}, `mapPath(relPath)`, `fragmentDir` = `fragments/<name>`, plus optional `frontmatter(entry, {file, outPath})`, `lint` and `forbidden`). `frontmatter(entry)` runs on each top-level frontmatter key of rendered output (`{key, value, line, lines}`): return the entry to keep it, `null` to drop it, or `{...entry, value}` to rewrite it; throw `FrontmatterError` to fail with `<file>:<line>` (`applyFrontmatter` is exported). `forbidden: {strings, baseline?}` makes `generate` and `check` scan the target's rendered output for those literals, printing `<output>:<line>` per occurrence; the baseline JSON (`{"violations": [{path, string, count}]}`) tolerates known violations, and fails when more occur or when an entry lists more than remain, so it can only shrink (`generate` writes nothing on failure; `check` returns them in `result.forbidden` with kinds `forbidden` and `baseline-stale`, leaving `problems` as before); every file in `lib/plugin-gen/targets/` default-exports one and is registered on import (`targets/claude.ts`: `${CLAUDE_PLUGIN_ROOT}`, `.claude/shipwright`, `/<plugin>:<name>`, identity paths; `targets/codex.ts`: depth-relative root, `codex/skills/<name>/SKILL.md` layout; see plugin-gen.md). The engine never names a provider (a unit test greps for it). `renderTemplate(template, {target, file, fragmentsRoot, cwd?, outPath?})` renders one template. `generate({root?, manifest?})` reads `plugin-src/plugin-gen.json` (`{"mappings": [{src, out, target}]}`, validated with errors naming the field), renders every `.md` under each `src` into `out` through the target's `mapPath`, and removes orphan `.md` files there. `check(...)` writes nothing and returns `{ok, problems, warnings?}`, one problem per differing file, missing output or orphan `.md` in a mapped output directory, each message naming the source to edit and the command to run (default `bun run plugin-gen generate`). CLI: `bun run plugin-gen <generate|check> [--manifest <path>] [--root <dir>]`. |
 
 ### Web
 
@@ -85,6 +92,7 @@ path into another package.
 
 ## Adding a module
 
-1. Add `lib/<name>.ts` with a sibling `<name>.unit.test.ts`.
-2. Add `"./<name>": "./<name>.ts"` to `lib/package.json` `exports`.
+1. Add `lib/<name>.ts` with a sibling `<name>.unit.test.ts` (a multi-file
+   module may use `lib/<name>/index.ts`, as `plugin-gen` does).
+2. Add `"./<name>": "./<name>.ts"` (or `"./<name>/index.ts"`) to `lib/package.json` `exports`.
 3. Keep it free of imports from `runtime/` or `admin/` (`bun run check:boundary`).

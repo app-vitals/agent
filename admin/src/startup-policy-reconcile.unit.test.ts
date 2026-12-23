@@ -81,7 +81,7 @@ function agent(overrides: Partial<AgentSummary> & { id: string }) {
     name: `${overrides.id}-slug`,
     selfHosted: false,
     specialty: "dev",
-    accountId: null,
+    accountId: "acct-default",
     ...overrides,
   } satisfies AgentSummary;
 }
@@ -98,7 +98,7 @@ describe("managedReconcileTargets", () => {
       ]),
     ).toEqual([
       { id: "a1", slug: "alpha", accountId: "acct-1", specialty: "dev" },
-      { id: "a3", slug: "gamma", accountId: null, specialty: "dev" },
+      { id: "a3", slug: "gamma", accountId: "acct-default", specialty: "dev" },
     ]);
   });
 });
@@ -122,7 +122,7 @@ describe("managedReconcileTargets identity fields", () => {
       {
         id: "a1",
         slug: "alpha",
-        accountId: null,
+        accountId: "acct-default",
         ownerEmail: "jane.doe@example.com",
         anthropicIdentityName: "jane-doe-a1",
         anthropicServiceAccountId: "svac_1",
@@ -133,7 +133,7 @@ describe("managedReconcileTargets identity fields", () => {
       {
         id: "a2",
         slug: "beta",
-        accountId: null,
+        accountId: "acct-default",
         ownerEmail: null,
         specialty: "dev",
       },
@@ -158,7 +158,12 @@ describe("runStartupPolicyReconcile", () => {
     expect(calls).toEqual([
       {
         agents: [
-          { id: "a1", slug: "alpha", accountId: null, specialty: "dev" },
+          {
+            id: "a1",
+            slug: "alpha",
+            accountId: "acct-default",
+            specialty: "dev",
+          },
           {
             id: "a3",
             slug: "gamma",
@@ -259,5 +264,80 @@ describe("runStartupPolicyReconcile", () => {
     expect(errors).toHaveLength(1);
     expect(errors[0]).toContain("a1");
     expect(errors[0]).toContain("patch rejected");
+  });
+});
+
+describe("runStartupPolicyReconcile mode", () => {
+  it("stays policy-only when the mode is explicitly policy", async () => {
+    const { agentService } = fakeAgentService([agent({ id: "a1" })]);
+    const { provisioner, calls } = fakeProvisioner({ canProvision: true });
+    const { logger, lines } = recordingLogger();
+
+    await runStartupPolicyReconcile({
+      agentService,
+      provisioner,
+      logger,
+      mode: "policy",
+    });
+
+    expect(calls.map((c) => c.opts)).toEqual([{ policyOnly: true }]);
+    const text = lines.map((l) => l.args.join(" ")).join("\n");
+    expect(text).toContain("mode=policy");
+  });
+
+  it("runs a full container reconcile in full mode", async () => {
+    const { agentService } = fakeAgentService([
+      agent({ id: "a1", name: "alpha" }),
+      agent({ id: "a2", selfHosted: true }),
+    ]);
+    const { provisioner, calls } = fakeProvisioner({
+      canProvision: true,
+      reconcile: async () => ({ ...EMPTY_RESULT, updated: ["a1"] }),
+    });
+    const { logger, lines } = recordingLogger();
+
+    await runStartupPolicyReconcile({
+      agentService,
+      provisioner,
+      logger,
+      mode: "full",
+    });
+
+    expect(calls).toEqual([
+      {
+        agents: [
+          {
+            id: "a1",
+            slug: "alpha",
+            accountId: "acct-default",
+            specialty: "dev",
+          },
+        ],
+        opts: { policyOnly: false },
+      },
+    ]);
+    const text = lines.map((l) => l.args.join(" ")).join("\n");
+    expect(text).toContain("updated=1");
+    expect(text).toContain("mode=full");
+  });
+
+  it("still never throws in full mode", async () => {
+    const { agentService } = fakeAgentService([agent({ id: "a1" })]);
+    const boom = new Error("kube api unreachable");
+    const { provisioner } = fakeProvisioner({
+      canProvision: true,
+      reconcile: () => Promise.reject(boom),
+    });
+    const { logger, lines } = recordingLogger();
+
+    await expect(
+      runStartupPolicyReconcile({
+        agentService,
+        provisioner,
+        logger,
+        mode: "full",
+      }),
+    ).resolves.toBeUndefined();
+    expect(lines.filter((l) => l.level === "error")).toHaveLength(1);
   });
 });

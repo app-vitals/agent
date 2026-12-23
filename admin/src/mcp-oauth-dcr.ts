@@ -22,7 +22,7 @@ import type {
 import { type SafeFetchDeps, safeFetch } from "./mcp-oauth-ssrf.ts";
 import type { McpOAuthStore } from "./mcp-oauth-store.ts";
 
-export const DCR_CLIENT_NAME = "Shipwright Admin";
+export const DCR_CLIENT_NAME: string = "Shipwright Admin";
 
 const MAX_CLIENT_ID = 255;
 const MAX_RESPONSE_BYTES = 64 * 1024;

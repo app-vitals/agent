@@ -9,20 +9,43 @@
 import { findRepoNameCollisions } from "@app-vitals/agent-lib/clone-plan";
 import { DEFAULT_AGENT_ENV } from "@app-vitals/agent-lib/default-agent-env";
 import { resolveDefaultPlugins } from "@app-vitals/agent-lib/default-plugins";
-import { isGithubLogin } from "@app-vitals/agent-lib/github-login";
+import {
+  githubLoginListError,
+  isGithubLogin,
+} from "@app-vitals/agent-lib/github-login";
 import { isOrgRepo } from "@app-vitals/agent-lib/org-repo";
-import { SECRET_ENV_VARS } from "@app-vitals/agent-lib/secret-env-vars";
-import type { PrismaClient } from "../prisma/client/client.ts";
+import { allSecretEnvVars } from "@app-vitals/agent-lib/secret-env-vars";
+import type { RequiredEnvEntry } from "@app-vitals/agent-lib/specialist-type";
+import type { Prisma, PrismaClient } from "../prisma/client/client.ts";
 import type { AgentAnthropicIdentity } from "./agent-anthropic-identity.ts";
 import type { AgentCronJobService } from "./agent-cron-jobs.ts";
 import type { AgentEnvService } from "./agent-envs.ts";
 import { AgentMemberService } from "./agent-members.ts";
 import type { AgentPluginService } from "./agent-plugins.ts";
+import {
+  POLICY_BOOLEAN_KEYS,
+  POLICY_INTEGER_BOUNDS,
+  type PolicyIntegerKey,
+  policyBooleanError,
+  policyIntegerError,
+} from "./agent-policy-validators.ts";
 import type { AgentProvisioner } from "./agent-provisioner.ts";
+import { TEMPLATE_MEMBERS_RECORD_KEY } from "./agent-template-members.ts";
 import type { AgentTemplateReconcileService } from "./agent-template-reconcile.ts";
+import {
+  repoNameCollides,
+  TEMPLATE_REPOS_RECORD_KEY,
+} from "./agent-template-repos.ts";
 import type { AgentToolService } from "./agent-tools.ts";
 import type { ToolsTokenEnsurer } from "./agent-tools-token.ts";
 import {
+  AGENT_RUNTIMES,
+  CODEX_API_KEY_ENV_KEY,
+  CODEX_MODEL_ENV_KEY,
+  RUNTIME_ENV_KEY,
+} from "./agent-runtime-fields.ts";
+import {
+  ANTHROPIC_CREDENTIAL_KEYS,
   ANTHROPIC_CREDENTIALS_BLOCKED_CODE,
   anthropicCredentialKeysIn,
 } from "./anthropic-credential-guard.ts";
@@ -33,11 +56,13 @@ import {
 } from "./ensure-account-member.ts";
 import { UnprocessableEntityError } from "./errors.ts";
 import type { PrismaTransactionClient } from "./prisma-tx.ts";
+import { normalizeStoredServices } from "./service-manifests.ts";
 import type { SpecialtyDefaultsResolver } from "./specialty-defaults.ts";
 import {
   type SpecialtyTypeResolver,
   SpecialtyTypes,
 } from "./specialty-types.ts";
+import type { TokenCrypto } from "./token-crypto.ts";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -55,12 +80,29 @@ interface CreateAgentInput {
   patchAuthorAllowlist?: string[];
   /** Initial restrictSlackToMembers flag. Omitted means the column default (false) applies. */
   restrictSlackToMembers?: boolean;
-  /** Owning Account (SSP-4.1). Omitted means the agent has no account (legacy behavior). */
-  accountId?: string;
+  /** Initial reviewOnRequest flag. Omitted means the column default (true) applies. */
+  reviewOnRequest?: boolean;
+  /** Initial reviewRetentionDays. Omitted means the column default (30) applies. */
+  reviewRetentionDays?: number;
+  /** CFGUX-8.3: template-seeded policy values; omitted means the column default applies. */
+  autoPostReviews?: boolean;
+  allowSelfReview?: boolean;
+  cleanupMergedWorktrees?: boolean;
+  minConfidence?: number;
+  maxFindings?: number;
+  cleanupAfterDays?: number;
+  /** CFGUX-8.5: template-seeded account image id; omitted means the platform default. */
+  imageId?: string;
+  /** CFGUX-8.6: template-seeded pinned services map; omitted means none. */
+  services?: Record<string, unknown>;
+  /** Owning Account. Required: an agent always belongs to an account. */
+  accountId: string;
   /** Owner's email (PAI-1.2). Already normalized by createAgent(); omitted means no owner. */
   ownerEmail?: string;
   /** ATP-2.2: create the agent detached from the agent template. */
   templateDetached?: boolean;
+  /** Template value last applied per setting key (seeded at creation). */
+  templateApplied?: Record<string, unknown>;
 }
 
 export interface AgentRecord {
@@ -71,8 +113,8 @@ export interface AgentRecord {
   specialty: string;
   createdAt: Date;
   updatedAt: Date;
-  /** Owning account (SSP-5.2 admin Account column); null for legacy agents. */
-  accountId?: string | null;
+  /** Owning account. Always set by the database; optional only so narrow test-double literals still compile. */
+  accountId?: string;
   /**
    * Optional here even though listAll()/listByIds()/searchByName() below
    * always return the full Prisma row (repos included, since none of them
@@ -97,8 +139,10 @@ export interface AgentSummary extends Partial<AgentAnthropicIdentity> {
   name: string;
   selfHosted: boolean;
   specialty: string;
-  /** Owning account; null/absent for platform agents. */
-  accountId?: string | null;
+  /** Owning account. Always set by the database; optional only so narrow test-double literals still compile. */
+  accountId?: string;
+  /** AENV-2.3: stored services map, null when none. Optional for fixture compat. */
+  services?: unknown;
 }
 
 export interface AgentDetail extends Partial<AgentAnthropicIdentity> {
@@ -115,12 +159,8 @@ export interface AgentDetail extends Partial<AgentAnthropicIdentity> {
   patchAuthorAllowlist: string[];
   restrictSlackToMembers: boolean;
   specialty: string;
-  /**
-   * Owning account, null for unassigned (platform) agents. Optional here so
-   * existing test doubles constructing a narrower AgentDetail literal don't
-   * need updating.
-   */
-  accountId?: string | null;
+  /** Owning account. Always set by the database; optional only so narrow test-double literals still compile. */
+  accountId?: string;
   createdAt: Date;
   updatedAt: Date;
   /**
@@ -143,6 +183,10 @@ export interface AgentDetail extends Partial<AgentAnthropicIdentity> {
   trialExpiryWarnedAt?: Date | null;
   /** GHE-2.1: nullable GitHub login (lower-cased). Optional for fixture compat. */
   githubUsername?: string | null;
+  /** AENV-1.3: the assigned account image id; null when none. Optional for fixture compat. */
+  imageId?: string | null;
+  /** AENV-2.3: the normalized services map, null when none. Optional for fixture compat. */
+  services?: unknown;
   /**
    * PMK-1.4: marketplace names baked into the agent's image, as last reported
    * by the runtime. Read-only here; written only by setBakedMarketplaces().
@@ -161,8 +205,17 @@ export interface AgentDetail extends Partial<AgentAnthropicIdentity> {
   maxFindings?: number;
   cleanupMergedWorktrees?: boolean;
   cleanupAfterDays?: number;
+  /** Review request/retention settings (coding-owned). Optional for fixture compat. */
+  reviewOnRequest?: boolean;
+  reviewRetentionDays?: number;
   /** ATP-2.4: the agent no longer follows its template. Optional for fixture compat. */
   templateDetached?: boolean;
+  /**
+   * CFGUX-8.1: template setting values last applied to this agent (JSON
+   * object, null when none). Feeds the three-way setting classification.
+   * Optional for fixture compat.
+   */
+  templateApplied?: unknown;
 }
 
 interface UpdateSelfHostedInput {
@@ -170,8 +223,10 @@ interface UpdateSelfHostedInput {
   specialty?: string;
   /** COS-49.1: pod ServiceAccount; null clears it. */
   podServiceAccountName?: string | null;
-  /** SSP-5.3: owning account; null clears it (unassigned/platform agent). */
-  accountId?: string | null;
+  /** SSP-5.3: reassign the agent to another account. An agent always has one. */
+  accountId?: string;
+  /** AENV-1.3: assign an account image; null unassigns. Callers check ownership. */
+  imageId?: string | null;
   /**
    * Optional to mirror Prisma's generated AgentUpdateInput shape (undefined
    * means "leave unchanged"); callers such as PATCH /agents/:id currently
@@ -202,6 +257,8 @@ interface UpdateSelfHostedInput {
   maxFindings?: number;
   cleanupMergedWorktrees?: boolean;
   cleanupAfterDays?: number;
+  reviewOnRequest?: boolean;
+  reviewRetentionDays?: number;
 }
 
 interface AgentIdAndRepos {
@@ -246,19 +303,21 @@ interface AgentIdAndRepos {
   maxFindings: number;
   cleanupMergedWorktrees: boolean;
   cleanupAfterDays: number;
+  reviewOnRequest?: boolean;
+  reviewRetentionDays?: number;
 }
 
 export interface AgentOption {
   id: string;
   name: string;
   /** Owning account; present when the lister selects it (admin account filter). */
-  accountId?: string | null;
+  accountId?: string;
 }
 
 export interface UpdateAgentFieldsInput {
   name?: string;
-  /** SSP-5.3: owning account; null clears it (unassigned/platform agent). */
-  accountId?: string | null;
+  /** SSP-5.3: reassign to another account. An agent always has one. */
+  accountId?: string;
   repos?: string[];
   reviewAuthorAllowlist?: string[];
   patchAuthorAllowlist?: string[];
@@ -280,6 +339,8 @@ export interface UpdateAgentFieldsInput {
   maxFindings?: number;
   cleanupMergedWorktrees?: boolean;
   cleanupAfterDays?: number;
+  reviewOnRequest?: boolean;
+  reviewRetentionDays?: number;
 }
 
 // ─── Select shapes ────────────────────────────────────────────────────────────
@@ -316,6 +377,8 @@ const DETAIL_SELECT = {
   trialExpiresAt: true,
   trialExpiryWarnedAt: true,
   githubUsername: true,
+  imageId: true,
+  services: true,
   bakedMarketplaces: true,
   autoPostReviews: true,
   allowSelfReview: true,
@@ -323,6 +386,8 @@ const DETAIL_SELECT = {
   maxFindings: true,
   cleanupMergedWorktrees: true,
   cleanupAfterDays: true,
+  reviewOnRequest: true,
+  reviewRetentionDays: true,
   // ownerEmail and the three Anthropic identity fields are returned by GET
   // /agents/:id (serializeAgent picks them explicitly). k8sServiceAccountName
   // stays out of the API response; the post-PATCH reconcile of the agent's
@@ -333,9 +398,24 @@ const DETAIL_SELECT = {
   anthropicFederationRuleId: true,
   k8sServiceAccountName: true,
   podServiceAccountName: true,
+  templateDetached: true,
+  templateApplied: true,
 } as const;
 
 // ─── Service ──────────────────────────────────────────────────────────────────
+
+/** Optional deps for the runtime-aware required-env check. */
+export interface AgentServiceOptions {
+  /** Decrypts the SHIPWRIGHT_AGENT_RUNTIME row; without it every agent is treated as `claude`. */
+  crypto?: Pick<TokenCrypto, "decrypt">;
+  /** Shared Anthropic federation is on: non-self-hosted agents are federated. */
+  anthropicFederationEnabled?: boolean;
+}
+
+function isClaudeCredentialEntry(entry: RequiredEnvEntry): boolean {
+  const keys = typeof entry === "string" ? [entry] : entry.anyOf;
+  return keys.some((k) => ANTHROPIC_CREDENTIAL_KEYS.includes(k));
+}
 
 export class AgentService {
   constructor(
@@ -345,6 +425,7 @@ export class AgentService {
       AgentMemberService,
       "listByAgentId"
     > = new AgentMemberService(prisma),
+    private options: AgentServiceOptions = {},
   ) {}
 
   /**
@@ -378,11 +459,40 @@ export class AgentService {
         ...(input.restrictSlackToMembers !== undefined
           ? { restrictSlackToMembers: input.restrictSlackToMembers }
           : {}),
-        ...(input.accountId !== undefined
-          ? { accountId: input.accountId }
+        ...(input.reviewOnRequest !== undefined
+          ? { reviewOnRequest: input.reviewOnRequest }
           : {}),
+        ...(input.reviewRetentionDays !== undefined
+          ? { reviewRetentionDays: input.reviewRetentionDays }
+          : {}),
+        ...(input.autoPostReviews !== undefined
+          ? { autoPostReviews: input.autoPostReviews }
+          : {}),
+        ...(input.allowSelfReview !== undefined
+          ? { allowSelfReview: input.allowSelfReview }
+          : {}),
+        ...(input.cleanupMergedWorktrees !== undefined
+          ? { cleanupMergedWorktrees: input.cleanupMergedWorktrees }
+          : {}),
+        ...(input.minConfidence !== undefined
+          ? { minConfidence: input.minConfidence }
+          : {}),
+        ...(input.maxFindings !== undefined
+          ? { maxFindings: input.maxFindings }
+          : {}),
+        ...(input.cleanupAfterDays !== undefined
+          ? { cleanupAfterDays: input.cleanupAfterDays }
+          : {}),
+        ...(input.imageId !== undefined ? { imageId: input.imageId } : {}),
+        ...(input.services !== undefined
+          ? { services: input.services as Prisma.InputJsonObject }
+          : {}),
+        accountId: input.accountId,
         ...(input.ownerEmail !== undefined
           ? { ownerEmail: input.ownerEmail }
+          : {}),
+        ...(input.templateApplied !== undefined
+          ? { templateApplied: input.templateApplied as Prisma.InputJsonObject }
           : {}),
         ...(input.templateDetached !== undefined
           ? { templateDetached: input.templateDetached }
@@ -461,17 +571,72 @@ export class AgentService {
     specialty: string,
     client: PrismaTransactionClient = this.prisma,
   ): Promise<string[]> {
-    const requiredKeys = this.specialtyRegistry.getType(specialty).requiredEnv;
+    const type = this.specialtyRegistry.getType(specialty);
+    const hasRuntimeMap = type.requiredEnvByRuntime !== undefined;
 
-    if (requiredKeys.length === 0) return [];
+    if (type.requiredEnv.length === 0 && !hasRuntimeMap) return [];
 
-    // Key names only — never select/decrypt AgentEnv.value here.
+    // Key names only — never select/decrypt AgentEnv.value here, except the
+    // non-secret runtime selector row (read below, only for typed maps).
     const presentEnvRows = await client.agentEnv.findMany({
       where: { agentId, enabled: true },
       select: { key: true },
     });
     const presentKeys = new Set(presentEnvRows.map((r) => r.key));
-    return requiredKeys.filter((key) => !presentKeys.has(key));
+
+    let entries: readonly RequiredEnvEntry[] = type.requiredEnv;
+    if (hasRuntimeMap) {
+      const runtime = await this.readRuntime(agentId, client);
+      entries = type.requiredEnvByRuntime?.[runtime] ?? type.requiredEnv;
+      if (runtime === "claude" && (await this.isFederated(agentId, client))) {
+        // Anthropic workload identity federation authenticates the agent;
+        // Claude credentials are blocked, so never report them missing.
+        entries = entries.filter((e) => !isClaudeCredentialEntry(e));
+      }
+    }
+
+    const missing: string[] = [];
+    for (const entry of entries) {
+      if (typeof entry === "string") {
+        if (!presentKeys.has(entry)) missing.push(entry);
+      } else if (!entry.anyOf.some((k) => presentKeys.has(k))) {
+        missing.push(entry.anyOf.join(" or "));
+      }
+    }
+    return missing;
+  }
+
+  /** The agent's SHIPWRIGHT_AGENT_RUNTIME value; `claude` when unset or unreadable. */
+  private async readRuntime(
+    agentId: string,
+    client: PrismaTransactionClient,
+  ): Promise<string> {
+    if (!this.options.crypto) return "claude";
+    const row = await client.agentEnv.findFirst({
+      where: { agentId, key: RUNTIME_ENV_KEY, enabled: true },
+      select: { value: true },
+    });
+    if (!row) return "claude";
+    try {
+      const value = this.options.crypto.decrypt(row.value).trim().toLowerCase();
+      return value || "claude";
+    } catch {
+      return "claude";
+    }
+  }
+
+  /** Per-agent federation (rule id on the row) or shared federation for a non-self-hosted agent. */
+  private async isFederated(
+    agentId: string,
+    client: PrismaTransactionClient,
+  ): Promise<boolean> {
+    const row = await client.agent.findUnique({
+      where: { id: agentId },
+      select: { anthropicFederationRuleId: true, selfHosted: true },
+    });
+    if (!row) return false;
+    if (row.anthropicFederationRuleId) return true;
+    return Boolean(this.options.anthropicFederationEnabled) && !row.selfHosted;
   }
 
   /**
@@ -529,7 +694,7 @@ export class AgentService {
     id: string,
     input: UpdateSelfHostedInput,
   ): Promise<AgentDetail> {
-    assertReviewThresholds(input);
+    assertPolicyValues(input);
     const row = await this.prisma.agent.update({
       where: { id },
       data: {
@@ -543,6 +708,7 @@ export class AgentService {
         ...(input.podServiceAccountName !== undefined
           ? { podServiceAccountName: input.podServiceAccountName }
           : {}),
+        ...(input.imageId !== undefined ? { imageId: input.imageId } : {}),
         ...(input.repos !== undefined ? { repos: input.repos } : {}),
         ...(input.reviewAuthorAllowlist !== undefined
           ? { reviewAuthorAllowlist: input.reviewAuthorAllowlist }
@@ -577,6 +743,12 @@ export class AgentService {
           : {}),
         ...(input.cleanupAfterDays !== undefined
           ? { cleanupAfterDays: input.cleanupAfterDays }
+          : {}),
+        ...(input.reviewOnRequest !== undefined
+          ? { reviewOnRequest: input.reviewOnRequest }
+          : {}),
+        ...(input.reviewRetentionDays !== undefined
+          ? { reviewRetentionDays: input.reviewRetentionDays }
           : {}),
       },
       select: DETAIL_SELECT,
@@ -613,6 +785,8 @@ export class AgentService {
         maxFindings: true,
         cleanupMergedWorktrees: true,
         cleanupAfterDays: true,
+        reviewOnRequest: true,
+        reviewRetentionDays: true,
       },
     });
     if (!row) return null;
@@ -683,7 +857,7 @@ export class AgentService {
     input: UpdateAgentFieldsInput,
     client: PrismaTransactionClient = this.prisma,
   ): Promise<AgentDetail> {
-    assertReviewThresholds(input);
+    assertPolicyValues(input);
     const row = await client.agent.update({
       where: { id },
       data: {
@@ -727,6 +901,12 @@ export class AgentService {
         ...(input.cleanupAfterDays !== undefined && {
           cleanupAfterDays: input.cleanupAfterDays,
         }),
+        ...(input.reviewOnRequest !== undefined && {
+          reviewOnRequest: input.reviewOnRequest,
+        }),
+        ...(input.reviewRetentionDays !== undefined && {
+          reviewRetentionDays: input.reviewRetentionDays,
+        }),
       },
       select: DETAIL_SELECT,
     });
@@ -740,32 +920,27 @@ export class AgentService {
 }
 
 /**
- * Reject review thresholds that would silently disable review output:
- * `minConfidence` must be an integer in 0..100 and `maxFindings` an integer
- * >= 1. Omitted (undefined) values are left alone.
+ * Reject policy values the template registry would also reject (shared
+ * validators in agent-policy-validators.ts): thresholds and day counts must be
+ * integers in range, flags booleans. Omitted (undefined) values are left alone.
  */
-function assertReviewThresholds(input: {
-  minConfidence?: number;
-  maxFindings?: number;
-}): void {
-  const { minConfidence, maxFindings } = input;
-  if (
-    minConfidence !== undefined &&
-    (!Number.isInteger(minConfidence) ||
-      minConfidence < 0 ||
-      minConfidence > 100)
-  ) {
-    throw new UnprocessableEntityError(
-      "minConfidence must be an integer between 0 and 100",
-    );
+function assertPolicyValues(fields: object): void {
+  const input = fields as Record<string, unknown>;
+  for (const key of POLICY_BOOLEAN_KEYS) {
+    if (input[key] === undefined) continue;
+    const error = policyBooleanError(key, input[key]);
+    if (error) throw new UnprocessableEntityError(error);
   }
-  if (
-    maxFindings !== undefined &&
-    (!Number.isInteger(maxFindings) || maxFindings < 1)
-  ) {
-    throw new UnprocessableEntityError(
-      "maxFindings must be an integer of at least 1",
-    );
+  for (const key of Object.keys(POLICY_INTEGER_BOUNDS) as PolicyIntegerKey[]) {
+    if (input[key] === undefined) continue;
+    const error = policyIntegerError(key, input[key]);
+    if (error) throw new UnprocessableEntityError(error);
+  }
+  // CFGUX-10.1: the same login list rule the template registry applies.
+  for (const key of ["reviewAuthorAllowlist", "patchAuthorAllowlist"]) {
+    if (input[key] === undefined) continue;
+    const error = githubLoginListError(key, input[key]);
+    if (error) throw new UnprocessableEntityError(error);
   }
 }
 
@@ -793,8 +968,20 @@ export interface CreateAgentFormInput {
   memberEmailsRaw: string | undefined;
   /** Raw "true"/"false" form value — only the literal string "true" enables it. */
   restrictSlackToMembersRaw: string | undefined;
+  /** Optional coding review settings; omitted means the column defaults. */
+  reviewOnRequest?: boolean;
+  reviewRetentionDays?: number;
   claudeCodeOauthToken: string | undefined;
   anthropicApiKey: string | undefined;
+  /**
+   * Agent runtime (SHIPWRIGHT_AGENT_RUNTIME): `claude` (default) or `codex`.
+   * Distinct from `runtime` above, which is the deployment placement.
+   */
+  agentRuntime?: string;
+  /** Codex API key; stored as the secret CODEX_API_KEY. Only used for `codex`. */
+  codexApiKey?: string;
+  /** Codex model; stored as CODEX_MODEL. Only used for `codex`. */
+  codexModel?: string;
   /**
    * Owning Account (SSP-4.1). Service-level input only — callers must
    * resolve it from the authenticated principal, never from a request body.
@@ -868,6 +1055,7 @@ type CreateAgentErrorCode =
   | "account_required"
   | "member_account_unresolved"
   | "member_not_permitted"
+  | "invalid_agent_runtime"
   | typeof ANTHROPIC_CREDENTIALS_BLOCKED_CODE;
 
 type CreateAgentResult =
@@ -891,11 +1079,20 @@ export function describeRepoNameCollision(repos: string[]): string | null {
  * the methods this function calls.
  */
 /** The template engine createAgent() uses; resolveSettings is optional (additive). */
-export type TemplateReconcileDep = Pick<
-  AgentTemplateReconcileService,
-  "reconcile"
-> &
-  Partial<Pick<AgentTemplateReconcileService, "resolveSettings">>;
+export interface TemplateReconcileDep {
+  reconcile: AgentTemplateReconcileService["reconcile"];
+  resolveSettings?: AgentTemplateReconcileService["resolveSettings"];
+  /** CFGUX-8.4: the template's repos a new agent gets. */
+  resolveRepos?: AgentTemplateReconcileService["resolveRepos"];
+  /** CFGUX-10.2: the template's default members a new agent gets. */
+  resolveMembers?: AgentTemplateReconcileService["resolveMembers"];
+  resolveProvisioningSettings?: AgentTemplateReconcileService["resolveProvisioningSettings"];
+  resolveMerged?: AgentTemplateReconcileService["resolveMerged"];
+  /** Config-ux 6.2: the no-write preview behind the Sync with template page. */
+  preview?: AgentTemplateReconcileService["preview"];
+  /** Config-ux 6.2: the one-off sync a confirmed preview runs. */
+  sync?: AgentTemplateReconcileService["sync"];
+}
 
 export interface CreateAgentDeps {
   agentService: Pick<
@@ -907,7 +1104,10 @@ export interface CreateAgentDeps {
   agentMemberService: Pick<AgentMemberService, "add">;
   agentEnvService: Pick<AgentEnvService, "patch">;
   agentCronJobService: Pick<AgentCronJobService, "reconcileSystemCrons">;
-  provisioner: Pick<AgentProvisioner, "canProvision" | "provision">;
+  provisioner: Pick<
+    AgentProvisioner,
+    "canProvision" | "provision" | "provisionWithServices"
+  >;
   specialtyRegistry: Pick<
     SpecialtyTypeResolver,
     "tryGetType" | "hasExtensionType"
@@ -972,9 +1172,9 @@ async function checkAccountQuota(
   return count >= account.maxAgents ? "quota_exceeded" : null;
 }
 
-/** Shown when an admin creates an agent without an account and several exist. */
-export const ACCOUNT_REQUIRED_MESSAGE =
-  "More than one account exists. Choose the account for this agent.";
+/** Shown when an agent is created without an account and none could be inferred. */
+export const ACCOUNT_REQUIRED_MESSAGE: string =
+  "An account is required. Choose the account for this agent.";
 
 /** Thrown inside the create transaction so a member failure rolls everything back. */
 class MemberEnsureFailure extends Error {
@@ -991,6 +1191,19 @@ type CreateAgentTxOutcome =
   | { ok: false; errorCode: CreateAgentErrorCode; errorMessage?: string };
 
 /**
+ * Thrown for a rejection after the create transaction has written (the agent
+ * row, template members' AccountMember rows), so the whole transaction rolls
+ * back instead of committing those writes alongside the rejection.
+ */
+class CreateTxRejected extends Error {
+  constructor(
+    public readonly outcome: Extract<CreateAgentTxOutcome, { ok: false }>,
+  ) {
+    super(outcome.errorCode);
+  }
+}
+
+/**
  * Atomically create an agent: validate name/specialty, create the Agent row,
  * seed AgentTool/AgentPlugin from the resolved type, attach
  * repos/allowlists/members, patch Claude credentials, provision Kubernetes
@@ -1004,10 +1217,10 @@ type CreateAgentTxOutcome =
  * transaction via `agentService.runTransaction()`. A mid-sequence failure
  * (seeding throws, or a repo/allowlist fails format validation) is handled
  * by an explicit compensating `agentService.delete()` call *inside that same
- * transaction*, followed by a normal (non-throwing) return — the delete
- * commits atomically alongside everything that preceded it, so external
- * readers never observe the agent in a half-seeded state and zero rows
- * persist once the transaction commits. This preserves the pre-APA-1.1
+ * transaction*, followed by a `CreateTxRejected` throw that rolls the whole
+ * transaction back (including AccountMember rows created for template
+ * members), so external readers never observe the agent in a half-seeded
+ * state and zero rows persist. This preserves the pre-APA-1.1
  * behavior of explicitly calling delete() on failure (observable by
  * callers/tests that inject their own AgentService) while still giving the
  * whole sequence true single-transaction atomicity.
@@ -1059,6 +1272,17 @@ export async function createAgent(
     return { ok: false, errorCode: "provisioning_disabled" };
   }
 
+  if (
+    input.agentRuntime !== undefined &&
+    !AGENT_RUNTIMES.includes(input.agentRuntime)
+  ) {
+    return {
+      ok: false,
+      errorCode: "invalid_agent_runtime",
+      errorMessage: `agentRuntime must be one of: ${AGENT_RUNTIMES.join(", ")}`,
+    };
+  }
+
   // WIF-2.1: federated (in-cluster) agents must never carry Anthropic
   // credentials — reject before any row is created.
   if (
@@ -1083,6 +1307,35 @@ export async function createAgent(
       ? undefined
       : input.restrictSlackToMembersRaw === "true";
   let restrictSlackToMembers = explicitRestrictSlack ?? false;
+  // Same precedence for the other template-settable policy fields: an explicit
+  // value wins, else the template's setting, else the column default (left
+  // unset).
+  const policy: Record<string, unknown> = {
+    ...(input.reviewOnRequest !== undefined
+      ? { reviewOnRequest: input.reviewOnRequest }
+      : {}),
+    ...(input.reviewRetentionDays !== undefined
+      ? { reviewRetentionDays: input.reviewRetentionDays }
+      : {}),
+    // An explicit allowlist on the request wins over the template's list; it is
+    // attached (and validated) below.
+    ...(input.authorAllowlistRaw
+      ? {
+          reviewAuthorAllowlist: parseLines(input.authorAllowlistRaw, {
+            dedup: true,
+          }),
+        }
+      : {}),
+    ...(input.patchAuthorAllowlistRaw
+      ? {
+          patchAuthorAllowlist: parseLines(input.patchAuthorAllowlistRaw, {
+            dedup: true,
+          }),
+        }
+      : {}),
+  };
+  // Template values this create actually seeded, recorded as last applied.
+  let templateApplied: Record<string, unknown> | undefined;
   const ownerEmail = input.ownerEmail?.trim().toLowerCase() || undefined;
 
   let txResult: CreateAgentTxOutcome;
@@ -1092,9 +1345,9 @@ export async function createAgent(
         // Quota enforcement must precede the create so a rejected request
         // writes nothing. Skipped when tx is undefined (admin-ui.ts test
         // doubles without runTransaction pass no real transaction).
-        // Every new agent gets an account when accounts exist: a platform
-        // admin who names none gets the only account, or must choose one when
-        // there are several. No account rows keeps the unassigned behavior.
+        // Every new agent carries an account: a platform admin who names
+        // none gets the only account, or must choose one when there are
+        // several (or none exist). No account resolved is a rejection.
         let accountId = input.accountId;
         if (
           accountId === undefined &&
@@ -1107,32 +1360,105 @@ export async function createAgent(
           });
           if (accounts.length === 1) {
             accountId = (accounts[0] as { id: string }).id;
-          } else if (accounts.length > 1) {
-            return {
-              ok: false,
-              errorCode: "account_required",
-              errorMessage: ACCOUNT_REQUIRED_MESSAGE,
-            };
           }
         }
-        if (accountId !== undefined && tx) {
+        if (accountId === undefined) {
+          return {
+            ok: false,
+            errorCode: "account_required",
+            errorMessage: ACCOUNT_REQUIRED_MESSAGE,
+          };
+        }
+        if (tx) {
           const denied = await checkAccountQuota(tx, accountId, {
             enforceQuota: input.memberCreator?.platformAdmin !== true,
           });
           if (denied) return { ok: false, errorCode: denied };
         }
 
+        // CFGUX-8.4: the template's repos join the explicit ones (explicit wins
+        // a folder-name collision) and are recorded as last applied.
+        const explicitRepos = input.reposRaw ? parseLines(input.reposRaw) : [];
+        const templateRepos: string[] = [];
+        if (!input.templateDetached && deps.templateReconcile?.resolveRepos) {
+          const wanted = await deps.templateReconcile.resolveRepos(
+            { accountId, specialty },
+            tx,
+          );
+          const onAgent = [...explicitRepos.filter(isOrgRepo)];
+          for (const repo of wanted) {
+            if (onAgent.includes(repo)) {
+              templateRepos.push(repo);
+            } else if (!repoNameCollides(repo, onAgent)) {
+              onAgent.push(repo);
+              templateRepos.push(repo);
+            }
+          }
+          if (templateRepos.length > 0) {
+            templateApplied = {
+              ...(templateApplied ?? {}),
+              [TEMPLATE_REPOS_RECORD_KEY]: templateRepos,
+            };
+          }
+        }
+
+        // CFGUX-10.2: the template's members go through the same account
+        // membership and permission rules as an explicit email. One that
+        // cannot be added is skipped (never fails the create) and left out of
+        // the applied record, so Sync reports it as a conflict.
+        const templateMembers: string[] = [];
+        if (!input.templateDetached && deps.templateReconcile?.resolveMembers) {
+          const wanted = await deps.templateReconcile.resolveMembers(
+            { accountId, specialty },
+            tx,
+          );
+          for (const email of wanted) {
+            if (tx) {
+              const ensured = await ensureAccountMember(tx, {
+                email,
+                agentAccountId: accountId,
+                ...(input.memberCreator
+                  ? { creator: input.memberCreator }
+                  : {}),
+              });
+              if (!ensured.ok) continue;
+            }
+            templateMembers.push(email);
+          }
+          if (templateMembers.length > 0) {
+            templateApplied = {
+              ...(templateApplied ?? {}),
+              [TEMPLATE_MEMBERS_RECORD_KEY]: templateMembers,
+            };
+          }
+        }
+
         if (
-          explicitRestrictSlack === undefined &&
           !input.templateDetached &&
           deps.templateReconcile?.resolveSettings
         ) {
           const settings = await deps.templateReconcile.resolveSettings(
-            { accountId: accountId ?? null, specialty },
+            { accountId, specialty },
             tx,
           );
-          restrictSlackToMembers =
-            settings.restrictSlackToMembers ?? restrictSlackToMembers;
+          const applied: Record<string, unknown> = {};
+          if (
+            explicitRestrictSlack === undefined &&
+            typeof settings.restrictSlackToMembers === "boolean"
+          ) {
+            restrictSlackToMembers = settings.restrictSlackToMembers;
+            applied.restrictSlackToMembers = settings.restrictSlackToMembers;
+          }
+          for (const [key, value] of Object.entries(settings)) {
+            if (key === "restrictSlackToMembers" || policy[key] !== undefined) {
+              continue;
+            }
+            policy[key] = value;
+            applied[key] = value;
+          }
+          if (Object.keys(applied).length > 0) {
+            templateApplied = { ...(templateApplied ?? {}), ...applied };
+          }
         }
 
         const agent = await deps.agentService.create(
@@ -1141,8 +1467,10 @@ export async function createAgent(
             selfHosted: !inCluster,
             specialty,
             restrictSlackToMembers,
-            ...(accountId !== undefined ? { accountId } : {}),
+            ...(policy as Partial<CreateAgentInput>),
+            accountId,
             ...(ownerEmail !== undefined ? { ownerEmail } : {}),
+            ...(templateApplied ? { templateApplied } : {}),
             ...(input.templateDetached ? { templateDetached: true } : {}),
           },
           tx,
@@ -1197,25 +1525,31 @@ export async function createAgent(
               cleanupErr,
             );
           });
-          return { ok: false, errorCode: "seed_failed" };
+          throw new CreateTxRejected({ ok: false, errorCode: "seed_failed" });
         }
 
         // Attach repos if provided.
-        if (input.reposRaw) {
-          const repos = parseLines(input.reposRaw);
+        if (input.reposRaw || templateRepos.length > 0) {
+          const repos = [
+            ...explicitRepos,
+            ...templateRepos.filter((r) => !explicitRepos.includes(r)),
+          ];
           const invalid = repos.filter((r) => !isOrgRepo(r));
           if (invalid.length > 0) {
             await deps.agentService.delete(agent.id, tx);
-            return { ok: false, errorCode: "invalid_repo_format" };
+            throw new CreateTxRejected({
+              ok: false,
+              errorCode: "invalid_repo_format",
+            });
           }
           const collision = describeRepoNameCollision(repos);
           if (collision) {
             await deps.agentService.delete(agent.id, tx);
-            return {
+            throw new CreateTxRejected({
               ok: false,
               errorCode: "repo_name_collision",
               errorMessage: collision,
-            };
+            });
           }
           if (repos.length > 0) {
             await deps.agentService.updateFields(agent.id, { repos }, tx);
@@ -1230,7 +1564,10 @@ export async function createAgent(
           const invalid = authorAllowlist.filter((l) => !isGithubLogin(l));
           if (invalid.length > 0) {
             await deps.agentService.delete(agent.id, tx);
-            return { ok: false, errorCode: "invalid_author_allowlist_format" };
+            throw new CreateTxRejected({
+              ok: false,
+              errorCode: "invalid_author_allowlist_format",
+            });
           }
           if (authorAllowlist.length > 0) {
             await deps.agentService.updateFields(
@@ -1252,7 +1589,10 @@ export async function createAgent(
           const invalid = patchAuthorAllowlist.filter((l) => !isGithubLogin(l));
           if (invalid.length > 0) {
             await deps.agentService.delete(agent.id, tx);
-            return { ok: false, errorCode: "invalid_author_allowlist_format" };
+            throw new CreateTxRejected({
+              ok: false,
+              errorCode: "invalid_author_allowlist_format",
+            });
           }
           if (patchAuthorAllowlist.length > 0) {
             await deps.agentService.updateFields(
@@ -1278,7 +1618,7 @@ export async function createAgent(
             if (tx) {
               const ensured = await ensureAccountMember(tx, {
                 email,
-                agentAccountId: accountId ?? null,
+                agentAccountId: accountId,
                 ...(input.memberCreator
                   ? { creator: input.memberCreator }
                   : {}),
@@ -1293,10 +1633,32 @@ export async function createAgent(
           }
         }
 
+        // CFGUX-10.2: attach the template's members (already ensured above).
+        const explicitMembers = new Set(
+          input.memberEmailsRaw
+            ? parseLines(input.memberEmailsRaw, { lower: true, dedup: true })
+            : [],
+        );
+        for (const email of templateMembers) {
+          if (explicitMembers.has(email)) continue;
+          try {
+            await deps.agentMemberService.add(agent.id, email, tx);
+          } catch {
+            // unique constraint violation or no account member: ignore
+          }
+        }
+
         return { ok: true, agent, seededEnvKeys };
       },
     );
   } catch (err) {
+    if (err instanceof CreateTxRejected) {
+      return {
+        ok: false,
+        errorCode: err.outcome.errorCode,
+        errorMessage: err.outcome.errorMessage,
+      };
+    }
     if (err instanceof MemberEnsureFailure) {
       return {
         ok: false,
@@ -1341,10 +1703,17 @@ export async function createAgent(
   if (input.anthropicApiKey) {
     initialEnv.ANTHROPIC_API_KEY = input.anthropicApiKey;
   }
+  if (input.agentRuntime === "codex") {
+    initialEnv[RUNTIME_ENV_KEY] = "codex";
+    delete initialEnv.ANTHROPIC_MODEL;
+    if (input.codexModel) initialEnv[CODEX_MODEL_ENV_KEY] = input.codexModel;
+    if (input.codexApiKey)
+      initialEnv[CODEX_API_KEY_ENV_KEY] = input.codexApiKey;
+  }
   await deps.agentEnvService.patch(
     agent.id,
     initialEnv,
-    new Set(SECRET_ENV_VARS),
+    new Set(allSecretEnvVars()),
   );
 
   if (deps.toolsTokenService) {
@@ -1364,11 +1733,21 @@ export async function createAgent(
     // committed. Roll the row back explicitly on failure so a retry with the
     // same name doesn't collide with a half-created agent.
     try {
-      await deps.provisioner.provision(agent.id, {
+      const provisionOpts = {
         slug: agent.name,
         accountId: agent.accountId,
         specialty: agent.specialty,
-      });
+      };
+      // CFGUX-8.6: template-seeded services are stored on the row above;
+      // provision them with the agent, as POST /agents/{id}/provision does.
+      if (agent.services != null && deps.provisioner.provisionWithServices) {
+        await deps.provisioner.provisionWithServices(agent.id, {
+          ...provisionOpts,
+          services: normalizeStoredServices(agent.services),
+        });
+      } else {
+        await deps.provisioner.provision(agent.id, provisionOpts);
+      }
     } catch (err) {
       console.error(
         "[agents] createAgent: provisioning failed, rolling back:",

@@ -3,8 +3,7 @@
  * Unit tests for TrialExpirySweeper orchestration and its interval resolver
  * (ATE-3.1).
  *
- * Sibling of session-alert-sweeper.unit.test.ts: everything the sweeper
- * touches is injected — an in-memory AgentCronJobService double, a recording
+ * Everything the sweeper touches is injected — an in-memory AgentCronJobService double, a recording
  * line logger, and a FixedClock. No mock.module(), no global overrides, no
  * real Prisma, no Postgres — per the repo's hard test-isolation rule
  * (CLAUDE.md). The real join query and write path are covered separately in
@@ -146,7 +145,7 @@ describe("resolveTrialExpirySweepIntervalMs", () => {
   it("ignores unrelated env vars", () => {
     expect(
       resolveTrialExpirySweepIntervalMs({
-        SHIPWRIGHT_ADMIN_SESSION_ALERT_INTERVAL_MS: "1234",
+        SHIPWRIGHT_ADMIN_SOME_OTHER_INTERVAL_MS: "1234",
       }),
     ).toBe(DEFAULT_TRIAL_EXPIRY_SWEEP_INTERVAL_MS);
   });
@@ -214,9 +213,8 @@ describe("TrialExpirySweeper.tick — disabling expired-trial crons", () => {
 
 // ─── Idempotency ────────────────────────────────────────────────────────────
 
-// The sweeper carries no "have I already swept this agent" state (unlike
-// session-alert-sweeper's SessionAlertState dedup): once its crons are
-// disabled the listing simply stops returning them.
+// The sweeper carries no "have I already swept this agent" state: once its
+// crons are disabled the listing simply stops returning them.
 describe("TrialExpirySweeper.tick — idempotency", () => {
   it("finds nothing left to do on a second tick", async () => {
     const { service, calls } = fakeCronJobService([
@@ -245,7 +243,7 @@ describe("TrialExpirySweeper.tick — idempotency", () => {
   it("is safe under overlapping ticks — no re-entrancy guard needed", async () => {
     // Two concurrent sweeps both disabling the same row is harmless because
     // setEnabled is idempotent; the sweeper deliberately has no in-flight
-    // guard (unlike the session sweeper, whose pushes have side effects).
+    // guard.
     const { service, rows } = fakeCronJobService([
       { id: "cron_a", agentId: "agt_1", enabled: true },
     ]);

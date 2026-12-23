@@ -20,11 +20,14 @@ import type { AdminAuthEnv, AdminScope } from "./api-auth.ts";
 import {
   AGENT_CROSS_ROUTES,
   createAdminAuthMiddleware,
+  createOwnerAwareAuthFactory,
   extractAgentId,
   isPlatformReadPostRoute,
   PLATFORM_OPS_ROUTES,
   PLATFORM_READ_POST_ROUTES,
   parseAdminApiKeys,
+  requireAccountConfigure,
+  requireAdminOrPlatformOps,
   requireScope,
 } from "./api-auth.ts";
 import { createCallerScopeResolver } from "./caller-scope.ts";
@@ -68,6 +71,7 @@ function buildApp(
       sessionSecret: SESSION_SECRET,
       agentTokenService: mockTokenService,
       adminApiKeys,
+      runtimeTokenPolicy: DEMO_RUNTIME_RULES,
     }),
   );
   app.get("/test", (c) => c.json({ ok: true, caller: c.get("caller") }));
@@ -77,6 +81,13 @@ function buildApp(
   );
   return app;
 }
+
+// Demo /agents/** routes the runtime allow table does not list; declared here
+// as an extension would, since an undeclared runtime route is refused.
+const DEMO_RUNTIME_RULES = [
+  { method: "GET", path: "/agents/{id}/envs" },
+  { method: "POST", path: "/agents/{id}/ask" },
+];
 
 // ─── Tests ────────────────────────────────────────────────────────────────────
 
@@ -164,6 +175,9 @@ describe("createAdminAuthMiddleware — bearer token", () => {
         createAdminAuthMiddleware({
           sessionSecret: SESSION_SECRET,
           agentTokenService: mock,
+          toolsTokenPolicy: [
+            { method: "GET", path: "/test", decision: "allow" },
+          ],
         }),
       );
       app.get("/test", (c) => {
@@ -683,10 +697,31 @@ describe("createAdminAuthMiddleware — non-admin session cookie scoping", () =>
         403,
       );
     });
-    it("denies a member of the agent's own account", async () => {
+    it("allows a member of the agent to configure it", async () => {
       expect(await manageStatus(scopeOf("acct-1", "member"), "acct-1")).toBe(
-        403,
+        200,
       );
+    });
+    it("denies a member of the agent on DELETE /agents/{id} and allows the owner", async () => {
+      const del = async (role: "owner" | "member") => {
+        const app = buildScopedApp(member, {
+          scope: scopeOf("acct-1", role),
+          agentAccountId: "acct-1",
+        });
+        const jwt = await makeMemberJwt();
+        const res = await app.request(`/agents/${AGENT_ID}`, {
+          method: "DELETE",
+          headers: { Cookie: `admin_session=${jwt}` },
+        });
+        return res.status;
+      };
+      expect(await del("member")).toBe(403);
+      expect(await del("owner")).toBe(200);
+    });
+    it("denies a member of the agent when the account lookup is not wired", async () => {
+      expect(
+        await manageStatus(scopeOf("acct-1", "member"), "acct-1", false),
+      ).toBe(403);
     });
     it("denies an owner when the agent has no account", async () => {
       expect(await manageStatus(scopeOf("acct-1", "owner"), null)).toBe(403);
@@ -968,10 +1003,39 @@ describe("createAdminAuthMiddleware — platform scopes", () => {
     });
   });
 
+  it("requireAdminOrPlatformOps passes admin and platform-ops, rejects platform-read and agent scopes", () => {
+    const ctx = (isAdmin: boolean, kind: string) => ({
+      get: (k: string) => (k === "isAdmin" ? isAdmin : { kind }),
+    });
+    expect(() =>
+      requireAdminOrPlatformOps(ctx(true, "admin") as never, "no"),
+    ).not.toThrow();
+    expect(() =>
+      requireAdminOrPlatformOps(ctx(false, "platform-ops") as never, "no"),
+    ).not.toThrow();
+    for (const kind of ["platform-read", "agent"]) {
+      expect(() =>
+        requireAdminOrPlatformOps(ctx(false, kind) as never, "no"),
+      ).toThrow();
+    }
+  });
+
   it("PLATFORM_OPS_ROUTES lists the allowlisted mutating routes", () => {
+    expect(PLATFORM_OPS_ROUTES.map((r) => `${r.method} ${r.path}`)).toContain(
+      "POST /agents/reconcile",
+    );
     expect(PLATFORM_OPS_ROUTES.map((r) => `${r.method} ${r.path}`)).toContain(
       "PATCH /agents/{id}",
     );
+    expect(
+      PLATFORM_OPS_ROUTES.map((r) => `${r.method} ${r.path}`),
+    ).not.toContain("PUT /agents/{id}/credential-route-groups/{group}");
+    const accounts = PLATFORM_OPS_ROUTES.filter((r) =>
+      r.path.startsWith("/accounts"),
+    ).map((r) => `${r.method} ${r.path}`);
+    expect(accounts).toEqual([
+      "POST /accounts/{accountId}/images/{imageId}/re-resolve",
+    ]);
   });
 });
 
@@ -1060,6 +1124,7 @@ describe("createAdminAuthMiddleware — agent cross routes", () => {
               : null,
         },
         adminApiKeys: parseAdminApiKeys(`svc:${SCOPED_TOKEN}:${AGENT_ID}`),
+        runtimeTokenPolicy: DEMO_RUNTIME_RULES,
       }),
     );
     app.post("/agents/:id/ask", (c) => c.json({ scope: c.get("scope") }));
@@ -1100,4 +1165,145 @@ describe("createAdminAuthMiddleware — agent cross routes", () => {
       expect(res.status).toBe(403);
     });
   }
+});
+
+describe("createOwnerAwareAuthFactory", () => {
+  const ADMIN_TOKEN = "admin-token";
+  const MEMBER_KEY = "scoped-token";
+  const adminApiKeys = parseAdminApiKeys(
+    `root:${ADMIN_TOKEN}:*,svc:${MEMBER_KEY}:${AGENT_ID}`,
+  );
+  const roles: Record<string, { accountId: string; role: string }> = {
+    "owner@x.com": { accountId: "acct-a", role: "owner" },
+    "mem@x.com": { accountId: "acct-a", role: "member" },
+  };
+  const resolver = createCallerScopeResolver({
+    getAccountIdByEmail: async (e) => roles[e]?.accountId ?? null,
+    listAgentIdsByAccount: async () => [],
+    listMemberAgentIds: async () => [],
+    getAccountMembershipByEmail: async (e) => roles[e] ?? null,
+  });
+  const make = (isAdminSession?: (s: { email: string }) => boolean) => {
+    const mw = createOwnerAwareAuthFactory({
+      sessionSecret: SESSION_SECRET,
+      agentTokenService: {
+        validate: async (raw: string) =>
+          raw === VALID_RAW_TOKEN
+            ? ({ agentId: AGENT_ID, kind: "runtime" } as AgentTokenValidated)
+            : null,
+      },
+      adminApiKeys,
+      isAdminSession,
+    })({ callerScopeResolver: resolver });
+    const app = new Hono<AdminAuthEnv>();
+    app.use("*", mw);
+    app.get("/accounts/:id/x", (c) => {
+      try {
+        requireAccountConfigure(c, c.req.param("id"));
+      } catch {
+        return c.json({ error: "no" }, 403);
+      }
+      return c.json({
+        isAdmin: c.get("isAdmin"),
+        owned: c.get("ownedAccountId") ?? null,
+      });
+    });
+    return app;
+  };
+  const jwt = (email: string, isAdmin = false) =>
+    sign(
+      {
+        isAdmin,
+        userId: "u",
+        email,
+        exp: Math.floor(Date.now() / 1000) + 3600,
+      },
+      SESSION_SECRET,
+      "HS256",
+    );
+  const get = (
+    app: Hono<AdminAuthEnv>,
+    path: string,
+    headers: Record<string, string> = {},
+  ) => app.request(path, { headers });
+
+  it("admits an admin key", async () => {
+    const res = await get(make(), "/accounts/acct-b/x", {
+      Authorization: `Bearer ${ADMIN_TOKEN}`,
+    });
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { isAdmin: boolean }).isAdmin).toBe(true);
+  });
+  it("admits an admin session", async () => {
+    const res = await get(make(), "/accounts/acct-b/x", {
+      Cookie: `admin_session=${await jwt("root@x.com", true)}`,
+    });
+    expect(res.status).toBe(200);
+  });
+  it("admits an owner session and records the owned account", async () => {
+    const res = await get(make(), "/accounts/acct-a/x", {
+      Cookie: `admin_session=${await jwt("owner@x.com")}`,
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ isAdmin: false, owned: "acct-a" });
+  });
+  it("owner of another account is admitted but refused by requireAccountConfigure", async () => {
+    const res = await get(make(), "/accounts/acct-b/x", {
+      Cookie: `admin_session=${await jwt("owner@x.com")}`,
+    });
+    expect(res.status).toBe(403);
+  });
+  it("denies a member session and an account-less session", async () => {
+    for (const email of ["mem@x.com", "nobody@x.com"]) {
+      const res = await get(make(), "/accounts/acct-a/x", {
+        Cookie: `admin_session=${await jwt(email)}`,
+      });
+      expect(res.status).toBe(403);
+    }
+  });
+  it("denies non-admin bearer keys and agent tokens", async () => {
+    for (const tok of [MEMBER_KEY, VALID_RAW_TOKEN]) {
+      const res = await get(make(), "/accounts/acct-a/x", {
+        Authorization: `Bearer ${tok}`,
+      });
+      expect(res.status).toBe(403);
+    }
+    expect(
+      (
+        await get(make(), "/accounts/acct-a/x", {
+          Authorization: "Bearer nope",
+        })
+      ).status,
+    ).toBe(401);
+  });
+  it("401 with no credentials or a bad session", async () => {
+    expect((await get(make(), "/accounts/acct-a/x")).status).toBe(401);
+    expect(
+      (
+        await get(make(), "/accounts/acct-a/x", {
+          Cookie: "admin_session=garbage",
+        })
+      ).status,
+    ).toBe(401);
+  });
+});
+
+describe("requireAccountConfigure", () => {
+  const ctx = (v: Record<string, unknown>) =>
+    ({ get: (k: string) => v[k] }) as never;
+  it("admin or matching owned account only", () => {
+    expect(() =>
+      requireAccountConfigure(ctx({ isAdmin: true }), "a"),
+    ).not.toThrow();
+    expect(() =>
+      requireAccountConfigure(ctx({ ownedAccountId: "a" }), "a"),
+    ).not.toThrow();
+    expect(() =>
+      requireAccountConfigure(ctx({ ownedAccountId: "a" }), "b"),
+    ).toThrow();
+    expect(() =>
+      requireAccountConfigure(ctx({ ownedAccountId: "a" }), undefined),
+    ).toThrow();
+    expect(() => requireAccountConfigure(ctx({}), "a")).toThrow();
+  });
 });

@@ -346,3 +346,121 @@ spec:
 {{- end }}
 {{- end }}
 {{- end }}
+
+{{/*
+agent-platform.serviceNetworkPolicy — ingress-only NetworkPolicy for one
+service's pods, opt-in (networkPolicy.services.enabled). Generic so a consumer
+can render it for its own services with the same peers. Args (dict):
+  context      the root context (required)
+  component    the app.kubernetes.io/component label value of the pods (required)
+  ports        list of pod (container) ports to admit (required)
+  fromAdmin    admit the admin pods (release namespace)
+  fromAgents   admit agent pods (label app.kubernetes.io/name=shipwright-agent)
+               in the agent namespace (agent.provisioning.namespace, else the
+               release namespace), selected by namespaceSelector plus podSelector
+  fromExposure admit the ingress controller / gateway namespace; only has an
+               effect when networking.type is "ingress" or "gateway"
+networkPolicy.services.extraIngress peers are appended to every policy. No
+egress rules are rendered. The policy lives in the release namespace.
+*/}}
+{{- define "agent-platform.serviceNetworkPolicy" -}}
+{{- $ctx := .context }}
+{{- $svc := (($ctx.Values.networkPolicy | default dict).services | default dict) }}
+{{- if $svc.enabled }}
+{{- with $ctx }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ printf "%s-%s-ingress" (include "agent-platform.fullname" .) $.component | trunc 63 | trimSuffix "-" }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "agent-platform.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "agent-platform.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: {{ $.component }}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        {{- if $.fromAdmin }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Release.Namespace }}
+          podSelector:
+            matchLabels:
+              {{- include "agent-platform.admin.selectorLabels" . | nindent 14 }}
+        {{- end }}
+        {{- if $.fromAgents }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ default .Release.Namespace .Values.agent.provisioning.namespace }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: shipwright-agent
+        {{- end }}
+        {{- if and $.fromExposure (has .Values.networking.type (list "ingress" "gateway")) }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ include "agent-platform.servicesNetworkPolicy.exposureNamespace" . }}
+        {{- end }}
+        {{- with $svc.extraIngress }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      ports:
+        {{- range $.ports }}
+        - protocol: TCP
+          port: {{ . }}
+        {{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{/*
+Namespace the ingress controller / gateway data plane runs in:
+networkPolicy.services.exposureNamespace when set, else the conventional
+namespace for the flavor (ingress nginx -> ingress-nginx, ingress traefik ->
+traefik, gateway -> gateway-system). Managed gateways (e.g. GKE, ALB) have no
+in-cluster pods; admit their source ranges through extraIngress instead.
+*/}}
+{{- define "agent-platform.servicesNetworkPolicy.exposureNamespace" -}}
+{{- $svc := (($.Values.networkPolicy | default dict).services | default dict) -}}
+{{- if $svc.exposureNamespace -}}
+{{- $svc.exposureNamespace -}}
+{{- else if eq .Values.networking.type "gateway" -}}
+gateway-system
+{{- else -}}
+{{- .Values.networking.ingress.controller | default "nginx" | replace "nginx" "ingress-nginx" -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+agent-platform.servicesNetworkPolicies — one ingress-only NetworkPolicy per
+enabled platform service (admin 3001, chat 3000, whisper 9000), opt-in via
+networkPolicy.services.enabled. Callers: agents -> admin (SHIPWRIGHT_API_URL),
+chat (SHIPWRIGHT_CHAT_SERVICE_URL) and whisper (WHISPER_SERVICE_URL); admin ->
+chat; the ingress controller / gateway -> admin. Consumer services use
+agent-platform.serviceNetworkPolicy directly.
+*/}}
+{{- define "agent-platform.servicesNetworkPolicies" -}}
+{{- $svc := ((.Values.networkPolicy | default dict).services | default dict) }}
+{{- if $svc.enabled }}
+{{- $docs := list }}
+{{- if .Values.admin.enabled }}
+{{- $docs = append $docs (include "agent-platform.serviceNetworkPolicy" (dict "context" . "component" "admin" "ports" (list 3001) "fromAgents" true "fromExposure" true)) }}
+{{- end }}
+{{- if .Values.chat.enabled }}
+{{- $docs = append $docs (include "agent-platform.serviceNetworkPolicy" (dict "context" . "component" "chat" "ports" (list 3000) "fromAdmin" true "fromAgents" true)) }}
+{{- end }}
+{{- if and .Values.agent.voice.enabled (eq .Values.agent.voice.provider "whisper") }}
+{{- $docs = append $docs (include "agent-platform.serviceNetworkPolicy" (dict "context" . "component" "whisper" "ports" (list 9000) "fromAgents" true)) }}
+{{- end }}
+{{- range $i, $d := $docs }}
+{{- if $i }}
+---
+{{- end }}
+{{ $d | trim }}
+{{- end }}
+{{- end }}
+{{- end }}

@@ -7,16 +7,28 @@
  * made itself non-dumpable; see mcp-proxy-child.ts for the sequence.
  */
 
+import {
+  captureChildFatal,
+  initChildSentry,
+  installChildFatalHandlers,
+  tagChildAgent,
+} from "./hardened-child-sentry.ts";
 import { runProxyChild, startProxy } from "./mcp-proxy-child.ts";
 import { encodeChildEvent } from "./mcp-proxy-protocol.ts";
 import { makeProcessNonDumpable } from "./process-hardening.ts";
+
+initChildSentry("mcp-proxy");
+installChildFatalHandlers();
 
 try {
   await runProxyChild({
     harden: () => makeProcessNonDumpable(),
     stdin: Bun.stdin.stream(),
     emit: (event) => process.stdout.write(encodeChildEvent(event)),
-    start: (handoff) => startProxy(handoff),
+    start: (handoff) => {
+      tagChildAgent(handoff);
+      return startProxy(handoff);
+    },
   });
   process.exit(0);
 } catch (err) {
@@ -24,5 +36,6 @@ try {
   console.error(
     `[mcp-proxy] exiting: ${err instanceof Error ? err.message : String(err)}`,
   );
+  await captureChildFatal(err);
   process.exit(1);
 }

@@ -25,6 +25,11 @@
 import { isAccountTrialWarningDue } from "./account-lifecycle.ts";
 import type { AccountService } from "./accounts.ts";
 import type { AgentEnvService } from "./agent-envs.ts";
+import {
+  type AgentRuntimeCredentialService,
+  resolveRuntimeCredentialsOrEmpty,
+  withRuntimeCredentials,
+} from "./agent-runtime-credentials.ts";
 import { type Clock, SystemClock } from "./clock.ts";
 import {
   DEFAULT_TRIAL_EXPIRY_WARNING_DAYS,
@@ -39,6 +44,12 @@ export interface AccountTrialWarningSweeperDeps {
     "listTrialWarningCandidates" | "listAgents" | "markTrialWarned"
   >;
   agentEnvService: Pick<AgentEnvService, "getConfigBundle">;
+  /**
+   * Optional runtime credential record: the only source of SLACK_BOT_TOKEN
+   * (an env bundle value is ignored). Absent means no bot token, so no
+   * Slack warning is sent.
+   */
+  runtimeCredentials?: Pick<AgentRuntimeCredentialService, "resolve">;
   /** Defaults to sendTrialExpiryWarning (real @slack/web-api client). */
   sendSlackMessage?: SendSlackWarning;
   clock?: Clock;
@@ -185,8 +196,15 @@ export class AccountTrialWarningSweeper {
     let sent = 0;
     for (const agent of await this.deps.accounts.listAgents(account.id)) {
       const bundle = await this.deps.agentEnvService.getConfigBundle(agent.id);
-      const botToken = bundle?.env.SLACK_BOT_TOKEN;
-      const channel = bundle?.env.SLACK_ALERT_CHANNEL;
+      const env = withRuntimeCredentials(
+        bundle?.env,
+        await resolveRuntimeCredentialsOrEmpty(
+          this.deps.runtimeCredentials,
+          agent.id,
+        ),
+      );
+      const botToken = env.SLACK_BOT_TOKEN;
+      const channel = env.SLACK_ALERT_CHANNEL;
       if (!botToken || !channel) continue;
       configured++;
       if (await this.send({ botToken, channel, text })) sent++;

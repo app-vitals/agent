@@ -27,27 +27,44 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  copyFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, posix } from "node:path";
+import {
+  type ChildOutcome,
+  type Diagnostics,
+  childTimeoutMs,
+  describeSpawn,
+} from "./check-breaking-change-diag.ts";
 
 export type Classification = "clean" | "breaking" | "failed";
 
 /** Pinned EXACTLY: 0.6.0 pins API Extractor 7.58.7. Bump deliberately. */
-export const BREAK_CHECK_PACKAGE = "@clerk/break-check@0.6.0";
+export const BREAK_CHECK_PACKAGE: string = "@clerk/break-check@0.6.0";
 
 /** Workspace packages whose exported TS surface is classified. */
-export const EXPORT_PACKAGES = [
+/** A workspace package and its directory beneath the repo root. */
+export interface ExportPackage {
+  name: string;
+  dir: string;
+}
+
+export const EXPORT_PACKAGES: readonly ExportPackage[] = [
   { name: "@app-vitals/agent-lib", dir: "lib" },
   { name: "@app-vitals/agent-runtime", dir: "runtime" },
   { name: "@app-vitals/agent-admin", dir: "admin" },
-] as const;
+];
 
 /** Source directories (beneath the repo root) whose .ts files feed the classifier. */
-export const EXPORT_SOURCE_DIRS = ["lib", "runtime", "admin/src"] as const;
+export const EXPORT_SOURCE_DIRS: readonly string[] = [
+  "lib",
+  "runtime",
+  "admin/src",
+];
 
 /** package.json files that carry the `exports` map; a change there can add or remove subpaths. */
 export const EXPORT_MANIFESTS = EXPORT_PACKAGES.map(
@@ -66,21 +83,18 @@ export function isExportedSurfaceInput(file: string): boolean {
   return EXPORT_SOURCE_DIRS.some((d) => file.startsWith(`${d}/`));
 }
 
-const WORKSPACE_TEMPLATE = /^runtime\/workspace\/[^/]+\.template$/;
-
 const IGNORABLE_DIR_SEGMENTS = ["test-support", "fixtures", "__tests__"];
 
 /**
  * Test-only files under a source dir (tests, fixtures, test-support,
- * declaration files) and the runtime workspace templates (prose/config seeds,
- * no API surface): ignored, not a contract change. An explicit list: every
+ * declaration files): ignored, not a contract change. Workspace templates are
+ * not ignored: the gate classifies them itself. An explicit list: every
  * other file there (JSON tokens, assets, runtime/Dockerfile) stays a contract
  * change and, having no classifier, needs the pairing.
  */
 export function isIgnorableUnderExportDirs(file: string): boolean {
   if (!EXPORT_SOURCE_DIRS.some((d) => file.startsWith(`${d}/`))) return false;
   if (TEST_FILE.test(file) || GENERATED_FILES.includes(file)) return true;
-  if (WORKSPACE_TEMPLATE.test(file)) return true;
   const dirs = file.split("/").slice(0, -1);
   return dirs.some((seg) => IGNORABLE_DIR_SEGMENTS.includes(seg));
 }
@@ -93,7 +107,7 @@ export function isIgnorableUnderExportDirs(file: string): boolean {
  * change to the exported file itself is classified by its own contract path
  * (OpenAPI classifier, Prisma rule) or, with no classifier, needs pairing.
  */
-export const NON_TS_EXCLUSION_REASON =
+export const NON_TS_EXCLUSION_REASON: string =
   "non-TypeScript export (JSON, OpenAPI, Prisma or asset): no declaration surface; removing or retargeting it is breaking, and its file changes are classified by their own contract path or need pairing";
 
 /**
@@ -107,7 +121,7 @@ export const GENERATED_SUBPATHS: Record<string, readonly string[]> = {
   lib: ["./admin-types"],
 };
 
-export const GENERATED_EXCLUSION_REASON =
+export const GENERATED_EXCLUSION_REASON: string =
   "generated from an OpenAPI spec (admin/openapi.platform.json): its changes are classified by the OpenAPI classifier; removing or retargeting the export is breaking";
 
 /** Generated source files that never feed the exported-surface check. */
@@ -266,7 +280,10 @@ export function scrubbedBreakCheckEnv(
   return out;
 }
 
-export type ToolOutcome = { status: number | null; error?: boolean };
+/** File name of break-check's JSON report. */
+export const REPORT_FILE: string = "report.json";
+
+export type ToolOutcome = ChildOutcome;
 
 export type ExportsDeps = {
   /** Writes the tree of `rev` into `dest` (e.g. `git archive`); throws on failure. */
@@ -282,7 +299,7 @@ export type ExportsDeps = {
   /** Parent env to scrub for the break-check child. */
   env: Record<string, string | undefined>;
   /** Existing directories to symlink into each checkout so third-party imports resolve (node_modules). */
-  linkIntoCheckout?: (dest: string) => void;
+  linkIntoCheckout?: (dest: string, side: "base" | "head") => void;
   /** Existing directories to symlink into each declaration root so ambient types (bun-types) resolve. */
   linkIntoDecl?: (declRoot: string) => void;
   /** Lists `file#name` of exported `*Schema` constants in emitted declarations; defaults to `schemaExportNames`. */
@@ -291,8 +308,12 @@ export type ExportsDeps = {
   checkAll?: boolean;
   /** Where to put scratch files; defaults to the OS temp dir. */
   tmpRoot?: string;
+  /** Copy break-check's report.json here after detect (the CI artifact dir). */
+  reportDir?: string;
   /** Debugging: leave the scratch dir in place. */
   keepScratch?: boolean;
+  /** Collects per-phase timing and the cause of a failed verdict. */
+  diag?: Diagnostics;
 };
 
 function readManifest(srcRoot: string, dir: string): PackageManifest {
@@ -339,16 +360,39 @@ export function emitTsconfig(opts: EmitTsconfigOptions): string {
   );
 }
 
-/** Maps each workspace import specifier to the raw source of THIS side, so a side never sees the other's types. */
+export interface WorkspacePathsPlan {
+  name: string;
+  dir: string;
+  plan: SubpathPlan;
+  /** The package's raw `exports` map; needed to resolve generated subpaths. */
+  exportsMap?: Record<string, unknown>;
+  /** Generated subpaths: left out of the compared surface but still resolvable. */
+  generated?: readonly string[];
+}
+
+/**
+ * Maps each workspace import specifier to the raw source of THIS side, so a side never sees the other's types.
+ * Generated subpaths are not part of the compared surface (`plan.entries`) but are
+ * mapped too: otherwise they resolve through node_modules to the head's copy.
+ */
 export function workspacePaths(
   srcRoot: string,
-  plans: { name: string; dir: string; plan: SubpathPlan; main?: string }[],
+  plans: WorkspacePathsPlan[],
 ): Record<string, string[]> {
   const paths: Record<string, string[]> = {};
-  for (const { name, dir, plan } of plans) {
+  const add = (name: string, dir: string, sub: string, target: string) => {
+    const spec = sub === "." ? name : `${name}/${sub.slice(2)}`;
+    paths[spec] = [join(srcRoot, dir, target)];
+  };
+  for (const { name, dir, plan, exportsMap, generated } of plans) {
     for (const [sub, target] of Object.entries(plan.entries)) {
-      const spec = sub === "." ? name : `${name}/${sub.slice(2)}`;
-      paths[spec] = [join(srcRoot, dir, target)];
+      add(name, dir, sub, target);
+    }
+    for (const sub of generated ?? []) {
+      const target = exportsMap?.[sub];
+      if (typeof target === "string" && target.endsWith(".ts")) {
+        add(name, dir, sub, target);
+      }
     }
   }
   return paths;
@@ -377,8 +421,12 @@ function emitSide(
   const declRoot = join(scratch, `${label}-decl`);
   mkdirSync(srcRoot, { recursive: true });
   mkdirSync(declRoot, { recursive: true });
-  deps.checkout(rev, srcRoot);
-  deps.linkIntoCheckout?.(srcRoot);
+  const diag = deps.diag;
+  const timed = <T>(phase: string, fn: () => T): T =>
+    diag ? diag.time(phase, fn) : fn();
+  timed("checkout", () => deps.checkout(rev, srcRoot));
+  // Prisma generate is timed on its own inside makeLinkIntoCheckout.
+  deps.linkIntoCheckout?.(srcRoot, label);
 
   const plans = EXPORT_PACKAGES.map((p) => {
     const m = readManifest(srcRoot, p.dir);
@@ -403,11 +451,16 @@ function emitSide(
       srcRoot,
       outDir: declRoot,
       files,
-      paths: workspacePaths(srcRoot, plans),
+      paths: workspacePaths(
+        srcRoot,
+        plans.map((p) => ({ ...p, generated: GENERATED_SUBPATHS[p.dir] })),
+      ),
     }),
   );
-  const emitted = deps.emit(tsconfigPath);
+  const emitPhase = `emit ${label}`;
+  const emitted = timed(emitPhase, () => deps.emit(tsconfigPath));
   if (emitted.error || emitted.status !== 0) {
+    diag?.fail(emitPhase, emitted, "declaration emit failed");
     throw new Error("declaration emit failed");
   }
   for (const p of plans) {
@@ -661,44 +714,73 @@ export function classifyExportedTs(
     const headConfig = writeSide(cur, selected, deps, headSurface.decls);
     const env = scrubbedBreakCheckEnv(deps.env);
     const baselineDir = join(scratch, "baseline");
-    const snap = deps.breakCheck(
-      [
-        "snapshot",
-        "--config",
-        baseConfig,
-        "--output",
-        baselineDir,
-        "--fail-on-skipped",
-      ],
-      base.declRoot,
-      env,
+    const run = <T>(phase: string, fn: () => T): T =>
+      deps.diag ? deps.diag.time(phase, fn) : fn();
+    const snap = run("snapshot", () =>
+      deps.breakCheck(
+        [
+          "snapshot",
+          "--config",
+          baseConfig,
+          "--output",
+          baselineDir,
+          "--fail-on-skipped",
+        ],
+        base.declRoot,
+        env,
+      ),
     );
-    if (snap.error || snap.status !== 0) return "failed";
-    const reportPath = join(scratch, "report.json");
-    const detect = deps.breakCheck(
-      [
-        "detect",
-        "--config",
-        headConfig,
-        "--baseline",
-        baselineDir,
-        "--format",
-        "json",
-        "--output",
-        reportPath,
-        "--fail-on-breaking",
-        "--fail-on-skipped",
-        "--no-ai",
-      ],
-      cur.declRoot,
-      env,
+    if (snap.error || snap.status !== 0) {
+      deps.diag?.fail("snapshot", snap, "break-check snapshot failed");
+      return "failed";
+    }
+    const reportPath = join(scratch, REPORT_FILE);
+    const detect = run("detect", () =>
+      deps.breakCheck(
+        [
+          "detect",
+          "--config",
+          headConfig,
+          "--baseline",
+          baselineDir,
+          "--format",
+          "json",
+          "--output",
+          reportPath,
+          "--fail-on-breaking",
+          "--fail-on-skipped",
+          "--no-ai",
+        ],
+        cur.declRoot,
+        env,
+      ),
     );
-    if (detect.error) return "failed";
+    if (deps.reportDir && existsSync(reportPath)) {
+      try {
+        copyFileSync(reportPath, join(deps.reportDir, REPORT_FILE));
+      } catch {
+        // best effort: the copy is for the CI artifact only
+      }
+    }
+    if (detect.error) {
+      deps.diag?.fail("detect", detect, "break-check detect failed");
+      return "failed";
+    }
     if (detect.status === 0) return "clean";
-    if (detect.status !== 1) return "failed";
+    if (detect.status !== 1) {
+      deps.diag?.fail("detect", detect, "break-check detect failed");
+      return "failed";
+    }
     // Exit 1 is both "breaking" and "skipped subpath": the report tells them apart.
-    return reportSaysBreaking(reportPath) ? "breaking" : "failed";
-  } catch {
+    if (reportSaysBreaking(reportPath)) return "breaking";
+    deps.diag?.fail(
+      "detect",
+      detect,
+      "break-check exited 1 without a breaking report (skipped subpath or internal error)",
+    );
+    return "failed";
+  } catch (err) {
+    deps.diag?.failWith(err);
     return "failed";
   } finally {
     if (scratch && !deps.keepScratch) {
@@ -724,66 +806,143 @@ export function reportSaysBreaking(reportPath: string): boolean {
   }
 }
 
-/** Real tools: `git archive`, the repo's tsc, and a pinned `npx @clerk/break-check`. */
+/** Prisma schemas whose generated clients the exported TS surface imports: [package dir, schema path]. */
+export const PRISMA_CLIENTS: readonly (readonly [string, string])[] = [
+  ["admin", "prisma/schema"],
+  ["chat", "prisma/schema.prisma"],
+];
+
+/** Generates the Prisma client of `pkgDir` inside `checkout` from that checkout's own schema; throws on failure. */
+export type PrismaGenerate = (
+  checkout: string,
+  pkgDir: string,
+  schema: string,
+) => void;
+
+/**
+ * Links dependencies into a checkout. Both sides share the working tree's
+ * node_modules. Generated Prisma clients are gitignored: the head side links
+ * the working tree's, while the base side generates its own from its own
+ * schemas, because base source does not type-check against a head client
+ * after a schema change (TS2322). A generate failure throws, so the gate
+ * fails closed rather than falling back to the head client.
+ */
+export function makeLinkIntoCheckout(
+  repoRoot: string,
+  generate: PrismaGenerate,
+  diag?: Diagnostics,
+): (dest: string, side: "base" | "head") => void {
+  const link = (dest: string, rel: string) => {
+    const target = join(repoRoot, rel);
+    if (!existsSync(target)) return;
+    const path = join(dest, rel);
+    mkdirSync(dirname(path), { recursive: true });
+    if (!existsSync(path)) symlinkSync(target, path);
+  };
+  return (dest, side) => {
+    for (const rel of [
+      "node_modules",
+      ...EXPORT_PACKAGES.map((p) => `${p.dir}/node_modules`),
+      "chat/node_modules",
+    ]) {
+      link(dest, rel);
+    }
+    for (const [dir, schema] of PRISMA_CLIENTS) {
+      if (side === "head") link(dest, `${dir}/prisma/client`);
+      // A base without the schema has no client to generate (nothing imports it).
+      else if (existsSync(join(dest, dir, schema))) {
+        if (diag)
+          diag.time("prisma generate", () => generate(dest, dir, schema));
+        else generate(dest, dir, schema);
+      }
+    }
+  };
+}
+
+/** Real tools: `git archive`, the repo's tsc, and a pinned `npx @clerk/break-check`. Every child has a timeout and bounded captured output. */
 export async function realExportsDeps(
   repoRoot: string,
   env: Record<string, string | undefined>,
+  diag?: Diagnostics,
 ): Promise<ExportsDeps> {
   const { spawnSync } = await import("node:child_process");
-  const outcome = (r: ReturnType<typeof spawnSync>): ToolOutcome => ({
-    status: r.signal ? null : r.status,
-    error: !!r.error,
-  });
+  const timeout = childTimeoutMs(env);
+  const MAX_BUFFER = 64 * 1024 * 1024;
+  const generatePrismaClient: PrismaGenerate = (checkout, pkgDir, schema) => {
+    const r = spawnSync(
+      join(repoRoot, "node_modules/.bin/prisma"),
+      ["generate", `--schema=${schema}`],
+      {
+        cwd: join(checkout, pkgDir),
+        encoding: "utf8",
+        timeout,
+        killSignal: "SIGKILL",
+        maxBuffer: MAX_BUFFER,
+        env: { ...env } as NodeJS.ProcessEnv,
+      },
+    );
+    if (r.status !== 0 || r.error) {
+      const o = describeSpawn(r);
+      diag?.fail("prisma generate", o, "prisma generate failed");
+      throw new Error("prisma generate failed");
+    }
+  };
   return {
     env,
+    diag,
     checkout: (rev, dest) => {
       const archive = spawnSync("git", ["archive", "--format=tar", rev], {
         cwd: repoRoot,
         maxBuffer: 1024 * 1024 * 1024,
+        timeout,
+        killSignal: "SIGKILL",
       });
-      if (archive.status !== 0 || archive.error) throw new Error("git archive");
+      if (archive.status !== 0 || archive.error) {
+        diag?.fail("checkout", describeSpawn(archive), "git archive failed");
+        throw new Error("git archive failed");
+      }
       const tar = spawnSync("tar", ["-x", "-C", dest], {
         input: archive.stdout,
+        timeout,
+        killSignal: "SIGKILL",
       });
-      if (tar.status !== 0 || tar.error) throw new Error("tar");
-    },
-    linkIntoCheckout: (dest) => {
-      for (const rel of [
-        "node_modules",
-        ...EXPORT_PACKAGES.map((p) => `${p.dir}/node_modules`),
-        "chat/node_modules",
-        // Generated Prisma clients are gitignored, so a checkout lacks them.
-        // Both sides use the working tree's client; schema changes are
-        // covered by the Prisma contract paths, not by this classifier.
-        "admin/prisma/client",
-        "chat/prisma/client",
-      ]) {
-        const target = join(repoRoot, rel);
-        if (!existsSync(target)) continue;
-        const link = join(dest, rel);
-        mkdirSync(dirname(link), { recursive: true });
-        if (!existsSync(link)) symlinkSync(target, link);
+      if (tar.status !== 0 || tar.error) {
+        diag?.fail("checkout", describeSpawn(tar), "tar failed");
+        throw new Error("tar failed");
       }
     },
+    linkIntoCheckout: makeLinkIntoCheckout(
+      repoRoot,
+      generatePrismaClient,
+      diag,
+    ),
     linkIntoDecl: (dest) => {
       const target = join(repoRoot, "node_modules");
       const link = join(dest, "node_modules");
       if (existsSync(target) && !existsSync(link)) symlinkSync(target, link);
     },
     emit: (tsconfigPath) =>
-      outcome(
+      describeSpawn(
         spawnSync(
           join(repoRoot, "node_modules/.bin/tsc"),
           ["-p", tsconfigPath],
-          { stdio: "ignore" },
+          {
+            encoding: "utf8",
+            timeout,
+            killSignal: "SIGKILL",
+            maxBuffer: MAX_BUFFER,
+          },
         ),
       ),
     breakCheck: (args, cwd, childEnv) =>
-      outcome(
+      describeSpawn(
         spawnSync("npx", ["--yes", BREAK_CHECK_PACKAGE, ...args], {
           cwd,
           env: childEnv,
-          stdio: "ignore",
+          encoding: "utf8",
+          timeout,
+          killSignal: "SIGKILL",
+          maxBuffer: MAX_BUFFER,
         }),
       ),
   };

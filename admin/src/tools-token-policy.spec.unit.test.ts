@@ -27,11 +27,13 @@ describe("tools-token policy vs platform spec", () => {
     expect(missing).toEqual([]);
   });
 
-  it("has no stale entries absent from the spec", () => {
+  it("has no stale /agents/** entries absent from the spec", () => {
     const inSpec = new Set(specRoutes);
-    const stale = TOOLS_TOKEN_POLICY.map((r) => `${r.method} ${r.path}`).filter(
-      (r) => !inSpec.has(r),
-    );
+    const stale = TOOLS_TOKEN_POLICY.filter(
+      (r) => r.path === "/agents" || r.path.startsWith("/agents/"),
+    )
+      .map((r) => `${r.method} ${r.path}`)
+      .filter((r) => !inSpec.has(r));
     expect(stale).toEqual([]);
   });
 

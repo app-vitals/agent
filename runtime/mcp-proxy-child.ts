@@ -13,6 +13,8 @@
  *     `ready` with the port;
  *  4. re-fetches the registry on every `refresh` line (sent by the runtime's
  *     config sync), acknowledging with `refreshed`;
+ *  4a. reports each backend's state and advertised tool names to admin
+ *     (mcp-proxy-status-report.ts) on every change and after every refresh;
  *  5. closes everything and returns when stdin closes (the runtime is gone).
  *
  * The protocol is in mcp-proxy-protocol.ts. stdout carries protocol events
@@ -20,6 +22,11 @@
  */
 
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
+import {
+  loopbackHostHeaders,
+  type RunningHardenedService,
+  runHardenedChild,
+} from "./hardened-child.ts";
 import {
   assertLoopbackHost,
   MCP_PROXY_DEFAULT_HOST,
@@ -31,19 +38,13 @@ import {
   type ChildEvent,
   type ProxyHandoff,
   parseHandoff,
-  REFRESH_COMMAND,
-  readLines,
 } from "./mcp-proxy-protocol.ts";
+import { McpStatusReporter } from "./mcp-proxy-status-report.ts";
 
 // ─── Child main loop ──────────────────────────────────────────────────────────
 
 /** A started proxy, as the main loop sees it. */
-export interface RunningProxy {
-  readonly port: number;
-  /** Re-fetches the registry and settles once the proxy has synced. */
-  refresh(): Promise<void>;
-  close(): Promise<void>;
-}
+export interface RunningProxy extends RunningHardenedService {}
 
 export interface ProxyChildDeps {
   /** Makes this process non-dumpable; throws when it cannot. */
@@ -54,33 +55,14 @@ export interface ProxyChildDeps {
 }
 
 /** Runs the child protocol; resolves when stdin closes. */
-export async function runProxyChild(deps: ProxyChildDeps): Promise<void> {
-  // Before stdin is read: the credential must only arrive once nothing
-  // same-uid can read this process.
-  deps.harden();
-  deps.emit({ type: "locked" });
-
-  const lines = readLines(deps.stdin);
-  const first = await lines.next();
-  if (first.done) throw new Error("mcp-proxy: no handoff on stdin");
-  const proxy = await deps.start(parseHandoff(first.value));
-  deps.emit({ type: "ready", port: proxy.port });
-
-  try {
-    for await (const line of lines) {
-      if (line !== REFRESH_COMMAND) continue;
-      await proxy.refresh();
-      deps.emit({ type: "refreshed" });
-    }
-  } finally {
-    await proxy.close();
-  }
+export function runProxyChild(deps: ProxyChildDeps): Promise<void> {
+  return runHardenedChild({ ...deps, parseHandoff, label: "mcp-proxy" });
 }
 
 // ─── HTTP listener ────────────────────────────────────────────────────────────
 
 /** Path Claude's MCP entry points at. */
-export const MCP_PROXY_PATH = "/mcp";
+export const MCP_PROXY_PATH: string = "/mcp";
 
 /** Sessions kept at most; the least recently used is closed beyond this. */
 const MAX_SESSIONS = 256;
@@ -192,7 +174,7 @@ export function serveProxyHttp(
     },
   });
   const port = server.port as number;
-  allowedHosts = [`${host}:${port}`, `localhost:${port}`, `[::1]:${port}`];
+  allowedHosts = loopbackHostHeaders(host, port);
   const sweepTimer = setInterval(sweep, 10 * 60_000);
   sweepTimer.unref?.();
 
@@ -235,6 +217,8 @@ export async function startProxy(
     fetch: options.fetch,
     log,
   });
+  // Set below; the proxy only calls onStatusChange once it is syncing.
+  let reporter: McpStatusReporter | undefined;
   const proxy = new McpProxy({
     registry,
     // Hosts follow the registry, so the connector is built per connect.
@@ -248,9 +232,23 @@ export async function startProxy(
     },
     write,
     log,
+    onStatusChange: () => {
+      void reporter?.report();
+    },
   });
+  reporter = new McpStatusReporter({
+    apiUrl: handoff.apiUrl,
+    agentId: handoff.agentId,
+    apiKey: handoff.apiKey,
+    snapshot: () => proxy.backendStatus(),
+    fetch: options.fetch,
+    log,
+  });
+  const statusReporter = reporter;
   await registry.refresh();
   await proxy.start();
+  // Not awaited: a slow admin must not delay `ready`. Never rejects.
+  void statusReporter.resend();
   const http = serveProxyHttp(proxy, { port: options.port });
   return {
     port: http.port,
@@ -258,6 +256,8 @@ export async function startProxy(
       await registry.refresh();
       // Settles after any sync the change triggered.
       await proxy.sync();
+      // After a config sync admin gets the current state, changed or not.
+      void statusReporter.resend();
     },
     async close() {
       await http.stop();

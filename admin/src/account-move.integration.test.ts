@@ -2,10 +2,13 @@
  * admin/src/account-move.integration.test.ts
  *
  * multi-account-2.6: the admin account move (accounts, members, agents and
- * deployment-wide settings) against real Postgres: preview writes nothing,
- * apply moves everything in one transaction, a rerun is a no-op, a reverse
- * puts back exactly what moved, and every refusal happens before any write.
- * A moved member keeps its id and every row keyed by it.
+ * settings) against real Postgres: preview writes nothing, apply moves
+ * everything in one transaction, a rerun is a no-op, a reverse puts back
+ * exactly what moved, and every refusal happens before any write. A moved
+ * member keeps its id and every row keyed by it. Since account-consistency-6.3
+ * settings are per account with no deployment-wide rows, so a `settings`
+ * entry moves nothing and a reverse never moves a setting back to
+ * deployment-wide.
  *
  * Requires DATABASE_URL_ADMIN_TEST; skips otherwise.
  */
@@ -27,6 +30,7 @@ import {
 } from "./account-move.ts";
 import { runMoveAccountsCli } from "./move-accounts.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
+import { defaultAccountId } from "./test-support/fixture-account.ts";
 
 const TEST_DB = process.env.DATABASE_URL_ADMIN_TEST;
 const describeOrSkip = TEST_DB ? describe : describe.skip;
@@ -88,15 +92,6 @@ describeOrSkip("admin account move (integration)", () => {
           agents: ["example-agent-three"],
         },
       ],
-      settings: [
-        { setting: "githubLookupApp", toAccountId: "example-home" },
-        { setting: "slackConfigToken", toAccountId: "example-home" },
-        {
-          setting: "agentTemplate",
-          specialty: null,
-          toAccountId: "example-home",
-        },
-      ],
     });
 
   beforeEach(async () => {
@@ -148,13 +143,25 @@ describeOrSkip("admin account move (integration)", () => {
         accountId: "example-home",
       },
     });
-    await prisma.agent.create({ data: { id: "agent-two-id", name: "two" } });
     await prisma.agent.create({
-      data: { id: "agent-three-id", name: "example-agent-three" },
+      data: {
+        accountId: await defaultAccountId(prisma),
+        id: "agent-two-id",
+        name: "two",
+      },
     });
+    await prisma.agent.create({
+      data: {
+        accountId: await defaultAccountId(prisma),
+        id: "agent-three-id",
+        name: "example-agent-three",
+      },
+    });
+    // Account-owned settings (there are no deployment-wide ones any more).
     await prisma.gitHubEnterpriseApp.create({
       data: {
         id: "lookup-app",
+        accountId: "example-home",
         role: "lookup",
         appId: "1",
         slug: "example-lookup",
@@ -162,9 +169,15 @@ describeOrSkip("admin account move (integration)", () => {
       },
     });
     await prisma.slackConfigToken.create({
-      data: { id: "slack-token", refreshTokenEncrypted: "x" },
+      data: {
+        id: "slack-token",
+        accountId: "example-home",
+        refreshTokenEncrypted: "x",
+      },
     });
-    await prisma.agentTemplate.create({ data: { id: "global-template" } });
+    await prisma.agentTemplate.create({
+      data: { id: "home-template", accountId: "example-home" },
+    });
     // Rows tied to the member id that must survive the move.
     await prisma.agentMember.create({
       data: { agentId: "agent-one-id", memberId: ownerId },
@@ -193,16 +206,13 @@ describeOrSkip("admin account move (integration)", () => {
       "moveAgent",
       "moveAgent",
       "moveAgent",
-      "moveSetting",
-      "moveSetting",
-      "moveSetting",
     ]);
     expect(await snapshot(prisma)).toEqual(before);
   });
 
-  it("applies every change, keeps member ids and their rows, leaves no deployment-wide settings", async () => {
+  it("applies every change, keeps member ids and their rows, leaves account settings alone", async () => {
     const receipt = await applyMove(prisma, mapping());
-    expect(receipt.changes).toHaveLength(10);
+    expect(receipt.changes).toHaveLength(7);
 
     const a = await prisma.account.findUniqueOrThrow({
       where: { id: "example-account-a" },
@@ -251,15 +261,6 @@ describeOrSkip("admin account move (integration)", () => {
       ["agent-two-id", "example-account-a"],
     ]);
 
-    expect(
-      await prisma.gitHubEnterpriseApp.count({ where: { accountId: null } }),
-    ).toBe(0);
-    expect(
-      await prisma.slackConfigToken.count({ where: { accountId: null } }),
-    ).toBe(0);
-    expect(
-      await prisma.agentTemplate.count({ where: { accountId: null } }),
-    ).toBe(0);
     expect(
       (
         await prisma.slackConfigToken.findUniqueOrThrow({
@@ -359,6 +360,51 @@ describeOrSkip("admin account move (integration)", () => {
     ).toBe("example-home");
   });
 
+  describe("settings are per account (no deployment-wide rows)", () => {
+    it("a settings entry is a no-op when the account already has its own", async () => {
+      const before = await snapshot(prisma);
+      const m = parseMapping({
+        settings: [
+          { setting: "githubLookupApp", toAccountId: "example-home" },
+          { setting: "slackConfigToken", toAccountId: "example-home" },
+          {
+            setting: "agentTemplate",
+            specialty: null,
+            toAccountId: "example-home",
+          },
+        ],
+      });
+      expect((await planMove(prisma, m)).changes).toEqual([]);
+      expect((await applyMove(prisma, m)).changes).toEqual([]);
+      expect(await snapshot(prisma)).toEqual(before);
+    });
+
+    it("a reverse never moves a setting back to deployment-wide", async () => {
+      const receipt = parseReceipt({
+        kind: "admin-account-move",
+        version: 1,
+        appliedAt: "2026-11-01T00:00:00.000Z",
+        changes: [
+          {
+            type: "moveSetting",
+            setting: "slackConfigToken",
+            specialty: null,
+            rowId: "slack-token",
+            from: null,
+            to: "example-home",
+          },
+        ],
+      });
+      const before = await snapshot(prisma);
+      const plan = await applyReverse(prisma, receipt);
+      expect(plan.changes).toEqual([]);
+      expect(plan.skipped.join("\n")).toContain(
+        "no deployment-wide scope to move it back to",
+      );
+      expect(await snapshot(prisma)).toEqual(before);
+    });
+  });
+
   describe("refusals happen before any write", () => {
     async function expectRefused(raw: unknown, ...reasons: RegExp[]) {
       const before = await snapshot(prisma);
@@ -391,8 +437,20 @@ describeOrSkip("admin account move (integration)", () => {
     });
 
     it("refuses an agent name that matches more than one agent", async () => {
-      await prisma.agent.create({ data: { id: "dup-1", name: "same-name" } });
-      await prisma.agent.create({ data: { id: "dup-2", name: "same-name" } });
+      await prisma.agent.create({
+        data: {
+          accountId: await defaultAccountId(prisma),
+          id: "dup-1",
+          name: "same-name",
+        },
+      });
+      await prisma.agent.create({
+        data: {
+          accountId: await defaultAccountId(prisma),
+          id: "dup-2",
+          name: "same-name",
+        },
+      });
       await expectRefused(
         {
           accounts: [
@@ -446,20 +504,6 @@ describeOrSkip("admin account move (integration)", () => {
           ],
         },
         /member "member@example.com" is listed in 2 accounts/,
-      );
-    });
-
-    it("refuses a conflicting existing setting", async () => {
-      await prisma.slackConfigToken.create({
-        data: { accountId: "example-home", refreshTokenEncrypted: "y" },
-      });
-      await expectRefused(
-        {
-          settings: [
-            { setting: "slackConfigToken", toAccountId: "example-home" },
-          ],
-        },
-        /account "example-home" already has its own Slack config token/,
       );
     });
 

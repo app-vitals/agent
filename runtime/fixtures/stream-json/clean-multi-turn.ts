@@ -206,4 +206,4 @@ export const expectedAccumulated = {
 };
 
 /** Distinct message ids in emission order — onProgress should fire once each. */
-export const expectedProgressCount = 3;
+export const expectedProgressCount: number = 3;

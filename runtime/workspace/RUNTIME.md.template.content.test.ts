@@ -77,19 +77,19 @@ describe("RUNTIME.md.template — leading sleep warning", () => {
   });
 });
 
-describe("RUNTIME.md.template — GitHub owner hint", () => {
-  it("has a section teaching the SHIPWRIGHT_GH_OWNER=<org> prefix", () => {
+describe("RUNTIME.md.template — GitHub access", () => {
+  it("teaches the placeholder override and never asks for SHIPWRIGHT_GH_OWNER", () => {
     const template = readTemplate();
-    const start = template.indexOf("### GitHub Owner Hint");
+    const start = template.indexOf("### GitHub Access");
     expect(start).toBeGreaterThan(-1);
     const section = template.slice(
       start,
       template.indexOf("\n### ", start + 1),
     );
-    expect(section).toContain("SHIPWRIGHT_GH_OWNER=<org>");
-    expect(section.toLowerCase()).toContain("not set");
+    expect(section).toContain("GH_TOKEN=broker-managed:<org>");
     expect(section).toContain("gh");
     expect(section).toContain("git");
+    expect(template).not.toContain("SHIPWRIGHT_GH_OWNER");
   });
 });
 
@@ -177,5 +177,29 @@ describe("RUNTIME.md.template — Signed Commits section", () => {
   it("gives the API force-update route and warns against the unsigned bypass", () => {
     expect(section()).toContain("git/refs/heads/<branch>");
     expect(section()).toContain("SHIPWRIGHT_SIGNED_COMMITS=off");
+  });
+});
+
+describe("RUNTIME.md.template — generated from neutral core plus claude fragment", () => {
+  const fragment = readFileSync(
+    join(
+      import.meta.dir,
+      "../../plugin-src/fragments/claude/waiting-and-polling.md",
+    ),
+    "utf8",
+  );
+
+  it("takes the Waiting and Polling section verbatim from the claude fragment", () => {
+    expect(fragment.startsWith("### Waiting and Polling\n")).toBe(true);
+    expect(readTemplate().endsWith(`\n\n${fragment}`)).toBe(true);
+  });
+
+  it("keeps the section out of the neutral core", () => {
+    const core = readFileSync(
+      join(import.meta.dir, "../../plugin-src/workspace/RUNTIME.md.template"),
+      "utf8",
+    );
+    expect(core).not.toContain("### Waiting and Polling");
+    expect(core).toContain("{% include waiting-and-polling %}");
   });
 });

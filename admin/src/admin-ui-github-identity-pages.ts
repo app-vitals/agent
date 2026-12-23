@@ -102,7 +102,7 @@ function installedBadge(v: boolean | null): string {
 }
 
 /** Most repositories one install can select (mirrors the API and GitHub). */
-export const MAX_INSTALL_REPOSITORIES = 50;
+export const MAX_INSTALL_REPOSITORIES: number = 50;
 
 // Recomputes the Selected checklist state on any change: shows the list and
 // count only for Selected, and blocks submit for 0 or more than the cap.

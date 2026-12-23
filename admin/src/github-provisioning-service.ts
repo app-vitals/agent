@@ -38,8 +38,8 @@ import { buildAgentAppManifest } from "./github-app-provisioning-client.ts";
 // ─── Constants ────────────────────────────────────────────────────────────────
 
 /** Signed cookie carrying provision state across the GitHub App manifest-flow redirect. */
-export const GITHUB_PROVISION_STATE_COOKIE = "github_provision_state";
-export const GITHUB_PROVISION_STATE_TTL_SECONDS = 300; // 5 min
+export const GITHUB_PROVISION_STATE_COOKIE: string = "github_provision_state";
+export const GITHUB_PROVISION_STATE_TTL_SECONDS: number = 300; // 5 min
 
 /**
  * GitHub org login name pattern (matches GitHub's own username/org-name
@@ -158,6 +158,15 @@ interface GithubProvisioningServiceDeps {
   appBaseUrl: string;
   /** Env var keys that must be stored as secrets — mirrors SECRET_ENV_VARS. */
   secretEnvVars: Set<string>;
+  /**
+   * Optional: resolves the template's provisioning settings for an agent's
+   * account and specialty (AgentTemplateReconcileService.resolveProvisioningSettings).
+   * Absent, the manifest keeps the default (no workflows permission, actions stays read).
+   */
+  resolveProvisioningSettings?: (scope: {
+    accountId: string | null;
+    specialty: string;
+  }) => Promise<{ githubAppWorkflows?: boolean; githubAppActions?: boolean }>;
 }
 
 function errorMessage(err: unknown): string {
@@ -453,9 +462,41 @@ export class GithubProvisioningService {
       redirectUri: urls.redirectUri,
       setupUrl: urls.setupUrl,
       public: opts?.public,
+      ...(await this.resolvePermissionSettings(agent)),
     });
 
     return { ok: true, provisionStateToken, githubOrg, manifest };
+  }
+
+  /**
+   * The template's optional permission settings for this agent (workflows
+   * write, actions write). A detached agent, a missing resolver or any
+   * failure gives the defaults (both false); a failure is logged without
+   * values.
+   */
+  private async resolvePermissionSettings(agent: {
+    accountId?: string | null;
+    specialty: string;
+    templateDetached?: boolean;
+  }): Promise<{ workflows: boolean; actions: boolean }> {
+    const off = { workflows: false, actions: false };
+    const resolve = this.deps.resolveProvisioningSettings;
+    if (!resolve || agent.templateDetached === true) return off;
+    try {
+      const settings = await resolve({
+        accountId: agent.accountId ?? null,
+        specialty: agent.specialty,
+      });
+      return {
+        workflows: settings.githubAppWorkflows === true,
+        actions: settings.githubAppActions === true,
+      };
+    } catch {
+      console.error(
+        "[github-provisioning] could not resolve template provisioning settings; using defaults",
+      );
+      return off;
+    }
   }
 
   /**

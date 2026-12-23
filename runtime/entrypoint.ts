@@ -6,10 +6,11 @@
  * Sequence:
  *   1. Validate required env vars (fail fast with clear log on missing)
  *   2. Fetch agent config from GET /agents/:id/config
- *   3. Apply env vars from config bundle to process.env
+ *   3. Apply env vars from config bundle to process.env (minus record-only
+ *      credentials, which come from the runtime credential record)
  *   4. Symlink ~/.claude → $AGENT_HOME/dot-claude
  *   5. Setup GitHub auth
- *   6. Run mise startup (install tools, prepend shims to PATH)
+ *   6. Pin tool caches to the volume, then mise startup (shims, no install)
  *   7. Install plugins from config
  *   8. Spawn the agent server process
  *
@@ -19,6 +20,7 @@
 
 import { join } from "node:path";
 import type { AgentPlugin } from "@app-vitals/agent-admin";
+import { withoutRecordOnlyCredentials } from "@app-vitals/agent-lib/credential-source";
 import type { AgentConfigClient } from "./agent-config-client.ts";
 import type { RemoteMarketplace } from "./setup.ts";
 
@@ -38,8 +40,12 @@ export interface EntrypointDeps {
   configClient: AgentConfigClient;
   applyEnv: (env: Record<string, string>) => void;
   symlinkDotClaude: (target: string, linkPath: string) => void;
+  /** Persists ~/.codex on the volume; optional so older wiring still boots. */
+  symlinkDotCodex?: (target: string, linkPath: string) => void;
   setupGitHubAuth: () => Promise<void>;
   runMiseStartup: (home: string, execFn?: ExecFn) => Promise<void>;
+  /** Pins tool caches and data dirs to the volume; independent of mise. */
+  runToolCacheStartup?: (home: string) => void;
   installPlugins: (
     execFn?: ExecFn,
     cwd?: string,
@@ -58,12 +64,12 @@ export interface EntrypointDeps {
 
 // ─── Main entrypoint ──────────────────────────────────────────────────────────
 
-// 180s, not 60s: `mise install` during startup can take well over a minute on a
-// cold or contended node (e.g. during a GKE node rotation), and the original 60s
-// budget crash-looped agents that were otherwise healthy. Overridable per-agent
-// via SHIPWRIGHT_STARTUP_TIMEOUT_MS. Keep this aligned with the manifest
-// startupProbe grace window in admin/src/agent-manifest.ts.
-const DEFAULT_STARTUP_TIMEOUT_MS = 180_000;
+// 120s: startup no longer installs tools (config fetch, GitHub auth and plugin
+// registration remain), but plugin install can still take a while on a cold or
+// contended node. Overridable per-agent via SHIPWRIGHT_STARTUP_TIMEOUT_MS. Keep
+// this aligned with the manifest startupProbe grace window in
+// admin/src/agent-manifest.ts.
+const DEFAULT_STARTUP_TIMEOUT_MS = 120_000;
 
 export async function runEntrypoint(deps: EntrypointDeps): Promise<void> {
   const {
@@ -74,8 +80,10 @@ export async function runEntrypoint(deps: EntrypointDeps): Promise<void> {
     configClient,
     applyEnv,
     symlinkDotClaude,
+    symlinkDotCodex,
     setupGitHubAuth,
     runMiseStartup,
+    runToolCacheStartup,
     installPlugins,
     spawnAgentServer,
     exit,
@@ -119,8 +127,11 @@ export async function runEntrypoint(deps: EntrypointDeps): Promise<void> {
       return;
     }
 
-    // Step 3: Apply env vars
-    applyEnv(config.env);
+    // Step 3: Apply env vars. A bundle copy of a record-only credential
+    // (RECORD_ONLY_CREDENTIAL_NAMES) never reaches process.env: the server
+    // reads those from the runtime credential record only, and its config
+    // sync never deletes a key, so a copy applied here would outlive it.
+    applyEnv(withoutRecordOnlyCredentials(config.env));
     // ARD-6.1: hand the specialty to the server process (inherits our env) so
     // ensureAgentHome() can pick type-specific workspace templates.
     applyEnv({ SHIPWRIGHT_AGENT_TYPE: config.specialty });
@@ -130,10 +141,18 @@ export async function runEntrypoint(deps: EntrypointDeps): Promise<void> {
     const dotClaudeLinkPath = join(process.env.HOME ?? "/root", ".claude");
     symlinkDotClaude(dotClaudeTarget, dotClaudeLinkPath);
 
+    // Codex state lives on the volume too; an operator-set CODEX_HOME wins.
+    if (symlinkDotCodex) {
+      const dotCodexLinkPath = join(process.env.HOME ?? "/root", ".codex");
+      symlinkDotCodex(join(agentHome, "dot-codex"), dotCodexLinkPath);
+      if (!config.env.CODEX_HOME) applyEnv({ CODEX_HOME: dotCodexLinkPath });
+    }
+
     // Step 5: GitHub auth
     await setupGitHubAuth();
 
-    // Step 6: Mise startup
+    // Step 6: Tool caches on the volume (always), then mise shims (no install)
+    runToolCacheStartup?.(agentHome);
     await runMiseStartup(agentHome);
 
     // Step 7: Install plugins

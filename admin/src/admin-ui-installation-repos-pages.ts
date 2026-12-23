@@ -150,7 +150,7 @@ export interface RepoRemovalPreviewView {
   warnings: string[];
 }
 
-export const INSTALLER_UNCONFIGURED_REASON =
+export const INSTALLER_UNCONFIGURED_REASON: string =
   "The installer GitHub App is not configured, so the agent App's installation repos cannot be listed or changed.";
 
 const lc = (s: string): string => s.toLowerCase();
@@ -195,10 +195,10 @@ function warningsHtml(warnings: readonly string[] | undefined): string {
     : `<div class="alert alert-warning" data-warnings="1">${(warnings ?? []).map((w) => `<div>${escapeHtml(w)}</div>`).join("")}</div>`;
 }
 
-export const NO_USERNAME_REASON =
+export const NO_USERNAME_REASON: string =
   "No GitHub username is bound to this agent, so there is nothing to sync against. Bind one under Owner and identities.";
 
-export const APP_ID_MISMATCH_MESSAGE =
+export const APP_ID_MISMATCH_MESSAGE: string =
   "No installation of the agent GitHub App was found on any org the installer can reach, although the Installations card lists one. The App is matched by client id or slug: check the App installation and the client id and slug stored on the agent App.";
 
 /** JSON body of GET /agents/:id/github-sync/preview. */

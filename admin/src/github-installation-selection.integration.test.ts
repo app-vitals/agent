@@ -13,7 +13,6 @@ import type { PrismaClient } from "../prisma/client/client.ts";
 import {
   type AgentInstallationClient,
   crawlAgentInstallation,
-  DEPLOYMENT_WIDE_ACCOUNT_KEY,
 } from "./github-agent-installation-crawler.ts";
 import { GitHubRepoCacheService } from "./github-repo-cache.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
@@ -42,6 +41,9 @@ function client(selection: Selection): AgentInstallationClient {
   };
 }
 
+/** The agent's account; the cache keys its App snapshots and access rows by it. */
+const ACCOUNT = "acct-test";
+
 describeOrSkip("agent installation repository selection (integration)", () => {
   let prisma: PrismaClient;
   let cache: GitHubRepoCacheService;
@@ -52,19 +54,15 @@ describeOrSkip("agent installation repository selection (integration)", () => {
   };
   const crawl = (selection: Selection) =>
     crawlAgentInstallation({
-      agent: { accountId: null, appId: APP_ID },
+      agent: { accountId: ACCOUNT, appId: APP_ID },
       org: "acme",
       client: client(selection),
       store: cache,
       clock,
     });
   const stored = async () =>
-    (
-      await cache.listAgentSnapshots(
-        DEPLOYMENT_WIDE_ACCOUNT_KEY,
-        String(APP_ID),
-      )
-    )[0]?.repositorySelection;
+    (await cache.listAgentSnapshots(ACCOUNT, String(APP_ID)))[0]
+      ?.repositorySelection;
 
   beforeEach(async () => {
     prisma = createAdminPrismaClient(TEST_DB as string);

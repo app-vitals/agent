@@ -8,6 +8,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import type { PrismaClient } from "../prisma/client/client.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
+import { defaultAccountId } from "./test-support/fixture-account.ts";
 
 const TEST_DB = process.env.DATABASE_URL_ADMIN_TEST;
 
@@ -32,7 +33,11 @@ describeOrSkip("AgentMarketplace (integration)", () => {
   });
 
   async function createAgent(): Promise<string> {
-    return (await prisma.agent.create({ data: { name: "Test Agent" } })).id;
+    return (
+      await prisma.agent.create({
+        data: { accountId: await defaultAccountId(prisma), name: "Test Agent" },
+      })
+    ).id;
   }
 
   it("inserts a row and reads it back", async () => {

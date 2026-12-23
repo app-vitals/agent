@@ -111,7 +111,7 @@ tests:
     asserts:
       - matchRegex:
           path: spec.template.spec.containers[0].image
-          pattern: "^docker\\.io/bitnami/postgresql@sha256:"
+          pattern: "^ghcr\\.io/app-vitals/mirror/bitnami/postgresql@sha256:"
 
   - it: follows a postgresql image override back to an explicit tag
     set:
@@ -120,7 +120,7 @@ tests:
     asserts:
       - matchRegex:
           path: spec.template.spec.containers[0].image
-          pattern: "^docker\\.io/bitnami/postgresql:18\\.6\\.0$"
+          pattern: "^ghcr\\.io/app-vitals/mirror/bitnami/postgresql:18\\.6\\.0$"
 
   - it: runs as a non-root user
     asserts:

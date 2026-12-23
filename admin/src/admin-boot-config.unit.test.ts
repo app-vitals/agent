@@ -3,12 +3,15 @@ import {
   buildDeletionClients,
   buildProvisioner,
   checkEncryptionKeyForProduction,
+  platformCredentialRouteUrls,
+  resolveStartupReconcileMode,
 } from "./admin-boot-config.ts";
 import type { AgentTokenService } from "./agent-tokens.ts";
 import {
   HttpChatServiceProvisioningClient,
   NoopChatServiceProvisioningClient,
 } from "./chat-service-provisioning-client.ts";
+import type { ServiceIntegration } from "./service-integration.ts";
 
 describe("buildDeletionClients", () => {
   it("returns a no-op client when nothing is configured", () => {
@@ -113,5 +116,142 @@ describe("checkEncryptionKeyForProduction", () => {
         SHIPWRIGHT_ENCRYPTION_KEY: KEY,
       }),
     ).toEqual({});
+  });
+});
+
+describe("platformCredentialRouteUrls", () => {
+  const integration = (urlEnv: string, url?: string) =>
+    ({
+      name: urlEnv,
+      tokenEnv: `${urlEnv}_TOKEN`,
+      urlEnv,
+      secretKey: "k",
+      ...(url ? { url } : {}),
+    }) as unknown as ServiceIntegration;
+  const ENV = {
+    SHIPWRIGHT_K8S_PROVISIONING: "enabled",
+    SHIPWRIGHT_API_URL: "http://admin.ns.svc:3001",
+    SHIPWRIGHT_CHAT_SERVICE_URL: "http://chat.ns.svc:3000",
+    SHIPWRIGHT_CHAT_SERVICE_ADMIN_TOKEN: "chat-admin",
+  };
+  const INTEGRATIONS = [
+    integration("OTHER_URL", "http://other.ns.svc"),
+    integration("SHIPWRIGHT_TASK_STORE_URL", "http://task-store.ns.svc:4000"),
+  ];
+
+  it("takes the same values the provisioner injects into the pod", () => {
+    const provisioner = buildProvisioner(
+      ENV,
+      {} as AgentTokenService,
+      undefined,
+      INTEGRATIONS,
+    ) as unknown as {
+      config: {
+        apiUrl: string;
+        chatServiceUrl?: string;
+        serviceIntegrations?: ServiceIntegration[];
+      };
+    };
+    const urls = platformCredentialRouteUrls(ENV, INTEGRATIONS);
+    expect(urls).toEqual({
+      adminUrl: provisioner.config.apiUrl,
+      taskStoreUrl: provisioner.config.serviceIntegrations?.find(
+        (i) => i.urlEnv === "SHIPWRIGHT_TASK_STORE_URL",
+      )?.url,
+      chatUrl: provisioner.config.chatServiceUrl,
+    });
+    expect(urls.taskStoreUrl).toBe("http://task-store.ns.svc:4000");
+  });
+
+  it("leaves out what the pod does not receive", () => {
+    expect(
+      platformCredentialRouteUrls(
+        { SHIPWRIGHT_CHAT_SERVICE_URL: "http://chat.ns.svc:3000" },
+        [integration("SHIPWRIGHT_TASK_STORE_URL")],
+      ),
+    ).toEqual({});
+  });
+});
+
+describe("buildProvisioner read-only root filesystem", () => {
+  const config = (env: Record<string, string>) =>
+    (
+      buildProvisioner(
+        { SHIPWRIGHT_K8S_PROVISIONING: "enabled", ...env },
+        {} as AgentTokenService,
+      ) as unknown as { config: { readOnlyRootFilesystem?: boolean } }
+    ).config;
+
+  it("is on only when SHIPWRIGHT_K8S_AGENT_READ_ONLY_ROOTFS is exactly enabled", () => {
+    expect(
+      config({ SHIPWRIGHT_K8S_AGENT_READ_ONLY_ROOTFS: "enabled" })
+        .readOnlyRootFilesystem,
+    ).toBe(true);
+  });
+
+  it.each(["", "true", "disabled"])("is off for %p and when unset", (value) => {
+    expect(
+      config({ SHIPWRIGHT_K8S_AGENT_READ_ONLY_ROOTFS: value })
+        .readOnlyRootFilesystem,
+    ).toBeUndefined();
+    expect(config({}).readOnlyRootFilesystem).toBeUndefined();
+  });
+});
+
+describe("resolveStartupReconcileMode", () => {
+  it("defaults to policy when unset or empty", () => {
+    expect(resolveStartupReconcileMode({})).toBe("policy");
+    expect(
+      resolveStartupReconcileMode({
+        SHIPWRIGHT_K8S_AGENT_STARTUP_RECONCILE: "",
+      }),
+    ).toBe("policy");
+  });
+
+  it("accepts policy and full", () => {
+    expect(
+      resolveStartupReconcileMode({
+        SHIPWRIGHT_K8S_AGENT_STARTUP_RECONCILE: "policy",
+      }),
+    ).toBe("policy");
+    expect(
+      resolveStartupReconcileMode({
+        SHIPWRIGHT_K8S_AGENT_STARTUP_RECONCILE: "full",
+      }),
+    ).toBe("full");
+  });
+
+  it("allows full in explicit shared identity mode", () => {
+    expect(
+      resolveStartupReconcileMode({
+        SHIPWRIGHT_K8S_AGENT_STARTUP_RECONCILE: "full",
+        SHIPWRIGHT_K8S_AGENT_ANTHROPIC_FEDERATION_IDENTITY_MODE: "shared",
+      }),
+    ).toBe("full");
+  });
+
+  it("throws on an unknown value", () => {
+    expect(() =>
+      resolveStartupReconcileMode({
+        SHIPWRIGHT_K8S_AGENT_STARTUP_RECONCILE: "images",
+      }),
+    ).toThrow(/must be "policy" or "full", got "images"/);
+  });
+
+  it("refuses full in perAgent identity mode", () => {
+    expect(() =>
+      resolveStartupReconcileMode({
+        SHIPWRIGHT_K8S_AGENT_STARTUP_RECONCILE: "full",
+        SHIPWRIGHT_K8S_AGENT_ANTHROPIC_FEDERATION_IDENTITY_MODE: "perAgent",
+      }),
+    ).toThrow(/not supported with .*IDENTITY_MODE=perAgent/);
+  });
+
+  it("keeps policy mode valid in perAgent identity mode", () => {
+    expect(
+      resolveStartupReconcileMode({
+        SHIPWRIGHT_K8S_AGENT_ANTHROPIC_FEDERATION_IDENTITY_MODE: "perAgent",
+      }),
+    ).toBe("policy");
   });
 });

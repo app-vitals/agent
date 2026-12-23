@@ -20,15 +20,22 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import type { AgentPlugin } from "@app-vitals/agent-admin";
-import { RUNTIME_ONLY_ENV_VARS } from "@app-vitals/agent-lib/child-env";
 import {
   resolveDefaultSpecialtyName,
   resolveSpecialtiesDir,
 } from "@app-vitals/agent-lib/default-specialty";
 import { SPECIALIST_TYPE } from "@app-vitals/agent-lib/specialist-type";
-import { githubOwnerOfSource, githubRepoSlugOfSource } from "./gh-helpers.ts";
+import { createClaudePluginManager } from "./plugins/claude.ts";
+import { pluginEnv } from "./plugins/env.ts";
+import {
+  findStaleSpecs,
+  type RemoteMarketplace,
+  reconcilePlugins,
+} from "./plugins/reconcile.ts";
+import { resolvePluginManager } from "./plugins/resolve.ts";
+import type { PluginExecFn, PluginManager } from "./plugins/types.ts";
 
 // ---------------------------------------------------------------------------
 // Template loading
@@ -293,20 +300,30 @@ export function isNewWorkspace(home: string): boolean {
  * separate: they live in the `AgentMarketplace` table and arrive in the config
  * bundle. A baked marketplace of the same name wins over a remote row.
  */
-export const BAKED_MARKETPLACES_ROOT = "/opt/shipwright/marketplaces";
+export const BAKED_MARKETPLACES_ROOT: string = "/opt/shipwright/marketplaces";
+
+/** Claude Code's marketplace manifest location inside a marketplace dir. */
+const claudeMarketplaceManifestPath = (dir: string): string =>
+  join(dir, ".claude-plugin", "marketplace.json");
 
 /**
- * Scans `conventionRoot` for directories that contain a
- * `.claude-plugin/marketplace.json` file and returns their absolute paths.
+ * Scans `conventionRoot` for directories that contain a marketplace manifest
+ * and returns their absolute paths. `manifestPathFor` maps a directory to its
+ * manifest path; it defaults to the Claude layout
+ * (`.claude-plugin/marketplace.json`). Pass the active plugin manager's
+ * `marketplaceManifestPath` so a runtime only sees dirs in its own layout.
  *
  * Returns an empty array when:
  * - `conventionRoot` is an empty string
  * - `conventionRoot` does not exist on disk
- * - no subdirectory contains `.claude-plugin/marketplace.json`
+ * - no subdirectory contains a manifest
  *
  * Non-throwing — all errors are handled internally.
  */
-export function discoverBakedMarketplaces(conventionRoot: string): string[] {
+export function discoverBakedMarketplaces(
+  conventionRoot: string,
+  manifestPathFor: (dir: string) => string = claudeMarketplaceManifestPath,
+): string[] {
   if (!conventionRoot) return [];
   if (!existsSync(conventionRoot)) return [];
 
@@ -320,8 +337,7 @@ export function discoverBakedMarketplaces(conventionRoot: string): string[] {
   const result: string[] = [];
   for (const entry of entries) {
     const dirPath = join(conventionRoot, entry);
-    const marketplaceJson = join(dirPath, ".claude-plugin", "marketplace.json");
-    if (existsSync(marketplaceJson)) {
+    if (existsSync(manifestPathFor(dirPath))) {
       result.push(dirPath);
     }
   }
@@ -332,40 +348,18 @@ export function discoverBakedMarketplaces(conventionRoot: string): string[] {
 // Plugin install
 // ---------------------------------------------------------------------------
 
-type ExecFn = (
-  cmd: string,
-  args: string[],
-  opts: {
-    cwd: string;
-    env?: Record<string, string | undefined>;
-    timeoutMs?: number;
-  },
-) => Promise<{ stdout: string; exitCode: number }>;
+type ExecFn = PluginExecFn;
 
-/**
- * Spawn env for `claude plugin ...` commands. Copies process.env at call time,
- * drops the runtime-only secrets and both agent API keys (the plugin commands
- * need neither), then layers `extra` last. Deliberately not buildChildEnv,
- * which maps the tools key and logs when it is absent.
- */
-export function pluginEnv(
-  extra: Record<string, string | undefined> = {},
-): Record<string, string | undefined> {
-  const env: Record<string, string | undefined> = { ...process.env };
-  for (const key of RUNTIME_ONLY_ENV_VARS) delete env[key];
-  delete env.SHIPWRIGHT_AGENT_API_KEY;
-  delete env.SHIPWRIGHT_AGENT_TOOLS_API_KEY;
-  return { ...env, ...extra };
-}
+export { pluginEnv };
 
 /** Max wall time for one subprocess before it is killed (5 minutes). */
 const DEFAULT_EXEC_TIMEOUT_MS = 5 * 60 * 1000;
 
 /**
- * Max wall time for the boot-time `mise install` (30 minutes). A cold install
- * can compile tools such as python or ruby from source, which outlasts the
- * default cap; killing it would leave the workspace's tools missing on every
- * boot that cannot finish in one run.
+ * Max wall time for a `mise install` (30 minutes).
+ *
+ * @deprecated Startup no longer runs `mise install`; tools install on demand.
+ * Kept so the exported surface stays additive-only.
  */
 export const MISE_INSTALL_TIMEOUT_MS = 30 * 60 * 1000;
 
@@ -417,248 +411,17 @@ export function findStalePluginSpecs(
   specs: readonly string[],
   manifestPath: string,
 ): string[] {
-  if (!existsSync(manifestPath)) return [];
-  let manifest: { plugins?: Record<string, Array<{ installPath?: string }>> };
-  try {
-    manifest = JSON.parse(
-      readFileSync(manifestPath, "utf8"),
-    ) as typeof manifest;
-  } catch {
-    return [];
-  }
-  return specs.filter((spec) => {
-    const entries = manifest.plugins?.[spec];
-    return (
-      entries?.length &&
-      entries.every((e) => !e.installPath || !existsSync(e.installPath))
-    );
-  });
-}
-
-/** A remote marketplace row from the agent config bundle. */
-export interface RemoteMarketplace {
-  name: string;
-  source: string;
-  ref?: string | null;
-}
-
-/** Name of the built-in marketplace: its manifest name, else `shipwright`. */
-function builtinMarketplaceName(repoRoot: string): string {
-  try {
-    const manifest = JSON.parse(
-      readFileSync(
-        join(repoRoot, ".claude-plugin", "marketplace.json"),
-        "utf8",
-      ),
-    );
-    if (typeof manifest?.name === "string") return manifest.name;
-  } catch {}
-  return "shipwright";
-}
-
-interface RegisteredMarketplace {
-  source?: { repo?: unknown; url?: unknown; path?: unknown; ref?: unknown };
-  installLocation?: unknown;
-}
-
-/**
- * Reads the Claude CLI's known-marketplaces registry
- * (`known_marketplaces.json`, a sibling of `installed_plugins.json`).
- * Defensive: returns an empty registry for a missing or unparsable file, and
- * warns when the file exists but cannot be read.
- */
-function readMarketplaceRegistry(
-  registryPath: string,
-): Record<string, RegisteredMarketplace | null> {
-  if (!existsSync(registryPath)) return {};
-  try {
-    const registry = JSON.parse(readFileSync(registryPath, "utf8"));
-    return registry && typeof registry === "object" ? registry : {};
-  } catch (err) {
-    console.warn(
-      `[agent] could not read ${registryPath} (nothing to heal): ${(err as Error).message}`,
-    );
-    return {};
-  }
-}
-
-/** The install location the registry records for `name`, if any. */
-function readRegisteredMarketplaceLocation(
-  registryPath: string,
-  name: string,
-): string | undefined {
-  const location = readMarketplaceRegistry(registryPath)[name]?.installLocation;
-  return typeof location === "string" ? location : undefined;
-}
-
-/** Normalises a marketplace source (`owner/repo` or git URL) for comparison. */
-function normalizeMarketplaceSource(source: string): string {
-  return source
-    .trim()
-    .replace(/^https:\/\/github\.com\//i, "")
-    .replace(/\/+$/, "")
-    .replace(/\.git$/i, "")
-    .toLowerCase();
-}
-
-/** Whether a registry entry was added from the same source and ref as `row`. */
-function registeredMatchesRow(
-  entry: RegisteredMarketplace | null | undefined,
-  row: RemoteMarketplace,
-): boolean {
-  const src = entry?.source;
-  const registeredSource = [src?.repo, src?.url, src?.path].find(
-    (v): v is string => typeof v === "string",
-  );
-  if (registeredSource === undefined) return false;
-  const registeredRef = typeof src?.ref === "string" ? src.ref : null;
-  return (
-    normalizeMarketplaceSource(registeredSource) ===
-      normalizeMarketplaceSource(row.source) &&
-    registeredRef === (row.ref ?? null)
+  return findStaleSpecs(
+    specs,
+    createClaudePluginManager({
+      execFn: defaultExec,
+      cwd: process.cwd(),
+      manifestPath,
+    }).readInstalledState(),
   );
 }
 
-/**
- * Runs `claude plugin marketplace <args>`; a non-zero exit warns, never throws.
- * `opts.env` overrides the spawn env; `opts.failureHint` is appended to the
- * warning, so a failed command still logs exactly one line.
- */
-async function runMarketplaceCommand(
-  execFn: ExecFn,
-  cwd: string,
-  args: string[],
-  opts: { env?: Record<string, string | undefined>; failureHint?: string } = {},
-): Promise<boolean> {
-  const result = await execFn("claude", ["plugin", "marketplace", ...args], {
-    cwd,
-    env: opts.env ?? pluginEnv(),
-  });
-  if (result.exitCode !== 0) {
-    const hint = opts.failureHint ? ` — ${opts.failureHint}` : "";
-    console.warn(
-      `[agent] claude plugin marketplace ${args.join(" ")} exited ${result.exitCode}: ${result.stdout}${hint}`,
-    );
-  }
-  return result.exitCode === 0;
-}
-
-/**
- * Reconciles one remote marketplace row (from the agent config bundle) to its
- * desired state, then updates it:
- *   1. a baked/built-in marketplace of the same name wins (warn, skip)
- *   2. registered with another source/ref, or with an installLocation that has
- *      no marketplace.json -> remove first
- *   3. not registered -> add `<source>[#ref]`
- *   4. update
- * Only the row's own name is ever touched. Failures warn and continue.
- */
-async function reconcileRemoteMarketplace(
-  row: RemoteMarketplace,
-  managedLocalNames: Set<string>,
-  registryPath: string,
-  execFn: ExecFn,
-  cwd: string,
-): Promise<void> {
-  if (managedLocalNames.has(row.name)) {
-    console.warn(
-      `[agent] remote marketplace ${row.name} ignored: a baked marketplace with the same name takes precedence`,
-    );
-    return;
-  }
-
-  const entry = readMarketplaceRegistry(registryPath)[row.name];
-  let registered = entry !== undefined && entry !== null;
-  if (registered) {
-    const location =
-      typeof entry?.installLocation === "string"
-        ? entry.installLocation
-        : undefined;
-    const dangling =
-      location === undefined ||
-      !existsSync(join(location, ".claude-plugin", "marketplace.json"));
-    if (dangling || !registeredMatchesRow(entry, row)) {
-      console.log(
-        `[agent] marketplace ${row.name} is registered with a different source/ref or no marketplace.json — removing before re-adding ${row.source}`,
-      );
-      await runMarketplaceCommand(execFn, cwd, ["remove", row.name]);
-      registered = false;
-    }
-  }
-
-  // Under GitHub App auth the git credential helper only answers when
-  // SHIPWRIGHT_GH_OWNER is set, so hand it the owner of a GitHub source.
-  const slug = githubRepoSlugOfSource(row.source);
-  const owner = githubOwnerOfSource(row.source);
-  const gh =
-    owner !== null
-      ? {
-          env: pluginEnv({ SHIPWRIGHT_GH_OWNER: owner }),
-          failureHint: `remote marketplace ${row.name} (${slug}) could not be cloned or updated: install the GitHub App on ${owner} or add a repo from ${owner} to the agent's repo scope; under PAT auth, check the token can read ${slug}`,
-        }
-      : {};
-
-  if (!registered) {
-    const spec = row.ref ? `${row.source}#${row.ref}` : row.source;
-    await runMarketplaceCommand(execFn, cwd, ["add", spec], gh);
-  }
-  await runMarketplaceCommand(execFn, cwd, ["update", row.name], gh);
-
-  // The CLI registers a marketplace under its manifest name, so a mismatch
-  // leaves the registry without an entry for the row's name.
-  const after = readMarketplaceRegistry(registryPath);
-  if (after[row.name] === undefined) {
-    const actual = Object.entries(after).find(([, e]) =>
-      registeredMatchesRow(e, row),
-    )?.[0];
-    if (actual !== undefined) {
-      console.warn(
-        `[agent] remote marketplace row ${row.name} cloned a manifest named ${actual} — plugin specs must use @${actual}`,
-      );
-    }
-  }
-}
-
-/** Ledger of what installPlugins installed from the config bundle. */
-interface PluginLedger {
-  plugins: string[];
-  marketplaces: string[];
-}
-
-const PLUGIN_LEDGER_FILENAME = "agent_plugin_ledger.json";
-
-/** Reads the ledger; a missing or unparsable file is an empty ledger. */
-function readPluginLedger(ledgerPath: string): PluginLedger {
-  const empty: PluginLedger = { plugins: [], marketplaces: [] };
-  if (!existsSync(ledgerPath)) return empty;
-  try {
-    const raw = JSON.parse(readFileSync(ledgerPath, "utf8"));
-    const strings = (v: unknown): string[] =>
-      Array.isArray(v)
-        ? v.filter((x): x is string => typeof x === "string")
-        : [];
-    return {
-      plugins: strings(raw?.plugins),
-      marketplaces: strings(raw?.marketplaces),
-    };
-  } catch (err) {
-    console.warn(
-      `[agent] could not read ${ledgerPath} (treating as empty): ${(err as Error).message}`,
-    );
-    return empty;
-  }
-}
-
-/** Writes the ledger; failure warns, never throws. */
-function writePluginLedger(ledgerPath: string, ledger: PluginLedger): void {
-  try {
-    writeFileSync(ledgerPath, `${JSON.stringify(ledger, null, 2)}\n`);
-  } catch (err) {
-    console.warn(
-      `[agent] could not write ${ledgerPath}: ${(err as Error).message}`,
-    );
-  }
-}
+export type { RemoteMarketplace };
 
 /**
  * Installs the plugins in the agent's own AgentPlugin rows (seeded from the
@@ -707,208 +470,42 @@ export async function installPlugins(
   extraMarketplacesRoot: string = BAKED_MARKETPLACES_ROOT,
   env: Record<string, string | undefined> = process.env,
   remoteMarketplaces?: RemoteMarketplace[],
+  // Defaults to the live runtime's manager (Codex when
+  // SHIPWRIGHT_AGENT_RUNTIME=codex, else Claude).
+  manager: PluginManager = resolvePluginManager({
+    execFn,
+    cwd,
+    manifestPath: pluginManifestPath,
+    env,
+  }),
 ): Promise<void> {
-  const shipwrightRepoRoot =
-    shipwrightRepoRootOverride ?? resolveShipwrightRepoRoot(env);
+  // Codex reads installed state from its CLI; load it before the reconcile.
+  // Non-fatal like the reconcile itself: a missing or failing CLI must not
+  // block startup, so warn and continue unprimed.
+  const primable = manager as { primeInstalledState?: () => Promise<void> };
   try {
-    // Determine which extra marketplace dirs to register.
-    // Explicit list (injected via tests) takes precedence over discovery.
-    const extraDirs =
-      extraMarketplaceDirs !== undefined
-        ? extraMarketplaceDirs
-        : discoverBakedMarketplaces(extraMarketplacesRoot);
-
-    // Register extra baked marketplaces BEFORE the built-in shipwright marketplace.
-    // Idempotent — safe to call on every startup.
-    const registryPath = join(
-      dirname(pluginManifestPath),
-      "known_marketplaces.json",
-    );
-    for (const dir of extraDirs) {
-      // Heal a stale registration: a persistent ~/.claude may still map this
-      // marketplace name to a directory that no longer holds a marketplace
-      // (e.g. `shipwright` -> /app on the specialist image). Remove it so the
-      // add below registers the baked path.
-      const name = basename(dir);
-      const registered = readRegisteredMarketplaceLocation(registryPath, name);
-      if (
-        registered !== undefined &&
-        !existsSync(join(registered, ".claude-plugin", "marketplace.json"))
-      ) {
-        console.log(
-          `[agent] marketplace ${name} is registered at ${registered} with no marketplace.json — removing before re-adding ${dir}`,
-        );
-        await runMarketplaceCommand(execFn, cwd, ["remove", name]);
-      }
-      const extraAdd = await execFn(
-        "claude",
-        ["plugin", "marketplace", "add", dir],
-        { cwd, env: pluginEnv() },
-      );
-      if (extraAdd.exitCode !== 0) {
-        console.warn(
-          `[agent] claude plugin marketplace add ${dir} exited ${extraAdd.exitCode}: ${extraAdd.stdout}`,
-        );
-      }
-    }
-
-    // Register the local (built-in) shipwright marketplace so `claude plugin install`
-    // can resolve plugins by name. Idempotent — safe to call on every startup.
-    const hasRepoMarketplace = existsSync(
-      join(shipwrightRepoRoot, ".claude-plugin", "marketplace.json"),
-    );
-    if (
-      !hasRepoMarketplace &&
-      extraDirs.some((dir) => basename(dir) === "shipwright")
-    ) {
-      console.log(
-        `[agent] ${shipwrightRepoRoot} has no marketplace.json — using baked shipwright marketplace`,
-      );
-    }
-    if (hasRepoMarketplace) {
-      const add = await execFn(
-        "claude",
-        ["plugin", "marketplace", "add", shipwrightRepoRoot],
-        { cwd, env: pluginEnv() },
-      );
-      if (add.exitCode !== 0) {
-        console.warn(
-          `[agent] claude plugin marketplace add exited ${add.exitCode}: ${add.stdout}`,
-        );
-      }
-    }
-
-    // Reconcile remote marketplaces (config bundle rows) after every local one
-    // is registered, before any plugin install.
-    const managedLocalNames = new Set(extraDirs.map((dir) => basename(dir)));
-    if (hasRepoMarketplace)
-      managedLocalNames.add(builtinMarketplaceName(shipwrightRepoRoot));
-
-    const ledgerPath = join(
-      dirname(pluginManifestPath),
-      PLUGIN_LEDGER_FILENAME,
-    );
-    const ledger = readPluginLedger(ledgerPath);
-    const nextLedger: PluginLedger = {
-      plugins: [...ledger.plugins],
-      marketplaces: [...ledger.marketplaces],
-    };
-    const allSpecs = (agentPlugins ?? []).map(
-      (p) => `${p.plugin}@${p.marketplace}`,
-    );
-
-    // Uninstall ledger plugins whose row was removed or disabled.
-    if (agentPlugins !== undefined) {
-      for (const spec of ledger.plugins) {
-        if (allSpecs.includes(spec)) continue;
-        const result = await execFn("claude", ["plugin", "uninstall", spec], {
-          cwd,
-          env: pluginEnv(),
-        });
-        if (result.exitCode === 0) {
-          nextLedger.plugins = nextLedger.plugins.filter((x) => x !== spec);
-        } else {
-          console.warn(
-            `[agent] claude plugin uninstall ${spec} (row removed/disabled) exited ${result.exitCode}: ${result.stdout} — retrying next sync`,
-          );
-        }
-      }
-    }
-
-    // Remove ledger marketplaces whose row was removed (after their plugins).
-    if (remoteMarketplaces !== undefined) {
-      const rowNames = new Set(remoteMarketplaces.map((r) => r.name));
-      for (const name of ledger.marketplaces) {
-        if (rowNames.has(name) || managedLocalNames.has(name)) continue;
-        if (await runMarketplaceCommand(execFn, cwd, ["remove", name])) {
-          nextLedger.marketplaces = nextLedger.marketplaces.filter(
-            (x) => x !== name,
-          );
-        }
-      }
-    }
-
-    for (const row of remoteMarketplaces ?? []) {
-      await reconcileRemoteMarketplace(
-        row,
-        managedLocalNames,
-        registryPath,
-        execFn,
-        cwd,
-      );
-      if (
-        !managedLocalNames.has(row.name) &&
-        !nextLedger.marketplaces.includes(row.name)
-      ) {
-        nextLedger.marketplaces.push(row.name);
-      }
-    }
-
-    // Uninstall any plugin whose recorded installPath no longer exists. This
-    // clears stale manifest entries left over from a different-HOME container
-    // so the subsequent `install` records the correct path for the current user.
-    const staleSpecs = findStalePluginSpecs(allSpecs, pluginManifestPath);
-    const failedUninstalls = new Set<string>();
-    for (const spec of staleSpecs) {
-      console.log(
-        `[agent] stale plugin path for ${spec} — uninstalling to force reinstall`,
-      );
-      const uninstall = await execFn("claude", ["plugin", "uninstall", spec], {
-        cwd,
-        env: pluginEnv(),
-      });
-      if (uninstall.exitCode !== 0) {
-        console.warn(
-          `[agent] claude plugin uninstall ${spec} exited ${uninstall.exitCode}: ${uninstall.stdout}`,
-        );
-        failedUninstalls.add(spec);
-      }
-    }
-
-    // Install all plugins .
-    // Skip any stale spec whose uninstall failed — install is idempotent and
-    // would silently succeed without fixing the stale path, hiding the breakage.
-    for (const spec of allSpecs) {
-      if (failedUninstalls.has(spec)) continue;
-      const install = await execFn("claude", ["plugin", "install", spec], {
-        cwd,
-        env: pluginEnv(),
-      });
-      if (install.exitCode !== 0) {
-        console.warn(
-          `[agent] claude plugin install ${spec} exited ${install.exitCode}: ${install.stdout}`,
-        );
-      } else if (!nextLedger.plugins.includes(spec)) {
-        nextLedger.plugins.push(spec);
-      }
-    }
-
-    // Update all plugins .
-    // Skip specs whose uninstall failed for the same reason as the install loop.
-    for (const spec of allSpecs) {
-      if (failedUninstalls.has(spec)) continue;
-      const update = await execFn("claude", ["plugin", "update", spec], {
-        cwd,
-        env: pluginEnv(),
-      });
-      if (update.exitCode !== 0) {
-        console.warn(
-          `[agent] claude plugin update ${spec} exited ${update.exitCode}: ${update.stdout}`,
-        );
-      }
-    }
-
-    if (
-      nextLedger.plugins.join("\n") !== ledger.plugins.join("\n") ||
-      nextLedger.marketplaces.join("\n") !== ledger.marketplaces.join("\n")
-    ) {
-      writePluginLedger(ledgerPath, nextLedger);
-    }
+    await primable.primeInstalledState?.();
   } catch (err) {
     console.warn(
-      `[agent] plugin install failed (non-fatal): ${(err as Error).message}`,
+      `[agent] plugin state prime failed (non-fatal): ${(err as Error).message}`,
     );
   }
+  const shipwrightRepoRoot =
+    shipwrightRepoRootOverride ?? resolveShipwrightRepoRoot(env);
+  // Explicit list (injected via tests) takes precedence over discovery.
+  const extraDirs =
+    extraMarketplaceDirs !== undefined
+      ? extraMarketplaceDirs
+      : discoverBakedMarketplaces(extraMarketplacesRoot, (dir) =>
+          manager.marketplaceManifestPath(dir),
+        );
+  await reconcilePlugins({
+    manager,
+    extraDirs,
+    builtinRoot: shipwrightRepoRoot,
+    agentPlugins,
+    remoteMarketplaces,
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -1019,6 +616,39 @@ export function ensureDotClaudeSymlink(
 }
 
 /**
+ * Symlink `linkPath` (~/.codex) → `target` ($AGENT_HOME/dot-codex) so Codex
+ * state (auth, sessions, config) survives restarts on the persistent volume.
+ * Same rules as the ~/.claude link: the target is created first so the link
+ * never dangles, and a stale link or real directory at `linkPath` is replaced.
+ */
+export function ensureDotCodexSymlink(
+  target: string,
+  linkPath: string,
+  fs: DotClaudeFs = DEFAULT_DOT_CLAUDE_FS,
+  log: (msg: string) => void = console.log,
+): void {
+  fs.mkdirSync(target, { recursive: true });
+  let existing: ReturnType<typeof lstatSync> | null = null;
+  try {
+    existing = fs.lstatSync(linkPath);
+  } catch {
+    existing = null;
+  }
+  if (existing) {
+    if (existing.isSymbolicLink()) {
+      fs.unlinkSync(linkPath);
+    } else {
+      log(
+        "[entrypoint] ~/.codex is a real directory — removing before symlinking",
+      );
+      fs.rmSync(linkPath, { recursive: true });
+    }
+  }
+  fs.symlinkSync(target, linkPath);
+  log(`[entrypoint] symlinked ${linkPath} → ${target}`);
+}
+
+/**
  * Strips the `@BOOTSTRAP.md` include line from workspace/CLAUDE.md so it
  * doesn't dangle once the First-Run Ritual deletes BOOTSTRAP.md itself.
  * No-op if the path or the include line doesn't exist.
@@ -1109,11 +739,9 @@ export function ensureAgentHome(
     readTemplate("IDENTITY.md.template", templatesDir),
   );
 
-  // Seed workspace/mise.toml — user-editable tool declarations; seeded once (wx)
-  seedFile(
-    join(workspaceDir, "mise.toml"),
-    readOptionalTemplate("mise.toml.template", templatesDir),
-  );
+  // workspace/mise.toml is deliberately NOT seeded: tools come from the agent
+  // image, and mise is for repos that pin versions and one-off tools. An
+  // existing mise.toml on the volume is never touched.
 
   // Seed workspace/requirements.txt — Python package dependencies; seeded once (wx)
   seedFile(
@@ -1152,15 +780,16 @@ export function ensureAgentHome(
 // ---------------------------------------------------------------------------
 
 /**
- * Configures mise for the agent workspace:
- * - Sets MISE_DATA_DIR so installs land on the PVC
- * - Sets MISE_CACHE_DIR + XDG_CACHE_HOME so download tarballs and tool caches
- *   land on the PVC instead of ephemeral storage
- * - Sets GOPATH/GOMODCACHE + npm/bun cache dirs, which ignore XDG, for the same
- *   reason — an unpinned Go module cache alone can exceed the pod's
- *   ephemeral-storage limit and get it evicted mid-run
- * - Runs `mise install` when workspace/mise.toml is present (idempotent)
- * - Prepends mise shim paths to process.env.PATH so subprocesses find tools
+ * Wires mise into the agent's shells. It never installs anything:
+ * - Puts `$MISE_DATA_DIR/shims` (default `<home>/mise/shims`) on process.env.PATH
+ * - Activates mise in bash (`~/.bashrc`)
+ * - When workspace/mise.toml exists, logs the tools it declares that are not
+ *   installed yet, so a missing tool is never silent. They install on first
+ *   use (`mise exec`, or the not-found handler of the activated shell; see
+ *   runToolCacheStartup) or with `mise install`.
+ *
+ * Cache and data directories are set by runToolCacheStartup, which runs before
+ * this and does not depend on mise.
  *
  * Non-fatal: mise failures are logged but do not abort startup.
  */
@@ -1170,50 +799,20 @@ export async function runMiseStartup(
 ): Promise<void> {
   const workspaceDir = join(home, "workspace");
 
-  // Pin mise + XDG cache/data dirs to the PVC before any mise calls so installs
-  // and download tarballs land on persistent storage, not ephemeral. node and
-  // claude are system-wide binaries (installed in the image, on /usr/bin), NOT
-  // mise tools — so repointing MISE_DATA_DIR at the PVC does NOT affect them.
-  // MISE_DATA_DIR holds only workspace-declared runtime tools.
-  //
-  // (Do NOT seed/copy the image mise dir onto the PVC here — that hack existed
-  // when node+claude were mise-managed; on a reused PVC the copy was skipped and
-  // claude resolved to a shim with no install: "claude is not a valid shim".)
-  process.env.MISE_DATA_DIR = join(home, "mise");
-  process.env.MISE_CACHE_DIR = join(home, "mise", "cache");
-  process.env.XDG_CACHE_HOME = join(home, "cache");
-  mkdirSync(process.env.MISE_CACHE_DIR, { recursive: true });
-  mkdirSync(process.env.XDG_CACHE_HOME, { recursive: true });
-
-  // XDG_CACHE_HOME covers most tooling, but three package managers ignore XDG
-  // and default to fixed paths under $HOME — which is the container's ephemeral
-  // overlay, not the PVC. Left unpinned they are charged against the pod's
-  // ephemeral-storage limit and evict it mid-run ("Pod ephemeral local storage
-  // usage exceeds the total limit of containers"). Go is the worst offender:
-  // GOMODCACHE defaults to $GOPATH/pkg/mod (NOT $XDG_CACHE_HOME), and a single
-  // `go mod download` on a Terratest module fetches ~1.7GiB. Note GOCACHE (the
-  // build cache) already follows XDG_CACHE_HOME, so only the module cache leaks.
-  //
-  // Pinning these to the PVC also means the caches survive a pod restart
-  // instead of being re-downloaded from scratch on every boot.
-  //
-  // CARGO_HOME is deliberately NOT pinned here: mise manages the Rust toolchain
-  // for workspaces that declare it and sets CARGO_HOME itself, so pre-setting it
-  // would fight the toolchain install.
-  process.env.GOPATH = join(home, "go");
-  process.env.GOMODCACHE = join(home, "go", "pkg", "mod");
-  process.env.npm_config_cache = join(home, "cache", "npm");
-  process.env.BUN_INSTALL_CACHE_DIR = join(home, "cache", "bun");
-  mkdirSync(process.env.GOMODCACHE, { recursive: true });
-  mkdirSync(process.env.npm_config_cache, { recursive: true });
-  mkdirSync(process.env.BUN_INSTALL_CACHE_DIR, { recursive: true });
+  // Shims first: an account image may set its own MISE_DATA_DIR.
+  const shimsDir = join(
+    process.env.MISE_DATA_DIR || join(home, "mise"),
+    "shims",
+  );
+  const pathParts = (process.env.PATH ?? "").split(":").filter(Boolean);
+  if (!pathParts.includes(shimsDir)) {
+    process.env.PATH = [shimsDir, ...pathParts].join(":");
+  }
 
   // Activate mise in any bash session the agent spawns (e.g. Claude Code's Bash
-  // tool). The shims-on-PATH prepend below only reaches direct subprocesses;
-  // login/interactive shells re-source profile files that reset PATH, so
-  // workspace-declared tools (e.g. a Rust toolchain) would be missing
-  // without this. Unconditional (before the mise.toml check) so it's ready for
-  // any workspace tools; idempotent so repeated boots don't stack duplicate lines.
+  // tool). The shims-on-PATH prepend only reaches direct subprocesses;
+  // login/interactive shells re-source profile files that reset PATH.
+  // Idempotent so repeated boots don't stack duplicate lines.
   const bashrc = join(process.env.HOME ?? home, ".bashrc");
   if (
     !existsSync(bashrc) ||
@@ -1223,43 +822,22 @@ export async function runMiseStartup(
     console.log(`[agent] mise activation appended to ${bashrc}`);
   }
 
-  // Skip mise install if no mise.toml declared
-  const miseTomlPath = join(workspaceDir, "mise.toml");
-  if (!existsSync(miseTomlPath)) {
-    return;
-  }
+  if (!existsSync(join(workspaceDir, "mise.toml"))) return;
 
-  // Trust the workspace config so mise doesn't prompt interactively
+  // Report only; never install at startup.
   try {
-    await execFn("mise", ["trust", miseTomlPath], { cwd: workspaceDir });
-  } catch (err) {
-    console.warn(
-      `[agent] mise trust failed — tools may be unavailable: ${(err as Error).message}`,
-    );
-    return;
-  }
-
-  // Run mise install (idempotent — no-op when tools already cached)
-  let install: { stdout: string; exitCode: number };
-  try {
-    install = await execFn("mise", ["install"], {
+    const missing = await execFn("mise", ["ls", "--missing"], {
       cwd: workspaceDir,
-      timeoutMs: MISE_INSTALL_TIMEOUT_MS,
     });
+    const list = missing.stdout.trim();
+    if (missing.exitCode === 0 && list) {
+      console.log(
+        `[agent] mise tools declared but not installed (installed on first use, or run \`mise install\`): ${list.split("\n").join("; ")}`,
+      );
+    }
   } catch (err) {
     console.warn(
-      `[agent] mise install failed — tools may be unavailable: ${(err as Error).message}`,
+      `[agent] could not check declared mise tools: ${(err as Error).message}`,
     );
-    return;
   }
-
-  if (install.exitCode !== 0) {
-    console.warn("[agent] mise install failed — tools may be unavailable");
-    return;
-  }
-
-  // Prepend MISE_DATA_DIR/shims to PATH so workspace-declared tools are found
-  // in non-interactive bash sessions.
-  const shimsDir = join(process.env.MISE_DATA_DIR, "shims");
-  process.env.PATH = [shimsDir, process.env.PATH ?? ""].join(":");
 }

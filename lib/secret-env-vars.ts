@@ -7,6 +7,7 @@
  */
 
 /** Secret-shaped env var names, redacted/masked wherever their value is currently set. */
+// biome-ignore lint/plugin: literal type kept on purpose: other types and callers derive from it (typeof/keyof).
 export const SECRET_ENV_VARS = [
   "ANTHROPIC_API_KEY",
   "CLAUDE_CODE_OAUTH_TOKEN",
@@ -21,8 +22,8 @@ export const SECRET_ENV_VARS = [
   "SLACK_CLIENT_SECRET",
   "SLACK_ADMIN_TOKEN",
   "SHIPWRIGHT_AGENT_API_KEY",
-  // Tools-kind agent token minted by admin and stored in the agent's env
-  // bundle; the runtime hands it to the model's process.
+  // Tools-kind agent token minted by admin and stored in the runtime-only
+  // record; a leftover bundle copy is still masked.
   "SHIPWRIGHT_AGENT_TOOLS_API_KEY",
   "SHIPWRIGHT_TASK_STORE_TOKEN",
   "SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN",
@@ -43,7 +44,23 @@ export const SECRET_ENV_VARS = [
   // var name (chat-side vs. admin-side).
   "SHIPWRIGHT_CHAT_PUSH_WEBHOOK_TOKEN",
   "GOOGLE_CLIENT_SECRET",
-  // Voice provider keys, written onto the agent pod when voice is configured.
+  // Voice provider keys, held in the runtime-only record; a leftover bundle
+  // copy is still masked.
   "GROQ_API_KEY",
   "ELEVENLABS_API_KEY",
 ] as const;
+
+/**
+ * Secret env var names added after `SECRET_ENV_VARS` was published. Kept in a
+ * separate list so the published tuple type stays unchanged; callers that mask
+ * or scrub secrets use both lists.
+ */
+export const ADDITIONAL_SECRET_ENV_VARS: readonly string[] = [
+  // Codex runtime API key (SHIPWRIGHT_AGENT_RUNTIME=codex).
+  "CODEX_API_KEY",
+];
+
+/** Every secret-shaped env var name: `SECRET_ENV_VARS` plus the additional list. */
+export function allSecretEnvVars(): string[] {
+  return [...SECRET_ENV_VARS, ...ADDITIONAL_SECRET_ENV_VARS];
+}

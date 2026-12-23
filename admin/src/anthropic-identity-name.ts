@@ -10,7 +10,7 @@
 import type { PrismaClient } from "../prisma/client/client.ts";
 import { BadRequestError, ConflictError, NotFoundError } from "./errors.ts";
 
-export const MAX_IDENTITY_NAME_LENGTH = 255;
+export const MAX_IDENTITY_NAME_LENGTH: number = 255;
 
 const NAME_PATTERN = /^[a-z0-9-]+$/;
 const MAX_N_DIGITS = 10;

@@ -4,15 +4,19 @@
  * Real-service e2e, self-serve OFF and ON (the setting must not change it):
  * who may MANAGE an agent (settings, members, credentials, tools, crons,
  * tokens, delete). Only platform admins and the owner of the agent's own
- * account may. A member of the agent keeps using it
- * (pages, JSON reads) but every management action is 403 and the controls are
- * not rendered; an owner of another account is refused entirely.
+ * account may administer it (delete). A member of the agent may configure it
+ * through the JSON API and the console, but not delete it (no Danger Zone);
+ * an owner of another account is refused entirely.
+ *
+ * An owner also still creates agents within the account quota and deletes
+ * them (Danger Zone and API).
  *
  * Subject agent: Alpha (Account One). member1 is an AgentMember of it, owner1
  * owns Account One, owner2 owns Account Two.
  */
 
 import { expect, test } from "@playwright/test";
+import { expectRetiredUrlsRedirect, expectSixTabs } from "./agent-tabs.ts";
 import { AGENTS, EMAILS } from "./constants.ts";
 import { RealHarness } from "./fixture.ts";
 
@@ -67,8 +71,8 @@ for (const mode of MODES) {
       await harness.stop();
     });
 
-    test.describe("member of the agent: uses it, cannot manage it", () => {
-      test("reads and pages still work; management controls are not shown", async ({
+    test.describe("member of the agent: configures via API and console, cannot delete", () => {
+      test("management controls are shown; the Danger Zone is not", async ({
         page,
         context,
       }) => {
@@ -86,10 +90,10 @@ for (const mode of MODES) {
         expect(access?.status()).toBe(200);
         await expect(
           page.locator(`form[action="/admin/agents/${alpha.id}/members"]`),
-        ).toHaveCount(0);
+        ).not.toHaveCount(0);
         await expect(
           page.locator(`form[action="/admin/agents/${alpha.id}/tokens"]`),
-        ).toHaveCount(0);
+        ).not.toHaveCount(0);
 
         for (const path of [
           `/agents/${alpha.id}`,
@@ -103,29 +107,37 @@ for (const mode of MODES) {
         expect(chat?.status()).toBe(200);
       });
 
-      test("every JSON and UI management action is 403", async ({
+      test("JSON settings routes work, UI management actions are allowed, delete is 403", async ({
         context,
       }) => {
         await harness.signIn(context, EMAILS.member1);
         const base = harness.adminUrl;
-        for (const [method, path, data] of jsonWrites) {
-          const res = await context.request.fetch(`${base}${path}`, {
-            method,
-            ...(data ? { data } : {}),
-          });
-          expect(res.status(), `${method} ${path}`).toBe(403);
-        }
-        for (const path of uiWrites) {
+        const env = await context.request.post(
+          `${base}/agents/${alpha.id}/envs`,
+          { data: { key: "MEMBER_KEY", value: "V" } },
+        );
+        expect(env.status()).toBe(201);
+        const del = await context.request.delete(`${base}/agents/${alpha.id}`);
+        expect(del.status()).toBe(403);
+        const deleteRoute = `/admin/agents/${alpha.id}/delete`;
+        const delRes = await context.request.post(`${base}${deleteRoute}`, {
+          form: {},
+          maxRedirects: 0,
+        });
+        expect(delRes.status(), `POST ${deleteRoute}`).toBe(403);
+        for (const path of uiWrites.filter(
+          (p) => p !== deleteRoute && !p.endsWith("/connect-slack"),
+        )) {
           const res = await context.request.post(`${base}${path}`, {
             form: { email: "n@example.com", key: "K", value: "V" },
             maxRedirects: 0,
           });
-          expect(res.status(), `POST ${path}`).toBe(403);
+          expect(res.status(), `POST ${path}`).not.toBe(403);
         }
         const setup = await context.request.get(
           `${base}/admin/agents/${alpha.id}/setup`,
         );
-        expect(setup.status()).toBe(403);
+        expect(setup.status()).not.toBe(403);
       });
     });
 
@@ -176,6 +188,153 @@ for (const mode of MODES) {
       });
     });
 
+    test.describe("owner of the agent's account: creates and deletes agents", () => {
+      const createdNames = ["Owner Delete Agent One", "Owner Delete Agent Two"];
+
+      const createAgent = async (
+        context: import("@playwright/test").BrowserContext,
+        name: string,
+      ): Promise<string> => {
+        const base = harness.adminUrl;
+        const res = await context.request.post(`${base}/admin/agents`, {
+          form: { name, repos: "e2e-org/owner-delete" },
+          maxRedirects: 0,
+        });
+        expect(res.status()).toBe(302);
+        const list = (await (
+          await context.request.get(`${base}/agents`)
+        ).json()) as {
+          id: string;
+          name: string;
+        }[];
+        const id = list.find((a) => a.name === name)?.id;
+        expect(id, name).toBeTruthy();
+        return id as string;
+      };
+
+      test("deletes through the Danger Zone", async ({ page, context }) => {
+        await harness.signIn(context, EMAILS.owner1);
+        const base = harness.adminUrl;
+        const id = await createAgent(context, createdNames[0] as string);
+        await page.goto(`${base}/admin/agents/${id}`);
+        await expect(page.getByText("Danger Zone").first()).toBeVisible();
+        page.on("dialog", (d) => d.accept());
+        await page.getByRole("button", { name: "Delete agent" }).click();
+        await page.waitForURL(/\/admin\/agents\?success=deleted/);
+        const gone = await context.request.get(`${base}/agents/${id}`);
+        expect(REFUSED).toContain(gone.status());
+      });
+
+      test("deletes through the API", async ({ context }) => {
+        await harness.signIn(context, EMAILS.owner1);
+        const base = harness.adminUrl;
+        const id = await createAgent(context, createdNames[1] as string);
+        const del = await context.request.delete(`${base}/agents/${id}`);
+        expect(del.status()).toBe(200);
+        const gone = await context.request.get(`${base}/agents/${id}`);
+        expect(REFUSED).toContain(gone.status());
+      });
+
+      test("the seeded agents are untouched", async ({ context }) => {
+        await harness.signIn(context, EMAILS.owner1);
+        const list = (await (
+          await context.request.get(`${harness.adminUrl}/agents`)
+        ).json()) as { id: string }[];
+        expect(list.map((a) => a.id).sort()).toEqual(
+          [AGENTS.alpha.id, AGENTS.beta.id].sort(),
+        );
+      });
+    });
+
+    test.describe("owner journeys on the grouped agent page", () => {
+      const name = "Grouped Form Agent";
+
+      test("creates an agent through the grouped New Agent form", async ({
+        page,
+        context,
+      }) => {
+        await harness.signIn(context, EMAILS.owner1);
+        await page.goto(`${harness.adminUrl}/admin/agents/new`);
+        await expect(page.locator(".form-section-title")).toHaveText([
+          "Overview",
+          "Environment & repos",
+          "Access & identity",
+        ]);
+        await page
+          .locator('[data-form-section="overview"] input[name="name"]')
+          .fill(name);
+        await page
+          .locator('[data-form-section="environment"] [name="repos"]')
+          .fill("e2e-org/grouped-form");
+        await page
+          .locator('form[action="/admin/agents"] button[type="submit"]')
+          .click();
+        await page.waitForURL(/\/admin\/agents\/[^/?]+(\?.*)?$/);
+        await expect(page.locator("h1")).toContainText(name);
+        const id = new URL(page.url()).pathname.split("/")[3] as string;
+        const row = (await (
+          await context.request.get(`${harness.adminUrl}/agents/${id}`)
+        ).json()) as { name: string; repos: string[] };
+        expect(row.name).toBe(name);
+        expect(row.repos).toEqual(["e2e-org/grouped-form"]);
+      });
+
+      test("deletes the agent the grouped form created", async ({
+        context,
+      }) => {
+        await harness.signIn(context, EMAILS.owner1);
+        const base = harness.adminUrl;
+        const list = (await (
+          await context.request.get(`${base}/agents`)
+        ).json()) as { id: string; name: string }[];
+        const id = list.find((a) => a.name === name)?.id as string;
+        expect(id).toBeTruthy();
+        const del = await context.request.delete(`${base}/agents/${id}`);
+        expect(del.status()).toBe(200);
+      });
+
+      // The harness has no provisioner, so the form creates a self-hosted
+      // agent, which has no Env Vars card: the env var and policy journeys
+      // use the seeded in-cluster agent.
+      test("adds an env var on Environment & repos and edits Agent Policy on Policy", async ({
+        page,
+        context,
+      }) => {
+        await harness.signIn(context, EMAILS.owner1);
+        const base = harness.adminUrl;
+        const agentUrl = `${base}/admin/agents/${alpha.id}`;
+
+        await page.goto(`${agentUrl}/environment`);
+        const card = page.locator("#env-vars");
+        await card
+          .locator('input[name="key"][type="text"]')
+          .fill("JOURNEY_KEY");
+        await card.locator('input[name="value"]').fill("journey-value");
+        await card.getByRole("button", { name: "Add" }).click();
+        // The add redirects back to Environment & repos (it raises no banner).
+        await expect(page).toHaveURL(`${agentUrl}/environment`);
+        await expect(page.locator("#env-vars")).toContainText("JOURNEY_KEY");
+        const envs = await context.request.get(
+          `${base}/agents/${alpha.id}/envs`,
+        );
+        expect(await envs.text()).toContain("JOURNEY_KEY");
+
+        await page.goto(`${agentUrl}/policy`);
+        const policy = page
+          .locator(".card")
+          .filter({ hasText: "Agent Policy" })
+          .first();
+        // The starting value must differ so a dropped save cannot pass.
+        await expect(policy.locator("#maxFindings")).not.toHaveValue("7");
+        await policy.locator("#maxFindings").fill("7");
+        await policy.getByRole("button", { name: "Save" }).click();
+        await expect(page).toHaveURL(`${agentUrl}/policy`);
+        // Reload so the value is read back from storage, not the typed input.
+        await page.goto(`${agentUrl}/policy`);
+        await expect(page.locator("#maxFindings")).toHaveValue("7");
+      });
+    });
+
     test.describe("owner of the agent's account and platform admin manage it", () => {
       for (const [label, email] of [
         ["account owner", EMAILS.owner1],
@@ -197,6 +356,11 @@ for (const mode of MODES) {
           await expect(
             page.locator(`form[action="/admin/agents/${alpha.id}/members"]`),
           ).toHaveCount(1);
+
+          await expectSixTabs(page, base, alpha.id, {
+            "Access & identity": ["Members"],
+          });
+          await expectRetiredUrlsRedirect(page, base, alpha.id);
 
           const patch = await context.request.patch(
             `${base}/agents/${alpha.id}`,

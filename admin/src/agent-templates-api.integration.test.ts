@@ -11,6 +11,7 @@ import { sign } from "hono/jwt";
 import type { PrismaClient } from "../prisma/client/client.ts";
 import { AgentTemplateService } from "./agent-templates.ts";
 import { createAgentTemplatesApp } from "./agent-templates-api.ts";
+import type { AgentPhaseMethodologyServiceLike } from "./api.ts";
 import { parseAdminApiKeys } from "./api-auth.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
 import { SpecialtyTypes } from "./specialty-types.ts";
@@ -264,7 +265,7 @@ describeOrSkip("/templates (integration)", () => {
       expect(res.status).toBe(422);
     });
 
-    it("403 for an account caller writing another account or the deployment template", async () => {
+    it("403 for an account caller writing another account (or naming none)", async () => {
       const b = await cookie("b@example.com");
       const items = [mkt("m", { source: "o/r" })];
       expect(
@@ -402,8 +403,8 @@ describeOrSkip("/templates (integration)", () => {
       expect(replaced.items.map((i) => i.kind)).toEqual(["cron", "plugin"]);
       expect(await prisma.agentTemplate.count()).toBe(1);
 
-      // A deployment-wide row that predates the second account.
-      await prisma.agentTemplate.create({ data: { accountId: null } });
+      // Another account's template.
+      await prisma.agentTemplate.create({ data: { accountId: accountB } });
       const all = (await (await call("GET", "/templates", admin)).json()) as {
         templates: unknown[];
       };
@@ -463,20 +464,20 @@ describeOrSkip("/templates (integration)", () => {
       expect(list.templates).toHaveLength(1);
     });
 
-    it("cross-account and deployment-wide access is refused", async () => {
+    it("cross-account access is refused", async () => {
       const aTemplate = (await (
         await call("PUT", "/templates", admin, {
           accountId: accountA,
           items: [],
         })
       ).json()) as { id: string };
-      const global = await prisma.agentTemplate.create({
-        data: { accountId: null },
+      const aSpecialty = await prisma.agentTemplate.create({
+        data: { accountId: accountA, specialty: "specialist" },
       });
       const b = await cookie("b@example.com");
 
-      // Reading/changing another account's or a global template: 404 (no leak).
-      for (const id of [aTemplate.id, global.id]) {
+      // Reading/changing another account's template: 404 (no leak).
+      for (const id of [aTemplate.id, aSpecialty.id]) {
         expect((await call("GET", `/templates/${id}`, b)).status).toBe(404);
         expect((await call("DELETE", `/templates/${id}`, b)).status).toBe(404);
         expect(
@@ -494,7 +495,7 @@ describeOrSkip("/templates (integration)", () => {
       }
       expect(await prisma.agentTemplate.count()).toBe(2);
 
-      // Naming another account or the deployment scope: 403.
+      // Naming another account, or explicitly no account: 403.
       expect(
         (await call("PUT", "/templates", b, { accountId: accountA, items: [] }))
           .status,
@@ -526,12 +527,22 @@ describeOrSkip("/templates (integration)", () => {
       expect((await call("GET", "/templates", {})).status).toBe(401);
     });
 
-    it("an admin session manages deployment-wide templates while there is one account", async () => {
+    it("an admin must name an account: no deployment-wide template, even with one account", async () => {
       await prisma.account.delete({ where: { id: accountB } });
       const h = await cookie("root@example.com", true);
-      const res = await call("PUT", "/templates", h, { items: [] });
-      expect(res.status).toBe(201);
-      expect(((await res.json()) as { accountId: null }).accountId).toBeNull();
+      for (const body of [{ items: [] }, { accountId: null, items: [] }]) {
+        const res = await call("PUT", "/templates", h, body);
+        expect(res.status).toBe(422);
+        expect(((await res.json()) as { error: string }).error).toContain(
+          "per account",
+        );
+      }
+      expect(await prisma.agentTemplate.count()).toBe(0);
+      const own = await call("PUT", "/templates", h, {
+        accountId: accountA,
+        items: [],
+      });
+      expect(own.status).toBe(201);
     });
   });
 
@@ -544,5 +555,128 @@ describeOrSkip("/templates (integration)", () => {
     });
     expect(put.status).toBe(403);
     expect(await prisma.agentTemplate.count()).toBe(0);
+  });
+});
+
+describeOrSkip("/templates phaseMethodology items (integration)", () => {
+  let prisma: PrismaClient;
+  let app: ReturnType<typeof createAgentTemplatesApp>;
+  let accountId: string;
+  const crypto = makeStrictTokenCrypto(KEY);
+  if (!crypto) throw new Error("test crypto");
+  const PHASES = [
+    "dev-task",
+    "review",
+    "patch",
+    "deploy",
+    "plan",
+    "merge",
+  ] as const;
+  const validated: Array<[string, string]> = [];
+
+  function build(port?: AgentPhaseMethodologyServiceLike) {
+    return createAgentTemplatesApp({
+      templateService: new AgentTemplateService(
+        prisma,
+        crypto as NonNullable<typeof crypto>,
+        new SpecialtyTypes({ defaultTypeName: "specialist" }),
+        undefined,
+        port,
+      ),
+      callerScopeResolver: async () => ({ kind: "all" }),
+      sessionSecret: SECRET,
+      adminApiKeys: parseAdminApiKeys("root:tok-admin:*"),
+      agentTokenService: { validate: async () => null },
+    });
+  }
+
+  const put = (items: unknown[]) =>
+    app.request("/templates", {
+      method: "PUT",
+      headers: {
+        Authorization: "Bearer tok-admin",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ accountId, items }),
+    });
+
+  beforeEach(async () => {
+    prisma = createAdminPrismaClient(TEST_DB as string);
+    await prisma.agentTemplateItem.deleteMany();
+    await prisma.agentTemplate.deleteMany();
+    await prisma.agent.deleteMany();
+    await prisma.accountInvite.deleteMany();
+    await prisma.accountMember.deleteMany();
+    await prisma.account.deleteMany();
+    accountId = (
+      await prisma.account.create({ data: { name: "A", maxAgents: 5 } })
+    ).id;
+    validated.length = 0;
+    app = build({
+      list: async () => [],
+      validate: (phase, value) => {
+        validated.push([phase, value]);
+        if (!(PHASES as readonly string[]).includes(phase)) {
+          throw new Error(`unknown phase ${phase}`);
+        }
+        if (value === "bad") throw new Error("invalid subagent type bad");
+      },
+    });
+  });
+
+  afterEach(async () => {
+    await prisma.$disconnect();
+  });
+
+  it("accepts an item for each of the six phases", async () => {
+    const res = await put(
+      PHASES.map((key) => ({
+        kind: "phaseMethodology",
+        key,
+        payload: { subagentType: "reviewer" },
+      })),
+    );
+    expect(res.status).toBe(201);
+    expect(validated.map(([p]) => p)).toEqual([...PHASES]);
+    expect(await prisma.agentTemplateItem.count()).toBe(6);
+  });
+
+  it("422 with the extension message for an unknown phase", async () => {
+    const res = await put([
+      {
+        kind: "phaseMethodology",
+        key: "nope",
+        payload: { subagentType: "reviewer" },
+      },
+    ]);
+    expect(res.status).toBe(422);
+    expect(JSON.stringify(await res.json())).toContain("unknown phase nope");
+    expect(await prisma.agentTemplate.count()).toBe(0);
+  });
+
+  it("422 with the extension message for an invalid value", async () => {
+    const res = await put([
+      {
+        kind: "phaseMethodology",
+        key: "review",
+        payload: { subagentType: "bad" },
+      },
+    ]);
+    expect(res.status).toBe(422);
+    expect(JSON.stringify(await res.json())).toContain(
+      "invalid subagent type bad",
+    );
+  });
+
+  it("accepts the kind when the port supplies no validate", async () => {
+    app = build({ list: async () => [] });
+    const res = await put([
+      {
+        kind: "phaseMethodology",
+        key: "anything",
+        payload: { subagentType: "x" },
+      },
+    ]);
+    expect(res.status).toBe(201);
   });
 });

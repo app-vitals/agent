@@ -59,6 +59,11 @@
 
 import { WebClient } from "@slack/web-api";
 import type { AgentEnvBundle, AgentEnvService } from "./agent-envs.ts";
+import {
+  type AgentRuntimeCredentialService,
+  resolveRuntimeCredentialsOrEmpty,
+  withRuntimeCredentials,
+} from "./agent-runtime-credentials.ts";
 import type { AgentService } from "./agents.ts";
 import { type Clock, SystemClock } from "./clock.ts";
 
@@ -111,6 +116,12 @@ export interface TrialExpirySweeperDeps {
   agentService: Pick<AgentService, "updateFields">;
   agentEnvService: Pick<AgentEnvService, "getConfigBundle">;
   /**
+   * Optional runtime credential record: the only source of SLACK_BOT_TOKEN
+   * (an env bundle value is ignored). Absent means no bot token, so no
+   * Slack warning is sent.
+   */
+  runtimeCredentials?: Pick<AgentRuntimeCredentialService, "resolve">;
+  /**
    * Injected so tests substitute a double instead of constructing a real
    * @slack/web-api WebClient / hitting a real Slack API. Defaults to
    * sendTrialExpiryWarning (the production implementation) when omitted.
@@ -145,7 +156,7 @@ export interface TrialExpirySweepResult {
 }
 
 /** Matches the task description's default warning window. */
-export const DEFAULT_TRIAL_EXPIRY_WARNING_DAYS = 3;
+export const DEFAULT_TRIAL_EXPIRY_WARNING_DAYS: number = 3;
 
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
@@ -248,6 +259,7 @@ export function buildTrialExpiryWarningMessage(
  * on purpose so tests can inject a typed double covering the real send path
  * (same approach as agent/src/runtime/startup-dm.ts's injected WebClient).
  */
+// biome-ignore lint/plugin: deliberately narrow slice of a third-party client, listing keys is the intent
 export type SlackPostMessageClient = Pick<WebClient, "chat">;
 
 /** Builds a Slack client for one agent's bot token. */
@@ -411,8 +423,15 @@ export class TrialExpiryWarningSweeper {
 
     const bundle: AgentEnvBundle | null =
       await this.deps.agentEnvService.getConfigBundle(agent.id);
-    const botToken = bundle?.env.SLACK_BOT_TOKEN;
-    const channel = bundle?.env.SLACK_ALERT_CHANNEL;
+    const env = withRuntimeCredentials(
+      bundle?.env,
+      await resolveRuntimeCredentialsOrEmpty(
+        this.deps.runtimeCredentials,
+        agent.id,
+      ),
+    );
+    const botToken = env.SLACK_BOT_TOKEN;
+    const channel = env.SLACK_ALERT_CHANNEL;
     if (!botToken || !channel) {
       this.log(
         `[trial-expiry-warning-sweeper] skip ${agent.id} (${agent.name}): missing SLACK_BOT_TOKEN or SLACK_ALERT_CHANNEL — will retry next tick`,

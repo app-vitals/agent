@@ -1,6 +1,6 @@
 /**
  * admin/e2e/plugins-section.e2e.ts
- * Admin UI — Plugins card add/remove on the agent Extensions section (/admin/agents/:id/extensions) (PUI-1.2)
+ * Admin UI — Plugins card add/remove on the agent Integrations section (/admin/agents/:id/integrations) (PUI-1.2)
  *
  * Covers: seeded row listed, add by spec (explicit and bare), malformed spec
  * error, and remove.
@@ -87,7 +87,7 @@ async function loadAgentPage(page: Page, context: BrowserContext) {
       sameSite: "Lax",
     },
   ]);
-  await page.goto(`${BASE_URL}/admin/agents/${AGENT_ID}/extensions`);
+  await page.goto(`${BASE_URL}/admin/agents/${AGENT_ID}/integrations`);
 }
 
 test("lists the seeded plugin", async ({ page, context }) => {
@@ -102,7 +102,7 @@ test("adds a plugin by spec and then removes it", async ({ page, context }) => {
   const form = page.locator("#add-plugin-form");
   await form.locator('input[name="spec"]').fill("added@seeded-remote");
   await form.getByRole("button", { name: "Add plugin" }).click();
-  await page.waitForURL(`${BASE_URL}/admin/agents/${AGENT_ID}/extensions`);
+  await page.waitForURL(`${BASE_URL}/admin/agents/${AGENT_ID}/integrations`);
 
   const added = table(page).locator("tbody tr", {
     hasText: "added@seeded-remote",
@@ -110,7 +110,7 @@ test("adds a plugin by spec and then removes it", async ({ page, context }) => {
   await expect(added).toHaveCount(1);
 
   await added.getByRole("button", { name: "Remove" }).click();
-  await page.waitForURL(`${BASE_URL}/admin/agents/${AGENT_ID}/extensions`);
+  await page.waitForURL(`${BASE_URL}/admin/agents/${AGENT_ID}/integrations`);
   await expect(
     table(page).locator("tbody tr", { hasText: "added@seeded-remote" }),
   ).toHaveCount(0);
@@ -127,7 +127,7 @@ test("a bare name defaults to the shipwright marketplace", async ({
   const form = page.locator("#add-plugin-form");
   await form.locator('input[name="spec"]').fill("barename");
   await form.getByRole("button", { name: "Add plugin" }).click();
-  await page.waitForURL(`${BASE_URL}/admin/agents/${AGENT_ID}/extensions`);
+  await page.waitForURL(`${BASE_URL}/admin/agents/${AGENT_ID}/integrations`);
   await expect(
     table(page).locator("tbody tr", { hasText: "barename@shipwright" }),
   ).toHaveCount(1);

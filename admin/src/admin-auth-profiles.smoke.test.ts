@@ -210,7 +210,7 @@ const EXPECTED: Record<string, Record<Cred, number>> = {
     "platform-ops-key": 415,
     "agent-key": 415,
     "runtime-token": 415,
-    "tools-token": 415,
+    "tools-token": 403,
     "bad-token": 401,
   },
   "accounts (admin or platform reader reads)": {
@@ -234,7 +234,7 @@ const EXPECTED: Record<string, Record<Cred, number>> = {
     "platform-ops-key": 404,
     "agent-key": 404,
     "runtime-token": 404,
-    "tools-token": 404,
+    "tools-token": 403,
     "bad-token": 401,
   },
   "github-enterprise (admin-only)": {
@@ -246,7 +246,7 @@ const EXPECTED: Record<string, Record<Cred, number>> = {
     "platform-ops-key": 404,
     "agent-key": 404,
     "runtime-token": 404,
-    "tools-token": 404,
+    "tools-token": 403,
     "bad-token": 401,
   },
   "templates (+callerScopeResolver)": {
@@ -269,7 +269,8 @@ const EXPECTED: Record<string, Record<Cred, number>> = {
     "platform-read-key": 404,
     "platform-ops-key": 404,
     "agent-key": 404,
-    "runtime-token": 404,
+    // An undeclared /agents/** route is refused for a runtime-kind token.
+    "runtime-token": 403,
     "tools-token": 403,
     "bad-token": 401,
   },
@@ -282,7 +283,7 @@ const EXPECTED: Record<string, Record<Cred, number>> = {
     "platform-ops-key": 404,
     "agent-key": 404,
     "runtime-token": 404,
-    "tools-token": 404,
+    "tools-token": 403,
     "bad-token": 401,
   },
 };

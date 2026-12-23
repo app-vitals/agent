@@ -1,0 +1,5 @@
+{"type":"thread.started","thread_id":"01a29a83-3385-7e03-beac-e189e1d00926"}
+{"type":"item.completed","item":{"id":"item_0","type":"error","message":"Model metadata for `not-a-real-model` not found. Defaulting to fallback metadata; this can degrade performance and cause issues.","severity":"warning"}}
+{"type":"turn.started"}
+{"type":"error","message":"The model `not-a-real-model` does not exist or you do not have access to it."}
+{"type":"turn.failed","error":{"message":"The model `not-a-real-model` does not exist or you do not have access to it."}}

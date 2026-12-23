@@ -1,10 +1,17 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import {
+  BROKER_PLACEHOLDER_ENV_VARS,
+  BROKER_PLACEHOLDER_TOKEN,
   buildChildEnv,
+  buildRuntimeGhEnv,
   CHILD_ALLOWED_SECRET_ENV_VARS,
   MAPPED_ENV_VARS,
   RUNTIME_ONLY_ENV_VARS,
+  RUNTIME_SCOPED_ENV_VARS,
   resetChildEnvWarning,
+  setChildEnvBrokerRouting,
+  setChildEnvGhRouting,
+  setChildEnvPatHidden,
 } from "./child-env.ts";
 import { SECRET_ENV_VARS } from "./secret-env-vars.ts";
 
@@ -34,6 +41,7 @@ describe("buildChildEnv", () => {
         "SENTRY_DSN",
         "GROQ_API_KEY",
         "ELEVENLABS_API_KEY",
+        "SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN",
       ].sort(),
     );
   });
@@ -47,7 +55,6 @@ describe("buildChildEnv", () => {
       "SHIPWRIGHT_ADMIN_VAPID_PRIVATE_KEY",
       "SHIPWRIGHT_ADMIN_PUSH_WEBHOOK_TOKEN",
       "SHIPWRIGHT_CHAT_PUSH_WEBHOOK_TOKEN",
-      "SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN",
       "SHIPWRIGHT_CHAT_SERVICE_ADMIN_TOKEN",
       "GOOGLE_CLIENT_SECRET",
     ];
@@ -90,12 +97,17 @@ describe("secret classification", () => {
   const runtimeOnly: readonly string[] = RUNTIME_ONLY_ENV_VARS;
   const childAllowed: readonly string[] = CHILD_ALLOWED_SECRET_ENV_VARS;
   const mapped: readonly string[] = MAPPED_ENV_VARS;
+  const placeholder: readonly string[] = BROKER_PLACEHOLDER_ENV_VARS;
+  // Codex-only credentials: passed through only to a codex-runtime child.
+  const codexScoped: readonly string[] = RUNTIME_SCOPED_ENV_VARS.codex;
 
   test.each([...SECRET_ENV_VARS])("%s is in exactly one list", (name) => {
     const count =
       Number(runtimeOnly.includes(name)) +
       Number(childAllowed.includes(name)) +
-      Number(mapped.includes(name));
+      Number(placeholder.includes(name)) +
+      Number(mapped.includes(name)) +
+      Number(codexScoped.includes(name));
     expect(count).toBe(1);
   });
 });
@@ -144,5 +156,273 @@ describe("buildChildEnv tools-token mapping", () => {
     });
     expect("SHIPWRIGHT_AGENT_API_KEY" in child).toBe(false);
     expect("SHIPWRIGHT_AGENT_TOOLS_API_KEY" in child).toBe(false);
+  });
+});
+
+describe("buildChildEnv broker routing", () => {
+  const env = {
+    PATH: "/bin",
+    SHIPWRIGHT_TASK_STORE_URL: "https://ts.example.com/",
+    SHIPWRIGHT_TASK_STORE_TOKEN: "real-ts",
+    SHIPWRIGHT_API_URL: "https://admin.example.com",
+    SHIPWRIGHT_AGENT_TOOLS_API_KEY: "real-tools",
+    SHIPWRIGHT_CHAT_SERVICE_URL: "https://chat.example.com",
+    SHIPWRIGHT_CHAT_SERVICE_TOKEN: "real-chat",
+  };
+  beforeEach(() => {
+    resetChildEnvWarning();
+    setChildEnvBrokerRouting(null);
+  });
+  afterEach(() => setChildEnvBrokerRouting(null));
+
+  test("unrouted output is unchanged", () => {
+    const before = buildChildEnv(env);
+    setChildEnvBrokerRouting(null);
+    expect(buildChildEnv(env)).toEqual(before);
+    expect(before.SHIPWRIGHT_TASK_STORE_URL).toBe("https://ts.example.com/");
+    expect(before.SHIPWRIGHT_TASK_STORE_TOKEN).toBe("real-ts");
+  });
+
+  test("routed vars get broker URLs and placeholder tokens; others untouched", () => {
+    setChildEnvBrokerRouting({
+      baseUrl: "http://127.0.0.1:3462",
+      routes: [
+        {
+          name: "task-store",
+          upstream: "https://ts.example.com",
+          tokenVar: "SHIPWRIGHT_TASK_STORE_TOKEN",
+        },
+        {
+          name: "admin",
+          upstream: "https://admin.example.com/",
+          tokenVar: "SHIPWRIGHT_AGENT_TOOLS_API_KEY",
+        },
+      ],
+    });
+    const child = buildChildEnv(env);
+    expect(child.SHIPWRIGHT_TASK_STORE_URL).toBe(
+      "http://127.0.0.1:3462/task-store",
+    );
+    expect(child.SHIPWRIGHT_TASK_STORE_TOKEN).toBe(BROKER_PLACEHOLDER_TOKEN);
+    expect(child.SHIPWRIGHT_API_URL).toBe("http://127.0.0.1:3462/admin");
+    expect(child.SHIPWRIGHT_AGENT_API_KEY).toBe(BROKER_PLACEHOLDER_TOKEN);
+    expect(child.SHIPWRIGHT_CHAT_SERVICE_URL).toBe("https://chat.example.com");
+    expect(child.SHIPWRIGHT_CHAT_SERVICE_TOKEN).toBe("real-chat");
+    expect(env.SHIPWRIGHT_TASK_STORE_TOKEN).toBe("real-ts");
+  });
+
+  test("a route whose upstream matches no URL var changes nothing", () => {
+    setChildEnvBrokerRouting({
+      baseUrl: "http://127.0.0.1:3462",
+      routes: [
+        {
+          name: "x",
+          upstream: "https://other.example.com",
+          tokenVar: "GH_TOKEN",
+        },
+      ],
+    });
+    expect(buildChildEnv({ ...env, GH_TOKEN: "t" }).GH_TOKEN).toBe("t");
+  });
+
+  test("extra still wins over broker routing", () => {
+    setChildEnvBrokerRouting({
+      baseUrl: "http://127.0.0.1:3462",
+      routes: [
+        {
+          name: "task-store",
+          upstream: "https://ts.example.com",
+          tokenVar: null,
+        },
+      ],
+    });
+    const child = buildChildEnv(env, { SHIPWRIGHT_TASK_STORE_URL: "x" });
+    expect(child.SHIPWRIGHT_TASK_STORE_URL).toBe("x");
+  });
+});
+
+describe("gh routing", () => {
+  const env = {
+    PATH: "/bin",
+    GH_TOKEN: "real-pat",
+    SHIPWRIGHT_AGENT_TOOLS_API_KEY: "tools",
+  };
+  beforeEach(() => {
+    resetChildEnvWarning();
+    setChildEnvGhRouting(null);
+  });
+  afterEach(() => setChildEnvGhRouting(null));
+
+  test("unrouted child env keeps the gh vars unchanged", () => {
+    const out = buildChildEnv(env);
+    expect(out.GH_TOKEN).toBe("real-pat");
+    expect(out.GH_CONFIG_DIR).toBeUndefined();
+  });
+
+  test("routed child env gets the config dir and only a placeholder token", () => {
+    setChildEnvGhRouting({ configDir: "/data/gh-config" });
+    const out = buildChildEnv(env);
+    expect(out.GH_CONFIG_DIR).toBe("/data/gh-config");
+    expect(out.GH_TOKEN).toBe(BROKER_PLACEHOLDER_TOKEN);
+    expect(JSON.stringify(out)).not.toContain("real-pat");
+  });
+
+  test("a per-run override of the placeholder still wins", () => {
+    setChildEnvGhRouting({ configDir: "/c" });
+    expect(
+      buildChildEnv(env, { GH_TOKEN: "broker-managed:acme" }).GH_TOKEN,
+    ).toBe("broker-managed:acme");
+  });
+
+  test("buildRuntimeGhEnv: unrouted leaves the env as it is", () => {
+    expect(buildRuntimeGhEnv({ PATH: "/bin", GH_TOKEN: "x" }, "Acme")).toEqual({
+      PATH: "/bin",
+      GH_TOKEN: "x",
+    });
+  });
+
+  test("buildRuntimeGhEnv: routed names the org in the placeholder, never process.env", () => {
+    setChildEnvGhRouting({ configDir: "/c" });
+    const out = buildRuntimeGhEnv(env, "Acme");
+    expect(out.GH_CONFIG_DIR).toBe("/c");
+    expect(out.GH_TOKEN).toBe("broker-managed:acme");
+    expect(out.SHIPWRIGHT_GH_OWNER).toBeUndefined();
+    expect(env.GH_TOKEN).toBe("real-pat");
+  });
+});
+
+describe("routed PAT agent", () => {
+  const env = {
+    PATH: "/bin",
+    GH_TOKEN: "real-pat",
+    SHIPWRIGHT_AGENT_TOOLS_API_KEY: "tools",
+  };
+  beforeEach(() => {
+    resetChildEnvWarning();
+    setChildEnvGhRouting(null);
+    setChildEnvPatHidden(false);
+  });
+  afterEach(() => {
+    setChildEnvGhRouting(null);
+    setChildEnvPatHidden(false);
+  });
+
+  test("the child env holds the placeholder, never the PAT", () => {
+    setChildEnvPatHidden(true);
+    const out = buildChildEnv(env);
+    expect(out.GH_TOKEN).toBe(BROKER_PLACEHOLDER_TOKEN);
+    expect(JSON.stringify(out)).not.toContain("real-pat");
+  });
+
+  test("with gh routed too, it matches the App agent env", () => {
+    setChildEnvGhRouting({ configDir: "/data/gh-config" });
+    setChildEnvPatHidden(true);
+    const out = buildChildEnv(env);
+    expect(out.GH_TOKEN).toBe(BROKER_PLACEHOLDER_TOKEN);
+    expect(out.GH_CONFIG_DIR).toBe("/data/gh-config");
+  });
+
+  test("adds no GH_TOKEN when the runtime has none", () => {
+    setChildEnvPatHidden(true);
+    expect(buildChildEnv({ PATH: "/bin" }).GH_TOKEN).toBeUndefined();
+  });
+
+  test("an unhidden PAT is passed through as before", () => {
+    expect(buildChildEnv(env).GH_TOKEN).toBe("real-pat");
+  });
+});
+
+describe("routed child env holds no real token", () => {
+  afterEach(() => setChildEnvBrokerRouting(null));
+
+  test("routed credentials are placeholders and the admin token is gone", () => {
+    setChildEnvBrokerRouting({
+      baseUrl: "http://127.0.0.1:3462",
+      routes: [
+        {
+          name: "task-store",
+          upstream: "https://ts.example.com",
+          tokenVar: "SHIPWRIGHT_TASK_STORE_TOKEN",
+        },
+        {
+          name: "admin",
+          upstream: "https://admin.example.com",
+          tokenVar: "SHIPWRIGHT_AGENT_TOOLS_API_KEY",
+        },
+      ],
+    });
+    const child = buildChildEnv({
+      SHIPWRIGHT_TASK_STORE_URL: "https://ts.example.com",
+      SHIPWRIGHT_TASK_STORE_TOKEN: "real-ts",
+      SHIPWRIGHT_API_URL: "https://admin.example.com",
+      SHIPWRIGHT_AGENT_TOOLS_API_KEY: "real-tools",
+      SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN: "real-admin",
+    });
+    expect(child.SHIPWRIGHT_TASK_STORE_TOKEN).toBe(BROKER_PLACEHOLDER_TOKEN);
+    expect(child.SHIPWRIGHT_AGENT_API_KEY).toBe(BROKER_PLACEHOLDER_TOKEN);
+    expect(child.SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN).toBeUndefined();
+    expect(Object.values(child).some((v) => v?.startsWith("real-"))).toBe(
+      false,
+    );
+  });
+});
+
+describe("buildChildEnv runtime scoping", () => {
+  const base = {
+    ANTHROPIC_API_KEY: "a",
+    CLAUDE_CODE_OAUTH_TOKEN: "o",
+    ANTHROPIC_AUTH_TOKEN: "t",
+    CODEX_API_KEY: "c",
+    CODEX_HOME: "/home/.codex",
+    PATH: "/bin",
+  };
+
+  test.each([["Codex"], [" codex "], ["CODEX"]])(
+    "selector %p is normalized like resolveRuntime",
+    (runtime) => {
+      const child = buildChildEnv({
+        ...base,
+        SHIPWRIGHT_AGENT_RUNTIME: runtime,
+      });
+      expect(child.CODEX_API_KEY).toBe("c");
+      expect(child.CODEX_HOME).toBe("/home/.codex");
+      expect(child.ANTHROPIC_API_KEY).toBeUndefined();
+    },
+  );
+
+  test("codex runtime keeps the Codex vars and drops the Anthropic keys", () => {
+    const child = buildChildEnv({ ...base, SHIPWRIGHT_AGENT_RUNTIME: "codex" });
+    expect(child.CODEX_API_KEY).toBe("c");
+    expect(child.CODEX_HOME).toBe("/home/.codex");
+    expect(child.ANTHROPIC_API_KEY).toBeUndefined();
+    expect(child.CLAUDE_CODE_OAUTH_TOKEN).toBeUndefined();
+    expect(child.ANTHROPIC_AUTH_TOKEN).toBeUndefined();
+    expect(child.PATH).toBe("/bin");
+  });
+
+  test.each([["claude"], [undefined], ["bogus"]])(
+    "runtime %p never sees the Codex key or home",
+    (runtime) => {
+      const env: Record<string, string | undefined> = { ...base };
+      if (runtime) env.SHIPWRIGHT_AGENT_RUNTIME = runtime;
+      const child = buildChildEnv(env);
+      expect(child.CODEX_API_KEY).toBeUndefined();
+      expect(child.CODEX_HOME).toBeUndefined();
+      expect(child.ANTHROPIC_API_KEY).toBe("a");
+      expect(child.CLAUDE_CODE_OAUTH_TOKEN).toBe("o");
+    },
+  );
+
+  test("CODEX_API_KEY is in exactly one child-env list (runtime-scoped)", () => {
+    const lists = [
+      RUNTIME_ONLY_ENV_VARS,
+      CHILD_ALLOWED_SECRET_ENV_VARS,
+      BROKER_PLACEHOLDER_ENV_VARS,
+      MAPPED_ENV_VARS,
+      RUNTIME_SCOPED_ENV_VARS.claude,
+      RUNTIME_SCOPED_ENV_VARS.codex,
+    ];
+    expect(lists.filter((l) => l.includes("CODEX_API_KEY")).length).toBe(1);
+    expect(RUNTIME_SCOPED_ENV_VARS.codex).toContain("CODEX_API_KEY");
   });
 });

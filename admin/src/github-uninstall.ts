@@ -12,7 +12,7 @@ import { MAX_UNCONFIRMED_REMOVALS } from "./installation-ports.ts";
 import { repoOrg } from "./repo-access-rules.ts";
 
 /** `planHash` of the audit row an org uninstall writes. */
-export const GITHUB_UNINSTALL_AUDIT_PLAN_HASH = "uninstall:org";
+export const GITHUB_UNINSTALL_AUDIT_PLAN_HASH: string = "uninstall:org";
 
 export function uninstallBlockReason(repo: string): string {
   return `repo ${repo} was removed from the agent because the agent App was uninstalled from its org`;

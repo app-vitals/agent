@@ -78,9 +78,11 @@ describeOrSkip("Account services (integration)", () => {
       expect(await accounts.countAgents(a.id)).toBe(2);
     });
 
-    it("existing agents keep accountId NULL and an account with agents cannot be deleted", async () => {
-      const legacy = await prisma.agent.create({ data: { name: "legacy" } });
-      expect(legacy.accountId).toBeNull();
+    it("an agent cannot be created without an account, and an account with agents cannot be deleted", async () => {
+      await expect(
+        (async () =>
+          prisma.agent.create({ data: { name: "orphan" } as never }))(),
+      ).rejects.toThrow();
       const a = await accounts.create("A", "a@x.com");
       await prisma.agent.create({ data: { name: "x", accountId: a.id } });
       await expect(

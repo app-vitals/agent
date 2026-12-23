@@ -3,34 +3,59 @@
  * AgentTemplateService (ATP-1.3) — CRUD for agent templates and their items.
  *
  * A template is the default env/tool/plugin/cron set for one scope:
- * (accountId | null = deployment-wide, specialty | null = every specialty).
- * Items are keyed by (kind, key): env var name, tool pattern, plugin name or
- * cron name.
+ * (accountId, specialty | null = every specialty). Templates are per account
+ * (account-consistency-6.3): there is no deployment-wide template, and an
+ * account with none of its own inherits nothing. Items are keyed by (kind,
+ * key): env var name, tool pattern, plugin name or cron name.
  *
  * Authorization is part of the service so every caller shares it: a platform
  * admin ("admin" actor) manages any template; an account-scoped caller
  * ("account" actor) manages only that account's templates. A template outside
  * the actor's account reads as 404 (no existence leak); naming another
- * account, or the deployment scope, in a request is 403.
+ * account in a request is 403, and an admin write naming no account is 422.
  *
  * Env values are encrypted at rest (sealTemplateItemPayload) and secret ones
  * are masked as "***" on every read; non-secret ones are returned decrypted.
+ * MCP server header credentials (CFGUX-10.3) are sealed the same way and
+ * always masked; a credential sent back as "***" keeps its stored value.
+ * Credential route literals (CFGUX-10.5) follow the same rules.
  */
 
 import { z } from "zod";
 import type { PrismaClient } from "../prisma/client/client.ts";
+import type { AccountImageService } from "./account-images.ts";
+import { requireSettingAccount } from "./account-scoped-settings.ts";
+import { CREDENTIAL_ROUTE_KINDS } from "./agent-credential-routes.ts";
+import { MCP_TRANSPORTS } from "./agent-mcp-server-contract.ts";
+import type { AgentServicesPreparer } from "./agent-services-preparer.ts";
+import {
+  maskCredentialRoutePayload,
+  normalizeCredentialRouteTemplateItem,
+  sealCredentialRouteLiteralKeepingMasked,
+} from "./agent-template-credential-routes.ts";
+import { getTemplateField } from "./agent-template-fields.ts";
 import {
   AGENT_TEMPLATE_ITEM_KINDS,
   type AgentTemplateItemKind,
   assertMarketplaceTemplateItem,
   assertTemplateEnvKeyAllowed,
+  isTemplateProvisioningSettingKey,
   isTemplateSettingKey,
   openTemplateItemPayload,
   sealTemplateItemPayload,
+  TEMPLATE_PROVISIONING_SETTING_KEYS,
   TEMPLATE_SETTING_KEYS,
   type TemplateItemPayload,
 } from "./agent-template-items.ts";
-import { assertDeploymentWideAllowed } from "./deployment-wide-settings.ts";
+import {
+  MCP_TEMPLATE_AUTH_TYPES,
+  maskMcpServerPayload,
+  normalizeMcpServerTemplateItem,
+  sealMcpCredentialsKeepingMasked,
+} from "./agent-template-mcp-servers.ts";
+import { assertTemplateMemberKey } from "./agent-template-members.ts";
+import { assertTemplateRepoKey } from "./agent-template-repos.ts";
+import type { AgentPhaseMethodologyServiceLike } from "./api.ts";
 import {
   ConflictError,
   ForbiddenError,
@@ -40,7 +65,7 @@ import {
 import type { SpecialtyTypeResolver } from "./specialty-types.ts";
 import type { TokenCrypto } from "./token-crypto.ts";
 
-export const SECRET_MASK = "***";
+export const SECRET_MASK: string = "***";
 
 const ENV_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
@@ -55,7 +80,7 @@ export interface TemplateItemInput {
 }
 
 export interface TemplateScopeInput {
-  /** Omitted = the actor's own account (account actors) / deployment-wide (admins). */
+  /** Omitted = the actor's own account (account actors); required for admins (422 without). */
   accountId?: string | null;
   specialty?: string | null;
 }
@@ -74,16 +99,23 @@ export interface TemplateItemView {
 
 export interface TemplateView {
   id: string;
+  /** The owning account (always set; the type stays nullable for consumers). */
   accountId: string | null;
   specialty: string | null;
   createdAt: Date;
   updatedAt: Date;
   items: TemplateItemView[];
+  /**
+   * CFGUX-10.5: keys of the `credentialRoute` items whose literal the write
+   * that returned this view changed (never values). Set only by replace()
+   * and putItem(), only when non-empty; not part of the API response.
+   */
+  rotated?: string[];
 }
 
 /** Outcome of AgentTemplateService.applyManagedItems() (TMK-3.2). */
 export interface ManagedItemsResult {
-  /** The deployment-wide template; null when none existed and none was needed. */
+  /** The account's all-specialties template; null when none existed and none was needed. */
   templateId: string | null;
   created: number;
   updated: number;
@@ -98,7 +130,7 @@ export interface ManagedItemsResult {
  * replicas ("TMK2" as a 32-bit integer). Constant so every replica contends
  * on the same lock.
  */
-export const MANAGED_ITEMS_LOCK_KEY = 0x544d4b32;
+export const MANAGED_ITEMS_LOCK_KEY: number = 0x544d4b32;
 
 /** Deep JSON equality that ignores object key order (jsonb reorders keys). */
 function sameJson(a: unknown, b: unknown): boolean {
@@ -141,17 +173,55 @@ const PAYLOAD_SCHEMAS = {
     source: z.string(),
     ref: z.string().nullable().optional(),
   }),
-  setting: z.object({ value: z.boolean() }).strict(),
+  // The value's type depends on the key: checked against the field registry (or
+  // boolean for a provisioning key) in validateTemplateItem.
+  setting: z
+    .object({
+      value: z.custom<unknown>((v) => v !== undefined, "value is required"),
+    })
+    .strict(),
+  phaseMethodology: z.object({ subagentType: z.string().min(1) }).strict(),
+  repo: z.object({}).strict(),
+  member: z.object({}).strict(),
+  // CFGUX-10.3: shape only; the rules are the agent API's, applied by
+  // normalizeMcpServerTemplateItem below.
+  mcpServer: z
+    .object({
+      transport: z.enum(MCP_TRANSPORTS),
+      command: z.string().nullable().optional(),
+      args: z.array(z.string()).optional(),
+      url: z.string().nullable().optional(),
+      toolAllowlist: z.array(z.string()).optional(),
+      authType: z.enum(MCP_TEMPLATE_AUTH_TYPES).optional(),
+      enabled: z.boolean().optional(),
+      credentials: z.record(z.string(), z.string()).optional(),
+      settings: z.record(z.string(), z.unknown()).optional(),
+    })
+    .strict(),
+  // CFGUX-10.5: shape only; the rules are the agent API's, applied by
+  // normalizeCredentialRouteTemplateItem below. No zod message echoes a value.
+  credentialRoute: z
+    .object({
+      kind: z.enum(CREDENTIAL_ROUTE_KINDS),
+      upstream: z.string(),
+      policy: z.record(z.string(), z.unknown()),
+      enabled: z.boolean().optional(),
+      credentialSource: z.string().optional(),
+      credentialValue: z.string().optional(),
+    })
+    .strict(),
 } satisfies Record<AgentTemplateItemKind, z.ZodType>;
 
 /** Validates one item and returns its normalized (still plaintext) payload. */
 export function normalizeTemplateItem(
   item: TemplateItemInput,
+  phaseMethodology?: Pick<AgentPhaseMethodologyServiceLike, "validate">,
 ): TemplateItemInput & { payload: Record<string, unknown> } {
   if (!AGENT_TEMPLATE_ITEM_KINDS.includes(item.kind)) {
     throw new UnprocessableEntityError(`unknown item kind ${item.kind}`);
   }
-  const key = item.key.trim();
+  const key =
+    item.kind === "member" ? item.key.trim().toLowerCase() : item.key.trim();
   if (key === "") {
     throw new UnprocessableEntityError(
       item.kind === "cron"
@@ -167,9 +237,16 @@ export function normalizeTemplateItem(
     }
     assertTemplateEnvKeyAllowed(key);
   }
-  if (item.kind === "setting" && !isTemplateSettingKey(key)) {
+  if (
+    item.kind === "setting" &&
+    !isTemplateSettingKey(key) &&
+    !isTemplateProvisioningSettingKey(key)
+  ) {
     throw new UnprocessableEntityError(
-      `unknown setting ${key}; allowed: ${TEMPLATE_SETTING_KEYS.join(", ")}`,
+      `unknown setting ${key}; allowed: ${[
+        ...TEMPLATE_SETTING_KEYS,
+        ...TEMPLATE_PROVISIONING_SETTING_KEYS,
+      ].join(", ")}`,
     );
   }
   const defaults = item.kind === "tool" ? {} : undefined;
@@ -184,20 +261,121 @@ export function normalizeTemplateItem(
       `invalid ${item.kind} item ${key}: ${detail}`,
     );
   }
+  if (item.kind === "setting") {
+    const value = (parsed.data as { value: unknown }).value;
+    const field = getTemplateField(key);
+    const valid = field
+      ? field.parse(value) !== undefined
+      : typeof value === "boolean";
+    if (!valid) {
+      throw new UnprocessableEntityError(
+        `invalid setting ${key}: value must be a valid ${field?.type ?? "boolean"}`,
+      );
+    }
+  }
+  if (item.kind === "mcpServer") {
+    return {
+      kind: item.kind,
+      key,
+      payload: { ...normalizeMcpServerTemplateItem(key, parsed.data) },
+    };
+  }
+  if (item.kind === "credentialRoute") {
+    return {
+      kind: item.kind,
+      key,
+      payload: { ...normalizeCredentialRouteTemplateItem(key, parsed.data) },
+    };
+  }
+  if (item.kind === "repo") assertTemplateRepoKey(key);
+  if (item.kind === "member") assertTemplateMemberKey(key);
   if (item.kind === "marketplace") {
     assertMarketplaceTemplateItem(
       key,
       parsed.data as { source: string; ref?: string | null },
     );
   }
+  if (item.kind === "phaseMethodology" && phaseMethodology?.validate) {
+    try {
+      phaseMethodology.validate(
+        key,
+        (parsed.data as { subagentType: string }).subagentType,
+      );
+    } catch (err) {
+      throw new UnprocessableEntityError(
+        err instanceof Error ? err.message : String(err),
+      );
+    }
+  }
   return { kind: item.kind, key, payload: parsed.data };
+}
+
+/**
+ * CFGUX-8.5: throws UnprocessableEntityError (422) unless every `imageId`
+ * setting among `items` names an image of `accountId`. A foreign, unknown or
+ * deleted id is the same 422; with no image service wired, an image cannot be
+ * templated at all.
+ */
+export async function assertTemplateImagesInAccount(
+  items: readonly { kind: string; key: string; payload: unknown }[],
+  accountId: string,
+  images: Pick<AccountImageService, "get"> | undefined,
+): Promise<void> {
+  for (const item of items) {
+    if (item.kind !== "setting" || item.key !== "imageId") continue;
+    const id = (item.payload as { value?: unknown }).value;
+    if (typeof id !== "string") continue;
+    if (!images) {
+      throw new UnprocessableEntityError(
+        "image templates are not configured on this deployment",
+      );
+    }
+    const found = await images.get(accountId, id).then(
+      () => true,
+      (err: unknown) => {
+        if (err instanceof NotFoundError) return false;
+        throw err;
+      },
+    );
+    if (!found) {
+      throw new UnprocessableEntityError(
+        "imageId must name an image of the template's account",
+      );
+    }
+  }
+}
+
+/**
+ * CFGUX-8.6: throws UnprocessableEntityError (422) unless every `services`
+ * setting among `items` parses and passes the account allowlist, through the
+ * same preparer the agent API uses. With no preparer wired, services cannot be
+ * templated at all.
+ */
+export async function assertTemplateServicesAllowed(
+  items: readonly { kind: string; key: string; payload: unknown }[],
+  accountId: string,
+  services: Pick<AgentServicesPreparer, "prepare"> | undefined,
+): Promise<void> {
+  for (const item of items) {
+    if (item.kind !== "setting" || item.key !== "services") continue;
+    const text = (item.payload as { value?: unknown }).value;
+    if (typeof text !== "string") continue;
+    if (!services) {
+      throw new UnprocessableEntityError(
+        "services templates are not configured on this deployment",
+      );
+    }
+    const prepared = await services.prepare(accountId, text);
+    if (!prepared.ok)
+      throw new UnprocessableEntityError(prepared.rejection.error);
+  }
 }
 
 // ─── Service ──────────────────────────────────────────────────────────────────
 
 type TemplateRow = {
   id: string;
-  accountId: string | null;
+  accountId: string;
   specialty: string | null;
   createdAt: Date;
   updatedAt: Date;
@@ -225,6 +403,26 @@ export class AgentTemplateService {
         specialty: string | null;
       }): Promise<unknown>;
     },
+    /**
+     * Optional (additive): the extension's phase-methodology port, used to
+     * validate phaseMethodology items. Absent means they are accepted.
+     */
+    private phaseMethodology?: Pick<
+      AgentPhaseMethodologyServiceLike,
+      "validate"
+    >,
+    /**
+     * CFGUX-8.5: resolves an account image so a template can only carry an
+     * image of its own account. Optional (additive); absent means an image
+     * setting is rejected.
+     */
+    private accountImages?: Pick<AccountImageService, "get">,
+    /**
+     * CFGUX-8.6: the agent API's services preparer, so a template can only
+     * carry services that parse and pass its account's allowlist. Optional
+     * (additive); absent means a services setting is rejected.
+     */
+    private servicesPreparer?: Pick<AgentServicesPreparer, "prepare">,
   ) {}
 
   /** Best-effort fan-out: the template write already committed. */
@@ -256,6 +454,12 @@ export class AgentTemplateService {
         let payload: Record<string, unknown>;
         if (kind === "env" && stored.secret === true) {
           payload = { ...stored, value: SECRET_MASK };
+        } else if (kind === "mcpServer") {
+          // CFGUX-10.3: credential values are never decrypted for a read.
+          payload = maskMcpServerPayload(stored);
+        } else if (kind === "credentialRoute") {
+          // CFGUX-10.5: the literal is never decrypted for a read.
+          payload = maskCredentialRoutePayload(stored);
         } else {
           payload = openTemplateItemPayload(kind, stored, this.crypto);
         }
@@ -275,6 +479,15 @@ export class AgentTemplateService {
       updatedAt: row.updatedAt,
       items,
     };
+  }
+
+  /** The decrypted value, or undefined when it does not decrypt. */
+  private tryOpen(sealed: string): string | undefined {
+    try {
+      return this.crypto.decrypt(sealed);
+    } catch {
+      return undefined;
+    }
   }
 
   /** Throws 404 unless the actor may see `template`. */
@@ -297,6 +510,16 @@ export class AgentTemplateService {
     return row;
   }
 
+  private async assertAccountExists(accountId: string): Promise<void> {
+    const account = await this.prisma.account.findUnique({
+      where: { id: accountId },
+      select: { id: true },
+    });
+    if (!account) {
+      throw new UnprocessableEntityError(`account ${accountId} not found`);
+    }
+  }
+
   private validateSpecialty(specialty: string | null): void {
     if (specialty !== null && !this.specialtyRegistry.tryGetType(specialty)) {
       throw new UnprocessableEntityError(`unknown specialty ${specialty}`);
@@ -311,7 +534,35 @@ export class AgentTemplateService {
   private seal(
     item: TemplateItemInput & { payload: Record<string, unknown> },
     prior: unknown,
+    rotated?: string[],
   ): TemplateItemPayload {
+    if (item.kind === "credentialRoute") {
+      // CFGUX-10.5: the literal sent as the mask keeps its stored value; a
+      // different literal over a stored one is a rotation (reported by key).
+      const value = item.payload.credentialValue as string;
+      const sealed = sealCredentialRouteLiteralKeepingMasked(
+        item.key,
+        value,
+        prior,
+        this.crypto,
+      );
+      const before =
+        prior && typeof prior === "object" && !Array.isArray(prior)
+          ? (prior as Record<string, unknown>).credentialValue
+          : undefined;
+      if (
+        rotated &&
+        typeof before === "string" &&
+        sealed !== before &&
+        this.tryOpen(before) !== value
+      ) {
+        rotated.push(item.key);
+      }
+      return {
+        ...item.payload,
+        credentialValue: sealed,
+      } as TemplateItemPayload;
+    }
     if (
       item.kind === "env" &&
       item.payload.secret === true &&
@@ -324,6 +575,22 @@ export class AgentTemplateService {
         );
       }
       return kept;
+    }
+    if (item.kind === "mcpServer") {
+      // CFGUX-10.3: a credential sent as the mask keeps its stored value.
+      const { credentials, ...rest } = item.payload as {
+        credentials?: Record<string, string>;
+      };
+      if (credentials === undefined) return rest as TemplateItemPayload;
+      return {
+        ...rest,
+        credentials: sealMcpCredentialsKeepingMasked(
+          item.key,
+          credentials,
+          prior,
+          this.crypto,
+        ),
+      } as TemplateItemPayload;
     }
     return sealTemplateItemPayload(
       item.kind,
@@ -376,26 +643,27 @@ export class AgentTemplateService {
     scopeInput: TemplateScopeInput,
     itemsInput: TemplateItemInput[],
   ): Promise<{ template: TemplateView; created: boolean }> {
-    let accountId: string | null;
+    let accountId: string;
     if (actor.kind === "account") {
       if (
         scopeInput.accountId !== undefined &&
         scopeInput.accountId !== actor.accountId
       ) {
-        throw new ForbiddenError(
-          "cannot manage another account's or deployment-wide templates",
-        );
+        throw new ForbiddenError("cannot manage another account's templates");
       }
       accountId = actor.accountId;
     } else {
-      accountId = scopeInput.accountId ?? null;
+      accountId = requireSettingAccount(
+        scopeInput.accountId,
+        "An agent template",
+      );
     }
     const specialty = scopeInput.specialty ?? null;
     this.validateSpecialty(specialty);
 
     const seen = new Set<string>();
     const items = itemsInput.map((raw) => {
-      const item = normalizeTemplateItem(raw);
+      const item = normalizeTemplateItem(raw, this.phaseMethodology);
       const id = `${item.kind}:${item.key}`;
       if (seen.has(id)) {
         throw new UnprocessableEntityError(
@@ -406,19 +674,16 @@ export class AgentTemplateService {
       return item;
     });
 
-    if (accountId === null) {
-      await assertDeploymentWideAllowed(this.prisma, "an agent template");
-    } else {
-      const account = await this.prisma.account.findUnique({
-        where: { id: accountId },
-        select: { id: true },
-      });
-      if (!account) {
-        throw new UnprocessableEntityError(`account ${accountId} not found`);
-      }
-    }
+    await this.assertAccountExists(accountId);
+    await assertTemplateImagesInAccount(items, accountId, this.accountImages);
+    await assertTemplateServicesAllowed(
+      items,
+      accountId,
+      this.servicesPreparer,
+    );
 
     let outcome: { template: TemplateView; created: boolean };
+    const rotated: string[] = [];
     try {
       outcome = await this.prisma.$transaction(async (tx) => {
         const existing = await tx.agentTemplate.findFirst({
@@ -435,7 +700,7 @@ export class AgentTemplateService {
           return {
             kind: item.kind,
             key: item.key,
-            payload: this.seal(item, prior?.payload),
+            payload: this.seal(item, prior?.payload, rotated),
             managedBy: prior?.managedBy ?? null,
           };
         });
@@ -471,6 +736,9 @@ export class AgentTemplateService {
       throw err;
     }
     await this.propagate({ accountId, specialty });
+    if (rotated.length > 0) {
+      return { ...outcome, template: { ...outcome.template, rotated } };
+    }
     return outcome;
   }
 
@@ -481,14 +749,22 @@ export class AgentTemplateService {
     input: TemplateItemInput,
   ): Promise<TemplateView> {
     const existing = await this.load(actor, templateId);
-    if (existing.accountId === null) {
-      await assertDeploymentWideAllowed(this.prisma, "an agent template");
-    }
-    const item = normalizeTemplateItem(input);
+    const item = normalizeTemplateItem(input, this.phaseMethodology);
+    await assertTemplateImagesInAccount(
+      [item],
+      existing.accountId,
+      this.accountImages,
+    );
+    await assertTemplateServicesAllowed(
+      [item],
+      existing.accountId,
+      this.servicesPreparer,
+    );
     const prior = existing.items.find(
       (it) => it.kind === item.kind && it.key === item.key,
     );
-    const payload = this.seal(item, prior?.payload);
+    const rotated: string[] = [];
+    const payload = this.seal(item, prior?.payload, rotated);
     await this.prisma.$transaction([
       this.prisma.agentTemplateItem.upsert({
         where: {
@@ -507,7 +783,8 @@ export class AgentTemplateService {
       }),
     ]);
     await this.propagate(existing);
-    return this.get(actor, templateId);
+    const view = await this.get(actor, templateId);
+    return rotated.length > 0 ? { ...view, rotated } : view;
   }
 
   /** Remove one item; 404 when the template or the item does not exist. */
@@ -532,9 +809,10 @@ export class AgentTemplateService {
   }
 
   /**
-   * TMK-3.2: make the deployment-wide, all-specialties template hold exactly
+   * TMK-3.2: make `accountId`'s all-specialties template hold exactly
    * `itemsInput` among the items `managedBy` owns for `kinds`, creating the
-   * template if absent. In one transaction under a constant advisory lock, so
+   * template if absent. The account must exist (422 otherwise); the template
+   * seed passes the bootstrap account (template-seed.ts). In one transaction under a constant advisory lock, so
    * concurrent admin replicas serialize and end with one copy of each item:
    *
    * - each item is created, or updated in place, with `managedBy`;
@@ -552,10 +830,11 @@ export class AgentTemplateService {
     managedBy: string,
     kinds: readonly AgentTemplateItemKind[],
     itemsInput: TemplateItemInput[],
+    accountId: string,
   ): Promise<ManagedItemsResult> {
     const seen = new Set<string>();
     const items = itemsInput.map((raw) => {
-      const item = normalizeTemplateItem(raw);
+      const item = normalizeTemplateItem(raw, this.phaseMethodology);
       if (!kinds.includes(item.kind)) {
         throw new UnprocessableEntityError(
           `${item.kind} item ${item.key} is not a managed kind`,
@@ -571,10 +850,17 @@ export class AgentTemplateService {
       return item;
     });
 
+    await this.assertAccountExists(accountId);
+    await assertTemplateImagesInAccount(items, accountId, this.accountImages);
+    await assertTemplateServicesAllowed(
+      items,
+      accountId,
+      this.servicesPreparer,
+    );
     const result = await this.prisma.$transaction(
       async (tx) => {
         await tx.$queryRaw`SELECT pg_advisory_xact_lock(${MANAGED_ITEMS_LOCK_KEY}::bigint)::text`;
-        const scope = { accountId: null, specialty: null };
+        const scope = { accountId, specialty: null };
         const existing = await tx.agentTemplate.findFirst({
           where: scope,
           include: { items: true },
@@ -650,7 +936,7 @@ export class AgentTemplateService {
       { timeout: 30_000, maxWait: 30_000 },
     );
     if (result.templateId !== null) {
-      await this.propagate({ accountId: null, specialty: null });
+      await this.propagate({ accountId, specialty: null });
     }
     return result;
   }

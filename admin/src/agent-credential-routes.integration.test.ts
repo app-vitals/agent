@@ -12,10 +12,12 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import type { PrismaClient } from "../prisma/client/client.ts";
 import { AgentCredentialRouteService } from "./agent-credential-routes.ts";
 import { AgentEnvService } from "./agent-envs.ts";
+import { AgentRuntimeCredentialService } from "./agent-runtime-credentials.ts";
 import { AgentTokenService } from "./agent-tokens.ts";
 import { AgentService } from "./agents.ts";
 import { createAdminApp, parseAdminApiKeys } from "./agents-api.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
+import { defaultAccountId } from "./test-support/fixture-account.ts";
 import { makeTokenCrypto } from "./token-crypto.ts";
 
 const TEST_DB = process.env.DATABASE_URL_ADMIN_TEST;
@@ -56,14 +58,25 @@ describeOrSkip("agent credential routes", () => {
     const crypto = makeTokenCrypto(KEY);
     const tokens = new AgentTokenService(prisma);
     const envs = new AgentEnvService(prisma, crypto);
-    agentId = (await prisma.agent.create({ data: { name: "Route A" } })).id;
-    otherAgentId = (await prisma.agent.create({ data: { name: "Route B" } }))
-      .id;
+    agentId = (
+      await prisma.agent.create({
+        data: { accountId: await defaultAccountId(prisma), name: "Route A" },
+      })
+    ).id;
+    otherAgentId = (
+      await prisma.agent.create({
+        data: { accountId: await defaultAccountId(prisma), name: "Route B" },
+      })
+    ).id;
     runtimeKey = (await tokens.create(agentId, "rt", "runtime")).rawToken;
     toolsKey = (await tokens.create(agentId, "tl", "tools")).rawToken;
     otherRuntimeKey = (await tokens.create(otherAgentId, "rt", "runtime"))
       .rawToken;
-    await envs.upsert(agentId, { WIDGETS_KEY: ENV_SECRET });
+    // GROQ_API_KEY lives in the runtime credential record only; a bundle copy
+    // is ignored.
+    const runtimeRecord = new AgentRuntimeCredentialService(prisma, crypto);
+    await runtimeRecord.set(agentId, { GROQ_API_KEY: ENV_SECRET });
+    await envs.upsert(agentId, { GROQ_API_KEY: "bundle-ignored-value" });
     app = createAdminApp({
       agentService: new AgentService(prisma),
       agentEnvService: envs,
@@ -73,6 +86,8 @@ describeOrSkip("agent credential routes", () => {
         crypto,
         undefined,
         envs,
+        undefined,
+        runtimeRecord,
       ),
       sessionSecret: SESSION_SECRET,
       adminApiKeys: parseAdminApiKeys(`admin:${ADMIN_KEY}:*`),
@@ -103,7 +118,7 @@ describeOrSkip("agent credential routes", () => {
     name: "env-api",
     kind: "http",
     upstream: "https://env.example.com",
-    credentialSource: "agent-env:WIDGETS_KEY",
+    credentialSource: "platform:groq",
     policy: { methods: ["GET", "POST"], paths: ["/a"] },
   };
   const create = (body: unknown = literalBody) =>
@@ -129,6 +144,33 @@ describeOrSkip("agent credential routes", () => {
     const text = await list.text();
     expect(text).not.toContain(SECRET);
     expect(text).toContain("***");
+  });
+
+  it("rejects the removed agent-env source with a 422 and stores nothing", async () => {
+    const res = await create({
+      ...envBody,
+      credentialSource: "agent-env:WIDGETS_KEY",
+    });
+    expect(res.status).toBe(422);
+    expect(await res.text()).not.toContain("WIDGETS_KEY");
+    expect(
+      await prisma.agentCredentialRoute.count({ where: { agentId } }),
+    ).toBe(0);
+  });
+
+  it("returns no warnings on create or update", async () => {
+    const created = await create(envBody);
+    expect(created.status).toBe(201);
+    const body = (await created.json()) as { route: { id: string } };
+    expect(body).not.toHaveProperty("warnings");
+    const patched = await call(
+      ADMIN_KEY,
+      "PATCH",
+      `${base()}/${body.route.id}`,
+      { enabled: true },
+    );
+    expect(patched.status).toBe(200);
+    expect(await patched.json()).not.toHaveProperty("warnings");
   });
 
   it("answers 409 for a duplicate name and 422 for invalid or unknown fields", async () => {
@@ -166,9 +208,11 @@ describeOrSkip("agent credential routes", () => {
     expect(unknown.status).toBe(422);
     const resolved = await call(runtimeKey, "GET", `${base()}/resolved`);
     const body = (await resolved.json()) as {
-      routes: Array<{ credential: { value: string } }>;
+      routes: Array<{ name: string; credential: { value: string } }>;
     };
-    expect(body.routes[0]?.credential.value).toBe("rotated-value");
+    expect(
+      body.routes.find((r) => r.name === "widgets-api")?.credential.value,
+    ).toBe("rotated-value");
 
     expect(
       (
@@ -188,7 +232,7 @@ describeOrSkip("agent credential routes", () => {
   });
 
   describe("resolved", () => {
-    it("returns decrypted literal and agent-env values to the agent's runtime token only", async () => {
+    it("returns decrypted literal and platform values to the agent's runtime token only", async () => {
       await create();
       await create(envBody);
       await create({ ...envBody, name: "off", enabled: false });
@@ -200,12 +244,17 @@ describeOrSkip("agent credential routes", () => {
           credential: { source: string; value: string | null };
         }>;
       };
-      expect(routes.map((r) => r.name)).toEqual(["env-api", "widgets-api"]);
+      // gh is a generated platform route (on for every agent).
+      expect(routes.map((r) => r.name)).toEqual([
+        "env-api",
+        "gh",
+        "widgets-api",
+      ]);
       expect(routes[0]?.credential).toEqual({
-        source: "agent-env:WIDGETS_KEY",
+        source: "platform:groq",
         value: ENV_SECRET,
       });
-      expect(routes[1]?.credential).toEqual({
+      expect(routes[2]?.credential).toEqual({
         source: "literal",
         value: SECRET,
       });

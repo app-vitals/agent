@@ -13,6 +13,7 @@ import {
   readBuiltinSlackForm,
   readMcpServerForm,
   renderMcpServersCard,
+  serializeToolSelection,
 } from "./admin-ui-mcp-servers.ts";
 
 const SECRET = "s3cr3t-value-do-not-render";
@@ -85,11 +86,320 @@ describe("renderMcpServersCard", () => {
     expect(html).toContain("docs");
   });
 
+  test("a blank allowlist renders as inert for http and stdio, names otherwise", () => {
+    const blankStdio = { ...stdio, toolAllowlist: [] };
+    for (const item of [blankStdio, http]) {
+      const html = renderMcpServersCard("agent-1", [item], true);
+      expect(html).toContain("inert: no tools exposed");
+      expect(html).not.toContain("all tools");
+    }
+    const listed = renderMcpServersCard("agent-1", [stdio], true);
+    expect(listed).toContain("search");
+    expect(listed).not.toContain("inert: no tools exposed");
+  });
+
+  test("add and edit allowlist placeholders say an allowlist is required", () => {
+    const html = renderMcpServersCard("agent-1", [stdio], true);
+    expect(html).not.toContain("blank = all tools");
+    const placeholder =
+      'placeholder="tool allowlist, one per line (required for tools to be exposed)"';
+    // two add forms (stdio, http) plus one edit form
+    expect(html.split(placeholder).length - 1).toBe(3);
+  });
+
   test("empty list shows an empty state and the add forms", () => {
     const html = renderMcpServersCard("agent-1", [], true);
     expect(html).toContain("No MCP servers.");
     expect(html).toContain('id="add-mcp-stdio-form"');
     expect(html).toContain('id="add-mcp-http-form"');
+  });
+
+  test("each add form sits in its own titled group, in order", () => {
+    const oauth = {
+      callbackUrl: (id: string) => `https://app.example/cb/${id}`,
+    };
+    const html = renderMcpServersCard("agent-1", [], true, { oauth });
+    const titles = [
+      "Connect with OAuth",
+      "HTTP server with token",
+      "Command (stdio)",
+      "Built-in Slack",
+    ];
+    const pos = titles.map((t) => html.indexOf(`>${t}</h3>`));
+    for (const p of pos) expect(p).toBeGreaterThan(-1);
+    expect([...pos].sort((a, b) => a - b)).toEqual(pos);
+    expect(html.split('role="group"').length - 1).toBe(4);
+    const forms = [
+      "add-mcp-url-form",
+      "add-mcp-http-form",
+      "add-mcp-stdio-form",
+      "add-mcp-builtin-slack-form",
+    ].map((id) => html.indexOf(`id="${id}"`));
+    expect([...forms].sort((a, b) => a - b)).toEqual(forms);
+    for (let i = 0; i < 4; i++) {
+      expect(forms[i]).toBeGreaterThan(pos[i] as number);
+    }
+  });
+
+  test("each panel carries its one-line use-this-when hint", () => {
+    const oauth = {
+      callbackUrl: (id: string) => `https://app.example/cb/${id}`,
+    };
+    const html = renderMcpServersCard("agent-1", [], true, { oauth });
+    const panel = (id: string) => {
+      const start = html.indexOf(`id="${id}"`);
+      expect(start).toBeGreaterThan(-1);
+      return html.slice(start, html.indexOf("</section>", start));
+    };
+    expect(panel("add-mcp-oauth-section")).toContain(
+      "Use this when the server signs you in; we check it first.",
+    );
+    expect(panel("add-mcp-http-section")).toContain(
+      "Use this when the server takes an API key or Bearer header.",
+    );
+    expect(panel("add-mcp-stdio-section")).toContain(
+      "Use this for a local command-line server that the agent runs itself.",
+    );
+    expect(panel("add-mcp-builtin-slack-section")).toContain(
+      "no command or URL needed.",
+    );
+  });
+
+  test("OAuth section only with oauth; Slack section only without Slack", () => {
+    const html = renderMcpServersCard("agent-1", [], true);
+    expect(html).not.toContain("Connect with OAuth");
+    expect(html).toContain("HTTP server with token");
+  });
+
+  test("http credentials are labelled with a Bearer example; stdio stays env vars", () => {
+    const html = renderMcpServersCard("agent-1", [], true);
+    const http = html.slice(
+      html.indexOf('id="add-mcp-http-form"'),
+      html.indexOf('id="add-mcp-stdio-form"'),
+    );
+    expect(http).toContain(">Headers (credentials)</label>");
+    expect(http).toContain("Name=Bearer &lt;token&gt;");
+    expect(http).not.toContain("Environment variables");
+    expect(http).toContain('placeholder="Authorization=Bearer &lt;token&gt;"');
+    const stdioStart = html.indexOf('id="add-mcp-stdio-form"');
+    const stdio = html.slice(stdioStart, html.indexOf("</form>", stdioStart));
+    expect(stdio).toContain(">Environment variables</label>");
+    expect(stdio).not.toContain("Headers (credentials)");
+    expect(stdio).toContain('placeholder="NAME=value"');
+  });
+});
+
+describe("renderMcpServersCard states and labels (CFGUX-10.4)", () => {
+  const oauth = { callbackUrl: (id: string) => `https://app.example/cb/${id}` };
+  const unconnected: McpServerItem = {
+    ...http,
+    id: "o1",
+    name: "oauth-docs",
+    enabled: true,
+    credentials: {},
+    source: "template",
+    authType: "oauth",
+  };
+
+  test("a template-seeded OAuth server with no connection is not connected with Connect ready", () => {
+    const html = renderMcpServersCard("a1", [unconnected], true, { oauth });
+    expect(html).toContain('data-oauth-status="not_connected"');
+    expect(html).toContain("not connected");
+    expect(html).toContain("data-connect-ready");
+    expect(html).toContain("/mcp-servers/o1/oauth/start");
+    expect(html).toContain("Connect with OAuth");
+    expect(html).not.toContain("/mcp-servers/o1/oauth/disconnect");
+  });
+
+  test("not connected needs the OAuth feature, an oauth http server and no connection", () => {
+    expect(renderMcpServersCard("a1", [unconnected], true)).not.toContain(
+      "not_connected",
+    );
+    expect(renderMcpServersCard("a1", [stdio], true, { oauth })).not.toContain(
+      "not_connected",
+    );
+    expect(renderMcpServersCard("a1", [http], true, { oauth })).not.toContain(
+      "not_connected",
+    );
+    const pending = { ...unconnected, oauthStatus: "pending" as const };
+    const html = renderMcpServersCard("a1", [pending], true, { oauth });
+    expect(html).not.toContain("not_connected");
+    expect(html).toContain('data-oauth-status="pending"');
+  });
+
+  test("not connected needs authType oauth: a credential-less none or header http server is never not connected", () => {
+    for (const authType of ["none", "header"] as const) {
+      const html = renderMcpServersCard(
+        "a1",
+        [{ ...unconnected, authType }],
+        true,
+        { oauth },
+      );
+      expect(html).not.toContain("not_connected");
+      expect(html).not.toContain("data-connect-ready");
+    }
+    // An absent authType reads as header (the column default).
+    const { authType: _omit, ...legacy } = unconnected;
+    expect(renderMcpServersCard("a1", [legacy], true, { oauth })).not.toContain(
+      "not_connected",
+    );
+  });
+
+  test("a custom oauth http server with no connection is not connected too", () => {
+    const custom = { ...unconnected, source: "custom" as const };
+    const html = renderMcpServersCard("a1", [custom], true, { oauth });
+    expect(html).toContain('data-oauth-status="not_connected"');
+    expect(html).toContain("data-connect-ready");
+  });
+
+  test("a credential-less stdio row and the Slack built-in are never not connected", () => {
+    const bareStdio: McpServerItem = {
+      ...stdio,
+      id: "s9",
+      name: "bare",
+      credentials: {},
+      authType: "oauth",
+    };
+    const slackBuiltin: McpServerItem = {
+      id: "b1",
+      name: "slack",
+      transport: "builtin",
+      command: null,
+      args: [],
+      url: null,
+      toolAllowlist: ["post_message"],
+      enabled: true,
+      credentials: {},
+      builtin: "slack",
+      authType: "oauth",
+    };
+    const html = renderMcpServersCard("a1", [bareStdio, slackBuiltin], true, {
+      oauth,
+    });
+    expect(html).toContain('data-mcp-server="bare"');
+    expect(html).toContain('data-mcp-server="slack"');
+    expect(html).not.toContain("not_connected");
+    expect(html).not.toContain("data-connect-ready");
+  });
+
+  test("connected shows Reconnect and no ready form", () => {
+    const connected = { ...unconnected, oauthStatus: "connected" as const };
+    const html = renderMcpServersCard("a1", [connected], true, { oauth });
+    expect(html).toContain('data-oauth-status="connected"');
+    expect(html).not.toContain("not_connected");
+    expect(html).not.toContain("data-connect-ready");
+    expect(html).toContain("Reconnect");
+  });
+
+  test("each row is labelled Template or Custom, absent source reading as custom", () => {
+    const html = renderMcpServersCard(
+      "a1",
+      [unconnected, { ...stdio, source: "custom" }, http],
+      false,
+    );
+    expect(html.split('data-source="template"').length - 1).toBe(1);
+    expect(html.split('data-source="custom"').length - 1).toBe(2);
+    expect(html).toContain(">Template<");
+    expect(html).toContain(">Custom<");
+  });
+});
+
+describe("renderMcpServersCard backend status (MCP setup UX 2.1)", () => {
+  const reportedAt = "2026-01-01T00:00:00.000Z";
+  const tools = Array.from({ length: 12 }, (_, i) => `tool_${i}`);
+  const cell = (html: string) =>
+    html.match(/<td data-backend-status[^>]*>([\s\S]*?)<\/td>/)?.[1] ?? "";
+
+  test("shows state and tool count for a connected server", () => {
+    const html = renderMcpServersCard(
+      "agent-1",
+      [{ ...stdio, backendStatus: { state: "connected", tools, reportedAt } }],
+      false,
+    );
+    expect(html).toContain('data-backend-state="connected"');
+    expect(cell(html)).toContain("connected, 12 tools");
+    expect(cell(html)).toContain("tool_11");
+  });
+
+  test("connected with a blank allowlist points out that no tools are exposed", () => {
+    const html = renderMcpServersCard(
+      "agent-1",
+      [
+        {
+          ...stdio,
+          toolAllowlist: [],
+          backendStatus: { state: "zero_tools", tools, reportedAt },
+        },
+      ],
+      false,
+    );
+    expect(html).toContain('data-backend-state="zero_tools"');
+    expect(cell(html)).toContain("connected, 12 tools");
+    expect(cell(html)).toContain("no tools exposed: the allowlist is blank");
+  });
+
+  test("connected but nothing allowlisted is advertised: points at the allowlist", () => {
+    const html = renderMcpServersCard(
+      "agent-1",
+      [
+        {
+          ...stdio,
+          toolAllowlist: ["missing"],
+          backendStatus: { state: "zero_tools", tools: ["other"], reportedAt },
+        },
+      ],
+      false,
+    );
+    expect(cell(html)).toContain("connected, 1 tool");
+    expect(cell(html)).toContain(
+      "no tools exposed: no advertised tool is on the allowlist",
+    );
+  });
+
+  test("shows failed to connect and needs reconnect", () => {
+    const html = renderMcpServersCard(
+      "agent-1",
+      [
+        { ...stdio, backendStatus: { state: "failed", tools: [], reportedAt } },
+        {
+          ...stdio,
+          id: "s3",
+          name: "other",
+          backendStatus: { state: "needs_reconnect", tools: [], reportedAt },
+        },
+      ],
+      false,
+    );
+    expect(html).toContain('data-backend-state="failed"');
+    expect(html).toContain("failed to connect");
+    expect(html).toContain('data-backend-state="needs_reconnect"');
+    expect(html).toContain("needs reconnect");
+  });
+
+  test("an enabled server with no report reads as not reported; a disabled one shows nothing", () => {
+    const html = renderMcpServersCard("agent-1", [stdio], false);
+    expect(html).toContain('data-backend-state="unknown"');
+    expect(html).toContain("not reported yet");
+    const off = renderMcpServersCard("agent-1", [http], false);
+    expect(off).not.toContain("data-backend-state=");
+  });
+
+  test("escapes reported tool names", () => {
+    const html = renderMcpServersCard(
+      "agent-1",
+      [
+        {
+          ...stdio,
+          backendStatus: {
+            state: "connected",
+            tools: ["<script>x</script>"],
+            reportedAt,
+          },
+        },
+      ],
+      false,
+    );
+    expect(html).not.toContain("<script>x</script>");
   });
 });
 
@@ -213,6 +523,25 @@ describe("built-in Slack settings panel", () => {
     );
     expect(edit).not.toContain('name="credentials"');
     expect(edit).not.toContain('name="command"');
+  });
+
+  test("the add form pre-checks every tool and the legend drops 'all tools'", () => {
+    const html = renderMcpServersCard("a1", [], true);
+    const form = html.slice(html.indexOf("add-mcp-builtin-slack-form"));
+    for (const t of ["post_message", "open_dm", "list_channels"]) {
+      expect(form).toContain(`value="${t}" checked`);
+    }
+    expect(form).not.toContain("none checked = all tools");
+  });
+
+  test("an existing built-in entry with an empty allowlist is flagged inert", () => {
+    const empty = { ...slack, toolAllowlist: [] };
+    expect(renderMcpServersCard("a1", [empty], true)).toContain(
+      "inert: no tools allowed",
+    );
+    expect(renderMcpServersCard("a1", [slack], true)).not.toContain(
+      "inert: no tools allowed",
+    );
   });
 
   test("hides the edit panel without manage rights", () => {
@@ -396,5 +725,77 @@ describe("MCP OAuth connect card (MCP-1.3)", () => {
     });
     expect(buildHeaderCredentials(" ", "k").ok).toBe(false);
     expect(buildHeaderCredentials("X", "").ok).toBe(false);
+  });
+});
+
+describe("load-tools picker", () => {
+  const reported: McpServerItem = {
+    ...stdio,
+    backendStatus: {
+      state: "connected",
+      tools: ["search_docs", "get_page", 'odd"<name'],
+      reportedAt: "2026-12-22T00:00:00.000Z",
+    },
+  };
+  const editForm = (html: string) => {
+    const start = html.indexOf('class="edit-mcp-server-form"');
+    return html.slice(start, html.indexOf("</form>", start));
+  };
+
+  test("edit form lists reported tools as unchecked, unnamed checkboxes", () => {
+    const form = editForm(renderMcpServersCard("agent-1", [reported], true));
+    expect(form).toContain("data-load-tools");
+    expect(form).toContain('value="search_docs"');
+    expect(form).toContain('value="get_page"');
+    expect(form).toContain("data-apply-tools");
+    const boxes = form.match(/<input type="checkbox" data-tool-option[^>]*>/g);
+    expect(boxes).toHaveLength(3);
+    for (const box of boxes ?? []) {
+      expect(box).not.toContain("checked");
+      expect(box).not.toContain("name=");
+    }
+  });
+
+  test("tool names are escaped", () => {
+    const html = renderMcpServersCard("agent-1", [reported], true);
+    expect(html).toContain('value="odd&quot;&lt;name"');
+    expect(html).not.toContain('value="odd"<name"');
+  });
+
+  test("no status yet explains that status must report first", () => {
+    const form = editForm(renderMcpServersCard("agent-1", [stdio], true));
+    expect(form).toContain("data-tool-picker-empty");
+    expect(form).toContain("Status must report first");
+    expect(form).not.toContain("data-tool-option");
+    expect(form).not.toContain("data-apply-tools");
+  });
+
+  test("reported state with no tools also explains instead of listing", () => {
+    const failed: McpServerItem = {
+      ...stdio,
+      backendStatus: { state: "failed", tools: [], reportedAt: "x" },
+    };
+    const html = renderMcpServersCard("agent-1", [failed], true);
+    expect(editForm(html)).toContain("data-tool-picker-empty");
+  });
+
+  test("add forms carry the picker with the explanation", () => {
+    const html = renderMcpServersCard("agent-1", [], true);
+    const add = html.slice(html.indexOf('id="add-mcp-http-form"'));
+    expect(add).toContain("data-load-tools");
+    expect(add).toContain("data-tool-picker-empty");
+  });
+
+  test("read-only card renders no picker or script", () => {
+    const html = renderMcpServersCard("agent-1", [reported], false);
+    expect(html).not.toContain("data-load-tools");
+    expect(html).not.toContain("data-apply-tools");
+  });
+
+  test("selection serializes one name per line, matching the allowlist parser", () => {
+    const text = serializeToolSelection(["a", "b"]);
+    expect(text).toBe("a\nb");
+    expect(parseLines(text, true)).toEqual(["a", "b"]);
+    expect(serializeToolSelection([])).toBe("");
   });
 });

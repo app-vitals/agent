@@ -1,11 +1,12 @@
 # MCP proxy guide
 
-The MCP proxy is the only MCP server Claude sees. Every other MCP server is registered per agent in the admin app and runs behind the proxy, which pulls its configuration and credentials from admin. Claude never handles a credential. Using MCP through the proxy is the recommended path.
+The MCP proxy is the only MCP server Claude sees. Every other MCP server is registered per agent in the admin app and runs behind the proxy, which pulls its configuration and credentials from admin. Claude never handles a credential. Using MCP through the proxy is the recommended path. Credentials used by scripts and CLIs (task store, admin API, chat, `git`, `gh`) are held by the [credential broker](./credential-broker.md) instead.
 
 ## How it fits together
 
 - The runtime starts the proxy as a child process on every config-sync tick (about every 60 seconds) and restarts it if it died (`runtime/mcp-proxy-supervisor.ts`).
 - The proxy fetches the agent's enabled servers, with decrypted credentials, from `GET /agents/{id}/mcp-servers/resolved` using the runtime key.
+- The proxy reports each enabled server's state and the tool names it advertises (before the allowlist filter) to `PUT /agents/{id}/mcp-servers/status` with the runtime key, on every change and after every config sync (`runtime/mcp-proxy-status-report.ts`). States: `connected` (at least one allowlisted tool exposed), `zero_tools` (connected, nothing exposed, e.g. a blank allowlist), `failed` (connecting or listing tools failed), `needs_reconnect` (401 that re-resolving did not fix). The report carries names only, never a setting or credential; admin returns it as `backendStatus` on the masked `GET /agents/{id}/mcp-servers` list, and the MCP Servers card shows it per row (for example "connected, 12 tools" or "failed to connect").
 - The runtime writes one entry, `proxy`, into `~/.claude.json`. It points at a loopback URL and holds no credential.
 - The proxy serves tools only (no resources or prompts), on localhost only.
 
@@ -21,9 +22,24 @@ Servers are registered per agent in the admin app (the `/agents/{id}/mcp-servers
 | `enabled` | Disabled servers are not started. |
 | `credentials` | Write-only name/value pairs, encrypted at rest. Reads show `***`. An update replaces the whole set; an empty object clears it. |
 
-To add an OAuth-protected server (paste the URL, click Connect, sign in), see the [connectors guide](./mcp-connectors.md).
+The MCP Servers card has four add forms, each titled:
 
-Credentials of a `stdio` server go into the child's environment. Credentials of an `http` server are sent as request headers.
+| Form | Use it for |
+|---|---|
+| **Connect with OAuth** | A server that signs you in: paste the URL, click Connect, sign in. See the [connectors guide](./mcp-connectors.md). |
+| **HTTP server with token** | A server that takes an API key or Bearer header. |
+| **Command (stdio)** | A local command-line server the agent runs itself. |
+| **Built-in Slack** | The platform's Slack integration; see [Built-in entries](#built-in-entries). |
+
+Some providers support neither client ID metadata documents nor dynamic client registration; those need a manual OAuth client (see [Client registration](./mcp-connectors.md#client-registration)).
+
+An empty `toolAllowlist` exposes no tools: the proxy serves only allowlisted tools, so the server is inert. The card shows "inert: no tools exposed", and the status line says "no tools exposed: the allowlist is blank". The **Load tools** button on the add and edit forms lists the tool names the proxy reported, and **Use selected tools** copies the checked ones into the allowlist (none are selected by default). Until the server has reported, it says to let status report first and load tools again.
+
+Credentials of a `stdio` server go into the child's environment. Credentials of an `http` server are sent as request headers, so the value is the full header value. A header token works for `http` servers; most providers want `Authorization` with a `Bearer ` prefix, and a bare token may be rejected:
+
+```
+Authorization=Bearer <token>
+```
 
 Prefer narrow credentials. Where a provider allows it, register a read-only token for scan and read use, and a separate write-scoped token (as a separate, disabled-by-default registration) for actions that change state.
 
@@ -36,7 +52,7 @@ A `builtin` registration is a backend the platform ships, selected by its `built
 - The built-in Slack entry is always named `slack`, so an agent has at most one of them.
 - Its `settings` are `allowChannels`, `denyChannels`, `allowBroadcast` and `rateLimitPerMin`, the same policy the Slack backend below reads. Settings never hold a secret. Unknown fields are rejected (`422`).
 - `GET /agents/{id}/mcp-servers/resolved` returns it with `credentials: {}`.
-- Its tool names are the Slack tools listed below, and the `toolAllowlist` applies to it like any other entry.
+- Its tool names are the Slack tools listed below, and the `toolAllowlist` is required and must name at least one of them: the proxy exposes only allowlisted tools, so an empty list exposes nothing. Creating or updating the entry with an empty or omitted allowlist returns `422` (an update that omits `toolAllowlist` leaves a stored one as is). An existing entry with an empty allowlist is inert, and its card shows "inert: no tools allowed".
 
 The built-in entry is added from the agent's MCP Servers card (the "Add built-in Slack" form). The form does not accept credentials, command, args or url for it.
 
@@ -88,6 +104,7 @@ Rotate credentials that have been exposed to Claude, such as a token in an env v
 
 ## Related
 
+- [credential-broker.md](./credential-broker.md) covers hiding credentials that scripts, `git` and `gh` use, and when to use it instead of MCP.
 - [slack-proxy.md](./slack-proxy.md) covers the Slack tools, the policy settings and the migration from direct posting.
 - [mcp-connectors.md](./mcp-connectors.md) covers OAuth connectors: Connect, identity, client registration and reconnecting.
 - [agent-key-files.md](./agent-key-files.md) lists the admin and runtime files behind this feature.

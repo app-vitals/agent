@@ -9,11 +9,11 @@
  * Anthropic client, even when set to an empty string.
  */
 
-export const ANTHROPIC_CREDENTIAL_KEYS = [
+export const ANTHROPIC_CREDENTIAL_KEYS: readonly string[] = [
   "CLAUDE_CODE_OAUTH_TOKEN",
   "ANTHROPIC_API_KEY",
   "ANTHROPIC_AUTH_TOKEN",
-] as const;
+];
 
 interface GuardDeps {
   processEnv?: Record<string, string | undefined>;

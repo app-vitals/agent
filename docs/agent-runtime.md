@@ -9,6 +9,28 @@ Canonical sources this doc does not repeat: `runtime/package.json` (the
 `exports` map), `runtime/Dockerfile` (image layout and the base-image
 contract), and the admin API docs (`docs/agent-api.md`).
 
+### Runtime seam
+
+Each run is driven by one coding-agent CLI, selected per run by
+`SHIPWRIGHT_AGENT_RUNTIME` (`claude` by default, or `codex`).
+`runtime/dispatching-runner.ts` reads the live value on every call and hands the
+run to that runtime's runner. The runtime-neutral supervisor
+(`runtime/agent-run/supervisor.ts`) owns spawning, timers, retries and stream
+consumption; each CLI supplies a `RuntimeAdapter` (`runtime/agent-run/types.ts`).
+The Claude adapter is `runtime/claude-adapter.ts`; the Codex adapter is
+`runtime/codex.ts`, and `runtime/codex-runner.ts` registers it at boot beside
+the Claude runner.
+
+Plugins follow the same selector, but on the boot path: `runtime/plugins/` holds
+one manager per CLI (`claude.ts`, `codex.ts`) behind one runtime-neutral
+reconcile (`reconcile.ts`). The live `SHIPWRIGHT_AGENT_RUNTIME` value picks the
+manager on each call. See [agent-ops.md](./agent-ops.md#runtime-reconcile-order).
+
+- Claude: [agent-runtime-claude.md](./agent-runtime-claude.md)
+- Codex: [agent-runtime-codex.md](./agent-runtime-codex.md), covering the
+  selector, credentials and model, the container-as-boundary security model,
+  `AGENTS.md` assembly, resuming, usage and cost, and troubleshooting.
+
 ## Two processes
 
 | Process | File | Role |
@@ -36,15 +58,19 @@ tests pass doubles and production wires real ones in `entrypoint-main.ts`.
    the bundle's `specialty`.
 4. Symlink `~/.claude` to `$AGENT_HOME/dot-claude` (`ensureDotClaudeSymlink`).
 5. GitHub auth (`setup-github-auth.ts`, below).
-6. `runMiseStartup`: install the workspace's mise tools and put the shims on `PATH`.
+6. `runToolCacheStartup` (`tool-cache-env.ts`): pin tool caches and data directories to the volume. Then `runMiseStartup`: put the shims on `PATH`, activate mise in bash and log declared-but-missing tools. Startup never runs `mise install`; a declared tool installs on first use (`mise exec`, or the shell's not-found handler) or with `mise install`.
 7. `installPlugins` with any marketplaces baked into the image under
-   `/opt/shipwright/marketplaces` (`BAKED_MARKETPLACES_ROOT`). Remote marketplaces
+   `/opt/shipwright/marketplaces` (`BAKED_MARKETPLACES_ROOT`). It uses the active
+   runtime's plugin manager (`resolvePluginManager`, `runtime/plugins/resolve.ts`):
+   `claude plugin ...` for Claude, `codex plugin ... --json` for Codex. Remote marketplaces
    from the config bundle are deferred to the boot sequence (step 3 below).
 8. Spawn `bun run index.ts` with inherited stdio.
 
-Steps 2 to 8 race a deadline (180 s, overridable with
-`SHIPWRIGHT_STARTUP_TIMEOUT_MS`). `mise install` on a cold node can be slow, so
-keep the default aligned with the startup probe in `admin/src/agent-manifest.ts`.
+Steps 2 to 8 race a deadline (120 s, overridable with
+`SHIPWRIGHT_STARTUP_TIMEOUT_MS`). Keep the default aligned with the startup probe
+in `admin/src/agent-manifest.ts`.
+
+See [extending-the-agent-image.md](extending-the-agent-image.md) for what the image provides and how to add tools.
 
 ## Boot order (`boot.ts`)
 
@@ -56,7 +82,7 @@ kubelet probes stay green during setup.
    `runtime/workspace/` (or from the resolved specialty type's templates when
    available, see `resolveTemplatesDir`). Seeding never overwrites an existing file.
 2. Health server.
-3. `runMiseStartup` and `installPlugins` (baked marketplaces and any default plugins
+3. `runToolCacheStartup`, `runMiseStartup` and `installPlugins` (baked marketplaces and any default plugins
    from specialty templates).
 4. First config sync (awaited), then repeated every 60 s: fetch the bundle,
    re-apply env, update the live Claude config, repos and policy refs, reconcile
@@ -64,7 +90,41 @@ kubelet probes stay green during setup.
    sync gate (runs on a bundle change, a failed run, or every 10 min; and uninstall
    ones removed or disabled since, ledger-scoped; see
    [agent-ops.md](./agent-ops.md#removal-and-the-ledger)), clone newly
-   configured repos, and start Slack if credentials have appeared.
+   configured repos, and start Slack if credentials have appeared. Each tick then
+  refreshes the credential broker (`syncCredentialBroker()` in `boot.ts`), which
+  stays unstarted until the agent has an enabled `http` or `git` credential route.
+  The platform route groups are on for every agent, so their generated routes
+  (`api` `http` routes) satisfy that check on every agent without a stored row.
+  While a `git` route is enabled and the broker runs, each sync re-asserts
+  `git config --global url.http://127.0.0.1:<port>/<route>/.insteadOf https://github.com/`
+  (`credential-broker-git.ts`), so git reaches the broker, which injects the
+  credential as HTTP Basic; git has no credential helper. The `git` wrapper (`scripts/bin/git`) prints the `https://github.com/`
+  form for `git remote -v` / `git remote get-url` so `gh` can map the remote.
+  The `git` route's `policy.paths` are repo scope (`/<owner>/<repo>`,
+  `/<owner>/*`, `/<owner>/**`); only `info/refs`, `git-upload-pack` and
+  `git-receive-pack` are served, and force-push/ref delete are allowed.
+  A `git` route with the `github-app` credential source holds the agent's
+  GitHub App installation tokens in broker memory, never on disk: the runtime
+  mints and refreshes them, hands each result to the broker over its stdin
+  (`CredentialBrokerSupervisor.setAppTokens()`, a `tokens` line; replayed in
+  the handoff of a restarted broker), and the broker picks the token by the
+  request's repo owner, never falling back to another owner's. The agent's
+  generated `gh` route is served by the broker's gh socket
+  (`credential-broker-gh-socket.ts`): `runtime/gh-routing.ts` writes a gh
+  config directory whose `http_unix_socket` names the broker socket and points
+  the model's `gh` at it with a placeholder token (see
+  [github-multi-org.md](./github-multi-org.md)); there is no `gh` wrapper and
+  no command broker. The `gh` group is always on, so the generated `gh` route
+  is served whenever the broker runs.
+  The handoff line also carries a `runtimeEnv` object with the values of
+  `SHIPWRIGHT_TASK_STORE_TOKEN` and `SHIPWRIGHT_CHAT_SERVICE_TOKEN` from the
+  runtime's own env (`BROKER_RUNTIME_ENV_NAMES` and `pickBrokerRuntimeEnv()` in
+  `credential-broker-protocol.ts`; read at each broker (re)start by
+  `CredentialBrokerSupervisor`). The broker uses them only for a `platform:`
+  route (`task-store`, `chat`) that admin resolved empty
+  (`credentialFor()` in `credential-broker-routes.ts`). Both tokens are held in
+  the pod env, not the agent env bundle, so no other name travels this way and
+  the runtime agent key is never handed over.
    The repeat ticks are wrapped in `singleFlight()` (`single-flight.ts`): a tick
    that outlasts the 60 s interval is skipped with a `[config-sync] tick skipped`
    warning rather than overlapping the next, since plugin installs spawn
@@ -98,7 +158,15 @@ See `agent-key-files.md` for each module's contract.
 
 Slack is optional. With no `SLACK_BOT_TOKEN`/`SLACK_APP_TOKEN` the agent runs
 chat-only, and `slack-startup.ts` (`startSlackIfPossible`) starts Bolt exactly
-once whenever a later config sync supplies the credentials.
+once whenever a later config sync supplies the credentials. Each config sync
+also fetches the runtime-only credential record
+(`GET /agents/{id}/runtime-credentials/resolved`, runtime key,
+`runtime-credentials.ts`) and lays its non-empty values over the env bundle
+before applying it to `process.env`: the record wins, the bundle is the
+fallback. A failed fetch keeps the last good values; a 404 or 503 (an admin
+without the record) means no record. The Groq and ElevenLabs API keys
+resolve the same way, so voice uses the record when present and the bundle
+otherwise.
 
 ## Configuration, running Claude and entry points
 
@@ -129,21 +197,50 @@ import a specialty module; only `index.ts` wires one in.
 ## GitHub auth and repos
 
 - `github-app-auth.ts` caches installation tokens and refreshes them early.
-  `github-installations.ts` tracks the installations, and
+  For routed agents, `github-token-repo-limits.ts` restricts each owner's
+  token to that owner's repos (an owner with no listed repos, or over
+  GitHub's 500-name cap, is skipped with an info log: it gets no token, other
+  owners' tokens are unaffected, and nothing falls back to unrestricted. A
+  skipped owner is minted on the config-sync tick where its repo list changes;
+  a later skip drops the token already published). A suspended installation
+  no longer stops boot: it is skipped and the other installations activate. A
+  broken installation keeps its last good token until it recovers. `github-installations.ts` tracks the
+  installations, and
   `github-installations-reporter.ts` reports them to the admin API.
-- `gh-token-files.ts` writes the token to a file that
-  `scripts/bin/git-credential-shipwright.sh` reads through `$GH_TOKEN_FILE`;
-  a PAT (`GH_TOKEN`) is the fallback when no App is configured.
-- `spawn-env.ts` adds `SHIPWRIGHT_GH_OWNER` to loop and cron spawns so the `gh`
-  wrapper picks the matching installation token. DM spawns get no hint.
+- Tokens are never written to disk: App installation tokens go to the broker's
+  memory through the sink `buildGitHubAuthDeps()` is given, and a PAT
+  (`GH_TOKEN`) is published the same way when no App is configured. Neither
+  `git` nor `gh` has a credential helper or token file.
+- For a PAT agent (no App active), `createPatBrokerPublisher()` in
+  `github-auth-deps.ts` hands the PAT to the broker as its default token, on
+  change only, and clears it when the PAT goes away or an App takes over. Each config-sync tick the publisher runs after the env sync;
+  once the broker sync confirms it serves the session's routes,
+  `setChildEnvPatHidden()` (decided by `shouldHidePat()`) makes
+  `buildChildEnv()` (`lib/child-env.ts`) replace `GH_TOKEN` in model child
+  processes with the broker placeholder. With a gh route that means `gh` is
+  routed through the socket; with no gh route, git's broker rewrite is in
+  place (direct `gh` then fails until the gh group is on). Until then, or
+  when the broker fails, sessions keep the real PAT. The runtime keeps its
+  own copy in env.
 - `sync-config-clone.ts` clones repos that appear in the config, using
   `gh repo clone` through an async spawn so health probes are not blocked.
 - `worktree-reaper.ts` force-removes `worktrees/<repo>-<branch>` directories
   older than the configured cleanup age, with no GitHub or task-store calls.
+  Stale orphan folders with no `.git` entry are deleted directly, since git
+  cannot remove them.
+- `tool-cache-cap.ts` runs on the same periodic tick and clears the largest tool
+  caches on the persistent volume until they fit `SHIPWRIGHT_AGENT_PACKAGE_CACHE_MAX_GB`.
+  It only runs while no session is active (`session-activity.ts`).
 
 ## Health (`health.ts`)
 
-`GET /health` returns `{ok, slack, claudeCodeVersion}`. It returns 500 only when
+`GET /health` returns `{ok, slack, claudeCodeVersion, runtime, cliVersion}`. Once
+boot wires the plugin state, it also returns `pluginRuntime` (the active runtime),
+`plugins` (installed versions keyed by `plugin@marketplace`) and `pluginSync` (the
+last reconcile's `status` and `at`). `cliVersion` is the active runtime's CLI
+version, and `claudeCodeVersion` stays the Claude CLI's. The plugin fields come
+from `pluginHealthFields()` (`runtime/health.ts`) and are omitted when they are
+unavailable. It returns 500 only when
 the Slack socket has been down longer than `SLACK_DOWN_GRACE_MS` (90 s). That
 is the self-heal path: a sustained wedge trips the liveness probe and the pod
 restarts. Reconnect blips and the not-yet-connected startup window stay 200.

@@ -29,8 +29,8 @@ interface GithubAppManifest {
   default_permissions: {
     contents: "write";
     pull_requests: "write";
-    actions: "read";
-    workflows: "write";
+    actions: "read" | "write";
+    workflows?: "write";
   };
   url: string;
   redirect_url?: string;
@@ -61,6 +61,13 @@ export interface BuildAgentAppManifestOptions {
   redirectUri?: string;
   setupUrl?: string;
   public?: boolean;
+  /** Also request workflows write (default false: GitHub has no read level). */
+  workflows?: boolean;
+  /**
+   * Request actions write instead of read (default false). Write also grants
+   * cancel, workflow_dispatch and artifact/cache deletion, not just re-run.
+   */
+  actions?: boolean;
 }
 
 /**
@@ -72,6 +79,14 @@ export interface BuildAgentAppManifestOptions {
  * lands after installing the app (`setup_url`). Both are omitted when not
  * provided. `public` (default false) makes the App installable on other
  * orgs besides the one that owns it.
+ *
+ * `workflows` (default false) adds the workflows write permission, which
+ * lets the App push changes to .github/workflows; it is off unless the
+ * agent's template turns it on.
+ *
+ * `actions` (default false) raises the actions permission from read to write
+ * so the App can re-run workflow runs; it is off unless the agent's template
+ * turns it on.
  *
  * No `hook_attributes` is set — no webhook receiver exists in this codebase.
  */
@@ -85,8 +100,8 @@ export function buildAgentAppManifest(
     default_permissions: {
       contents: "write",
       pull_requests: "write",
-      actions: "read",
-      workflows: "write",
+      actions: opts?.actions === true ? "write" : "read",
+      ...(opts?.workflows === true ? { workflows: "write" as const } : {}),
     },
     url: AGENT_APP_HOMEPAGE_URL,
     ...(opts?.redirectUri !== undefined

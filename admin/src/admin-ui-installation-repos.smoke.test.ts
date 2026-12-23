@@ -172,7 +172,7 @@ describe("admin UI — GitHub sync card (IRM-3.2)", () => {
       expect(html).toContain('id="github-sync-btn"');
       expect(html).toContain('id="github-installation-body"');
       expect(html).toContain(
-        'data-url="/admin/agents/' + AGENT_ID + '/github-orgs"',
+        `data-url="/admin/agents/${AGENT_ID}/github-orgs"`,
       );
       expect(html).not.toContain('data-reason="lookup-only"');
       expect(html).not.toContain('data-reason="lookup-missing"');
@@ -529,7 +529,7 @@ describe("admin UI — GitHub sync card (IRM-3.2)", () => {
         repos: ["acme/api", "ACME/Web", "other/gone"],
         agentsApi: api,
       });
-      const html = await (await get(app, "/configuration")).text();
+      const html = await (await get(app, "/environment")).text();
       expect(html).toContain('id="repos-uncovered-warning"');
       expect(html).toContain("other/gone");
       expect(html.match(/data-uncovered="1"/g)?.length).toBe(1);
@@ -566,7 +566,7 @@ describe("admin UI — GitHub sync card (IRM-3.2)", () => {
           repos: ["acme/api", "other/gone"],
           agentsApi: () => json(view),
         });
-        const html = await (await get(app, "/configuration")).text();
+        const html = await (await get(app, "/environment")).text();
         return { html, calls };
       };
 

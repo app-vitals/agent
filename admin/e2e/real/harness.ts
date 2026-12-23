@@ -68,8 +68,12 @@ function launch(
   label: string,
   script: string,
   env: Record<string, string>,
+  preload?: string,
 ): ChildProcess {
-  const proc = spawn("bun", ["run", script], {
+  const args = preload
+    ? ["run", "--preload", preload, script]
+    : ["run", script];
+  const proc = spawn("bun", args, {
     cwd: REPO_ROOT,
     env: { ...process.env, ...env },
     stdio: "pipe",
@@ -129,23 +133,35 @@ export async function startHarness(opts: HarnessOptions): Promise<Harness> {
     await migrateAdmin(adminDbUrl);
     await seedAdminDb(adminDbUrl);
 
-    const admin = launch("e2e-admin", "admin/src/main.ts", {
-      PORT: String(opts.adminPort),
-      DATABASE_URL_SHIPWRIGHT_ADMIN: adminDbUrl,
-      SHIPWRIGHT_SESSION_SECRET: SESSION_SECRET,
-      SHIPWRIGHT_ADMIN_ALLOWED_EMAILS: EMAILS.admin,
-      SHIPWRIGHT_ADMIN_APP_BASE_URL: adminUrl,
-      SHIPWRIGHT_SELF_SERVE_ENABLED: opts.selfServe ? "enabled" : "disabled",
-      SHIPWRIGHT_K8S_PROVISIONING: "disabled",
-      SHIPWRIGHT_CHAT_SERVICE_URL: chatUrl,
-      SHIPWRIGHT_CHAT_SERVICE_ADMIN_TOKEN: CHAT_ADMIN_TOKEN,
-      SHIPWRIGHT_SPECIALTIES_DIR: resolve(
-        REPO_ROOT,
-        "admin/e2e/fixtures/specialties",
-      ),
-      SHIPWRIGHT_DEFAULT_AGENT_TYPE: "specialist",
-      NODE_ENV: "test",
-    });
+    const admin = launch(
+      "e2e-admin",
+      "admin/src/main.ts",
+      {
+        PORT: String(opts.adminPort),
+        DATABASE_URL_SHIPWRIGHT_ADMIN: adminDbUrl,
+        SHIPWRIGHT_SESSION_SECRET: SESSION_SECRET,
+        SHIPWRIGHT_ADMIN_ALLOWED_EMAILS: EMAILS.admin,
+        SHIPWRIGHT_ADMIN_APP_BASE_URL: adminUrl,
+        // The specs' `context.request` calls carry neither Sec-Fetch-Site nor
+        // Origin, which the default (enforce) refuses with 403 and would
+        // satisfy the role-check specs that expect 403. The origin check has
+        // its own unit and smoke coverage.
+        SHIPWRIGHT_ADMIN_CONSOLE_ORIGIN_CHECK: "off",
+        SHIPWRIGHT_SELF_SERVE_ENABLED: opts.selfServe ? "enabled" : "disabled",
+        SHIPWRIGHT_K8S_PROVISIONING: "disabled",
+        SHIPWRIGHT_CHAT_SERVICE_URL: chatUrl,
+        SHIPWRIGHT_CHAT_SERVICE_ADMIN_TOKEN: CHAT_ADMIN_TOKEN,
+        SHIPWRIGHT_SPECIALTIES_DIR: resolve(
+          REPO_ROOT,
+          "admin/e2e/fixtures/specialties",
+        ),
+        SHIPWRIGHT_DEFAULT_AGENT_TYPE: "specialist",
+        // Throwaway 32-byte hex key so the owner journeys can store a private key.
+        SHIPWRIGHT_ENCRYPTION_KEY: "e".repeat(64),
+        NODE_ENV: "test",
+      },
+      resolve(import.meta.dir, "fake-registry.preload.ts"),
+    );
     procs.push(admin);
 
     await Promise.all([

@@ -1,0 +1,69 @@
+# Credential broker guide
+
+The credential broker keeps platform credentials out of the model's process. The model gets a loopback endpoint that uses a credential on its behalf, not the credential. It covers what skills reach with `curl`, `git` and `gh`: the task store, the admin API, the chat service and GitHub. The [MCP proxy](./mcp-proxy.md) covers the model-facing tools (Slack, Linear, Sentry and other MCP servers). The two are complementary, not alternatives.
+
+## What it does
+
+- The runtime starts the broker as a hardened child process (`runtime/credential-broker-supervisor.ts`, `runtime/credential-broker-child.ts`) listening on `127.0.0.1:3462` (`SHIPWRIGHT_CREDENTIAL_BROKER_PORT`, see [configuration-agent.md](./configuration-agent.md)).
+- A call to `http://127.0.0.1:3462/<route>/<path>` is checked against the route's policy (the generated task-store, admin and chat routes allow every method and path) and forwarded to `<upstream>/<path>` with the route's credential. Any `Authorization` header the caller sent is replaced.
+- Credential values are redacted from responses and errors. Upstream errors become a generic `502`.
+- Each call writes one JSON audit line (route, method, path without query, decision, status, duration). It never holds a header, query, body or credential. Denied and failed decisions are also reported to Sentry, grouped by route, method and path pattern; allowed calls are not.
+
+## Route kinds
+
+| Kind | Used for | Policy |
+|---|---|---|
+| `http` | Task store, admin API, chat service | The generated routes allow every method and path; the broker hides the credential and routes the call. Limits live upstream (admin tools-token table, task-store token scope, chat ownership). A custom route may carry method and path rules (`lib/route-policy`); a call outside them gets `403`. |
+| `git` | `git` over smart HTTP to GitHub | Repo scope: the repo must be in the agent's repo list. Force-push and ref delete are allowed; branch protection owns the default branch. The agent's marketplace repos are added read-only (fetch, never push). |
+| `gh` | The real `gh` CLI | A unix socket the runtime points `gh` at. The broker adds the token for GitHub API hosts only. There is no request policy: whatever the token permits is allowed. |
+
+Signed pushes (`scripts/signed-push.ts`) run inside the broker, so the commit-signing path never needs a token in the model's process.
+
+## Credential sources
+
+A route names where its credential comes from. Nothing is re-entered: platform-minted tokens keep rotating.
+
+- The former env-bundle source is removed: a request naming it is a 422. A stored route still on that source is no longer served by the broker; recreate it as a literal (or `platform:NAME`) route.
+- `platform:NAME` (`task-store`, `admin`, `chat`): the generated routes use `task-store`, `admin` and `chat`; a custom route may name only a platform-held runtime credential: `platform:slack-bot` (SLACK_BOT_TOKEN), `platform:groq` (GROQ_API_KEY) or `platform:elevenlabs` (ELEVENLABS_API_KEY). Any other name (including the Slack app token and the task-store admin token) is a 422. A custom `platform:` route resolves from the runtime credential record only (a bundle value is ignored); the value is never returned or logged, and the token var is blanked in child env like other brokered credentials. The generated `admin` route (the tools token, `recordName`) also resolves from the runtime credential record only, since admin mints new tools tokens into the record only. Table in `lib/credential-source.ts`.
+- `github-app`: GitHub App installation tokens, minted and refreshed by the runtime and held in broker memory, keyed by org. No token file is written.
+- A personal access token agent: the runtime hands the PAT to the broker as its default token. `gh`, `git` and signed push read it from there.
+- A write-only literal, stored encrypted in admin and never returned by the API.
+
+Where an agent has several orgs, the broker picks the org's token from the request, or by resolving a node ID. A request that names no org is refused; there is no default org. For routed agents, installation tokens are restricted to the agent's repos and its marketplace repos, so repo scope is enforced by the token itself. An owner with no listed repos is skipped, not refused: it gets no token and other owners' tokens are unaffected. It is minted when its repo list changes. A suspended installation does not stop boot, and a broken installation keeps its last good token.
+
+## Configuring routes
+
+Platform routes (task store, admin, chat, plus the git and gh routes generated from the agent's repos) are defined in code and generated for every agent, with no operator step. Custom routes live in the admin resource `/agents/{id}/credential-routes`. The agent page's Credential routes card shows one row per custom route with kind, upstream, source and whether the credential is available. Callers who can manage the agent can add, edit and delete custom routes there; a custom route takes either a stored literal or a `platform:` name for one of the runtime-held credentials (`slack-bot`, `groq`, `elevenlabs`), which needs no secret; a blank secret on edit keeps the stored one. Platform-managed routes are listed in a collapsed "Platform-managed routes" section, shown to platform admins only. The card never shows a value.
+
+Access to the resource is split by token kind. Tools-kind tokens (what the model holds) get `403` on writes and on the decrypted `resolved` view. Only the runtime key reads `resolved`.
+
+## What the model's environment holds
+
+A routed agent's child env gets broker URLs in place of the upstream URLs (`SHIPWRIGHT_TASK_STORE_URL`, `SHIPWRIGHT_API_URL`, `SHIPWRIGHT_CHAT_SERVICE_URL`) and the placeholder `broker-managed` in place of each brokered token (`GH_TOKEN`, `SHIPWRIGHT_AGENT_API_KEY`, `SHIPWRIGHT_TASK_STORE_TOKEN`, `SHIPWRIGHT_CHAT_SERVICE_TOKEN`; see `lib/child-env.ts`). The placeholder keeps `-z $TOKEN` checks working. The real values stay with the runtime and the broker.
+
+## Rollout and cutover
+
+Routes were rolled out per agent and per group, and each phase could be deployed and rolled back alone. The API group (task store, admin, chat) and the git and gh groups were cut over on live agents first, then switched on for every agent. The release that strips the migrated tokens from the child env is the breaking step: a consumer that still read those variables from its own env must use the broker URLs instead. While the rollout scaffolding remains, a route with no credential available keeps direct access for that credential and warns. This fallback is temporary and is removed at the end of the rollout.
+
+Where the host cannot harden the process (not Linux), the broker still runs and logs one warning that the token is not protected there.
+
+## Isolation model and its limits
+
+Hidden means usable, not extractable. Be clear about what that does and does not buy.
+
+- **Not extractable.** The broker marks itself non-dumpable (`prctl PR_SET_DUMPABLE=0`) and the supervisor checks this from outside before handing over its config over stdin. With `ptrace_scope` 1, a same-uid process cannot read its memory or `/proc/<pid>/environ`. Credentials never appear in the child env, argv or files. A same-uid child cannot read them, which smoke tests cover.
+- **Still usable.** The model can make any call the policy allows for as long as its session runs. Upstream limits (token scope) narrow what it can do; they do not stop use of an allowed action during a live session. A leaked prompt can still cause an allowed action.
+- **No sidecar.** The only same-uid caller this defends against is the model, which may already use the capability, so a separate container would add nothing.
+- **Out of scope.** The Anthropic credential (it needs a gateway), egress allow-listing (a deployment concern), and any route with no entry, which keeps its direct env behavior.
+- **Startup.** The same exec-time window described in the [MCP proxy isolation model](./mcp-proxy.md#isolation-model) applies to any hardened child.
+
+## Broker or MCP?
+
+Use MCP, through the [MCP proxy](./mcp-proxy.md), for tools the model calls by name: the model sees a typed tool list, and the proxy holds the credential. Use the broker for what scripts and CLIs already speak: HTTP APIs, `git` and `gh`. Putting these behind MCP would mean rewriting the skills that call them and giving up the standard `git` and `gh`. Both keep the credential out of the model's process by the same non-dumpable mechanism.
+
+## Related
+
+- [mcp-proxy.md](./mcp-proxy.md) for the model-facing tool layer.
+- [credential-broker-gh-spike.md](./credential-broker-gh-spike.md) for why `gh` goes through a socket.
+- [agent-ops.md](./agent-ops.md#credential-exposure-and-leak-scan) for rotation and leak scanning.
+- [agent-key-files.md](./agent-key-files.md) for the runtime and admin files.

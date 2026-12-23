@@ -12,6 +12,7 @@ import { AgentCronRunService } from "./agent-cron-runs.ts";
 import { FixedClock } from "./clock.ts";
 import { NotFoundError } from "./errors.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
+import { defaultAccountId } from "./test-support/fixture-account.ts";
 
 const TEST_DB = process.env.DATABASE_URL_ADMIN_TEST;
 
@@ -26,7 +27,9 @@ async function createAgent(
   prisma: PrismaClient,
   name = "Test Agent",
 ): Promise<string> {
-  const agent = await prisma.agent.create({ data: { name } });
+  const agent = await prisma.agent.create({
+    data: { accountId: await defaultAccountId(prisma), name },
+  });
   return agent.id;
 }
 

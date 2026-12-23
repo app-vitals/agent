@@ -12,6 +12,7 @@
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   readFileSync,
@@ -117,21 +118,79 @@ interface Booted {
   exited: Promise<number>;
 }
 
-function bootAgent(env: Record<string, string>): Booted {
+interface BootOptions {
+  /**
+   * Shortens the 60s sync intervals inside the child (config sync and cron
+   * sync both use 60_000) so a test can observe later config-sync ticks.
+   */
+  syncIntervalMs?: number;
+  /** Injects fake plugin managers that log each factory call to plugin-mgr.log. */
+  fakePluginManagers?: boolean;
+}
+
+function bootAgent(
+  env: Record<string, string>,
+  options: BootOptions = {},
+): Booted {
+  // runtime-env.log records SHIPWRIGHT_AGENT_RUNTIME per tick; when it is
+  // codex the extension also calls the main runner (ctx.runner) once.
   // The driver is the equivalent of the repo's index.ts, plus one extension
   // that records onConfigSync calls so we can see the extension seam fire.
+  // onConfigSync runs after syncConfig() applied the env, so it also records
+  // the synced SLACK_BOT_TOKEN (slack-env.log) and GROQ_API_KEY
+  // (voice-env.log) to observe the real merge on every tick, and the
+  // SHIPWRIGHT_AGENT_API_KEY a model child would get (tools-token-env.log).
   const driver = join(tmpRoot, "driver.ts");
   const bootPath = join(import.meta.dir, "boot.ts");
+  const childEnvPath = join(import.meta.dir, "..", "lib", "child-env.ts");
+  // The interval override lives in the child only; this process is untouched.
+  const intervalPatch =
+    options.syncIntervalMs === undefined
+      ? ""
+      : `const realSetInterval = globalThis.setInterval;
+globalThis.setInterval = ((fn: () => void, ms?: number, ...rest: unknown[]) =>
+  realSetInterval(fn, ms === 60_000 ? ${options.syncIntervalMs} : ms, ...rest)) as typeof setInterval;
+`;
+  const fakeMgrPatch = options.fakePluginManagers
+    ? `const pluginManagerFactory = (runtime: string) => {
+  appendFileSync(${JSON.stringify(join(tmpRoot, "plugin-mgr.log"))}, "MGR=" + runtime + "\\n");
+  const ok = async () => ({ verb: "fake", target: "", exitCode: 0, stdout: "" });
+  return {
+    runtime, stateDir: ${JSON.stringify(join(tmpRoot, "plugin-state"))},
+    ledgerFilename: "ledger." + runtime + ".json",
+    marketplaceManifestPath: (d: string) => d + "/marketplace.json",
+    addMarketplace: ok, removeMarketplace: ok, updateMarketplace: ok,
+    installPlugin: ok, uninstallPlugin: ok, updatePlugin: ok,
+    readMarketplaceRegistry: () => ({}), readInstalledState: () => undefined,
+    readMarketplacePluginVersion: () => undefined, childEnv: () => ({}),
+  };
+};
+`
+    : "";
   writeFileSync(
     driver,
     `import { appendFileSync } from "node:fs";
+import { buildChildEnv } from ${JSON.stringify(childEnvPath)};
 import { startAgent } from ${JSON.stringify(bootPath)};
-await startAgent([
-  () => ({
-    onConfigSync: (bundle: { specialty: string }) =>
-      appendFileSync(${JSON.stringify(join(tmpRoot, "ext.log"))}, "onConfigSync:" + bundle.specialty + "\\n"),
+${intervalPatch}${fakeMgrPatch}await startAgent([
+  (ctx) => ({
+    onConfigSync: (bundle: { specialty: string }) => {
+      appendFileSync(${JSON.stringify(join(tmpRoot, "ext.log"))}, "onConfigSync:" + bundle.specialty + "\\n");
+      appendFileSync(${JSON.stringify(join(tmpRoot, "runtime-env.log"))}, "RUNTIME=" + (process.env.SHIPWRIGHT_AGENT_RUNTIME ?? "") + "\\n");
+      // Probe the main runner only when codex is selected (claude would spawn).
+      if (process.env.SHIPWRIGHT_AGENT_RUNTIME === "codex") {
+        ctx.runner("probe").then(
+          (r: { result: string }) => console.log("[boot-test] main runner result: " + r.result),
+          (err: Error) => console.error("[boot-test] main runner failed: " + err.message),
+        );
+      }
+      appendFileSync(${JSON.stringify(join(tmpRoot, "slack-env.log"))}, "SLACK_BOT_TOKEN=" + (process.env.SLACK_BOT_TOKEN ?? "") + "\\n");
+      appendFileSync(${JSON.stringify(join(tmpRoot, "voice-env.log"))}, "GROQ_API_KEY=" + (process.env.GROQ_API_KEY ?? "") + "\\n");
+      appendFileSync(${JSON.stringify(join(tmpRoot, "admin-token-env.log"))}, "TOKEN=" + (process.env.SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN ?? "") + "\\n");
+      appendFileSync(${JSON.stringify(join(tmpRoot, "tools-token-env.log"))}, "CHILD_AGENT_KEY=" + (buildChildEnv({ ...process.env }).SHIPWRIGHT_AGENT_API_KEY ?? "") + "\\n");
+    },
   }),
-]);
+]${options.fakePluginManagers ? ", { pluginManagerFactory }" : ""});
 `,
   );
 
@@ -229,6 +288,39 @@ const adminEnv = (admin: FakeAdmin): Record<string, string> => ({
   SHIPWRIGHT_AGENT_ID: AGENT_ID,
 });
 
+/**
+ * Writes a stub `codex` CLI into tmpRoot and returns a PATH that finds it
+ * first. It answers `--version`, logs each run's argv to codex-argv.log, drains
+ * the stdin prompt and prints one `--json` turn whose reply is STUB_CODEX_TEXT.
+ */
+const STUB_CODEX_TEXT = "reply from stub codex";
+function stubCodexPath(): string {
+  const stubBin = join(tmpRoot, "stub-codex-bin");
+  mkdirSync(stubBin, { recursive: true });
+  const stub = join(stubBin, "codex");
+  const lines = [
+    { type: "thread.started", thread_id: "stub-thread-1" },
+    {
+      type: "item.completed",
+      item: { id: "i0", type: "agent_message", text: STUB_CODEX_TEXT },
+    },
+    { type: "turn.completed", usage: { input_tokens: 1, output_tokens: 1 } },
+  ]
+    .map((l) => `echo '${JSON.stringify(l)}'`)
+    .join("\n");
+  writeFileSync(
+    stub,
+    `#!/bin/sh
+if [ "$1" = "--version" ]; then echo "codex-cli 9.9.9"; exit 0; fi
+echo "$*" >> ${JSON.stringify(join(tmpRoot, "codex-argv.log"))}
+cat > /dev/null
+${lines}
+`,
+  );
+  chmodSync(stub, 0o755);
+  return `${stubBin}:${process.env.PATH ?? ""}`;
+}
+
 // ─── Tests ─────────────────────────────────────────────────────────────────────
 
 describe("startAgent — startup sequencing (admin wired)", () => {
@@ -245,6 +337,7 @@ describe("startAgent — startup sequencing (admin wired)", () => {
         const order = [
           "[agent] agent home initialized",
           "[agent] health server on port",
+          "[agent] tool caches pinned to the persistent volume",
           "[agent] mise startup complete",
           "[agent] default plugin install complete",
           "[agent] config sync started (60s interval)",
@@ -298,6 +391,449 @@ describe("startAgent — startup sequencing (admin wired)", () => {
         expect(b.output()).toContain(
           "[config-sync] updated: BOOT_TEST_SYNCED_VAR",
         );
+      } finally {
+        b.proc.kill("SIGKILL");
+        await b.exited;
+        admin.stop();
+      }
+    },
+    BOOT_TIMEOUT_MS,
+  );
+
+  it(
+    "config sync lays the runtime-only credential record over the env bundle (a bundle value is ignored)",
+    async () => {
+      const resolvedAuth: string[] = [];
+      const admin = startFakeAdmin({
+        [`GET /agents/${AGENT_ID}/config`]: () =>
+          Response.json({
+            ...BUNDLE,
+            env: { ...BUNDLE.env, SLACK_BOT_TOKEN: "xoxb-bundle" },
+          }),
+        [`GET /agents/${AGENT_ID}/runtime-credentials/resolved`]: (req) => {
+          resolvedAuth.push(req.headers.get("authorization") ?? "");
+          return Response.json({
+            credentials: { SLACK_BOT_TOKEN: "xoxb-record" },
+          });
+        },
+      });
+      const b = bootAgent(adminEnv(admin));
+      try {
+        await b.waitFor("[agent] cron sync started");
+        expect(admin.requests).toContain(
+          `GET /agents/${AGENT_ID}/runtime-credentials/resolved`,
+        );
+        expect(resolvedAuth).toEqual([`Bearer ${API_KEY}`]);
+        const synced = readFileSync(join(tmpRoot, "slack-env.log"), "utf8");
+        expect(synced).toBe("SLACK_BOT_TOKEN=xoxb-record\n");
+      } finally {
+        b.proc.kill("SIGKILL");
+        await b.exited;
+        admin.stop();
+      }
+    },
+    BOOT_TIMEOUT_MS,
+  );
+
+  it(
+    "the task-store admin token comes from the record only; a bundle value is ignored",
+    async () => {
+      const cases: Array<[Record<string, string> | null, string]> = [
+        [
+          { SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN: "ts-record" },
+          "TOKEN=ts-record\n",
+        ],
+        [null, "TOKEN=\n"],
+      ];
+      for (const [credentials, expected] of cases) {
+        rmSync(join(tmpRoot, "admin-token-env.log"), { force: true });
+        const admin = startFakeAdmin({
+          [`GET /agents/${AGENT_ID}/config`]: () =>
+            Response.json({
+              ...BUNDLE,
+              env: {
+                ...BUNDLE.env,
+                SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN: "ts-bundle",
+              },
+            }),
+          ...(credentials
+            ? {
+                [`GET /agents/${AGENT_ID}/runtime-credentials/resolved`]: () =>
+                  Response.json({ credentials }),
+              }
+            : {}),
+        });
+        const b = bootAgent(adminEnv(admin));
+        try {
+          await b.waitFor("[agent] cron sync started");
+          expect(
+            readFileSync(join(tmpRoot, "admin-token-env.log"), "utf8"),
+          ).toBe(expected);
+        } finally {
+          b.proc.kill("SIGKILL");
+          await b.exited;
+          admin.stop();
+        }
+      }
+    },
+    BOOT_TIMEOUT_MS * 2,
+  );
+
+  it(
+    "the model child's SHIPWRIGHT_AGENT_API_KEY is the record tools token; a bundle one is ignored",
+    async () => {
+      const cases: Array<
+        [Record<string, string> | null, string | null, string]
+      > = [
+        // A new agent: record only, nothing in the bundle.
+        [
+          { SHIPWRIGHT_AGENT_TOOLS_API_KEY: "tools-record" },
+          null,
+          "CHILD_AGENT_KEY=tools-record\n",
+        ],
+        // A migrated agent with a stale bundle copy: the record wins.
+        [
+          { SHIPWRIGHT_AGENT_TOOLS_API_KEY: "tools-record" },
+          "tools-bundle",
+          "CHILD_AGENT_KEY=tools-record\n",
+        ],
+        // A bundle copy alone is ignored: the child gets no agent key.
+        [null, "tools-bundle", "CHILD_AGENT_KEY=\n"],
+      ];
+      for (const [credentials, bundleValue, expected] of cases) {
+        rmSync(join(tmpRoot, "tools-token-env.log"), { force: true });
+        const admin = startFakeAdmin({
+          [`GET /agents/${AGENT_ID}/config`]: () =>
+            Response.json({
+              ...BUNDLE,
+              env: {
+                ...BUNDLE.env,
+                ...(bundleValue
+                  ? { SHIPWRIGHT_AGENT_TOOLS_API_KEY: bundleValue }
+                  : {}),
+              },
+            }),
+          ...(credentials
+            ? {
+                [`GET /agents/${AGENT_ID}/runtime-credentials/resolved`]: () =>
+                  Response.json({ credentials }),
+              }
+            : {}),
+        });
+        const b = bootAgent(adminEnv(admin));
+        try {
+          await b.waitFor("[agent] cron sync started");
+          expect(
+            readFileSync(join(tmpRoot, "tools-token-env.log"), "utf8"),
+          ).toBe(expected);
+        } finally {
+          b.proc.kill("SIGKILL");
+          await b.exited;
+          admin.stop();
+        }
+      }
+    },
+    BOOT_TIMEOUT_MS * 3,
+  );
+
+  it(
+    "config sync ignores a bundle Slack token when the admin has no record (404)",
+    async () => {
+      const admin = startFakeAdmin({
+        [`GET /agents/${AGENT_ID}/config`]: () =>
+          Response.json({
+            ...BUNDLE,
+            env: { ...BUNDLE.env, SLACK_BOT_TOKEN: "xoxb-bundle" },
+          }),
+      });
+      const b = bootAgent(adminEnv(admin));
+      try {
+        await b.waitFor("[agent] cron sync started");
+        expect(admin.requests).toContain(
+          `GET /agents/${AGENT_ID}/runtime-credentials/resolved`,
+        );
+        const synced = readFileSync(join(tmpRoot, "slack-env.log"), "utf8");
+        expect(synced).toBe("SLACK_BOT_TOKEN=\n");
+      } finally {
+        b.proc.kill("SIGKILL");
+        await b.exited;
+        admin.stop();
+      }
+    },
+    BOOT_TIMEOUT_MS,
+  );
+
+  it(
+    "config sync keeps a voice key the record still supplies after the bundle copy is removed",
+    async () => {
+      // Migration path: tick 1 serves GROQ_API_KEY in the bundle; from tick 2
+      // the bundle omits it and only the runtime credential record has it. The
+      // voice revert must look at the merged env, or tick 2 deletes the key.
+      let configCalls = 0;
+      const admin = startFakeAdmin({
+        [`GET /agents/${AGENT_ID}/config`]: () => {
+          configCalls++;
+          return Response.json(
+            configCalls === 1
+              ? { ...BUNDLE, env: { ...BUNDLE.env, GROQ_API_KEY: "gsk-test" } }
+              : BUNDLE,
+          );
+        },
+        [`GET /agents/${AGENT_ID}/runtime-credentials/resolved`]: () =>
+          Response.json({ credentials: { GROQ_API_KEY: "gsk-test" } }),
+      });
+      const b = bootAgent(adminEnv(admin), { syncIntervalMs: 200 });
+      const logPath = join(tmpRoot, "voice-env.log");
+      const ticks = () =>
+        existsSync(logPath)
+          ? readFileSync(logPath, "utf8").split("\n").filter(Boolean)
+          : [];
+      try {
+        await b.waitFor("[agent] config sync started");
+        const deadline = Date.now() + 15_000;
+        while (ticks().length < 3 && Date.now() < deadline) {
+          await Bun.sleep(50);
+        }
+        const seen = ticks();
+        expect(configCalls).toBeGreaterThanOrEqual(3);
+        expect(seen.length).toBeGreaterThanOrEqual(3);
+        expect(seen.every((l) => l === "GROQ_API_KEY=gsk-test")).toBe(true);
+        expect(b.output()).not.toContain("[config-sync] updated: GROQ_API_KEY");
+      } finally {
+        b.proc.kill("SIGKILL");
+        await b.exited;
+        admin.stop();
+      }
+    },
+    BOOT_TIMEOUT_MS,
+  );
+
+  it(
+    "config sync reverts a voice key the record supplied and then dropped",
+    async () => {
+      // The bundle never has GROQ_API_KEY. The record supplies it on tick 1
+      // and drops it from tick 2. applyEnvToProcess never deletes, so only the
+      // voice revert (tracking keys from the merged env) can clear it.
+      let credentialCalls = 0;
+      const admin = startFakeAdmin({
+        [`GET /agents/${AGENT_ID}/config`]: () => Response.json(BUNDLE),
+        [`GET /agents/${AGENT_ID}/runtime-credentials/resolved`]: () => {
+          credentialCalls++;
+          return Response.json({
+            credentials:
+              credentialCalls === 1 ? { GROQ_API_KEY: "gsk-record" } : {},
+          });
+        },
+      });
+      const b = bootAgent(adminEnv(admin), { syncIntervalMs: 200 });
+      const logPath = join(tmpRoot, "voice-env.log");
+      const ticks = () =>
+        existsSync(logPath)
+          ? readFileSync(logPath, "utf8").split("\n").filter(Boolean)
+          : [];
+      try {
+        await b.waitFor("[agent] config sync started");
+        const deadline = Date.now() + 15_000;
+        while (ticks().length < 3 && Date.now() < deadline) {
+          await Bun.sleep(50);
+        }
+        const seen = ticks();
+        expect(credentialCalls).toBeGreaterThanOrEqual(3);
+        expect(seen.length).toBeGreaterThanOrEqual(3);
+        expect(seen[0]).toBe("GROQ_API_KEY=gsk-record");
+        expect(seen.slice(1).every((l) => l === "GROQ_API_KEY=")).toBe(true);
+      } finally {
+        b.proc.kill("SIGKILL");
+        await b.exited;
+        admin.stop();
+      }
+    },
+    BOOT_TIMEOUT_MS,
+  );
+
+  it(
+    "config sync deletes the runtime selector once the bundle omits it, even when it was set at boot",
+    async () => {
+      // The entrypoint applies the bundle before spawning the server, so the
+      // server starts with codex already in its env (passed here as the pod
+      // env). Tick 1 serves codex; later ticks omit it. The removal must
+      // unset the key, not restore the boot-time codex.
+      let configCalls = 0;
+      const admin = startFakeAdmin({
+        [`GET /agents/${AGENT_ID}/config`]: () => {
+          configCalls++;
+          return Response.json(
+            configCalls === 1
+              ? {
+                  ...BUNDLE,
+                  env: { ...BUNDLE.env, SHIPWRIGHT_AGENT_RUNTIME: "codex" },
+                }
+              : BUNDLE,
+          );
+        },
+      });
+      const b = bootAgent(
+        {
+          ...adminEnv(admin),
+          SHIPWRIGHT_AGENT_RUNTIME: "codex",
+          CODEX_MODEL: "stub-model",
+          PATH: stubCodexPath(),
+        },
+        { syncIntervalMs: 200 },
+      );
+      const logPath = join(tmpRoot, "runtime-env.log");
+      const ticks = () =>
+        existsSync(logPath)
+          ? readFileSync(logPath, "utf8").split("\n").filter(Boolean)
+          : [];
+      try {
+        await b.waitFor("[config-sync] updated: SHIPWRIGHT_AGENT_RUNTIME");
+        const deadline = Date.now() + 15_000;
+        while (ticks().length < 3 && Date.now() < deadline) {
+          await Bun.sleep(50);
+        }
+        const seen = ticks();
+        expect(seen.length).toBeGreaterThanOrEqual(3);
+        expect(seen[0]).toBe("RUNTIME=codex");
+        expect(seen.slice(1).every((l) => l === "RUNTIME=")).toBe(true);
+        // While codex was selected, the main runner dispatched to the Codex
+        // runner registered at boot, which ran the stub CLI with CODEX_MODEL.
+        await b.waitFor(`[boot-test] main runner result: ${STUB_CODEX_TEXT}`);
+        expect(b.output()).not.toContain("no codex adapter is available");
+        const argv = readFileSync(join(tmpRoot, "codex-argv.log"), "utf8");
+        expect(argv).toContain("exec --json");
+        expect(argv).toContain("-m stub-model");
+      } finally {
+        b.proc.kill("SIGKILL");
+        await b.exited;
+        admin.stop();
+      }
+    },
+    BOOT_TIMEOUT_MS,
+  );
+
+  it(
+    "selects the plugin manager by the live runtime and re-syncs once when it flips",
+    async () => {
+      let configCalls = 0;
+      const admin = startFakeAdmin({
+        [`GET /agents/${AGENT_ID}/config`]: () => {
+          configCalls++;
+          return Response.json(
+            configCalls <= 2
+              ? BUNDLE
+              : {
+                  ...BUNDLE,
+                  env: { ...BUNDLE.env, SHIPWRIGHT_AGENT_RUNTIME: "codex" },
+                },
+          );
+        },
+      });
+      const b = bootAgent(adminEnv(admin), {
+        syncIntervalMs: 200,
+        fakePluginManagers: true,
+      });
+      const logPath = join(tmpRoot, "plugin-mgr.log");
+      const lines = () =>
+        existsSync(logPath)
+          ? readFileSync(logPath, "utf8").split("\n").filter(Boolean)
+          : [];
+      try {
+        const deadline = Date.now() + 15_000;
+        while (!lines().includes("MGR=codex") && Date.now() < deadline) {
+          await Bun.sleep(50);
+        }
+        await Bun.sleep(600); // more unchanged ticks must not re-run the sync
+        const seen = lines();
+        // boot-time baked install + first gated sync use claude; the flip adds
+        // exactly one codex sync despite several later ticks.
+        expect(seen[0]).toBe("MGR=claude");
+        expect(seen.filter((l) => l === "MGR=claude").length).toBe(2);
+        expect(seen.filter((l) => l === "MGR=codex").length).toBe(1);
+      } finally {
+        b.proc.kill("SIGKILL");
+        await b.exited;
+        admin.stop();
+      }
+    },
+    BOOT_TIMEOUT_MS,
+  );
+
+  it(
+    "probes both CLIs at boot and /health reports the active runtime's version",
+    async () => {
+      const stubBin = join(tmpRoot, "stub-bin");
+      mkdirSync(stubBin, { recursive: true });
+      const codexStub = join(stubBin, "codex");
+      writeFileSync(codexStub, '#!/bin/sh\necho "codex-cli 9.9.9"\n');
+      chmodSync(codexStub, 0o755);
+      const admin = startFakeAdmin({
+        [`GET /agents/${AGENT_ID}/config`]: () =>
+          Response.json({
+            ...BUNDLE,
+            env: { ...BUNDLE.env, SHIPWRIGHT_AGENT_RUNTIME: "codex" },
+          }),
+      });
+      const b = bootAgent({
+        ...adminEnv(admin),
+        SHIPWRIGHT_AGENT_RUNTIME: "codex",
+        PATH: `${stubBin}:${process.env.PATH ?? ""}`,
+      });
+      try {
+        await b.waitFor("[agent] health server on port");
+        expect(b.output()).toContain("[agent] codex cli version: 9.9.9");
+        const res = await fetch(`http://127.0.0.1:${b.healthPort}/health`);
+        const body = await res.json();
+        expect(body.runtime).toBe("codex");
+        expect(body.cliVersion).toBe("9.9.9");
+      } finally {
+        b.proc.kill("SIGKILL");
+        await b.exited;
+        admin.stop();
+      }
+    },
+    BOOT_TIMEOUT_MS,
+  );
+
+  it(
+    "the chat runner dispatches codex to the Codex runner registered at boot, in its own session namespace",
+    async () => {
+      let replyBody = "";
+      const admin = startFakeAdmin({
+        [`GET /agents/${AGENT_ID}/config`]: () =>
+          Response.json({
+            ...BUNDLE,
+            env: { ...BUNDLE.env, SHIPWRIGHT_AGENT_RUNTIME: "codex" },
+          }),
+        "GET /threads": () =>
+          Response.json({ threads: [{ id: "t1" }], total: 1 }),
+        "POST /threads/t1/messages/claim": () =>
+          Response.json({ id: "m1", threadId: "t1", body: "hello" }),
+        "POST /threads/t1/messages/m1/reply": async (req) => {
+          replyBody = await req.text();
+          return Response.json({});
+        },
+      });
+      const b = bootAgent({
+        ...adminEnv(admin),
+        SHIPWRIGHT_CHAT_SERVICE_URL: admin.url,
+        SHIPWRIGHT_CHAT_SERVICE_TOKEN: "chat-token",
+        SHIPWRIGHT_CHAT_POLL_INTERVAL_MS: "200",
+        PATH: stubCodexPath(),
+      });
+      try {
+        await waitForRequest(admin, "POST /threads/t1/messages/m1/reply");
+        expect(b.output()).not.toContain("no codex adapter is available");
+        expect(replyBody).toContain(STUB_CODEX_TEXT);
+        // The thread id lands under the codex namespace of chat-sessions.json.
+        const chatSessions = JSON.parse(
+          readFileSync(
+            join(tmpRoot, "agent-home", "chat-sessions.json"),
+            "utf8",
+          ),
+        ) as Record<string, unknown>;
+        expect(Object.keys(chatSessions)).toEqual(["codex:chat:t1"]);
+        expect(JSON.stringify(chatSessions)).toContain("stub-thread-1");
       } finally {
         b.proc.kill("SIGKILL");
         await b.exited;
@@ -537,6 +1073,125 @@ describe("startAgent — failure paths are non-fatal", () => {
         await b.waitFor("[cron-sync] failed to fetch cron jobs:");
         const health = await fetch(`http://127.0.0.1:${b.healthPort}/health`);
         expect(health.status).toBe(200);
+      } finally {
+        b.proc.kill("SIGKILL");
+        await b.exited;
+        admin.stop();
+      }
+    },
+    BOOT_TIMEOUT_MS,
+  );
+});
+
+/**
+ * A `codex` stub with state that changes mid-run. `plugin list` reports
+ * shipwright@shipwright at 1.0.0 until `mode` flips: "count" flips on the 2nd
+ * list call, "marker" flips once `plugin add` has run.
+ */
+function writeStatefulCodexStub(mode: "count" | "marker"): string {
+  const stubBin = join(tmpRoot, "stub-bin");
+  mkdirSync(stubBin, { recursive: true });
+  const state = join(tmpRoot, "codex-state");
+  mkdirSync(state, { recursive: true });
+  const list = (v: string) =>
+    `echo '{"installed":[{"pluginId":"shipwright@shipwright","version":"${v}","installedPath":"/tmp/x/${v}"}]}'`;
+  const body =
+    mode === "count"
+      ? `if [ "$1 $2" = "plugin list" ]; then
+  echo x >> ${state}/lists
+  if [ "$(wc -l < ${state}/lists)" -ge 2 ]; then ${list("2.0.0")}; else ${list("1.0.0")}; fi
+  exit 0
+fi`
+      : `if [ "$1 $2" = "plugin add" ]; then
+  touch ${state}/added
+  echo '{"name":"shipwright","marketplaceName":"shipwright","version":"2.0.0","installedPath":"/tmp/x/2.0.0"}'
+  exit 0
+fi
+if [ "$1 $2" = "plugin list" ]; then
+  if [ -f ${state}/added ]; then ${list("2.0.0")}; else ${list("1.0.0")}; fi
+  exit 0
+fi`;
+  const stub = join(stubBin, "codex");
+  writeFileSync(
+    stub,
+    `#!/bin/sh
+if [ "$1" = "--version" ]; then echo "codex-cli 9.9.9"; exit 0; fi
+${body}
+echo '{}'
+`,
+  );
+  chmodSync(stub, 0o755);
+  return stubBin;
+}
+
+describe("startAgent — /health plugin fields after install", () => {
+  it(
+    "boot reloads the active codex manager so /health reports the post-install version",
+    async () => {
+      // No admin: only the boot-time install + refresh can populate /health.
+      const stubBin = writeStatefulCodexStub("count");
+      const b = bootAgent({
+        SHIPWRIGHT_AGENT_RUNTIME: "codex",
+        PATH: `${stubBin}:${process.env.PATH ?? ""}`,
+      });
+      try {
+        await b.waitFor("[agent] default plugin install complete");
+        const res = await fetch(`http://127.0.0.1:${b.healthPort}/health`);
+        const body = await res.json();
+        expect(body.pluginRuntime).toBe("codex");
+        expect(body.plugins).toEqual({ "shipwright@shipwright": "2.0.0" });
+      } finally {
+        b.proc.kill("SIGKILL");
+        await b.exited;
+      }
+    },
+    BOOT_TIMEOUT_MS,
+  );
+
+  it(
+    "a config-sync plugin install reloads the active manager before /health reads it",
+    async () => {
+      const stubBin = writeStatefulCodexStub("marker");
+      let calls = 0;
+      const admin = startFakeAdmin({
+        [`GET /agents/${AGENT_ID}/config`]: () => {
+          calls++;
+          return Response.json({
+            ...BUNDLE,
+            env: { ...BUNDLE.env, SHIPWRIGHT_AGENT_RUNTIME: "codex" },
+            // Only after the first tick, so boot alone never installs it.
+            plugins:
+              calls > 2
+                ? [{ plugin: "shipwright", marketplace: "shipwright" }]
+                : [],
+          });
+        },
+      });
+      const b = bootAgent(
+        {
+          ...adminEnv(admin),
+          SHIPWRIGHT_AGENT_RUNTIME: "codex",
+          PATH: `${stubBin}:${process.env.PATH ?? ""}`,
+        },
+        { syncIntervalMs: 200 },
+      );
+      try {
+        await b.waitFor("[agent] health server on port");
+        let body: Record<string, unknown> = {};
+        const deadline = Date.now() + 15_000;
+        while (Date.now() < deadline) {
+          const res = await fetch(`http://127.0.0.1:${b.healthPort}/health`);
+          body = await res.json();
+          if (
+            (body.plugins as Record<string, unknown> | undefined)?.[
+              "shipwright@shipwright"
+            ] === "2.0.0"
+          )
+            break;
+          await Bun.sleep(100);
+        }
+        expect(body.pluginRuntime).toBe("codex");
+        expect(body.plugins).toEqual({ "shipwright@shipwright": "2.0.0" });
       } finally {
         b.proc.kill("SIGKILL");
         await b.exited;

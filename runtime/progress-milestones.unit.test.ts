@@ -9,7 +9,8 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { phaseForBlock } from "./progress-milestones.ts";
+import type { ProgressPhase } from "@app-vitals/agent-lib/progress-phases";
+import { neutralToolName, phaseForBlock } from "./progress-milestones.ts";
 
 describe("phaseForBlock — thinking / text blocks", () => {
   test("maps a thinking block to the thinking phase", () => {
@@ -74,7 +75,7 @@ describe("phaseForBlock — running tools", () => {
 });
 
 describe("phaseForBlock — delegating tools", () => {
-  for (const name of ["Agent", "Task"]) {
+  for (const name of ["Agent", "Task", "AgentWait"]) {
     test(`maps ${name} to the delegating phase`, () => {
       expect(phaseForBlock({ type: "tool_use", name, input: {} })).toBe(
         "delegating",
@@ -184,5 +185,52 @@ describe("phaseForBlock — never reads block.input", () => {
 
     expect(accessed).toBe(false);
     expect(phase).toBe("tool");
+  });
+});
+
+describe("neutralToolName", () => {
+  test.each<[string, ProgressPhase]>([
+    ["command_execution", "running"],
+    ["file_change", "editing"],
+    ["web_search", "web"],
+  ])("%s maps to phase %s", (kind, phase) => {
+    const name = neutralToolName(kind);
+    expect(phaseForBlock({ type: "tool_use", name })).toBe(phase);
+  });
+
+  test("mcp_tool_call sanitizes identifiers and falls to the generic phase", () => {
+    const name = neutralToolName("mcp_tool_call", "git hub", "list.prs");
+    expect(name).toBe("mcp__git_hub__list_prs");
+    expect(phaseForBlock({ type: "tool_use", name })).toBe("tool");
+  });
+
+  test("collab_tool_call maps spawn/wait to delegating names", () => {
+    expect(neutralToolName("collab_tool_call", undefined, "spawn_agent")).toBe(
+      "Agent",
+    );
+    expect(neutralToolName("collab_tool_call", undefined, "wait")).toBe(
+      "AgentWait",
+    );
+    expect(
+      neutralToolName("collab_tool_call", undefined, "close_agent"),
+    ).toBeUndefined();
+  });
+
+  test("mcp_tool_call on server multi_agent_v1 maps spawn/wait like collab", () => {
+    expect(
+      neutralToolName("mcp_tool_call", "multi_agent_v1", "spawn_agent"),
+    ).toBe("Agent");
+    expect(neutralToolName("mcp_tool_call", "multi_agent_v1", "wait")).toBe(
+      "AgentWait",
+    );
+    // Other multi_agent_v1 tools keep their MCP name (generic phase).
+    expect(
+      neutralToolName("mcp_tool_call", "multi_agent_v1", "close_agent"),
+    ).toBe("mcp__multi_agent_v1__close_agent");
+  });
+
+  test("non-tool kinds have no name", () => {
+    expect(neutralToolName("agent_message")).toBeUndefined();
+    expect(neutralToolName(undefined)).toBeUndefined();
   });
 });

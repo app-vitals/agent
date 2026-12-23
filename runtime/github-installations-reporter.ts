@@ -20,7 +20,6 @@ import type {
   InstallationsSnapshot,
 } from "./github-installations.ts";
 import type { RepoAccessEntry, RepoAccessProbe } from "./repo-access-probe.ts";
-import type { CredentialHelperCheck } from "./setup-github-auth.ts";
 
 export const INSTALLATIONS_HEARTBEAT_MS = 30 * 60 * 1000;
 const REQUEST_TIMEOUT_MS = 10_000;
@@ -44,22 +43,7 @@ const REASON_TEXT: Record<NonNullable<InstallationState["reason"]>, string> = {
   mint_rejected: "installation token mint rejected",
 };
 
-/** Constant on purpose: the helper path and raw check reason stay off the wire. */
-export const CREDENTIAL_HELPER_BROKEN_TEXT = "git credential helper not found";
-
-function toReported(
-  i: InstallationState,
-  helperBroken: boolean,
-): ReportedInstallation {
-  if (helperBroken && !i.shadowed) {
-    return {
-      owner: i.owner ?? "unknown",
-      installationId: i.id,
-      state: "broken",
-      ...(i.appId ? { appId: i.appId } : {}),
-      lastError: CREDENTIAL_HELPER_BROKEN_TEXT,
-    };
-  }
+function toReported(i: InstallationState): ReportedInstallation {
   return {
     owner: i.owner ?? "unknown",
     installationId: i.id,
@@ -81,11 +65,6 @@ interface HttpGitHubInstallationsReporterOptions {
    * scope change); the reporter just merges whatever it returns into the PUT.
    */
   repoAccessProbe?: RepoAccessProbe;
-  /**
-   * CHP-1.3: evaluated on every report so the broken state clears itself once
-   * the helper is fixed. A failing check marks every installation broken.
-   */
-  checkCredentialHelper?: () => CredentialHelperCheck;
 }
 
 export class HttpGitHubInstallationsReporter
@@ -106,10 +85,7 @@ export class HttpGitHubInstallationsReporter
 
   async report(snapshot: InstallationsSnapshot): Promise<void> {
     try {
-      const helperBroken = this.opts.checkCredentialHelper?.().ok === false;
-      const installations = snapshot.installations.map((i) =>
-        toReported(i, helperBroken),
-      );
+      const installations = snapshot.installations.map(toReported);
       const signature = JSON.stringify(installations);
       const probed = await this.opts.repoAccessProbe?.run();
       if (probed) this.lastRepos = probed;

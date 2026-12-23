@@ -9,17 +9,17 @@
 
 export type GithubAppsState = "both" | "lookup_only" | "lookup_missing";
 
-/** Resolves the state for an account; undefined account = deployment-wide. */
+/** Resolves the state for an account's own Apps; undefined account = none configured. */
 export type GithubAppsStateFn = (
   accountId?: string | null,
 ) => Promise<GithubAppsState>;
 
 /** Lookup-only: repo access is visible, the installer-dependent surfaces are not. */
-export const LOOKUP_ONLY_REASON =
+export const LOOKUP_ONLY_REASON: string =
   "Only the lookup GitHub App is configured, so repo access is visible but Sync and the agent App's installation repos need an enterprise installer App (GitHub Enterprise Cloud).";
 
 /** Lookup App missing (with or without the installer App). */
-export const LOOKUP_MISSING_REASON =
+export const LOOKUP_MISSING_REASON: string =
   "The lookup GitHub App is not configured, so repo access cannot be checked. Configure the lookup App first.";
 
 export const GITHUB_APPS_STATE_REASONS: Record<

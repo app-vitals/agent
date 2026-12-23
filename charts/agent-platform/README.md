@@ -6,7 +6,7 @@ It renders nothing on its own; consumers add it as a dependency (see [docs/libra
 ```yaml
 dependencies:
   - name: agent-platform
-    version: 0.4.0
+    version: 0.6.0
     repository: https://app-vitals.github.io/agent
 ```
 
@@ -51,6 +51,13 @@ release-derived names are whatever the consumer defines.
   `agent.claudePolicy.configMapName`, `agent.claudePolicy.json`,
   `validate`, `validate.claudePolicy`, `validate.anthropicFederation`,
   `validate.templateSeed`
+
+## Console origin check
+
+`admin.consoleOriginCheck` (`off` or `enforce`; empty uses the service default, `enforce`) sets
+`SHIPWRIGHT_ADMIN_CONSOLE_ORIGIN_CHECK`: the same-origin check on the console's cookie-authenticated
+POST/PUT/PATCH/DELETE routes. A leftover `log` is enforced, with a startup warning. Set
+`admin.appBaseUrl` when the public origin differs from the request host (`enforce` is the default; `off` opts out).
 
 ## Manifests
 
@@ -112,7 +119,10 @@ off). A consumer calls it from a one-line file under its own `templates/`, e.g.
 - Chat (`chat.enabled`): `chat.deployment`, `chat.service`, `chat.secret`,
   `chat.serviceaccount`, `chat.pdb`
 - Whisper (`agent.voice.enabled`, provider `whisper`): `whisper.deployment`,
-  `whisper.service`
+  `whisper.service`. The pod runs non-root with `HOME=/cache` on an `emptyDir`
+  and a readiness probe on `GET /health`, so an `agent.voice.whisper.image`
+  override must serve `/health` (the default is
+  `ghcr.io/app-vitals/mirror/onerahmet/openai-whisper-asr-webservice:v2.0.1`).
 - Voice (`agent.voice.enabled`): `voice.secret`
 
 They read the consumer's `chat.*`, `agent.voice.*`, `cloudSqlProxy.*`,
@@ -130,12 +140,17 @@ Same one-line-stub pattern; each renders nothing when its own guard is off:
 - cert-manager: `certificate`, `certManagerIssuer`, `certManagerBootstrapJob`,
   `certManagerBootstrapRbac`
 - Policy: `tenantNetworkPolicy`* (`selfServe.networkPolicy.enabled`),
+  `servicesNetworkPolicies` (`networkPolicy.services.enabled`: ingress-only policy per
+  enabled admin/chat/whisper; `networkPolicy.services.extraIngress` peers on every policy;
+  `networkPolicy.services.exposureNamespace` overrides the ingress/gateway namespace) and
+  the reusable `serviceNetworkPolicy` (args `context`, `component`, `ports`, `fromAdmin`,
+  `fromAgents`, `fromExposure`) for consumer services,
   `securityGroupPolicy` (`awsSecurityGroupPolicy.enabled`)
 - Bundled PostgreSQL: `postgresql.initdbConfigMap`*, `postgresql.dbBootstrapJob`
 - `notes`* — the whole NOTES.txt body; also runs `agent-platform.validate`
 
 They read the consumer's `networking.*`, `tls.*`, `selfServe.*`,
-`awsSecurityGroupPolicy.*`, `postgresql.*`, `dbBootstrap.*`, `cert-manager`,
+`awsSecurityGroupPolicy.*`, `networkPolicy.services.*`, `postgresql.*`, `dbBootstrap.*`, `cert-manager`,
 `ingress-nginx`, `traefik`, `admin.*`, `chat.*`, `auth.*` and `agent.*` values.
 
 ## Extension lists

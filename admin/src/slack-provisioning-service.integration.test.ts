@@ -22,6 +22,7 @@ import {
 import type { AppManifest } from "./slack-provisioning-client.ts";
 import { SlackProvisioningService } from "./slack-provisioning-service.ts";
 import type { SpecialtyTypeResolver } from "./specialty-types.ts";
+import { defaultAccountId } from "./test-support/fixture-account.ts";
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -130,6 +131,7 @@ function makeService(opts?: {
   } | null>;
   getDetail?: () => Promise<AgentDetail | null>;
   slackConfigTokens?: SlackConfigTokenResolver;
+  runtimeCredentials?: FakeRuntimeCredentials;
 }): SlackProvisioningService {
   const patchCalls = opts?.patchCalls ?? [];
   const reconcileCalls = opts?.reconcileCalls ?? [];
@@ -197,7 +199,26 @@ function makeService(opts?: {
     ...(opts?.slackConfigTokens
       ? { slackConfigTokens: opts.slackConfigTokens }
       : {}),
+    runtimeCredentials:
+      opts?.runtimeCredentials ?? new FakeRuntimeCredentials(),
   });
+}
+
+/** In-memory runtime credential record double: records every set() call. */
+class FakeRuntimeCredentials {
+  readonly setCalls: Array<{
+    agentId: string;
+    values: Record<string, string>;
+  }> = [];
+  constructor(private stored: string[] = []) {}
+  async names(): Promise<string[]> {
+    return [...this.stored];
+  }
+  async set(agentId: string, values: Record<string, string>) {
+    this.setCalls.push({ agentId, values });
+    this.stored = [...new Set([...this.stored, ...Object.keys(values)])];
+    return this.stored.map((name) => ({ name, updatedAt: "" }));
+  }
 }
 
 /** Records the token each createAppManifest call received; can reject the first. */
@@ -218,18 +239,18 @@ class TokenRecordingSlackClient extends RecordedSlackClient {
 }
 
 /** Stored-token resolver double: `scopes` are the rows that exist; mints sequential tokens. */
-function makeStoredResolver(scopes: Array<string | null>) {
+/**
+ * Stored-token resolver double: `scopes` are the accounts with a row. Like the
+ * real service there is no deployment-wide default (account-consistency-6.3).
+ */
+function makeStoredResolver(scopes: string[]) {
   const mintedFor: Array<string | null> = [];
   let n = 0;
   const resolver = {
     get: async (a: string | null) =>
-      scopes.includes(a) ? { accountId: a } : null,
+      a && scopes.includes(a) ? { accountId: a } : null,
     resolveForAccount: async (a: string) =>
-      scopes.includes(a)
-        ? { accountId: a }
-        : scopes.includes(null)
-          ? { accountId: null }
-          : null,
+      scopes.includes(a) ? { accountId: a } : null,
     withSlackConfigAccessToken: async <T>(
       scope: string | null,
       fn: (t: string) => Promise<T>,
@@ -433,9 +454,9 @@ describe("SlackProvisioningService.startConnect", () => {
 });
 
 describe("SlackProvisioningService.startConnect — stored Slack config token", () => {
-  it("no pasted token + stored default row → mints a token and creates the app", async () => {
+  it("no pasted token + the account's stored row → mints a token and creates the app", async () => {
     const client = new TokenRecordingSlackClient();
-    const { resolver, mintedFor } = makeStoredResolver([null]);
+    const { resolver, mintedFor } = makeStoredResolver(["acct-1"]);
     const service = makeService({
       slackClient: client,
       getDetail: agentInAccount("acct-1"),
@@ -448,23 +469,30 @@ describe("SlackProvisioningService.startConnect — stored Slack config token", 
     );
     expect(result.ok).toBe(true);
     expect(client.tokens).toEqual(["minted-1"]);
-    expect(mintedFor).toEqual([null]);
+    expect(mintedFor).toEqual(["acct-1"]);
   });
 
-  it("account row overrides the default row", async () => {
-    const { resolver, mintedFor } = makeStoredResolver([null, "acct-1"]);
+  it("another account's row never applies (no inheritance) → today's prefix error", async () => {
+    const client = new TokenRecordingSlackClient();
+    const { resolver, mintedFor } = makeStoredResolver(["acct-2"]);
     const service = makeService({
-      slackClient: new TokenRecordingSlackClient(),
+      slackClient: client,
       getDetail: agentInAccount("acct-1"),
       slackConfigTokens: resolver,
     });
-    await service.startConnect(AGENT_ID, "", CONNECT_SLACK_CALLBACK);
-    expect(mintedFor).toEqual(["acct-1"]);
+    const result = await service.startConnect(
+      AGENT_ID,
+      "",
+      CONNECT_SLACK_CALLBACK,
+    );
+    expect(result.ok).toBe(false);
+    expect(client.tokens).toEqual([]);
+    expect(mintedFor).toEqual([]);
   });
 
   it("a pasted token wins and the resolver is not used", async () => {
     const client = new TokenRecordingSlackClient();
-    const { resolver, mintedFor } = makeStoredResolver([null]);
+    const { resolver, mintedFor } = makeStoredResolver(["acct-1"]);
     const service = makeService({
       slackClient: client,
       slackConfigTokens: resolver,
@@ -481,7 +509,7 @@ describe("SlackProvisioningService.startConnect — stored Slack config token", 
 
   it("a pasted token still needs the xoxe.xoxp- prefix even when a stored token exists", async () => {
     const client = new TokenRecordingSlackClient();
-    const { resolver } = makeStoredResolver([null]);
+    const { resolver } = makeStoredResolver(["acct-1"]);
     const service = makeService({
       slackClient: client,
       slackConfigTokens: resolver,
@@ -510,9 +538,10 @@ describe("SlackProvisioningService.startConnect — stored Slack config token", 
 
   it("token_revoked on the manifest call → one forced rotate + retry succeeds", async () => {
     const client = new TokenRecordingSlackClient("token_revoked");
-    const { resolver, mintedFor } = makeStoredResolver([null]);
+    const { resolver, mintedFor } = makeStoredResolver(["acct-1"]);
     const service = makeService({
       slackClient: client,
+      getDetail: agentInAccount("acct-1"),
       slackConfigTokens: resolver,
     });
     const result = await service.startConnect(
@@ -527,7 +556,7 @@ describe("SlackProvisioningService.startConnect — stored Slack config token", 
 
   it("createAppManifest (legacy wizard) mints a token when none is pasted, and prefers a pasted one", async () => {
     const client = new TokenRecordingSlackClient();
-    const { resolver } = makeStoredResolver([null]);
+    const { resolver } = makeStoredResolver(["acct-1"]);
     const service = makeService({
       slackClient: client,
       slackConfigTokens: resolver,
@@ -536,13 +565,13 @@ describe("SlackProvisioningService.startConnect — stored Slack config token", 
       "wiz",
       undefined,
       LEGACY_PROVISION_COMPLETE,
-      null,
+      "acct-1",
     );
     await service.createAppManifest(
       "wiz",
       "xoxe.xoxp-1-p",
       LEGACY_PROVISION_COMPLETE,
-      null,
+      "acct-1",
     );
     expect(client.tokens).toEqual(["minted-1", "xoxe.xoxp-1-p"]);
   });
@@ -552,7 +581,12 @@ describe("SlackProvisioningService.completeConnect", () => {
   it("valid state token + code → exchanges OAuth code (cassette) and stores SLACK_BOT_TOKEN, returns needs_app_token", async () => {
     const patchCalls: PatchCall[] = [];
     const updateFieldsCalls: UpdateFieldsCall[] = [];
-    const service = makeService({ patchCalls, updateFieldsCalls });
+    const runtimeCredentials = new FakeRuntimeCredentials();
+    const service = makeService({
+      patchCalls,
+      updateFieldsCalls,
+      runtimeCredentials,
+    });
     const token = await makeProvisionStateToken();
 
     const result = await service.completeConnect(
@@ -565,11 +599,14 @@ describe("SlackProvisioningService.completeConnect", () => {
     if (result.outcome !== "needs_app_token") throw new Error("wrong outcome");
     expect(result.agentId).toBe(AGENT_ID);
 
-    expect(patchCalls.length).toBe(1);
-    expect(patchCalls[0].env.SLACK_BOT_TOKEN).toBe(
-      "xoxb-test-cassette-bot-token",
-    );
-    expect(patchCalls[0].secretKeys).toContain("SLACK_BOT_TOKEN");
+    expect(runtimeCredentials.setCalls).toEqual([
+      {
+        agentId: AGENT_ID,
+        values: { SLACK_BOT_TOKEN: "xoxb-test-cassette-bot-token" },
+      },
+    ]);
+    // The env bundle is never written.
+    expect(patchCalls).toEqual([]);
   });
 
   it("valid state token + code → resolves the bot's own user id via auth.test (cassette) and persists it via agentService.updateFields", async () => {
@@ -600,20 +637,16 @@ describe("SlackProvisioningService.completeConnect", () => {
     });
   });
 
-  it("reinstall (SLACK_APP_TOKEN already set) → returns reinstalled outcome, still resolves and persists slackId via auth.test", async () => {
+  it("reinstall (SLACK_APP_TOKEN already in the record) → returns reinstalled outcome, still resolves and persists slackId via auth.test", async () => {
     const patchCalls: PatchCall[] = [];
     const updateFieldsCalls: UpdateFieldsCall[] = [];
     const service = makeService({
       patchCalls,
       updateFieldsCalls,
-      getConfigBundle: async () => ({
-        env: {
-          SLACK_BOT_TOKEN: "xoxb-old",
-          SLACK_APP_TOKEN: "xapp-existing",
-        },
-        agentId: AGENT_ID,
-        allowedTools: [],
-      }),
+      runtimeCredentials: new FakeRuntimeCredentials([
+        "SLACK_BOT_TOKEN",
+        "SLACK_APP_TOKEN",
+      ]),
     });
     const token = await makeProvisionStateToken();
 
@@ -633,6 +666,56 @@ describe("SlackProvisioningService.completeConnect", () => {
       slackId: "U0AALR8M69X",
       slackTeamId: "T0123456789",
     });
+  });
+
+  it("stores SLACK_BOT_TOKEN in the record only, never the env bundle", async () => {
+    const patchCalls: PatchCall[] = [];
+    const runtimeCredentials = new FakeRuntimeCredentials();
+    const service = makeService({ patchCalls, runtimeCredentials });
+
+    const result = await service.completeConnect(
+      await makeProvisionStateToken(),
+      "valid-oauth-code",
+      CONNECT_SLACK_CALLBACK,
+    );
+
+    expect(result.outcome).toBe("needs_app_token");
+    expect(runtimeCredentials.setCalls).toEqual([
+      {
+        agentId: AGENT_ID,
+        values: { SLACK_BOT_TOKEN: "xoxb-test-cassette-bot-token" },
+      },
+    ]);
+    expect(patchCalls).toEqual([]);
+  });
+
+  it("reinstall detected from the record alone (bundle has no SLACK_APP_TOKEN)", async () => {
+    const service = makeService({
+      runtimeCredentials: new FakeRuntimeCredentials(["SLACK_APP_TOKEN"]),
+    });
+    const result = await service.completeConnect(
+      await makeProvisionStateToken(),
+      "valid-oauth-code",
+      CONNECT_SLACK_CALLBACK,
+    );
+    expect(result.outcome).toBe("reinstalled");
+  });
+
+  it("a bundle SLACK_APP_TOKEN does not make a connect a reinstall (the runtime ignores it)", async () => {
+    const service = makeService({
+      runtimeCredentials: new FakeRuntimeCredentials(),
+      getConfigBundle: async () => ({
+        env: { SLACK_APP_TOKEN: "xapp-bundle" },
+        agentId: AGENT_ID,
+        allowedTools: [],
+      }),
+    });
+    const result = await service.completeConnect(
+      await makeProvisionStateToken(),
+      "valid-oauth-code",
+      CONNECT_SLACK_CALLBACK,
+    );
+    expect(result.outcome).toBe("needs_app_token");
   });
 
   it("missing state cookie → invalid_state outcome, no Slack call, no env write", async () => {
@@ -787,7 +870,12 @@ describe("SlackProvisioningService.saveAppToken", () => {
   it("valid xapp- token → stores SLACK_APP_TOKEN and reconciles system crons", async () => {
     const patchCalls: PatchCall[] = [];
     const reconcileCalls: string[] = [];
-    const service = makeService({ patchCalls, reconcileCalls });
+    const runtimeCredentials = new FakeRuntimeCredentials();
+    const service = makeService({
+      patchCalls,
+      reconcileCalls,
+      runtimeCredentials,
+    });
 
     const result = await service.saveAppToken(
       AGENT_ID,
@@ -798,11 +886,39 @@ describe("SlackProvisioningService.saveAppToken", () => {
     if (!result.ok) throw new Error("expected ok result");
     expect(result.agentId).toBe(AGENT_ID);
 
-    expect(patchCalls.length).toBe(1);
-    expect(patchCalls[0].env.SLACK_APP_TOKEN).toBe(
+    expect(runtimeCredentials.setCalls).toEqual([
+      {
+        agentId: AGENT_ID,
+        values: { SLACK_APP_TOKEN: "xapp-1-TEST-fake-socket-token" },
+      },
+    ]);
+    expect(patchCalls).toEqual([]);
+    expect(reconcileCalls).toContain(AGENT_ID);
+  });
+
+  it("stores SLACK_APP_TOKEN in the record only, never the env bundle", async () => {
+    const patchCalls: PatchCall[] = [];
+    const reconcileCalls: string[] = [];
+    const runtimeCredentials = new FakeRuntimeCredentials();
+    const service = makeService({
+      patchCalls,
+      reconcileCalls,
+      runtimeCredentials,
+    });
+
+    const result = await service.saveAppToken(
+      AGENT_ID,
       "xapp-1-TEST-fake-socket-token",
     );
-    expect(patchCalls[0].secretKeys).toContain("SLACK_APP_TOKEN");
+
+    expect(result.ok).toBe(true);
+    expect(runtimeCredentials.setCalls).toEqual([
+      {
+        agentId: AGENT_ID,
+        values: { SLACK_APP_TOKEN: "xapp-1-TEST-fake-socket-token" },
+      },
+    ]);
+    expect(patchCalls).toEqual([]);
     expect(reconcileCalls).toContain(AGENT_ID);
   });
 
@@ -861,7 +977,12 @@ describeDbOrSkip(
       await prisma.agentEnv.deleteMany();
       await prisma.agent.deleteMany();
       await prisma.agent.create({
-        data: { id: AGENT_ID, name: "Test Agent", slackId: "UOLD" },
+        data: {
+          accountId: await defaultAccountId(prisma),
+          id: AGENT_ID,
+          name: "Test Agent",
+          slackId: "UOLD",
+        },
       });
     });
 
@@ -888,6 +1009,7 @@ describeDbOrSkip(
         sessionSecret: SESSION_SECRET,
         appBaseUrl: APP_BASE_URL,
         secretEnvVars: new Set(["SLACK_BOT_TOKEN", "SLACK_APP_TOKEN"]),
+        runtimeCredentials: new FakeRuntimeCredentials(),
       });
     }
 

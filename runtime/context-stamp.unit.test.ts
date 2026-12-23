@@ -2,8 +2,10 @@ import { describe, expect, test } from "bun:test";
 import {
   type ContextStampDeps,
   computeContextStamp,
+  createContextStampReader,
   extractImports,
   hasPathsFrontmatter,
+  instructionFiles,
   tryComputeContextStamp,
 } from "./context-stamp.ts";
 
@@ -155,5 +157,70 @@ describe("computeContextStamp", () => {
     expect(tryComputeContextStamp(makeDeps({}))?.contextFingerprint).toMatch(
       /^[0-9a-f]{12}$/,
     );
+  });
+});
+
+describe("instructionFiles", () => {
+  test("claude hashes CLAUDE.md, codex hashes the workspace and global AGENTS.md", () => {
+    expect(instructionFiles("claude", "/ws")).toEqual(["/ws/CLAUDE.md"]);
+    expect(instructionFiles("codex", "/ws", "/home/.codex")).toEqual([
+      "/ws/AGENTS.md",
+      "/home/.codex/AGENTS.md",
+    ]);
+    expect(instructionFiles("codex", "/ws")).toEqual(["/ws/AGENTS.md"]);
+  });
+});
+
+describe("computeContextStamp runtime selection", () => {
+  const fp = (files: Record<string, string>, o: Partial<ContextStampDeps>) =>
+    computeContextStamp(makeDeps(files, o)).contextFingerprint;
+
+  test("codex ignores CLAUDE.md and follows AGENTS.md", () => {
+    const codex = { runtime: "codex" as const };
+    const base = fp({ "/ws/AGENTS.md": "a", "/ws/CLAUDE.md": "x" }, codex);
+    expect(fp({ "/ws/AGENTS.md": "a", "/ws/CLAUDE.md": "y" }, codex)).toBe(
+      base,
+    );
+    expect(fp({ "/ws/AGENTS.md": "b", "/ws/CLAUDE.md": "x" }, codex)).not.toBe(
+      base,
+    );
+  });
+
+  test("codex also hashes the global AGENTS.md", () => {
+    const o = { runtime: "codex" as const, codexHome: "/h/.codex" };
+    const a = fp({ "/ws/AGENTS.md": "a", "/h/.codex/AGENTS.md": "1" }, o);
+    const b = fp({ "/ws/AGENTS.md": "a", "/h/.codex/AGENTS.md": "2" }, o);
+    expect(a).not.toBe(b);
+  });
+
+  test("claude ignores AGENTS.md and the default is claude", () => {
+    const a = fp({ "/ws/CLAUDE.md": "c", "/ws/AGENTS.md": "1" }, {});
+    const b = fp({ "/ws/CLAUDE.md": "c", "/ws/AGENTS.md": "2" }, {});
+    expect(a).toBe(b);
+    expect(fp({ "/ws/CLAUDE.md": "c" }, { runtime: "claude" })).toBe(a);
+  });
+});
+
+describe("createContextStampReader plugin version", () => {
+  const base = { workspace: "/nonexistent-ws", claudeCodeVersion: () => null };
+  test("uses the injected installed-version reader", () => {
+    const stamp = createContextStampReader({
+      ...base,
+      pluginVersion: () => "4.5.6",
+    })();
+    expect(stamp?.pluginVersion).toBe("4.5.6");
+  });
+  test("a throwing version reader is fail-soft (null version, still stamped)", () => {
+    const stamp = createContextStampReader({
+      ...base,
+      pluginVersion: () => {
+        throw new Error("boom");
+      },
+    })();
+    expect(stamp?.pluginVersion).toBeNull();
+    expect(stamp?.contextFingerprint).toHaveLength(12);
+  });
+  test("no version source yields a null version", () => {
+    expect(createContextStampReader(base)()?.pluginVersion).toBeNull();
   });
 });

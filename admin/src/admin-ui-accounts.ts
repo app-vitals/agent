@@ -27,6 +27,11 @@ import type { SettingsNav } from "./admin-ui-settings-layout.ts";
 import { reconcileAgentAfterAccountChange } from "./agent-account-assignment.ts";
 import type { AgentProvisioner } from "./agent-provisioner.ts";
 import type { AgentService } from "./agents.ts";
+import {
+  auditAccountChange,
+  auditMemberChange,
+} from "./audit-membership-detail.ts";
+import { auditDetail } from "./audit-middleware.ts";
 import { UnprocessableEntityError } from "./errors.ts";
 
 export interface AdminAccountsRouteDeps {
@@ -47,11 +52,16 @@ export interface AdminAccountsRouteDeps {
     "listByAccount" | "getByEmail" | "add" | "remove" | "promote" | "demote"
   >;
   invites: Pick<AccountInviteService, "listPending">;
-  /** SSP-5.3: assign/unassign agents (admin only). */
+  /** SSP-5.3: assign agents (admin only). */
   agents: Pick<AgentService, "getDetail" | "updateFields">;
   provisioner: Pick<AgentProvisioner, "reconcile">;
   /** Settings sidebar nav (SGL-2.3). */
   settingsNav?: SettingsNav;
+  /** Navbar account selection (undefined = all accounts). */
+  selectedAccountId?: (
+    c: Context<AdminUIEnv>,
+    accounts: readonly { id: string }[],
+  ) => string | undefined;
   html: (content: string, opts?: { status?: number }) => Response;
 }
 
@@ -80,11 +90,13 @@ export function registerAdminAccountsRoutes(
         );
       }),
     );
+    const selectedAccountId = deps.selectedAccountId?.(c, accounts);
     return deps.html(
       renderAccountsListPage({
         userEmail: c.var.userEmail,
         accounts,
         owners,
+        ...(selectedAccountId ? { selectedAccountId } : {}),
         ...(deps.settingsNav ? { nav: deps.settingsNav } : {}),
       }),
     );
@@ -128,7 +140,13 @@ export function registerAdminAccountsRoutes(
    */
   function action(
     path: string,
-    run: (args: { id: string; form: FormData }) => Promise<string | undefined>,
+    run: (args: {
+      c: Context<AdminUIEnv>;
+      id: string;
+      form: FormData;
+      /** Snapshot of the account before the action. */
+      before: Record<string, unknown>;
+    }) => Promise<string | undefined>,
   ): void {
     app.post(
       `${ADMIN_ACCOUNTS_PATH}/:id/${path}`,
@@ -136,7 +154,9 @@ export function registerAdminAccountsRoutes(
       requireAdmin,
       async (c) => {
         const id = c.req.param("id");
-        if (!(await deps.accounts.getWithCounts(id))) return notFound();
+        const existing = await deps.accounts.getWithCounts(id);
+        if (!existing) return notFound();
+        const before = { ...existing } as Record<string, unknown>;
         let form = new FormData();
         try {
           form = await c.req.formData();
@@ -144,7 +164,7 @@ export function registerAdminAccountsRoutes(
           // malformed body — treated as empty fields below
         }
         try {
-          const error = await run({ id, form });
+          const error = await run({ c, id, form, before });
           if (error) return renderDetail(c, id, error, 400);
         } catch (err) {
           if (err instanceof LastOwnerError) {
@@ -168,7 +188,7 @@ export function registerAdminAccountsRoutes(
   const field = (form: FormData, name: string) =>
     (form.get(name)?.toString() ?? "").trim();
 
-  action("update", async ({ id, form }) => {
+  action("update", async ({ c, id, form, before }) => {
     const name = field(form, "name");
     if (!name) return "Account name is required.";
     if (name.length > MAX_NAME_LENGTH) {
@@ -187,23 +207,32 @@ export function registerAdminAccountsRoutes(
         return "Trial expiry must be a valid date.";
       }
     }
-    await deps.lifecycle.update(id, {
+    const data = {
       name,
       maxAgents,
       plan: field(form, "plan") || null,
       trialExpiresAt,
-    });
+    };
+    await deps.lifecycle.update(id, data);
+    auditAccountChange(c, before, data, [
+      "name",
+      "maxAgents",
+      "plan",
+      "trialExpiresAt",
+    ]);
     return undefined;
   });
 
-  action("suspend", async ({ id }) => {
+  action("suspend", async ({ c, id, before }) => {
     await deps.lifecycle.update(id, { status: "suspended" });
+    auditAccountChange(c, before, { status: "suspended" }, ["status"]);
     return undefined;
   });
 
-  action("reactivate", async ({ id }) => {
+  action("reactivate", async ({ c, id, before }) => {
     try {
       await deps.lifecycle.update(id, { status: "active" });
+      auditAccountChange(c, before, { status: "active" }, ["status"]);
     } catch (err) {
       if (err instanceof UnprocessableEntityError) return err.message;
       throw err;
@@ -211,10 +240,10 @@ export function registerAdminAccountsRoutes(
     return undefined;
   });
 
-  /** SSP-5.3: set (accountId) or clear (null) Agent.accountId, then reconcile. */
+  /** SSP-5.3: set Agent.accountId, then reconcile. */
   async function setAgentAccount(
     agentId: string,
-    accountId: string | null,
+    accountId: string,
   ): Promise<undefined> {
     const updated = await deps.agents.updateFields(agentId, { accountId });
     // The change is committed; a reconcile failure is logged, not surfaced as
@@ -227,25 +256,17 @@ export function registerAdminAccountsRoutes(
     return undefined;
   }
 
-  action("agents/assign", async ({ id, form }) => {
+  action("agents/assign", async ({ c, id, form }) => {
     const agentId = field(form, "agentId");
     if (!agentId) return "Agent ID is required.";
     if (!(await deps.agents.getDetail(agentId))) {
       return `Agent ${agentId} not found.`;
     }
+    auditDetail(c, { ids: [agentId] });
     return setAgentAccount(agentId, id);
   });
 
-  action("agents/unassign", async ({ id, form }) => {
-    const agentId = field(form, "agentId");
-    const agent = await deps.agents.getDetail(agentId);
-    if (!agent || agent.accountId !== id) {
-      return "Agent is not assigned to this account.";
-    }
-    return setAgentAccount(agentId, null);
-  });
-
-  action("members/add", async ({ id, form }) => {
+  action("members/add", async ({ c, id, form }) => {
     const email = normalizeEmail(field(form, "email"));
     if (!EMAIL_RE.test(email)) return "Enter a valid email address.";
     if (await deps.members.getByEmail(email)) {
@@ -253,19 +274,21 @@ export function registerAdminAccountsRoutes(
     }
     const role = field(form, "role") === "owner" ? "owner" : "member";
     await deps.members.add(id, email, role);
+    auditMemberChange(c, { member: email, before: null, after: role });
     return undefined;
   });
 
-  action("members/remove", async ({ id, form }) => {
-    await deps.members.remove(id, field(form, "email"));
-    return undefined;
-  });
-  action("members/promote", async ({ id, form }) => {
-    await deps.members.promote(id, field(form, "email"));
-    return undefined;
-  });
-  action("members/demote", async ({ id, form }) => {
-    await deps.members.demote(id, field(form, "email"));
-    return undefined;
-  });
+  for (const [op, after] of [
+    ["remove", null],
+    ["promote", "owner"],
+    ["demote", "member"],
+  ] as const) {
+    action(`members/${op}`, async ({ c, id, form }) => {
+      const email = field(form, "email");
+      const held = (await deps.members.getByEmail(email))?.role ?? null;
+      await deps.members[op](id, email);
+      auditMemberChange(c, { member: email, before: held, after });
+      return undefined;
+    });
+  }
 }

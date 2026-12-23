@@ -22,11 +22,11 @@ import {
   discoverBakedMarketplaces,
   ensureAgentHome,
   ensureDotClaudeSymlink,
+  ensureDotCodexSymlink,
   findStalePluginSpecs,
   installPlugins,
   isNewWorkspace,
   loadState,
-  MISE_INSTALL_TIMEOUT_MS,
   runMiseStartup,
   saveState,
   seedFile,
@@ -507,26 +507,18 @@ describe("ensureAgentHome — mise", () => {
     expect(statSync(miseDir).isDirectory()).toBe(true);
   });
 
-  it("seeds workspace/mise.toml on first boot", () => {
+  it("does not seed workspace/mise.toml on first boot", () => {
     ensureAgentHome(testHome);
-    const miseTomPath = join(testHome, "workspace", "mise.toml");
-    expect(existsSync(miseTomPath)).toBe(true);
-    const content = readFileSync(miseTomPath, "utf8");
-    expect(content).toContain("[tools]");
+    expect(existsSync(join(testHome, "workspace", "mise.toml"))).toBe(false);
   });
 
-  it("does not overwrite existing workspace/mise.toml (user edits survive)", () => {
+  it("leaves an existing workspace/mise.toml untouched (user edits survive)", () => {
     ensureAgentHome(testHome);
     const miseTomPath = join(testHome, "workspace", "mise.toml");
-    writeFileSync(
-      miseTomPath,
-      "# custom user content\n[tools]\npython = '3.12'\n",
-      "utf8",
-    );
+    const custom = "# custom user content\n[tools]\npython = '3.12'\n";
+    writeFileSync(miseTomPath, custom, "utf8");
     ensureAgentHome(testHome);
-    const content = readFileSync(miseTomPath, "utf8");
-    expect(content).toContain("python = '3.12'");
-    expect(content).toContain("custom user content");
+    expect(readFileSync(miseTomPath, "utf8")).toBe(custom);
   });
 
   it("seeds workspace/requirements.txt from template on first boot", () => {
@@ -553,13 +545,6 @@ describe("ensureAgentHome — mise", () => {
 
 describe("runMiseStartup", () => {
   const originalMiseDataDir = process.env.MISE_DATA_DIR;
-  const originalMiseCacheDir = process.env.MISE_CACHE_DIR;
-  const originalXdgCacheHome = process.env.XDG_CACHE_HOME;
-  const originalXdgDataHome = process.env.XDG_DATA_HOME;
-  const originalGoPath = process.env.GOPATH;
-  const originalGoModCache = process.env.GOMODCACHE;
-  const originalNpmCache = process.env.npm_config_cache;
-  const originalBunCache = process.env.BUN_INSTALL_CACHE_DIR;
   const originalHome = process.env.HOME;
   const originalPath = process.env.PATH;
 
@@ -567,36 +552,22 @@ describe("runMiseStartup", () => {
     // Isolate HOME to the per-test dir so the ~/.bashrc mise-activate append in
     // runMiseStartup never touches the real developer/CI home.
     process.env.HOME = testHome;
+    delete process.env.MISE_DATA_DIR;
   });
 
   afterEach(() => {
-    // Restore env vars modified by runMiseStartup (and the tests below). A
-    // variable that was unset must be deleted: Bun >= 1.4 turns
-    // `process.env.KEY = undefined` into the string "undefined", which later
-    // tests in the same process then read (e.g. Playwright's cache directory
-    // resolving to "undefined/ms-playwright").
+    // A variable that was unset must be deleted: Bun >= 1.4 turns
+    // `process.env.KEY = undefined` into the string "undefined".
     const restore = (name: string, original: string | undefined) => {
       if (original === undefined) delete process.env[name];
       else process.env[name] = original;
     };
     restore("MISE_DATA_DIR", originalMiseDataDir);
-    restore("MISE_CACHE_DIR", originalMiseCacheDir);
-    restore("XDG_CACHE_HOME", originalXdgCacheHome);
-    restore("XDG_DATA_HOME", originalXdgDataHome);
-    restore("GOPATH", originalGoPath);
-    restore("GOMODCACHE", originalGoModCache);
-    restore("npm_config_cache", originalNpmCache);
-    restore("BUN_INSTALL_CACHE_DIR", originalBunCache);
     restore("HOME", originalHome);
     restore("PATH", originalPath);
   });
 
-  it("sets MISE_DATA_DIR to the PVC path", async () => {
-    mkdirSync(join(testHome, "workspace"), { recursive: true });
-    const mockExec = async () => ({ stdout: "", exitCode: 0 });
-    await runMiseStartup(testHome, mockExec);
-    expect(process.env.MISE_DATA_DIR).toBe(join(testHome, "mise"));
-  });
+  const noopExec = async () => ({ stdout: "", exitCode: 0 });
 
   it("does NOT seed/copy the image mise dir onto the PVC", async () => {
     // node + claude are system binaries (image /usr/bin), not mise tools, so
@@ -607,210 +578,112 @@ describe("runMiseStartup", () => {
     const imageMiseDir = join(testHome, ".local", "share", "mise");
     mkdirSync(join(imageMiseDir, "shims"), { recursive: true });
     writeFileSync(join(imageMiseDir, "shims", "claude"), "image-shim", "utf8");
-    process.env.HOME = testHome;
-    delete process.env.XDG_DATA_HOME;
-    const mockExec = async () => ({ stdout: "", exitCode: 0 });
-    await runMiseStartup(testHome, mockExec);
-    // The image's claude shim must NOT have been copied to the PVC.
+    await runMiseStartup(testHome, noopExec);
     expect(existsSync(join(testHome, "mise", "shims", "claude"))).toBe(false);
   });
 
-  it("pins MISE_CACHE_DIR and XDG_CACHE_HOME to the PVC", async () => {
-    mkdirSync(join(testHome, "workspace"), { recursive: true });
-    const mockExec = async () => ({ stdout: "", exitCode: 0 });
-    await runMiseStartup(testHome, mockExec);
-    expect(process.env.MISE_CACHE_DIR).toBe(join(testHome, "mise", "cache"));
-    expect(process.env.XDG_CACHE_HOME).toBe(join(testHome, "cache"));
-    expect(existsSync(process.env.MISE_CACHE_DIR ?? "")).toBe(true);
-    expect(existsSync(process.env.XDG_CACHE_HOME ?? "")).toBe(true);
-  });
-
-  it("pins the Go, npm and bun caches to the PVC (they ignore XDG)", async () => {
-    mkdirSync(join(testHome, "workspace"), { recursive: true });
-    const mockExec = async () => ({ stdout: "", exitCode: 0 });
-    await runMiseStartup(testHome, mockExec);
-
-    // GOMODCACHE defaults to $GOPATH/pkg/mod, which is under $HOME on the
-    // container's ephemeral overlay — a Terratest module tree there (~1.7GiB)
-    // blows the pod's ephemeral-storage limit and evicts it mid-run.
-    expect(process.env.GOPATH).toBe(join(testHome, "go"));
-    expect(process.env.GOMODCACHE).toBe(join(testHome, "go", "pkg", "mod"));
-    expect(process.env.npm_config_cache).toBe(join(testHome, "cache", "npm"));
-    expect(process.env.BUN_INSTALL_CACHE_DIR).toBe(
-      join(testHome, "cache", "bun"),
-    );
-
-    // Created eagerly so the first tool invocation writes to the PVC rather
-    // than falling back to a default path when the dir is missing.
-    expect(existsSync(process.env.GOMODCACHE ?? "")).toBe(true);
-    expect(existsSync(process.env.npm_config_cache ?? "")).toBe(true);
-    expect(existsSync(process.env.BUN_INSTALL_CACHE_DIR ?? "")).toBe(true);
-  });
-
-  it("leaves CARGO_HOME unset so mise owns the Rust toolchain install", async () => {
-    mkdirSync(join(testHome, "workspace"), { recursive: true });
-    const before = process.env.CARGO_HOME;
-    const mockExec = async () => ({ stdout: "", exitCode: 0 });
-    await runMiseStartup(testHome, mockExec);
-    expect(process.env.CARGO_HOME).toBe(before);
-  });
-
-  it("gives mise install its own longer timeout, not the default subprocess cap", async () => {
-    mkdirSync(join(testHome, "workspace"), { recursive: true });
-    writeFileSync(join(testHome, "workspace", "mise.toml"), "[tools]\n");
-    const calls: Array<{ args: string[]; timeoutMs?: number }> = [];
-    const mockExec = async (
-      _cmd: string,
-      args: string[],
-      opts: { cwd: string; timeoutMs?: number },
-    ) => {
-      calls.push({ args, timeoutMs: opts.timeoutMs });
-      return { stdout: "", exitCode: 0 };
-    };
-    await runMiseStartup(testHome, mockExec);
-    const install = calls.find((c) => c.args[0] === "install");
-    expect(install?.timeoutMs).toBe(MISE_INSTALL_TIMEOUT_MS);
-    expect(MISE_INSTALL_TIMEOUT_MS).toBeGreaterThan(5 * 60 * 1000);
-  });
-
-  it("skips mise install when mise.toml absent", async () => {
-    mkdirSync(join(testHome, "workspace"), { recursive: true });
-    const calls: Array<{ cmd: string; args: string[] }> = [];
-    const mockExec = async (
-      cmd: string,
-      args: string[],
-      _opts: { cwd: string },
-    ) => {
-      calls.push({ cmd, args });
-      return { stdout: "", exitCode: 0 };
-    };
-    await runMiseStartup(testHome, mockExec);
-    const installCalls = calls.filter((c) => c.args.includes("install"));
-    expect(installCalls).toHaveLength(0);
-  });
-
-  it("skips mise install when mise.toml absent (idempotent — execFn called 0 times)", async () => {
-    mkdirSync(join(testHome, "workspace"), { recursive: true });
-    let callCount = 0;
-    const mockExec = async (
-      _cmd: string,
-      _args: string[],
-      _opts: { cwd: string },
-    ) => {
-      callCount++;
-      return { stdout: "", exitCode: 0 };
-    };
-    await runMiseStartup(testHome, mockExec);
-    expect(callCount).toBe(0);
-  });
-
-  it("runs mise trust then mise install when mise.toml present", async () => {
-    mkdirSync(join(testHome, "workspace"), { recursive: true });
-    const miseTomlPath = join(testHome, "workspace", "mise.toml");
-    writeFileSync(miseTomlPath, "[tools]\n", "utf8");
-    const calls: Array<{ cmd: string; args: string[] }> = [];
-    const mockExec = async (
-      cmd: string,
-      args: string[],
-      _opts: { cwd: string },
-    ) => {
-      calls.push({ cmd, args });
-      return { stdout: "", exitCode: 0 };
-    };
-    await runMiseStartup(testHome, mockExec);
-    const trustIdx = calls.findIndex(
-      (c) => c.cmd === "mise" && c.args.includes("trust"),
-    );
-    const installIdx = calls.findIndex(
-      (c) => c.cmd === "mise" && c.args.includes("install"),
-    );
-    expect(trustIdx).toBeGreaterThanOrEqual(0);
-    expect(calls[trustIdx].args).toContain(miseTomlPath);
-    expect(installIdx).toBeGreaterThan(trustIdx);
-  });
-
-  it("prepends MISE_DATA_DIR/shims (PVC path) to process.env.PATH", async () => {
+  it("never runs mise install or mise trust, even when mise.toml is present", async () => {
     mkdirSync(join(testHome, "workspace"), { recursive: true });
     writeFileSync(
       join(testHome, "workspace", "mise.toml"),
-      "[tools]\n",
-      "utf8",
+      '[tools]\nnode = "22"\n',
     );
-    delete process.env.MISE_DATA_DIR;
-    const mockExec = async () => ({ stdout: "", exitCode: 0 });
-    await runMiseStartup(testHome, mockExec);
+    const calls: string[][] = [];
+    await runMiseStartup(testHome, async (cmd, args) => {
+      calls.push([cmd, ...args]);
+      return { stdout: "", exitCode: 0 };
+    });
+    expect(calls.some((c) => c.includes("install"))).toBe(false);
+    expect(calls.some((c) => c.includes("trust"))).toBe(false);
+  });
+
+  it("does not shell out to mise when no mise.toml is declared", async () => {
+    mkdirSync(join(testHome, "workspace"), { recursive: true });
+    const calls: string[][] = [];
+    await runMiseStartup(testHome, async (cmd, args) => {
+      calls.push([cmd, ...args]);
+      return { stdout: "", exitCode: 0 };
+    });
+    expect(calls).toEqual([]);
+  });
+
+  it("leaves an existing mise.toml and installed tools untouched", async () => {
+    mkdirSync(join(testHome, "workspace"), { recursive: true });
+    const toml = join(testHome, "workspace", "mise.toml");
+    writeFileSync(toml, '[tools]\nnode = "22"\n');
+    const installed = join(testHome, "mise", "installs", "node", "22", "bin");
+    mkdirSync(installed, { recursive: true });
+    writeFileSync(join(installed, "node"), "bin");
+    await runMiseStartup(testHome, noopExec);
+    expect(readFileSync(toml, "utf8")).toBe('[tools]\nnode = "22"\n');
+    expect(readFileSync(join(installed, "node"), "utf8")).toBe("bin");
+  });
+
+  it("logs declared tools that are not installed, so they are never silently missing", async () => {
+    mkdirSync(join(testHome, "workspace"), { recursive: true });
+    writeFileSync(join(testHome, "workspace", "mise.toml"), "[tools]\n");
+    const logSpy = spyOn(console, "log").mockImplementation(() => {});
+    try {
+      await runMiseStartup(testHome, async (cmd, args) => {
+        expect([cmd, ...args]).toEqual(["mise", "ls", "--missing"]);
+        return { stdout: "node  22  ~/mise.toml  (missing)\n", exitCode: 0 };
+      });
+      const out = logSpy.mock.calls.flat().join(" ");
+      expect(out).toContain("declared but not installed");
+      expect(out).toContain("installed on first use");
+      expect(out).toContain("node");
+    } finally {
+      logSpy.mockRestore();
+    }
+  });
+
+  it("prepends the shims dir (PVC path by default) to PATH, once, without mise.toml", async () => {
+    mkdirSync(join(testHome, "workspace"), { recursive: true });
+    await runMiseStartup(testHome, noopExec);
+    await runMiseStartup(testHome, noopExec);
+    const parts = (process.env.PATH ?? "").split(":");
     const expectedShims = join(testHome, "mise", "shims");
-    expect(process.env.PATH?.startsWith(`${expectedShims}:`)).toBe(true);
+    expect(parts[0]).toBe(expectedShims);
+    expect(parts.filter((p) => p === expectedShims).length).toBe(1);
+  });
+
+  it("uses the shims of an account image's own MISE_DATA_DIR", async () => {
+    mkdirSync(join(testHome, "workspace"), { recursive: true });
+    process.env.MISE_DATA_DIR = "/opt/account-mise";
+    await runMiseStartup(testHome, noopExec);
+    expect((process.env.PATH ?? "").split(":")[0]).toBe(
+      "/opt/account-mise/shims",
+    );
   });
 
   it("appends mise activate bash to ~/.bashrc", async () => {
     mkdirSync(join(testHome, "workspace"), { recursive: true });
-    const mockExec = async () => ({ stdout: "", exitCode: 0 });
-    await runMiseStartup(testHome, mockExec);
+    await runMiseStartup(testHome, noopExec);
     const bashrc = join(testHome, ".bashrc");
-    expect(existsSync(bashrc)).toBe(true);
     expect(readFileSync(bashrc, "utf8")).toContain("mise activate bash");
   });
 
   it("does not duplicate the mise activate line on repeated calls (idempotent)", async () => {
     mkdirSync(join(testHome, "workspace"), { recursive: true });
-    const mockExec = async () => ({ stdout: "", exitCode: 0 });
-    await runMiseStartup(testHome, mockExec);
-    await runMiseStartup(testHome, mockExec);
+    await runMiseStartup(testHome, noopExec);
+    await runMiseStartup(testHome, noopExec);
     const content = readFileSync(join(testHome, ".bashrc"), "utf8");
-    const count = (content.match(/mise activate bash/g) ?? []).length;
-    expect(count).toBe(1);
+    expect((content.match(/mise activate bash/g) ?? []).length).toBe(1);
   });
 
-  it("does not throw when mise trust execFn throws (non-fatal error handling)", async () => {
+  it("does not throw when the missing-tools check throws (non-fatal)", async () => {
     mkdirSync(join(testHome, "workspace"), { recursive: true });
-    const miseTomlPath = join(testHome, "workspace", "mise.toml");
-    writeFileSync(miseTomlPath, "[tools]\n", "utf8");
-
-    const consoleWarnSpy = spyOn(console, "warn").mockImplementation(() => {});
+    writeFileSync(join(testHome, "workspace", "mise.toml"), "[tools]\n");
+    const warnSpy = spyOn(console, "warn").mockImplementation(() => {});
     try {
-      const mockExec = async (
-        cmd: string,
-        args: string[],
-        _opts: { cwd: string },
-      ) => {
-        if (cmd === "mise" && args.includes("trust")) {
+      await expect(
+        runMiseStartup(testHome, async () => {
           throw new Error('Executable not found in $PATH: "mise"');
-        }
-        return { stdout: "", exitCode: 0 };
-      };
-
-      await expect(runMiseStartup(testHome, mockExec)).resolves.toBeUndefined();
-      expect(consoleWarnSpy).toHaveBeenCalled();
-      expect(consoleWarnSpy.mock.calls.flat().join(" ")).toContain("trust");
+        }),
+      ).resolves.toBeUndefined();
+      expect(warnSpy).toHaveBeenCalled();
     } finally {
-      consoleWarnSpy.mockRestore();
-    }
-  });
-
-  it("does not throw when mise install execFn throws (non-fatal error handling)", async () => {
-    mkdirSync(join(testHome, "workspace"), { recursive: true });
-    const miseTomlPath = join(testHome, "workspace", "mise.toml");
-    writeFileSync(miseTomlPath, "[tools]\n", "utf8");
-
-    const consoleWarnSpy = spyOn(console, "warn").mockImplementation(() => {});
-    try {
-      const mockExec = async (
-        cmd: string,
-        args: string[],
-        _opts: { cwd: string },
-      ) => {
-        if (cmd === "mise" && args.includes("install")) {
-          throw new Error('Executable not found in $PATH: "mise"');
-        }
-        return { stdout: "", exitCode: 0 };
-      };
-
-      await expect(runMiseStartup(testHome, mockExec)).resolves.toBeUndefined();
-      expect(consoleWarnSpy).toHaveBeenCalled();
-      expect(consoleWarnSpy.mock.calls.flat().join(" ")).toContain("install");
-    } finally {
-      consoleWarnSpy.mockRestore();
+      warnSpy.mockRestore();
     }
   });
 });
@@ -1917,5 +1790,28 @@ describe("installPlugins — removed/disabled reconciliation", () => {
       readFileSync(join(pluginsDir, "agent_plugin_ledger.json"), "utf8"),
     );
     expect(ledger).toEqual({ plugins: ["kept@mk"], marketplaces: [] });
+  });
+});
+
+describe("ensureDotCodexSymlink", () => {
+  it("creates the persistent target and links ~/.codex to it", () => {
+    mkdirSync(testHome, { recursive: true });
+    const target = join(testHome, "dot-codex");
+    const link = join(testHome, "home-codex");
+    ensureDotCodexSymlink(target, link, undefined, () => {});
+    expect(existsSync(target)).toBe(true);
+    expect(lstatSync(link).isSymbolicLink()).toBe(true);
+    mkdirSync(join(link, "sessions"), { recursive: true });
+    expect(existsSync(join(target, "sessions"))).toBe(true);
+  });
+
+  it("is idempotent and replaces a real directory, keeping the target", () => {
+    mkdirSync(testHome, { recursive: true });
+    const target = join(testHome, "dot-codex");
+    const link = join(testHome, "home-codex");
+    mkdirSync(link, { recursive: true });
+    ensureDotCodexSymlink(target, link, undefined, () => {});
+    ensureDotCodexSymlink(target, link, undefined, () => {});
+    expect(lstatSync(link).isSymbolicLink()).toBe(true);
   });
 });

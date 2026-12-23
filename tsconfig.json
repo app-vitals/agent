@@ -19,5 +19,11 @@
     "lib",
     "scripts"
   ],
-  "exclude": ["**/node_modules", "**/dist", "admin/e2e", "admin/prisma/client", "chat/prisma/client"]
+  "exclude": [
+    "**/node_modules",
+    "**/dist",
+    "admin/e2e",
+    "admin/prisma/client",
+    "chat/prisma/client"
+  ]
 }

@@ -28,7 +28,7 @@ import {
   UnprocessableEntityError,
 } from "./errors.ts";
 import { CLIENT_ID_RE, SLUG_RE } from "./installation-ports.ts";
-import type { TokenCrypto } from "./token-crypto.ts";
+import { failSecretRead, type TokenCrypto } from "./token-crypto.ts";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -221,14 +221,14 @@ export function toConfigBundleApps(
  * The legacy GH_APP_* env keys. Only the boot-time backfill (reads them) and
  * the safe drop (deletes them) touch these; nothing else reads them.
  */
-export const GH_APP_ENV_KEYS = [
+export const GH_APP_ENV_KEYS: readonly string[] = [
   "GH_APP_ID",
   "GH_APP_SLUG",
   "GH_APP_CLIENT_ID",
   "GH_APP_CLIENT_SECRET",
   "GH_APP_PRIVATE_KEY",
   "GH_APP_INSTALLATION_ID",
-] as const;
+];
 
 export interface GitHubAppBackfillData {
   appId: string;
@@ -331,10 +331,12 @@ export function planGitHubAppBackfill(
 }
 
 /** The non-secret fields of an agent's primary app that pages read. */
-export type GitHubAppPrimary = Pick<
-  AgentGitHubAppView,
-  "appId" | "slug" | "clientId" | "installationId"
->;
+export interface GitHubAppPrimary {
+  appId: AgentGitHubAppView["appId"];
+  slug: AgentGitHubAppView["slug"];
+  clientId: AgentGitHubAppView["clientId"];
+  installationId: AgentGitHubAppView["installationId"];
+}
 
 /** A partial write of one app's fields, as the provisioning flows carry it. */
 export interface AgentGitHubAppPatch {
@@ -611,19 +613,28 @@ export class AgentGitHubAppService {
     const rows = await this.prisma.agentGitHubApp.findMany({
       where: { agentId },
     });
-    return sortAgentGitHubApps(rows).map((row) => ({
-      id: row.id,
-      appId: row.appId,
-      slug: row.slug,
-      clientId: row.clientId,
-      installationId: row.installationId,
-      priority: row.priority,
-      privateKey: this.crypto.decrypt(row.privateKeyEncrypted),
-      clientSecret:
-        row.clientSecretEncrypted === null
-          ? null
-          : this.crypto.decrypt(row.clientSecretEncrypted),
-    }));
+    try {
+      return sortAgentGitHubApps(rows).map((row) => ({
+        id: row.id,
+        appId: row.appId,
+        slug: row.slug,
+        clientId: row.clientId,
+        installationId: row.installationId,
+        priority: row.priority,
+        privateKey: this.crypto.decrypt(row.privateKeyEncrypted),
+        clientSecret:
+          row.clientSecretEncrypted === null
+            ? null
+            : this.crypto.decrypt(row.clientSecretEncrypted),
+      }));
+    } catch (err) {
+      return failSecretRead(
+        err,
+        "AgentGitHubApp",
+        agentId,
+        "failed to decrypt GitHub App credentials",
+      );
+    }
   }
 }
 

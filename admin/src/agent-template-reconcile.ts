@@ -5,9 +5,11 @@
  * crons.
  *
  * reconcile(agentId) resolves the agent's merged template
- * (agent-template-merge.ts: specialty defaults, deployment/all,
- * deployment/type, account/all, account/type) and applies it in ONE
- * transaction, so a failure leaves no partial writes:
+ * (agent-template-merge.ts: specialty defaults, account/all, account/type;
+ * templates are per account since account-consistency-6.3, so the deployment
+ * layers are never loaded and an agent with no account gets only the
+ * specialty defaults) and applies it in ONE transaction, so a failure leaves
+ * no partial writes:
  *
  * - Missing items are created with source="template".
  * - Rows with source="template" track the template: edited in place (ids
@@ -31,6 +33,17 @@
  *   overrides the default's fields in place.
  * - The tool rows are never reduced to zero enabled patterns (the runtime
  *   ignores an empty allowedTools); such removals are skipped and flagged.
+ * - MCP servers (CFGUX-10.3) follow the plugin rules, keyed by name, on
+ *   AgentMcpServer.source: created with source="template" (an `oauth` server
+ *   with no connection), updated in place (definition, auth type and header
+ *   credentials, decrypted from the template and re-encrypted for the row),
+ *   adopted when an enabled custom row already equals the template, and
+ *   deleted as orphans. Custom rows and tombstones are never touched.
+ * - Custom credential routes (CFGUX-10.5) follow the MCP server rules on
+ *   AgentCredentialRoute.source, keyed by route name: the literal is
+ *   decrypted from the template and re-encrypted for the row, a changed
+ *   literal on a template row is reported in `rotated` (key only, never a
+ *   value), and platform-generated route names are never written.
  * - The specialty is read on every run, so a changed specialty re-resolves:
  *   the old type's template rows become orphans, the new type's are added.
  * - A detached agent (Agent.templateDetached) and an agent whose specialty is
@@ -38,26 +51,72 @@
  *
  * Only payload fields a cron template item actually sets are tracked on an
  * existing row; unset fields take their defaults on create only.
+ *
+ * preview(agentId) and sync(agentId) are the manual, one-off counterparts:
+ * both run the same per-agent reconcile (ignoring the detach flag) plus the
+ * template `setting` classification. preview() always rolls its transaction back, so it
+ * writes nothing and reports what sync() would do; sync() commits, applying
+ * the apply/adopt settings too (never a customized one), and never touches templateDetached.
  */
 
-import type {
-  AgentCronJob,
-  AgentEnv,
-  AgentMarketplace,
-  AgentPlugin,
-  AgentTool,
-  PrismaClient,
+import { isOrgRepo } from "@app-vitals/agent-lib/org-repo";
+import {
+  type AgentCredentialRoute,
+  type AgentCronJob,
+  type AgentEnv,
+  type AgentMarketplace,
+  type AgentMcpServer,
+  type AgentPlugin,
+  type AgentTool,
+  Prisma,
+  type PrismaClient,
 } from "../prisma/client/client.ts";
+import { prepareServicesForSave } from "./account-allowed-services.ts";
+import type { ServicesMap } from "./account-service-allowlist.ts";
 import { applySystemCronDefaults, isValidCron } from "./agent-cron-jobs.ts";
+import type { AgentImageApplier } from "./agent-image-assignment.ts";
 import { AgentMarketplaceService } from "./agent-marketplaces.ts";
+import { AgentMemberService } from "./agent-members.ts";
+import { isRuntimeCredentialName } from "./agent-runtime-credentials.ts";
+import type { AgentServicesApplier } from "./agent-services-assignment.ts";
+import { loadAllowlistEntries } from "./agent-services-preparer.ts";
+import {
+  type CredentialRouteRowFields,
+  type CredentialRouteRowState,
+  credentialRouteRowFieldsOf,
+  isPlatformCredentialRouteName,
+  normalizeCredentialRouteTemplateItem,
+  planTemplateCredentialRoutes,
+} from "./agent-template-credential-routes.ts";
+import {
+  classifyTemplateSettings,
+  getTemplateField,
+  type TemplateFieldClassification,
+} from "./agent-template-fields.ts";
 import {
   type AgentTemplateItemKind,
+  isTemplateProvisioningSettingKey,
   isTemplateSettingKey,
   openTemplateItemPayload,
   TEMPLATE_ENV_DENYLIST,
   type TemplateItemPayload,
+  type TemplateProvisioningSettingKey,
   type TemplateSettingKey,
 } from "./agent-template-items.ts";
+import {
+  type McpServerRowFields,
+  type McpServerRowState,
+  mcpServerRowFieldsOf,
+  normalizeMcpServerTemplateItem,
+  planTemplateMcpServers,
+} from "./agent-template-mcp-servers.ts";
+import {
+  appliedMembers,
+  planTemplateMembers,
+  sameMemberList,
+  TEMPLATE_MEMBERS_RECORD_KEY,
+  type TemplateMemberPlan,
+} from "./agent-template-members.ts";
 import {
   type MergedTemplate,
   type MergedTemplateItem,
@@ -68,6 +127,19 @@ import {
   type TemplateLayerInput,
   templateLayerForScope,
 } from "./agent-template-merge.ts";
+import {
+  appliedRepos,
+  planTemplateRepos,
+  repoNameCollides,
+  sameRepoList,
+  TEMPLATE_REPOS_RECORD_KEY,
+  type TemplateRepoPlan,
+} from "./agent-template-repos.ts";
+import type {
+  AgentPhaseMethodologyServiceLike,
+  PhaseMethodologyApplyResult,
+  PhaseMethodologyTemplateEntry,
+} from "./api.ts";
 import { ConflictError, NotFoundError } from "./errors.ts";
 import type { PrismaTransactionClient } from "./prisma-tx.ts";
 import type {
@@ -91,7 +163,22 @@ export interface TemplateReconcileConflict {
     | "cron_name_conflict"
     | "invalid_cron_schedule"
     | "denylisted_env_key"
-    | "marketplace_conflict";
+    | "marketplace_conflict"
+    | "phase_methodology_conflict"
+    /** CFGUX-8.5: the template's image no longer exists in the agent's account. */
+    | "image_deleted"
+    /** CFGUX-8.6: the template's services no longer parse or pass the account allowlist. */
+    | "services_not_allowed"
+    /** CFGUX-10.2: a template member has no account membership and cannot be added. */
+    | "member_not_addable";
+}
+
+export interface TemplateReconcilePhaseMethodology
+  extends TemplateReconcileCounts {
+  /** The port call threw; retried on the next reconcile. */
+  failed?: string;
+  /** The port lacks the method (or no port): nothing was applied. */
+  noop?: boolean;
 }
 
 export interface TemplateReconcileResultSystemCrons {
@@ -106,17 +193,169 @@ export interface TemplateReconcileResult {
   status: "reconciled" | "detached" | "unknown_specialty";
   /** Template-tracked rows (system crons are counted in `systemCrons`). */
   counts: Record<
-    Exclude<AgentTemplateItemKind, "marketplace" | "setting">,
+    Exclude<
+      AgentTemplateItemKind,
+      | "marketplace"
+      | "setting"
+      | "phaseMethodology"
+      | "repo"
+      | "member"
+      | "mcpServer"
+      | "credentialRoute"
+    >,
     TemplateReconcileCounts
   > & {
     /** TMK-2.3: optional so the exported shape stays additive for consumers. */
     marketplace?: TemplateReconcileCounts;
+    /** CFGUX-10.3: optional for the same reason. */
+    mcpServer?: TemplateReconcileCounts;
+    /** CFGUX-10.5: optional for the same reason. */
+    credentialRoute?: TemplateReconcileCounts;
+    /** Optional: only set by the public reconcile()/reset() entry points. */
+    phaseMethodology?: TemplateReconcilePhaseMethodology;
   };
   systemCrons: TemplateReconcileResultSystemCrons;
   /** Template items deliberately not applied. */
   conflicts: TemplateReconcileConflict[];
   /** True when tool removals/disables were skipped to keep one enabled tool. */
   toolsEmptyGuarded: boolean;
+  /**
+   * CFGUX-10.5: template items whose shared credential this run replaces on
+   * the agent, by kind and key only (never a value). Optional (additive);
+   * set only when non-empty.
+   */
+  rotated?: TemplateReconcileRotation[];
+}
+
+/** One rotated shared credential: names the item, never a value. */
+export interface TemplateReconcileRotation {
+  kind: AgentTemplateItemKind;
+  key: string;
+}
+
+/** Kinds whose custom rows preview() reports as left alone. */
+export type TemplateLeftAloneKind =
+  | "env"
+  | "tool"
+  | "plugin"
+  | "cron"
+  | "marketplace";
+
+/**
+ * Left-alone counts per kind. CFGUX-10.3: `mcpServer` is optional so the
+ * exported shape stays additive for consumers.
+ */
+export type TemplateLeftAloneCounts = Record<TemplateLeftAloneKind, number> & {
+  mcpServer?: number;
+  /** CFGUX-10.5: optional for the same reason. */
+  credentialRoute?: number;
+};
+
+/** What preview() reports: the result sync() would produce, minus the port. */
+export interface TemplateReconcilePreview extends TemplateReconcileResult {
+  /**
+   * Every template setting classified against the agent and its applied
+   * record: apply, leave (customized on the agent), adopt or unchanged.
+   */
+  settings: TemplateFieldClassification[];
+  /** CFGUX-8.4: what Sync does with the template's repos (optional: additive). */
+  repos?: TemplateRepoPlan;
+  /** CFGUX-10.2: what Sync does with the template's members (optional: additive). */
+  members?: TemplateMemberPlan;
+  /**
+   * Custom rows (overrides and tombstones) for keys the template defines,
+   * which a reconcile never modifies, per kind.
+   */
+  leftAlone: TemplateLeftAloneCounts;
+}
+
+/** What sync() applied: the reconcile result plus the settings it wrote. */
+export interface TemplateReconcileSyncResult extends TemplateReconcileResult {
+  settings: TemplateFieldClassification[];
+  /** CFGUX-8.4: the repos Sync added and what it left alone. */
+  repos?: TemplateRepoPlan;
+  /** CFGUX-10.2: the members Sync added and what it left alone. */
+  members?: TemplateMemberPlan;
+  /** CFGUX-8.5: the image assignment's workload warning, when it had one. */
+  warning?: string;
+}
+
+/** The agent's rows (after a reconcile) that leftAloneCounts() looks at. */
+export interface TemplateLeftAloneRows {
+  env: { key: string; source: string }[];
+  tool: { pattern: string; source: string }[];
+  plugin: { name: string; source: string }[];
+  cron: { name: string | null; source: string; system: boolean }[];
+  marketplace: { name: string; rowSource: string }[];
+  /** CFGUX-10.3: optional so the exported shape stays additive. */
+  mcpServer?: { name: string; source: string }[];
+  /** CFGUX-10.5: optional so the exported shape stays additive. */
+  credentialRoute?: { name: string; source: string }[];
+}
+
+export const zeroLeftAlone = (): Record<TemplateLeftAloneKind, number> => ({
+  env: 0,
+  tool: 0,
+  plugin: 0,
+  cron: 0,
+  marketplace: 0,
+});
+
+/**
+ * Custom rows whose kind and key the merged template defines. Follows the
+ * exclusions of the reset step: system crons and denylisted env keys are not
+ * template-managed, so they never count.
+ */
+export function leftAloneCounts(
+  merged: Pick<
+    MergedTemplate,
+    | "env"
+    | "tool"
+    | "plugin"
+    | "cron"
+    | "marketplace"
+    | "mcpServer"
+    | "credentialRoute"
+  >,
+  systemCronNames: ReadonlySet<string>,
+  rows: TemplateLeftAloneRows,
+): TemplateLeftAloneCounts {
+  const out: TemplateLeftAloneCounts = zeroLeftAlone();
+  out.env = rows.env.filter(
+    (r) =>
+      r.source === "custom" &&
+      merged.env.has(r.key) &&
+      !TEMPLATE_ENV_DENYLIST.has(r.key.toUpperCase()),
+  ).length;
+  out.tool = rows.tool.filter(
+    (r) => r.source === "custom" && merged.tool.has(r.pattern),
+  ).length;
+  out.plugin = rows.plugin.filter(
+    (r) => r.source === "custom" && merged.plugin.has(r.name),
+  ).length;
+  out.cron = rows.cron.filter(
+    (r) =>
+      !r.system &&
+      r.source === "custom" &&
+      r.name !== null &&
+      merged.cron.has(r.name) &&
+      !systemCronNames.has(r.name),
+  ).length;
+  out.marketplace = rows.marketplace.filter(
+    (r) => r.rowSource === "custom" && merged.marketplace.has(r.name),
+  ).length;
+  if (rows.mcpServer) {
+    out.mcpServer = rows.mcpServer.filter(
+      (r) => r.source === "custom" && (merged.mcpServer?.has(r.name) ?? false),
+    ).length;
+  }
+  if (rows.credentialRoute) {
+    out.credentialRoute = rows.credentialRoute.filter(
+      (r) =>
+        r.source === "custom" && (merged.credentialRoute?.has(r.name) ?? false),
+    ).length;
+  }
+  return out;
 }
 
 const zeroCounts = (): TemplateReconcileCounts => ({
@@ -139,6 +378,8 @@ function emptyResult(
       plugin: zeroCounts(),
       cron: zeroCounts(),
       marketplace: zeroCounts(),
+      mcpServer: zeroCounts(),
+      credentialRoute: zeroCounts(),
     },
     systemCrons: { created: 0, updated: 0, deleted: 0 },
     conflicts: [],
@@ -193,13 +434,130 @@ function cronDiff(row: AgentCronJob, want: CronFields): CronFields {
   return diff;
 }
 
+/** run()'s result plus the phase entries to hand the port after commit. */
+interface RunOutput {
+  result: TemplateReconcileResult;
+  /** Undefined when nothing was reconciled (detached / unknown specialty). */
+  desired?: PhaseMethodologyTemplateEntry[];
+  /** Set with `desired`: what preview()/sync() need beyond the result. */
+  merged?: MergedTemplate;
+  defaults?: SpecialtyDefaultSet;
+}
+
+/** Internal run() switches. */
+interface RunOptions {
+  /** preview()/sync(): reconcile a detached agent too. */
+  ignoreDetached?: boolean;
+}
+
+/** Thrown by preview() to roll its transaction back; carries the payload. */
+class PreviewRollback {
+  constructor(readonly preview: TemplateReconcilePreview) {}
+}
+
+/** Template setting values by field key (each valid for its registry field). */
+export type TemplateSettingValues = Partial<
+  Record<TemplateSettingKey, unknown>
+>;
+
+/** The merged `setting` items whose value is valid for their registry field. */
+function settingsOf(
+  items: Iterable<MergedTemplateItem>,
+): TemplateSettingValues {
+  const out: TemplateSettingValues = {};
+  for (const item of items) {
+    const parsed = isTemplateSettingKey(item.key)
+      ? getTemplateField(item.key)?.parse(item.payload.value)
+      : undefined;
+    if (parsed !== undefined) out[item.key as TemplateSettingKey] = parsed;
+  }
+  return out;
+}
+
+/** True when `imageId` is an image of `accountId` (CFGUX-8.5). */
+async function imageInAccount(
+  db: PrismaTransactionClient,
+  accountId: string | null | undefined,
+  imageId: string,
+): Promise<boolean> {
+  if (!accountId) return false;
+  const row = await db.accountImage.findFirst({
+    where: { id: imageId, accountId },
+    select: { id: true },
+  });
+  return row !== null;
+}
+
+/**
+ * CFGUX-8.6: the template's services text through the agent API's pipeline
+ * (parse, account allowlist, digest pinning). The pinned map, or undefined
+ * when the text no longer parses or an image is no longer allowed.
+ */
+async function pinTemplateServices(
+  db: PrismaTransactionClient,
+  accountId: string | null | undefined,
+  text: string,
+): Promise<Record<string, unknown> | undefined> {
+  if (!accountId) return undefined;
+  const prepared = prepareServicesForSave(
+    text,
+    await loadAllowlistEntries(db, accountId),
+  );
+  return prepared.ok ? prepared.services : undefined;
+}
+
+/**
+ * The merged phaseMethodology items as port entries. Always the full list,
+ * even for a narrowed reset: the port deletes template rows not in it.
+ */
+function desiredPhases(
+  merged: MergedTemplate,
+): PhaseMethodologyTemplateEntry[] {
+  const out: PhaseMethodologyTemplateEntry[] = [];
+  for (const item of merged.phaseMethodology?.values() ?? []) {
+    const { subagentType } = item.payload;
+    if (typeof subagentType === "string" && subagentType !== "") {
+      out.push({ phase: item.key, subagentType });
+    }
+  }
+  return out;
+}
+
 export class AgentTemplateReconcileService {
   constructor(
     private prisma: PrismaClient,
     private crypto: TokenCrypto,
     private specialtyRegistry: Pick<SpecialtyTypeResolver, "tryGetType">,
     private specialtyDefaults: SpecialtyDefaultsResolver = () => undefined,
+    private phaseMethodology?: AgentPhaseMethodologyServiceLike,
   ) {}
+
+  /**
+   * CFGUX-8.5: the service Sync assigns a template image through (the one the
+   * agent image API uses, so the workload update and warning match). Absent,
+   * Sync writes the column only.
+   */
+  private imageApplier?: AgentImageApplier;
+
+  setImageApplier(applier?: AgentImageApplier): void {
+    this.imageApplier = applier;
+  }
+
+  /**
+   * CFGUX-8.6: the service Sync writes template services through (saves the
+   * pinned map and reconciles the workload like the agent API). Absent, Sync
+   * writes the column only.
+   */
+  private servicesApplier?: AgentServicesApplier;
+
+  setServicesApplier(applier?: AgentServicesApplier): void {
+    this.servicesApplier = applier;
+  }
+
+  /** Late-bind the port: extensions resolve after this service is built. */
+  setPhaseMethodologyPort(port?: AgentPhaseMethodologyServiceLike): void {
+    this.phaseMethodology = port;
+  }
 
   /**
    * Reconcile one agent against its merged template, in one transaction.
@@ -211,14 +569,365 @@ export class AgentTemplateReconcileService {
     agentId: string,
     tx?: PrismaTransactionClient,
   ): Promise<TemplateReconcileResult> {
-    if (tx) return this.run(tx, agentId);
-    return this.prisma.$transaction((t) => this.run(t, agentId));
+    // A joined caller transaction has not committed yet, so the phase port
+    // is skipped; the next standalone reconcile applies it.
+    if (tx) return (await this.run(tx, agentId)).result;
+    const out = await this.prisma.$transaction((t) => this.run(t, agentId));
+    await this.applyPhases(out, "applyTemplate");
+    return out.result;
+  }
+
+  /**
+   * What sync() would do for this agent, without writing anything: the same
+   * reconcile (a detached agent included) and setting drift run in a
+   * transaction that always rolls back. Phase methodology is not previewed.
+   */
+  async preview(agentId: string): Promise<TemplateReconcilePreview> {
+    try {
+      await this.prisma.$transaction(async (tx) => {
+        const { out, settings, repos, members } = await this.runWithSettings(
+          tx,
+          agentId,
+        );
+        const { merged, defaults } = out;
+        const leftAlone =
+          merged && defaults
+            ? await this.leftAloneFor(tx, agentId, merged, defaults)
+            : zeroLeftAlone();
+        throw new PreviewRollback({
+          ...out.result,
+          settings,
+          repos,
+          members,
+          leftAlone,
+        });
+      });
+    } catch (err) {
+      if (err instanceof PreviewRollback) return err.preview;
+      throw err;
+    }
+    // Unreachable: the callback always throws.
+    throw new Error("template preview: transaction did not roll back");
+  }
+
+  /**
+   * One-off sync: reconcile the agent against its template (a detached agent
+   * included) and apply the drifted settings, in one transaction. Custom rows
+   * and tombstones stay; templateDetached is never changed.
+   */
+  async sync(agentId: string): Promise<TemplateReconcileSyncResult> {
+    // Settings with an applier (the image, CFGUX-8.6 services) go through the
+    // service the agent API uses after this commit (it writes the same row and
+    // reconciles the workload); their record entry is written once applied.
+    const viaApplier: { key: string; value: unknown }[] = [];
+    const { out, settings, repos, members } = await this.prisma.$transaction(
+      async (tx) => {
+        const r = await this.runWithSettings(tx, agentId);
+        const viaService = (c: TemplateFieldClassification): boolean =>
+          c.action === "apply" &&
+          ((c.key === "imageId" && this.imageApplier !== undefined) ||
+            (c.key === "services" && this.servicesApplier !== undefined));
+        const apply = r.settings.filter((c) => c.action === "apply");
+        const adopt = r.settings.filter((c) => c.action === "adopt");
+        const direct = apply.filter((c) => !viaService(c));
+        for (const c of apply.filter(viaService)) {
+          viaApplier.push({ key: c.key, value: c.templateValue });
+        }
+        const repoChanged =
+          r.repos.add.length > 0 ||
+          !sameRepoList(r.repos.nextApplied, appliedRepos(r.applied));
+        const memberChanged =
+          r.members.add.length > 0 ||
+          !sameMemberList(r.members.nextApplied, appliedMembers(r.applied));
+        if (
+          direct.length > 0 ||
+          adopt.length > 0 ||
+          repoChanged ||
+          memberChanged
+        ) {
+          const data: Record<string, unknown> = {};
+          const applied: Record<string, unknown> = {
+            ...r.applied,
+          };
+          for (const c of direct) {
+            Object.assign(
+              data,
+              getTemplateField(c.key)?.toUpdate(c.templateValue),
+            );
+          }
+          for (const c of [...direct, ...adopt])
+            applied[c.key] = c.templateValue;
+          if (repoChanged) {
+            if (r.repos.add.length > 0) {
+              data.repos = [...r.agentRepos, ...r.repos.add];
+            }
+            applied[TEMPLATE_REPOS_RECORD_KEY] = r.repos.nextApplied;
+          }
+          if (memberChanged) {
+            // The agent page's add path; never a removal.
+            const service = new AgentMemberService(this.prisma);
+            for (const email of r.members.add) {
+              await service.add(agentId, email, tx);
+            }
+            applied[TEMPLATE_MEMBERS_RECORD_KEY] = r.members.nextApplied;
+          }
+          await tx.agent.update({
+            where: { id: agentId },
+            data: {
+              ...data,
+              templateApplied: applied as Prisma.InputJsonObject,
+            },
+          });
+        }
+        return r;
+      },
+    );
+    const warnings: string[] = [];
+    for (const { key, value } of viaApplier) {
+      const w =
+        key === "imageId"
+          ? await this.imageApplier?.(agentId, value as string)
+          : await this.servicesApplier?.(agentId, value as ServicesMap);
+      if (w) warnings.push(w);
+      const row = await this.prisma.agent.findUnique({
+        where: { id: agentId },
+        select: { templateApplied: true },
+      });
+      const record = row?.templateApplied;
+      await this.prisma.agent.update({
+        where: { id: agentId },
+        data: {
+          templateApplied: {
+            ...(record && typeof record === "object" && !Array.isArray(record)
+              ? (record as Record<string, unknown>)
+              : {}),
+            [key]: value,
+          } as Prisma.InputJsonObject,
+        },
+      });
+    }
+    const warning = warnings.join("; ");
+    await this.applyPhases(out, "applyTemplate");
+    return {
+      ...out.result,
+      settings,
+      repos,
+      members,
+      ...(warning ? { warning } : {}),
+    };
+  }
+
+  /** Shared by preview() and sync(): the reconcile plus the setting classification. */
+  private async runWithSettings(
+    tx: PrismaTransactionClient,
+    agentId: string,
+  ): Promise<{
+    out: RunOutput;
+    settings: TemplateFieldClassification[];
+    applied: Record<string, unknown>;
+    repos: TemplateRepoPlan;
+    members: TemplateMemberPlan;
+    agentRepos: string[];
+  }> {
+    const out = await this.run(tx, agentId, undefined, {
+      ignoreDetached: true,
+    });
+    if (!out.merged) {
+      return {
+        out,
+        settings: [],
+        applied: {},
+        repos: planTemplateRepos({ template: [], agent: [], applied: [] }),
+        members: planTemplateMembers({ template: [], agent: [], applied: [] }),
+        agentRepos: [],
+      };
+    }
+    // The whole row: the template-settable fields are read by key through the
+    // registry, so no coding-owned column is named here.
+    const agent = await tx.agent.findUnique({ where: { id: agentId } });
+    if (!agent) throw new NotFoundError(`agent ${agentId} not found`);
+    const wanted = settingsOf(out.merged.setting.values());
+    // CFGUX-8.6: services are re-validated at apply time and compared pinned;
+    // text that no longer parses or passes the allowlist is a conflict.
+    if (typeof wanted.services === "string") {
+      const pinned = await pinTemplateServices(
+        tx,
+        agent.accountId,
+        wanted.services,
+      );
+      if (pinned === undefined) {
+        delete wanted.services;
+        out.result.conflicts.push({
+          kind: "setting",
+          key: "services",
+          reason: "services_not_allowed",
+        });
+      } else {
+        wanted.services = pinned;
+      }
+    }
+    // CFGUX-8.5: a template image deleted from the account is a conflict,
+    // not applied (preview and sync alike).
+    if (
+      typeof wanted.imageId === "string" &&
+      !(await imageInAccount(tx, agent.accountId, wanted.imageId))
+    ) {
+      delete wanted.imageId;
+      out.result.conflicts.push({
+        kind: "setting",
+        key: "imageId",
+        reason: "image_deleted",
+      });
+    }
+    const settings = classifyTemplateSettings(
+      agent,
+      wanted,
+      agent.templateApplied,
+    );
+    const rec = agent.templateApplied;
+    const applied =
+      rec && typeof rec === "object" && !Array.isArray(rec)
+        ? { ...(rec as Record<string, unknown>) }
+        : {};
+    const repos = planTemplateRepos({
+      template: [...(out.merged.repo?.keys() ?? [])].filter(isOrgRepo),
+      agent: agent.repos,
+      applied: appliedRepos(rec),
+      canAdd: (repo, current) => !repoNameCollides(repo, current),
+    });
+    // CFGUX-10.2: members. An email without an account membership cannot be
+    // added here (Sync has no caller to create one for): a conflict.
+    const templateMembers = [...(out.merged.member?.keys() ?? [])];
+    const agentMemberRows = await tx.agentMember.findMany({
+      where: { agentId },
+      select: { memberId: true },
+    });
+    const [onAgentRows, knownRows] = await Promise.all([
+      tx.accountMember.findMany({
+        where: { id: { in: agentMemberRows.map((m) => m.memberId) } },
+        select: { email: true },
+      }),
+      tx.accountMember.findMany({
+        where: { email: { in: templateMembers } },
+        select: { email: true },
+      }),
+    ]);
+    const known = new Set(knownRows.map((m) => m.email));
+    const members = planTemplateMembers({
+      template: templateMembers,
+      agent: onAgentRows.map((m) => m.email),
+      applied: appliedMembers(rec),
+      canAdd: (email) => known.has(email),
+    });
+    for (const email of members.cannotAdd) {
+      out.result.conflicts.push({
+        kind: "member",
+        key: email,
+        reason: "member_not_addable",
+      });
+    }
+    return { out, settings, applied, repos, members, agentRepos: agent.repos };
+  }
+
+  /** Custom rows for template-defined keys, read after the reconcile. */
+  private async leftAloneFor(
+    tx: PrismaTransactionClient,
+    agentId: string,
+    merged: MergedTemplate,
+    defaults: SpecialtyDefaultSet,
+  ): Promise<TemplateLeftAloneCounts> {
+    const where = { where: { agentId } };
+    const [env, tool, plugin, cron, marketplace, mcpServer, credentialRoute] =
+      await Promise.all([
+        tx.agentEnv.findMany({ ...where, select: { key: true, source: true } }),
+        tx.agentTool.findMany({
+          ...where,
+          select: { pattern: true, source: true },
+        }),
+        tx.agentPlugin.findMany({
+          ...where,
+          select: { name: true, source: true },
+        }),
+        tx.agentCronJob.findMany({
+          ...where,
+          select: { name: true, source: true, system: true },
+        }),
+        tx.agentMarketplace.findMany({
+          ...where,
+          select: { name: true, rowSource: true },
+        }),
+        tx.agentMcpServer.findMany({
+          ...where,
+          select: { name: true, source: true },
+        }),
+        tx.agentCredentialRoute.findMany({
+          ...where,
+          select: { name: true, source: true },
+        }),
+      ]);
+    return leftAloneCounts(merged, new Set(defaults.crons.map((c) => c.name)), {
+      env,
+      tool,
+      plugin,
+      cron,
+      marketplace,
+      mcpServer,
+      credentialRoute,
+    });
+  }
+
+  /**
+   * Phase-methodology step: runs AFTER the agent's own transaction commits.
+   * The port owns its rows; a throw is reported on the result and never
+   * fails or rolls back the other kinds (the next reconcile retries it).
+   */
+  private async applyPhases(
+    out: RunOutput,
+    method: "applyTemplate" | "resetTemplate",
+    only?: string,
+  ): Promise<void> {
+    if (!out.desired) return;
+    const { result } = out;
+    const counts: TemplateReconcilePhaseMethodology = zeroCounts();
+    result.counts.phaseMethodology = counts;
+    const call = this.phaseMethodology?.[method];
+    if (!this.phaseMethodology || !call) {
+      counts.noop = true;
+      return;
+    }
+    try {
+      // `only` narrows a reset's custom-row drop; the list stays full.
+      const r = (await (only === undefined
+        ? call.call(this.phaseMethodology, result.agentId, out.desired)
+        : this.phaseMethodology.resetTemplate?.(
+            result.agentId,
+            out.desired,
+            only,
+          ))) as PhaseMethodologyApplyResult | undefined;
+      counts.created = r?.created ?? 0;
+      counts.updated = r?.updated ?? 0;
+      counts.adopted = r?.adopted ?? 0;
+      counts.deleted = r?.deleted ?? 0;
+      for (const phase of r?.conflicts ?? []) {
+        result.conflicts.push({
+          kind: "phaseMethodology",
+          key: phase,
+          reason: "phase_methodology_conflict",
+        });
+      }
+    } catch (err) {
+      counts.failed = err instanceof Error ? err.message : String(err);
+      console.error(
+        `template reconcile: phaseMethodology ${method} failed for agent ${result.agentId}:`,
+        counts.failed,
+      );
+    }
   }
 
   /**
    * Fan a template change out to the agents that follow it: every attached
-   * agent the template's scope covers (deployment-wide = all accounts, an
-   * account = that account's agents; a specialty narrows to that type).
+   * agent the template's scope covers (an account = that account's agents; a
+   * specialty narrows to that type; a null account still means every agent).
    * One transaction per agent; a failing agent is logged and skipped so one
    * bad agent never blocks the rest.
    */
@@ -252,7 +961,7 @@ export class AgentTemplateReconcileService {
   }
 
   /**
-   * The `setting` items the merged template (account over deployment) holds
+   * The `setting` items the account's merged template holds
    * for a new agent of this scope, as `{ field: value }`. Settings are applied
    * only at agent creation; reconcile() never reads them. Empty for an
    * unknown specialty.
@@ -260,13 +969,112 @@ export class AgentTemplateReconcileService {
   async resolveSettings(
     scope: { accountId: string | null; specialty: string },
     tx?: PrismaTransactionClient,
-  ): Promise<Partial<Record<TemplateSettingKey, boolean>>> {
+  ): Promise<TemplateSettingValues> {
+    const settings = settingsOf(await this.resolveSettingItems(scope, tx));
+    // CFGUX-8.5: a template image deleted from the account is not seeded.
+    if (
+      typeof settings.imageId === "string" &&
+      !(await imageInAccount(
+        (tx ?? this.prisma) as PrismaTransactionClient,
+        scope.accountId,
+        settings.imageId,
+      ))
+    ) {
+      delete settings.imageId;
+    }
+    // CFGUX-8.6: services seed as the pinned map; text no longer allowed is not seeded.
+    if (typeof settings.services === "string") {
+      const pinned = await pinTemplateServices(
+        (tx ?? this.prisma) as PrismaTransactionClient,
+        scope.accountId,
+        settings.services,
+      );
+      if (pinned === undefined) delete settings.services;
+      else settings.services = pinned;
+    }
+    return settings;
+  }
+
+  /**
+   * Like resolveSettings(), for the provisioning-only keys (not agent
+   * fields): same account-over-deployment merge, empty for an unknown
+   * specialty. Read when a GitHub App is created for an agent.
+   */
+  async resolveProvisioningSettings(
+    scope: { accountId: string | null; specialty: string },
+    tx?: PrismaTransactionClient,
+  ): Promise<Partial<Record<TemplateProvisioningSettingKey, boolean>>> {
+    const merged = await this.resolveSettingItems(scope, tx);
+    const out: Partial<Record<TemplateProvisioningSettingKey, boolean>> = {};
+    for (const item of merged) {
+      if (
+        isTemplateProvisioningSettingKey(item.key) &&
+        typeof item.payload.value === "boolean"
+      ) {
+        out[item.key] = item.payload.value;
+      }
+    }
+    return out;
+  }
+
+  /**
+   * The `repo` items the account's merged template holds for a new agent of
+   * this scope (valid `org/repo` keys, in first-seen order). Empty for an
+   * unknown specialty. Read at agent creation only.
+   */
+  async resolveRepos(
+    scope: { accountId: string | null; specialty: string },
+    tx?: PrismaTransactionClient,
+  ): Promise<string[]> {
     const defaults = resolveSpecialtyDefaultSet(
       scope.specialty,
       this.specialtyRegistry,
       this.specialtyDefaults,
     );
-    if (!defaults) return {};
+    if (!defaults) return [];
+    const merged = await this.resolve(
+      (tx ?? this.prisma) as PrismaTransactionClient,
+      scope.accountId,
+      scope.specialty,
+      specialtyDefaultLayer(defaults),
+    );
+    return [...(merged.repo?.keys() ?? [])].filter(isOrgRepo);
+  }
+
+  /**
+   * The `member` items (lowercased emails, first-seen order) the account's
+   * merged template holds for a new agent of this scope. Empty for an unknown
+   * specialty. Read at agent creation only.
+   */
+  async resolveMembers(
+    scope: { accountId: string | null; specialty: string },
+    tx?: PrismaTransactionClient,
+  ): Promise<string[]> {
+    const defaults = resolveSpecialtyDefaultSet(
+      scope.specialty,
+      this.specialtyRegistry,
+      this.specialtyDefaults,
+    );
+    if (!defaults) return [];
+    const merged = await this.resolve(
+      (tx ?? this.prisma) as PrismaTransactionClient,
+      scope.accountId,
+      scope.specialty,
+      specialtyDefaultLayer(defaults),
+    );
+    return [...(merged.member?.keys() ?? [])];
+  }
+
+  private async resolveSettingItems(
+    scope: { accountId: string | null; specialty: string },
+    tx?: PrismaTransactionClient,
+  ): Promise<MergedTemplateItem[]> {
+    const defaults = resolveSpecialtyDefaultSet(
+      scope.specialty,
+      this.specialtyRegistry,
+      this.specialtyDefaults,
+    );
+    if (!defaults) return [];
     const db = tx ?? this.prisma;
     const merged = await this.resolve(
       db as PrismaTransactionClient,
@@ -274,16 +1082,29 @@ export class AgentTemplateReconcileService {
       scope.specialty,
       specialtyDefaultLayer(defaults),
     );
-    const out: Partial<Record<TemplateSettingKey, boolean>> = {};
-    for (const item of merged.setting.values()) {
-      if (
-        isTemplateSettingKey(item.key) &&
-        typeof item.payload.value === "boolean"
-      ) {
-        out[item.key] = item.payload.value;
-      }
-    }
-    return out;
+    return [...merged.setting.values()];
+  }
+
+  /**
+   * The merged template for a scope, read-only. Undefined for an unknown
+   * specialty. Used to label agent-page rows by winning layer.
+   */
+  async resolveMerged(scope: {
+    accountId: string | null;
+    specialty: string;
+  }): Promise<MergedTemplate | undefined> {
+    const defaults = resolveSpecialtyDefaultSet(
+      scope.specialty,
+      this.specialtyRegistry,
+      this.specialtyDefaults,
+    );
+    if (!defaults) return undefined;
+    return this.resolve(
+      this.prisma as PrismaTransactionClient,
+      scope.accountId,
+      scope.specialty,
+      specialtyDefaultLayer(defaults),
+    );
   }
 
   /** Set or clear the agent's detach flag (no reconcile). */
@@ -305,14 +1126,21 @@ export class AgentTemplateReconcileService {
     agentId: string,
     only?: { kind: AgentTemplateItemKind; key: string },
   ): Promise<TemplateReconcileResult> {
-    return this.prisma.$transaction((tx) => this.run(tx, agentId, { only }));
+    const out = await this.prisma.$transaction((tx) =>
+      this.run(tx, agentId, { only }),
+    );
+    if (!only || only.kind === "phaseMethodology") {
+      await this.applyPhases(out, "resetTemplate", only?.key);
+    }
+    return out.result;
   }
 
   private async run(
     tx: PrismaTransactionClient,
     agentId: string,
     reset?: { only?: { kind: AgentTemplateItemKind; key: string } },
-  ): Promise<TemplateReconcileResult> {
+    opts: RunOptions = {},
+  ): Promise<RunOutput> {
     // Serialize concurrent reconciles of the same agent.
     await tx.$queryRaw`SELECT "id" FROM "Agent" WHERE "id" = ${agentId} FOR UPDATE`;
     const agent = await tx.agent.findUnique({
@@ -320,13 +1148,13 @@ export class AgentTemplateReconcileService {
       select: { specialty: true, accountId: true, templateDetached: true },
     });
     if (!agent) throw new NotFoundError(`agent ${agentId} not found`);
-    if (agent.templateDetached) {
+    if (agent.templateDetached && !opts.ignoreDetached) {
       if (reset) {
         throw new ConflictError(
           `agent ${agentId} is detached from its template; reattach it first`,
         );
       }
-      return emptyResult(agentId, "detached");
+      return { result: emptyResult(agentId, "detached") };
     }
 
     const defaults = resolveSpecialtyDefaultSet(
@@ -338,7 +1166,7 @@ export class AgentTemplateReconcileService {
       console.error(
         `template reconcile: no known type for specialty "${agent.specialty}" (agent ${agentId}) — leaving it untouched`,
       );
-      return emptyResult(agentId, "unknown_specialty");
+      return { result: emptyResult(agentId, "unknown_specialty") };
     }
 
     const merged = await this.resolve(
@@ -351,13 +1179,15 @@ export class AgentTemplateReconcileService {
       await this.dropCustomRows(tx, agentId, merged, defaults, reset.only);
     }
     const result = emptyResult(agentId, "reconciled");
-    // Env goes last: it is the only kind that encrypts on write.
+    // The kinds that encrypt on write (MCP servers, credential routes, env) go last.
     await this.reconcileTools(tx, agentId, merged, result);
     await this.reconcileMarketplaces(tx, agentId, merged, result);
     await this.reconcilePlugins(tx, agentId, merged, result);
     await this.reconcileCrons(tx, agentId, merged, defaults.crons, result);
+    await this.reconcileMcpServers(tx, agentId, merged, result);
+    await this.reconcileCredentialRoutes(tx, agentId, merged, result);
     await this.reconcileEnv(tx, agentId, merged, result);
-    return result;
+    return { result, desired: desiredPhases(merged), merged, defaults };
   }
 
   /** Reset step: delete custom rows (incl. tombstones) the template defines. */
@@ -405,6 +1235,27 @@ export class AgentTemplateReconcileService {
         },
       },
     });
+    await tx.agentMcpServer.deleteMany({
+      where: {
+        agentId,
+        source: "custom",
+        name: { in: keys("mcpServer", merged.mcpServer?.keys() ?? []) },
+      },
+    });
+    await tx.agentCredentialRoute.deleteMany({
+      where: {
+        agentId,
+        source: "custom",
+        name: {
+          in: keys(
+            "credentialRoute",
+            [...(merged.credentialRoute?.keys() ?? [])].filter(
+              (k) => !isPlatformCredentialRouteName(k),
+            ),
+          ),
+        },
+      },
+    });
     await tx.agentEnv.deleteMany({
       where: {
         agentId,
@@ -421,27 +1272,23 @@ export class AgentTemplateReconcileService {
     });
   }
 
-  /** Loads the in-scope templates and merges them over `base`. */
+  /**
+   * Loads the account's in-scope templates and merges them over `base`. No
+   * fallback: an account with no template of its own, or no account, gets
+   * `base` alone.
+   */
   private async resolve(
     tx: PrismaTransactionClient,
     accountId: string | null,
     specialty: string,
     base: TemplateLayerInput,
   ): Promise<MergedTemplate> {
-    const templates = await tx.agentTemplate.findMany({
-      where: {
-        AND: [
-          {
-            OR: [
-              { accountId: null },
-              ...(accountId === null ? [] : [{ accountId }]),
-            ],
-          },
-          { OR: [{ specialty: null }, { specialty }] },
-        ],
-      },
-      include: { items: true },
-    });
+    const templates = accountId
+      ? await tx.agentTemplate.findMany({
+          where: { accountId, OR: [{ specialty: null }, { specialty }] },
+          include: { items: true },
+        })
+      : [];
     const layers: TemplateLayerInput[] = [base];
     for (const t of templates) {
       layers.push({
@@ -821,12 +1668,272 @@ export class AgentTemplateReconcileService {
         counts.adopted++;
       }
     }
+    // A template row for a runtime-credential name (now denylisted) is never
+    // deleted here. It is the bundle copy that runtimes which do not read the
+    // record still use, so it is left alone, as for the Slack and
+    // task-store tokens.
     for (const row of rows) {
       if (row.source === "template" && !applied.has(row.key)) {
+        if (isRuntimeCredentialName(row.key)) continue;
         await tx.agentEnv.delete({ where: { id: row.id } });
         counts.deleted++;
       }
     }
+  }
+
+  /**
+   * CFGUX-10.3: the MCP server pass (see planTemplateMcpServers). Template
+   * credentials arrive decrypted from resolve() and are re-encrypted as the
+   * row's JSON map; an `oauth` server is created with no connection. A stored
+   * item that no longer validates is skipped and logged by name only.
+   */
+  private async reconcileMcpServers(
+    tx: PrismaTransactionClient,
+    agentId: string,
+    merged: MergedTemplate,
+    result: TemplateReconcileResult,
+  ): Promise<void> {
+    const counts = result.counts.mcpServer ?? zeroCounts();
+    result.counts.mcpServer = counts;
+    const template = new Map<string, McpServerRowFields>();
+    const invalid = new Set<string>();
+    for (const item of merged.mcpServer?.values() ?? []) {
+      try {
+        template.set(
+          item.key,
+          mcpServerRowFieldsOf({
+            ...normalizeMcpServerTemplateItem(item.key, item.payload),
+          }),
+        );
+      } catch {
+        invalid.add(item.key);
+        console.error(
+          `template reconcile: mcpServer item ${item.key} is not valid (agent ${agentId}); skipped`,
+        );
+      }
+    }
+    const rows = await tx.agentMcpServer.findMany({
+      where: { agentId },
+      include: { oauthConnection: { select: { serverId: true } } },
+    });
+    const plan = planTemplateMcpServers({
+      template,
+      rows: rows.map((r) => ({
+        ...this.mcpRowState(r),
+        oauthConnected: r.oauthConnection !== null,
+      })),
+      invalid,
+    });
+    const now = new Date();
+    for (const { name, want } of plan.create) {
+      await tx.agentMcpServer.create({
+        data: {
+          agentId,
+          name,
+          ...this.mcpRowData(want),
+          source: "template",
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+      counts.created++;
+    }
+    for (const { id, want } of plan.update) {
+      await tx.agentMcpServer.update({
+        where: { id },
+        data: { ...this.mcpRowData(want), updatedAt: now },
+      });
+      counts.updated++;
+    }
+    for (const { id } of plan.adopt) {
+      await tx.agentMcpServer.update({
+        where: { id },
+        data: { source: "template" },
+      });
+      counts.adopted++;
+    }
+    for (const { id } of plan.remove) {
+      await tx.agentMcpServer.delete({ where: { id } });
+      counts.deleted++;
+    }
+  }
+
+  /** An AgentMcpServer row as the classifier sees it (credentials decrypted). */
+  private mcpRowState(row: AgentMcpServer): McpServerRowState {
+    let credentials: Record<string, string> = {};
+    let credentialsReadable = true;
+    if (row.credentialsEncrypted) {
+      const plain = this.tryDecrypt(row.credentialsEncrypted);
+      try {
+        credentials =
+          plain === undefined
+            ? {}
+            : (JSON.parse(plain) as Record<string, string>);
+        credentialsReadable = plain !== undefined;
+      } catch {
+        credentialsReadable = false;
+      }
+    }
+    return {
+      id: row.id,
+      name: row.name,
+      source: row.source,
+      transport: row.transport as McpServerRowFields["transport"],
+      command: row.command,
+      args: row.args,
+      url: row.url,
+      toolAllowlist: row.toolAllowlist,
+      enabled: row.enabled,
+      authType: row.authType as McpServerRowFields["authType"],
+      builtin: row.builtin === "slack" ? "slack" : null,
+      settings: (row.settings ?? null) as McpServerRowFields["settings"],
+      credentials,
+      credentialsReadable,
+    };
+  }
+
+  /** The row columns for `want`, the credentials encrypted as one JSON map. */
+  private mcpRowData(want: McpServerRowFields) {
+    const names = Object.keys(want.credentials);
+    return {
+      transport: want.transport,
+      command: want.command,
+      args: want.args,
+      url: want.url,
+      toolAllowlist: want.toolAllowlist,
+      enabled: want.enabled,
+      authType: want.authType,
+      builtin: want.builtin,
+      settings: want.settings
+        ? ({ ...want.settings } as Prisma.InputJsonObject)
+        : Prisma.DbNull,
+      credentialsEncrypted:
+        names.length > 0
+          ? this.crypto.encrypt(JSON.stringify(want.credentials))
+          : null,
+      credentialKeys: names,
+    };
+  }
+
+  /**
+   * CFGUX-10.5: the credential route pass (see planTemplateCredentialRoutes).
+   * Template literals arrive decrypted from resolve() and are re-encrypted
+   * for the row; a changed literal on a template row is reported in
+   * `result.rotated` by key. A stored item that no longer validates is
+   * skipped and logged by name only.
+   */
+  private async reconcileCredentialRoutes(
+    tx: PrismaTransactionClient,
+    agentId: string,
+    merged: MergedTemplate,
+    result: TemplateReconcileResult,
+  ): Promise<void> {
+    const counts = result.counts.credentialRoute ?? zeroCounts();
+    result.counts.credentialRoute = counts;
+    const template = new Map<string, CredentialRouteRowFields>();
+    const invalid = new Set<string>();
+    for (const item of merged.credentialRoute?.values() ?? []) {
+      try {
+        template.set(
+          item.key,
+          credentialRouteRowFieldsOf({
+            ...normalizeCredentialRouteTemplateItem(item.key, item.payload),
+          }),
+        );
+      } catch {
+        invalid.add(item.key);
+        console.error(
+          `template reconcile: credentialRoute item ${item.key} is not valid (agent ${agentId}); skipped`,
+        );
+      }
+    }
+    const rows = await tx.agentCredentialRoute.findMany({ where: { agentId } });
+    const plan = planTemplateCredentialRoutes({
+      template,
+      rows: rows.map((r) => this.routeRowState(r)),
+      invalid,
+    });
+    const now = new Date();
+    for (const { name, want } of plan.create) {
+      await tx.agentCredentialRoute.create({
+        data: {
+          agentId,
+          name,
+          ...this.routeRowData(want),
+          source: "template",
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+      counts.created++;
+    }
+    for (const { id, want } of plan.update) {
+      await tx.agentCredentialRoute.update({
+        where: { id },
+        data: { ...this.routeRowData(want), updatedAt: now },
+      });
+      counts.updated++;
+    }
+    for (const { id } of plan.adopt) {
+      await tx.agentCredentialRoute.update({
+        where: { id },
+        data: { source: "template" },
+      });
+      counts.adopted++;
+    }
+    for (const { id } of plan.remove) {
+      await tx.agentCredentialRoute.delete({ where: { id } });
+      counts.deleted++;
+    }
+    if (plan.rotated.length > 0) {
+      result.rotated = [
+        ...(result.rotated ?? []),
+        ...plan.rotated.map((key) => ({
+          kind: "credentialRoute" as const,
+          key,
+        })),
+      ];
+    }
+  }
+
+  /** An AgentCredentialRoute row as the classifier sees it (literal decrypted). */
+  private routeRowState(row: AgentCredentialRoute): CredentialRouteRowState {
+    const literal = row.literalEncrypted
+      ? this.tryDecrypt(row.literalEncrypted)
+      : null;
+    return {
+      id: row.id,
+      name: row.name,
+      source: row.source,
+      sourceKind: row.sourceKind,
+      kind: row.kind as CredentialRouteRowFields["kind"],
+      upstream: row.upstream,
+      policy: (row.policy ??
+        {}) as unknown as CredentialRouteRowFields["policy"],
+      enabled: row.enabled,
+      literal: literal ?? null,
+      literalReadable: literal !== undefined && literal !== null,
+    };
+  }
+
+  /** The row columns for `want`, the literal encrypted. */
+  private routeRowData(want: CredentialRouteRowFields) {
+    return {
+      kind: want.kind,
+      upstream: want.upstream,
+      sourceKind: "literal",
+      sourceRef: null,
+      literalEncrypted:
+        want.literal === null ? null : this.crypto.encrypt(want.literal),
+      policy: {
+        methods: [...want.policy.methods],
+        paths: [...want.policy.paths],
+        ...(want.policy.rules
+          ? { rules: want.policy.rules.map((r) => ({ ...r })) }
+          : {}),
+      } as Prisma.InputJsonObject,
+      enabled: want.enabled,
+    };
   }
 
   /** Decrypted value, or undefined when the stored value does not decrypt. */

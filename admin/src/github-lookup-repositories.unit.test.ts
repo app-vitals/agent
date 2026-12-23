@@ -194,11 +194,20 @@ describe("createGithubLookupService", () => {
     });
   });
 
-  it("queries the account and deployment-wide scopes by lookup App id", async () => {
+  it("queries only the account's own scope key by lookup App id", async () => {
     const { svc, calls } = build({ lookup: lookupRow }, [snap()]);
     const r = await svc.listRepositories("acct");
     expect(r.syncState).toBe("ready");
-    expect(calls[0]).toEqual([["acct", "deployment"], "555"]);
+    expect(calls[0]).toEqual([["acct"], "555"]);
+  });
+
+  it("a call without an account is unconfigured and reads nothing", async () => {
+    const { svc, calls } = build({ lookup: lookupRow }, [snap()]);
+    expect(await svc.listRepositories(null)).toEqual({
+      configured: false,
+      repos: [],
+    });
+    expect(calls).toHaveLength(0);
   });
 
   describe("against a cache seeded under the real keys", () => {
@@ -220,25 +229,12 @@ describe("createGithubLookupService", () => {
       getPrivateKey: async (role: string) => (role === "lookup" ? "pem" : null),
     } as unknown as GitHubEnterpriseAppService;
 
-    it("deployment-wide lookup App (null account) reads the 'deployment' key: ready", async () => {
+    it("reads the account's own snapshots and never the deployment-wide key", async () => {
       const { cache, calls } = seededCache({
-        deployment: [snap({ completedAt: ago(5 * MIN) })],
-      });
-      const svc = createGithubLookupService({
-        appService: deploymentApps,
-        cache,
-        now: () => NOW,
-      });
-      const r = await svc.listRepositories(null);
-      expect(calls).toEqual([["deployment"]]);
-      expect(r.configured).toBe(true);
-      expect(r.syncState).toBe("ready");
-      expect(r.repos.map((x) => x.fullName)).toEqual(["acme/a", "acme/b"]);
-    });
-
-    it("account-scoped lookup also serves the deployment-wide snapshots", async () => {
-      const { cache, calls } = seededCache({
-        deployment: [snap({ completedAt: ago(5 * MIN) })],
+        acct: [snap({ completedAt: ago(5 * MIN) })],
+        deployment: [
+          snap({ repos: [{ fullName: "acme/z", archived: false }] }),
+        ],
       });
       const svc = createGithubLookupService({
         appService: deploymentApps,
@@ -246,9 +242,9 @@ describe("createGithubLookupService", () => {
         now: () => NOW,
       });
       const r = await svc.listRepositories("acct");
-      expect(calls).toEqual([["acct", "deployment"]]);
+      expect(calls).toEqual([["acct"]]);
       expect(r.syncState).toBe("ready");
-      expect(r.repos).toHaveLength(2);
+      expect(r.repos.map((x) => x.fullName)).toEqual(["acme/a", "acme/b"]);
     });
 
     it("never queries the empty-string key", async () => {

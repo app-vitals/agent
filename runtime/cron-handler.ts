@@ -6,20 +6,20 @@
  * testability.
  */
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { buildChildEnv } from "@app-vitals/agent-lib/child-env";
 import type { WebClient } from "@slack/web-api";
 import {
-  ClaudeRunError,
-  type ClaudeRunResult,
-  ClaudeTimeoutError,
   type EarlySessionIdCallback,
   type ModelUsage,
   type ProgressCallback,
+  RunError,
+  type RunResult,
+  RunTimeoutError,
   type TokenUsage,
-} from "./claude.ts";
+} from "./agent-run/types.ts";
 import { type Clock, SystemClock } from "./clock.ts";
 import type { RunContextStamp } from "./context-stamp.ts";
 import { markCronRunFailureReported } from "./cron-failure-reporter.ts";
@@ -31,9 +31,13 @@ import type {
 } from "./cron-run-reporter.ts";
 import { markdownToSlack } from "./format.ts";
 import { parseMarkers } from "./markers.ts";
+import type { ActivePluginManager } from "./plugins/active.ts";
+import { createClaudePluginManager } from "./plugins/claude.ts";
+import { resolvePluginScript } from "./plugins/lookup.ts";
+import type { PluginExecFn } from "./plugins/types.ts";
 import type { RunTelemetry } from "./run-telemetry.ts";
+import { sessionActivity } from "./session-activity.ts";
 import { dispatchMarkers, type SynthesizeSpeechFn } from "./slack.ts";
-import { buildSpawnEnv } from "./spawn-env.ts";
 import type { VoiceConfig } from "./voice.ts";
 
 /**
@@ -126,7 +130,7 @@ type ClaudeRunner = (
   onProgress?: ProgressCallback,
   extraEnv?: Record<string, string>,
   onEarlySessionId?: EarlySessionIdCallback,
-) => Promise<ClaudeRunResult>;
+) => Promise<RunResult>;
 
 /**
  * Debounce window for onProgress → cronRunReporter.recordProgress pushes
@@ -190,7 +194,14 @@ export interface CronHandlerDeps {
   workspace?: string;
   /** Plugin cache dir — overridable for testing. */
   pluginCacheDir?: string;
+  /** Claude's installed_plugins.json; used when no `activePlugins` is wired. */
   pluginManifestPath?: string;
+  /**
+   * The active runtime's plugin manager; the preCheck `plugin:script` lookup
+   * resolves through its installed state. Absent means the Claude manager
+   * over `pluginManifestPath`.
+   */
+  activePlugins?: ActivePluginManager;
   alertsChannel?: string;
   /** Reports cron run outcomes to the admin API (fire-and-forget). */
   cronRunReporter?: CronRunReporter;
@@ -206,18 +217,15 @@ export interface CronHandlerDeps {
    */
   contextStamp?: () => RunContextStamp | null;
   /**
-   * The default GitHub org (pinned installation, else lowest installation id),
-   * or null when unknown. Cron jobs carry no repo, so this is the owner hint
-   * (SHIPWRIGHT_GH_OWNER) their spawn gets (GOR-1.3).
-   */
-  getDefaultOwner?: () => string | null;
-  /**
    * Spawner used to run the preCheck script. Defaults to the real
    * Bun.spawn — overridable in tests to inject a fake process instead of
    * spawning ~15 real bun child processes per test run (CPS-1.1).
    */
   spawner?: typeof Bun.spawn;
 }
+
+/** Lookups never run plugin commands; a manager built here only reads state. */
+const noopPluginExec: PluginExecFn = async () => ({ stdout: "", exitCode: 1 });
 
 export async function handleCronRequest(
   req: CronRequest,
@@ -235,6 +243,7 @@ export async function handleCronRequest(
     voiceConfig,
     workspace,
     pluginCacheDir,
+    activePlugins,
     pluginManifestPath = join(
       homedir(),
       ".claude",
@@ -245,9 +254,12 @@ export async function handleCronRequest(
     agentId: _agentId,
     clock = SystemClock(),
     contextStamp,
-    getDefaultOwner,
     spawner = Bun.spawn,
   } = deps;
+
+  // Load the active runtime's installed-plugin state before the preCheck
+  // lookup and the context stamp read it (fail-soft; never throws).
+  await activePlugins?.ready();
 
   const startedAt = clock.now();
 
@@ -304,23 +316,17 @@ export async function handleCronRequest(
         if (existsSync(candidate)) scriptPath = candidate;
       } else {
         try {
-          const manifest = JSON.parse(
-            readFileSync(pluginManifestPath, "utf-8"),
-          ) as {
-            version: number;
-            plugins: Record<string, Array<{ installPath?: string }>>;
-          };
-          const entry = Object.entries(manifest.plugins).find(([k]) =>
-            k.startsWith(`${plugin}@`),
-          );
-          const installPath = entry?.[1]?.[0]?.installPath;
-          if (installPath) {
-            const candidate = join(installPath, "scripts", script);
-            if (existsSync(candidate)) scriptPath = candidate;
-          }
+          const manager =
+            activePlugins?.current() ??
+            createClaudePluginManager({
+              execFn: noopPluginExec,
+              cwd: workspace ?? process.cwd(),
+              manifestPath: pluginManifestPath,
+            });
+          scriptPath = resolvePluginScript(manager, plugin, script);
         } catch (err) {
           console.warn(
-            `[agent:cron] failed to read installed_plugins.json: ${String(err)}`,
+            `[agent:cron] failed to read installed plugins: ${String(err)}`,
           );
         }
       }
@@ -346,24 +352,35 @@ export async function handleCronRequest(
     // files like `state/agent-policy.md`. Without this the cwd roots at /app and
     // workspace-relative reads fail. Mirrors the claude run, which is already
     // rooted at the workspace.
-    const checkProc = spawner(["bun", scriptPath], {
-      ...(workspace ? { cwd: workspace } : {}),
-      // env: process.env is required — Bun.spawn otherwise snapshots env at Bun
-      // startup and misses runtime mutations from config-sync (index.ts does
-      // applyEnvToProcess(bundle.env) every 60s). Without this, a
-      // preCheck reads boot-time credentials — e.g. a rotated
-      // SHIPWRIGHT_TASK_STORE_TOKEN — and fails (401) until the pod restarts.
-      // Mirrors setup.ts defaultExec, which documents the same gotcha.
-      // buildChildEnv strips runtime-only secrets from that live snapshot.
-      env: buildChildEnv(process.env),
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    const [checkOutput, checkStderr] = await Promise.all([
-      new Response(checkProc.stdout).text(),
-      new Response(checkProc.stderr).text(),
-    ]);
-    const checkExitCode = await checkProc.exited;
+    // The preCheck is a running agent process too: hold a session slot so the
+    // tool-cache cap pass does not clear caches underneath it.
+    const releasePreCheckSession = await sessionActivity.beginSession();
+    let checkProc: ReturnType<typeof Bun.spawn>;
+    let checkOutput: string;
+    let checkStderr: string;
+    let checkExitCode: number;
+    try {
+      checkProc = spawner(["bun", scriptPath], {
+        ...(workspace ? { cwd: workspace } : {}),
+        // env: process.env is required — Bun.spawn otherwise snapshots env at Bun
+        // startup and misses runtime mutations from config-sync (index.ts does
+        // applyEnvToProcess(bundle.env) every 60s). Without this, a
+        // preCheck reads boot-time credentials — e.g. a rotated
+        // SHIPWRIGHT_TASK_STORE_TOKEN — and fails (401) until the pod restarts.
+        // Mirrors setup.ts defaultExec, which documents the same gotcha.
+        // buildChildEnv strips runtime-only secrets from that live snapshot.
+        env: buildChildEnv(process.env),
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      [checkOutput, checkStderr] = await Promise.all([
+        new Response(checkProc.stdout as ReadableStream).text(),
+        new Response(checkProc.stderr as ReadableStream).text(),
+      ]);
+      checkExitCode = await checkProc.exited;
+    } finally {
+      releasePreCheckSession();
+    }
     const output = checkOutput.trim();
 
     if (checkExitCode >= 2) {
@@ -446,15 +463,6 @@ export async function handleCronRequest(
       );
     }
   }
-
-  // GOR-1.3: a cron has no repo, so its spawn carries the default org as the
-  // gh owner hint (merged with SLACK_CHANNEL_ID). Warns once if none resolves.
-  extraEnv = buildSpawnEnv({
-    kind: "cron",
-    id: jobId,
-    owner: getDefaultOwner?.(),
-    extraEnv,
-  });
 
   // ── Runner scope ─────────────────────────────────────────────────────────
   // Errors here record a genuine failure and re-throw so the caller sees them.
@@ -539,7 +547,7 @@ export async function handleCronRequest(
       // Clean process exit, but the stream never emitted a terminal `result`
       // event — treat this the same as a genuine failure rather than letting
       // an empty response masquerade as a completed run (see CSU-1.1 review).
-      throw new ClaudeRunError(
+      throw new RunError(
         "claude stream ended without a terminal result event",
         undefined,
         "stream incomplete — no terminal result event",
@@ -554,7 +562,7 @@ export async function handleCronRequest(
     sessionId = runResult.sessionId;
     telemetry = runResult.telemetry;
   } catch (err) {
-    // Partial-usage-on-failure (CSU-3.2): a ClaudeTimeoutError carries
+    // Partial-usage-on-failure (CSU-3.2): a RunTimeoutError (ClaudeTimeoutError) carries
     // whatever per-model usage was accumulated before the process was
     // killed — attach it as modelBreakdown so a timed-out run's tokens
     // aren't dropped entirely (the direct fix for "unknown model" on
@@ -567,11 +575,11 @@ export async function handleCronRequest(
     // both error types' `partialTelemetry` — it's additive and never changes
     // which error paths forward token totals.
     const partialTelemetry =
-      err instanceof ClaudeTimeoutError || err instanceof ClaudeRunError
+      err instanceof RunTimeoutError || err instanceof RunError
         ? err.partialTelemetry
         : undefined;
     const tokenPayload =
-      err instanceof ClaudeTimeoutError
+      err instanceof RunTimeoutError
         ? buildTokenPayload(
             undefined,
             err.partialModelUsage,
@@ -586,7 +594,7 @@ export async function handleCronRequest(
     // captured one off the leading system/init stream-json line before the
     // failure. Any other error type has no such field, so this is undefined.
     const failureSessionId =
-      err instanceof ClaudeRunError || err instanceof ClaudeTimeoutError
+      err instanceof RunError || err instanceof RunTimeoutError
         ? err.sessionId
         : undefined;
 

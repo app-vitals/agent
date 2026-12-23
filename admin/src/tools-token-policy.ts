@@ -21,22 +21,34 @@
  *
  * Runtime-kind tokens are restricted by a smaller denylist
  * (RUNTIME_TOKEN_DENYLIST, see below). Admin keys, platform keys and session
- * callers are never touched. A route under /agents/** that matches no rule at
- * all (allow or deny), including an extension route that does not declare a
- * policy, is denied for tools tokens (deny by default); a matching deny
- * always wins over a matching allow.
+ * callers are never touched. A route that matches no rule at all (allow or
+ * deny), under /agents/** or outside it, including an extension route that does
+ * not declare a policy, is denied for tools tokens (deny by default); a
+ * matching deny always wins over a matching allow. Blocking a route for a tools
+ * token is done here, by a rule in the table.
  *
- * Known limit: an extension route mounted outside /agents/* is not covered
- * (tools tokens are per-agent and every agent route lives under /agents).
+ * Known limit: an extension route mounted outside /agents/* is only covered by
+ * the auth middleware, not by createToolsTokenGuard (mounted on /agents/*).
  */
 
+import {
+  normalizePolicyPath,
+  type RoutePolicyRule,
+  ruleMatches,
+} from "@app-vitals/agent-lib/route-policy";
 import type { MiddlewareHandler } from "hono";
 import { type AgentTokenKind, lookupAdminApiKey } from "./agent-tokens.ts";
 import type { AdminApiKey, AdminScope } from "./api-auth.ts";
 import { ForbiddenError } from "./errors.ts";
 
+// Public surface preserved: these were exported from this module before moving
+// to the shared lib (admin exposes ./* as a subpath export).
+export { normalizePolicyPath, ruleMatches };
+
 export type ToolsTokenDecision = "allow" | "deny";
 
+// Structurally a RoutePolicyRule (lib/route-policy.ts) plus a decision; kept as
+// its own declaration until consumers move to RoutePolicyRule.
 export interface ToolsTokenPolicyRule {
   method: string;
   /** Path template; `{name}` matches exactly one segment. */
@@ -215,6 +227,12 @@ export const TOOLS_TOKEN_POLICY: readonly ToolsTokenPolicyRule[] = [
     note: "decrypted credentials; runtime-kind token only",
   },
   {
+    method: "PUT",
+    path: "/agents/{id}/mcp-servers/status",
+    decision: D,
+    note: "mcp server status report; runtime-kind token only",
+  },
+  {
     method: "POST",
     path: "/agents/{id}/mcp-servers",
     decision: D,
@@ -261,6 +279,30 @@ export const TOOLS_TOKEN_POLICY: readonly ToolsTokenPolicyRule[] = [
     path: "/agents/{id}/credential-routes/{routeId}",
     decision: D,
     note: "credential route write",
+  },
+  {
+    method: "GET",
+    path: "/agents/{id}/runtime-credentials",
+    decision: A,
+    note: "names only",
+  },
+  {
+    method: "GET",
+    path: "/agents/{id}/runtime-credentials/resolved",
+    decision: D,
+    note: "decrypted credentials; runtime-kind token only",
+  },
+  {
+    method: "PUT",
+    path: "/agents/{id}/runtime-credentials",
+    decision: D,
+    note: "runtime credential write",
+  },
+  {
+    method: "DELETE",
+    path: "/agents/{id}/runtime-credentials/{name}",
+    decision: D,
+    note: "runtime credential write",
   },
   {
     method: "POST",
@@ -373,13 +415,13 @@ export const TOOLS_TOKEN_POLICY: readonly ToolsTokenPolicyRule[] = [
     method: "GET",
     path: "/agents/all/cron-runs/stats",
     decision: D,
-    note: ADMIN_ONLY,
+    note: "fleet-wide read for admin and platform keys; tools tokens stay denied",
   },
   {
     method: "GET",
     path: "/agents/all/cron-runs/outcomes",
     decision: D,
-    note: ADMIN_ONLY,
+    note: "fleet-wide read for admin and platform keys; tools tokens stay denied",
   },
   {
     method: "GET",
@@ -418,6 +460,13 @@ export const TOOLS_TOKEN_POLICY: readonly ToolsTokenPolicyRule[] = [
     decision: D,
     note: ADMIN_ONLY,
   },
+  { method: "GET", path: "/agents/{id}/images", decision: D, note: ADMIN_ONLY },
+  {
+    method: "POST",
+    path: "/agents/{id}/services/{service}/reset",
+    decision: D,
+    note: ADMIN_ONLY,
+  },
   {
     method: "POST",
     path: "/agents/{id}/chat-credentials",
@@ -450,7 +499,7 @@ export const TOOLS_TOKEN_POLICY: readonly ToolsTokenPolicyRule[] = [
     method: "GET",
     path: "/agents/chat-tokens/daily/stats",
     decision: D,
-    note: ADMIN_ONLY,
+    note: "fleet-wide read for admin and platform keys; tools tokens stay denied",
   },
   {
     method: "GET",
@@ -505,6 +554,13 @@ export const TOOLS_TOKEN_POLICY: readonly ToolsTokenPolicyRule[] = [
     path: "/agents/{id}/config",
     decision: A,
     note: "allowed with env blanked (blankEnvForToolsToken)",
+  },
+  // Outside /agents/**: denied by default, so a tools-token read here needs a rule.
+  {
+    method: "GET",
+    path: "/doc",
+    decision: A,
+    note: "platform OpenAPI document (flag-gated); the agent-admin skill reads it",
   },
 ];
 
@@ -568,6 +624,12 @@ export const RUNTIME_TOKEN_DENYLIST: readonly ToolsTokenPolicyRule[] = [
     "/agents/{id}/credential-routes/{routeId}",
     "credential route write",
   ),
+  RD("PUT", "/agents/{id}/runtime-credentials", "runtime credential write"),
+  RD(
+    "DELETE",
+    "/agents/{id}/runtime-credentials/{name}",
+    "runtime credential write",
+  ),
   RD("POST", "/agents/{id}/mcp-oauth/probe", "mcp oauth connect"),
   RD(
     "POST",
@@ -599,55 +661,103 @@ export function runtimeTokenDecision(
     : A;
 }
 
+export type RuntimeTokenPolicyDecision = "allow" | "deny" | "unlisted";
+
+/**
+ * Every method and path the runtime itself calls under /agents/**, verified by
+ * the drift test (tools-token-policy.drift.unit.test.ts) against runtime/*.ts.
+ * Applied by runtimeTokenDenied (an unlisted route is refused).
+ */
+export const RUNTIME_TOKEN_POLICY: readonly RoutePolicyRule[] = [
+  { method: "GET", path: "/agents/{id}/config" },
+  { method: "GET", path: "/agents/{id}/crons" },
+  { method: "POST", path: "/agents/{id}/crons/reconcile" },
+  { method: "POST", path: "/agents/{id}/crons/{cronId}/runs" },
+  { method: "PATCH", path: "/agents/{id}/crons/{cronId}/runs/{runId}" },
+  { method: "POST", path: "/agents/{id}/template/reconcile" },
+  { method: "POST", path: "/agents/{id}/chat-tokens/daily" },
+  { method: "PUT", path: "/agents/{id}/github-installations" },
+  { method: "PUT", path: "/agents/{id}/baked-marketplaces" },
+  { method: "GET", path: "/agents/{id}/mcp-servers/resolved" },
+  { method: "PUT", path: "/agents/{id}/mcp-servers/status" },
+  { method: "GET", path: "/agents/{id}/credential-routes" },
+  { method: "GET", path: "/agents/{id}/credential-routes/resolved" },
+  { method: "GET", path: "/agents/{id}/runtime-credentials/resolved" },
+];
+
+/**
+ * Three-way decision for a runtime-kind caller: an explicit deny
+ * (RUNTIME_TOKEN_DENYLIST) wins, then the allow table (platform rules plus
+ * extension-declared rules), else "unlisted".
+ */
+export function runtimeTokenPolicyDecision(
+  method: string,
+  path: string,
+  extensionRules: readonly RoutePolicyRule[] = [],
+): RuntimeTokenPolicyDecision {
+  if (RUNTIME_TOKEN_DENYLIST.some((r) => ruleMatches(r, method, path))) {
+    return "deny";
+  }
+  return [...RUNTIME_TOKEN_POLICY, ...extensionRules].some((r) =>
+    ruleMatches(r, method, path),
+  )
+    ? "allow"
+    : "unlisted";
+}
+
+export interface RuntimeTokenDeniedOptions {
+  /** Extension-declared runtime rules (AdminExtension.runtimeTokenPolicy). */
+  extensionRules?: readonly RoutePolicyRule[];
+  /** Agent id of the calling token, for the log line only. */
+  caller?: string;
+}
+
 /**
  * Enforcement helper: true (and one log line) when a runtime-kind token must
- * be denied on method+path. The log line is read by the observation gate.
+ * be denied on method+path. An old denylist entry is always denied. A route
+ * under /agents/** that no table or extension declares is "unlisted": logged
+ * and denied.
  */
-export function runtimeTokenDenied(method: string, path: string): boolean {
-  if (runtimeTokenDecision(method, path) !== D) return false;
+export function runtimeTokenDenied(
+  method: string,
+  path: string,
+  opts: RuntimeTokenDeniedOptions = {},
+): boolean {
+  const decision = runtimeTokenPolicyDecision(
+    method,
+    path,
+    opts.extensionRules,
+  );
+  const m = method.toUpperCase();
+  if (decision === "deny") {
+    console.warn(
+      `[token-policy] runtime token denied ${m} ${JSON.stringify(path)}`,
+    );
+    return true;
+  }
+  if (
+    decision === "allow" ||
+    !normalizePolicyPath(path).startsWith("/agents/")
+  ) {
+    return false;
+  }
+  const caller = opts.caller ? ` caller=${JSON.stringify(opts.caller)}` : "";
   console.warn(
-    `[token-policy] runtime token denied ${method.toUpperCase()} ${JSON.stringify(path)}`,
+    `[token-policy] runtime token unlisted ${m} ${JSON.stringify(path)}${caller}`,
   );
   return true;
 }
 
 // ─── Matching ─────────────────────────────────────────────────────────────────
 
-/** Decode, collapse repeated slashes and drop a trailing slash. */
-export function normalizePolicyPath(path: string): string {
-  let p = path;
-  try {
-    p = decodeURIComponent(p);
-  } catch {
-    // keep the raw path
-  }
-  p = p.replace(/\/{2,}/g, "/");
-  return p.length > 1 && p.endsWith("/") ? p.slice(0, -1) : p;
-}
-
-export function ruleMatches(
-  rule: ToolsTokenPolicyRule,
-  method: string,
-  path: string,
-): boolean {
-  if (rule.method !== method.toUpperCase()) return false;
-  const body = rule.path
-    .split(/(\{[^}]+\})/)
-    .map((part) =>
-      /^\{[^}]+\}$/.test(part)
-        ? "[^/]+"
-        : part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
-    )
-    .join("");
-  const re = new RegExp(`^${body}${rule.subpaths ? "(?:/.*)?" : ""}$`);
-  return re.test(normalizePolicyPath(path));
-}
+// One matcher for the tools-token table and the credential broker's route
+// policies: imported from lib/route-policy.ts.
 
 /**
  * The decision for a tools-kind caller on method+path. Any matching rule
  * (platform table or extension rule) counts as a declaration, and a matching
- * deny wins over a matching allow. A path under /agents/** matching no rule is
- * denied. Paths outside /agents/** stay allowed (known limit).
+ * deny wins over a matching allow. A path matching no rule is denied, under
+ * /agents/** or outside it.
  */
 export function toolsTokenDecision(
   method: string,
@@ -659,7 +769,7 @@ export function toolsTokenDecision(
   );
   if (matched.some((r) => r.decision === D)) return D;
   if (matched.length > 0) return A;
-  return normalizePolicyPath(path).startsWith("/agents/") ? D : A;
+  return D;
 }
 
 export function isToolsKindScope(scope: AdminScope | undefined): boolean {
@@ -769,6 +879,8 @@ export interface CreateToolsTokenGuardOptions {
   agentTokenService: CreateToolsTokenGuardOptionsAgentTokenService;
   adminApiKeys?: Map<string, AdminApiKey>;
   extensionRules?: readonly ToolsTokenPolicyRule[];
+  /** Extension-declared runtime-token allow rules. */
+  runtimeRules?: readonly RoutePolicyRule[];
 }
 
 /**
@@ -794,7 +906,10 @@ export function createToolsTokenGuard(
               deps.extensionRules,
             ) === D) ||
           (result?.kind === "runtime" &&
-            runtimeTokenDenied(c.req.method, c.req.path))
+            runtimeTokenDenied(c.req.method, c.req.path, {
+              extensionRules: deps.runtimeRules,
+              caller: result.agentId,
+            }))
         ) {
           return c.json({ error: "Forbidden" }, 403);
         }

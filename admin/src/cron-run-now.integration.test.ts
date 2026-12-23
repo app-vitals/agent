@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import type { PrismaClient } from "../prisma/client/client.ts";
 import { CronRunNowService } from "./cron-run-now.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
+import { defaultAccountId } from "./test-support/fixture-account.ts";
 
 const TEST_DB = process.env.DATABASE_URL_ADMIN_TEST;
 const describeOrSkip = TEST_DB ? describe : describe.skip;
@@ -25,9 +26,16 @@ describeOrSkip("CronRunNowService (integration)", () => {
   beforeEach(async () => {
     prisma = createAdminPrismaClient(TEST_DB as string);
     service = new CronRunNowService(prisma);
-    agentId = (await prisma.agent.create({ data: { name: "RunNowA" } })).id;
-    otherAgentId = (await prisma.agent.create({ data: { name: "RunNowB" } }))
-      .id;
+    agentId = (
+      await prisma.agent.create({
+        data: { accountId: await defaultAccountId(prisma), name: "RunNowA" },
+      })
+    ).id;
+    otherAgentId = (
+      await prisma.agent.create({
+        data: { accountId: await defaultAccountId(prisma), name: "RunNowB" },
+      })
+    ).id;
     cronId = (
       await prisma.agentCronJob.create({
         data: { agentId, name: "c", schedule: "* * * * *", prompt: "p" },

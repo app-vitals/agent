@@ -10,7 +10,7 @@ interface ModelRates {
   output: number;
 }
 
-export const OPUS_MODEL = "claude-opus-4-8";
+export const OPUS_MODEL: string = "claude-opus-4-8";
 
 export const RATES: Record<string, ModelRates> = {
   "claude-fable-5-1": { input: 10.0, output: 50.0 },
@@ -24,6 +24,14 @@ export const RATES: Record<string, ModelRates> = {
   "claude-haiku-5-5": { input: 0.1, output: 0.5 },
   "claude-haiku-4-5": { input: 1.0, output: 5.0 },
   "claude-haiku-4-6": { input: 1.0, output: 5.0 },
+  // OpenAI GPT models (Codex runtime). Cached input bills at 0.1x input, the
+  // same factor as above; there is no cache-write surcharge (Codex reports
+  // none).
+  "gpt-5": { input: 1.25, output: 10.0 },
+  "gpt-5-codex": { input: 1.25, output: 10.0 },
+  "gpt-5-mini": { input: 0.25, output: 2.0 },
+  "gpt-5.1-codex": { input: 1.25, output: 10.0 },
+  "gpt-5.1-codex-max": { input: 1.25, output: 10.0 },
 };
 
 /**
@@ -44,6 +52,11 @@ export const CONTEXT_WINDOW: Record<string, number> = {
   "claude-haiku-5-5": 1_000_000,
   "claude-haiku-4-5": 200_000,
   "claude-haiku-4-6": 200_000,
+  "gpt-5": 400_000,
+  "gpt-5-codex": 400_000,
+  "gpt-5-mini": 400_000,
+  "gpt-5.1-codex": 400_000,
+  "gpt-5.1-codex-max": 400_000,
 };
 
 export function calculateCost(usage: TokenUsage, model: string): number {
@@ -61,7 +74,13 @@ export function calculateCost(usage: TokenUsage, model: string): number {
 }
 
 export function normalizeModelToRateKey(model: string): string | null {
-  const bareModel = model.replace(/-\d{8}$/, "");
+  // Strip a trailing date snapshot: Claude "-20250101", OpenAI "-2025-01-01".
+  const bareModel = model
+    .replace(/-\d{8}$/, "")
+    .replace(/-\d{4}-\d{2}-\d{2}$/, "");
+  if (bareModel.startsWith("gpt-")) {
+    return Object.hasOwn(RATES, bareModel) ? bareModel : null;
+  }
   // Current-generation ids price as themselves. The bare "sonnet"/"opus"/
   // "haiku" aliases resolve to the 5.5 keys; 4.x ids keep their own mapping.
   if (
@@ -75,10 +94,7 @@ export function normalizeModelToRateKey(model: string): string | null {
   if (bareModel === "haiku") return "claude-haiku-5-5";
   if (bareModel === "opus") return "claude-opus-5-5";
   if (bareModel === "sonnet") return "claude-sonnet-5-5";
-  if (
-    bareModel === "claude-haiku-4-5" ||
-    bareModel === "claude-haiku-4-6"
-  ) {
+  if (bareModel === "claude-haiku-4-5" || bareModel === "claude-haiku-4-6") {
     return "claude-haiku-4-5";
   }
   if (bareModel === "claude-sonnet-4-6") {

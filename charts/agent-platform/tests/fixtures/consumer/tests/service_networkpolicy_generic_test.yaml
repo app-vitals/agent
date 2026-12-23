@@ -1,0 +1,43 @@
+suite: reusable service NetworkPolicy define (consumer-rendered services)
+release:
+  name: r
+  namespace: shipwright
+templates:
+  - templates/service-networkpolicy-generic.yaml
+tests:
+  - it: generic define renders one policy for a consumer service
+    set:
+      networkPolicy.services.enabled: true
+      networkPolicy.services.extraIngress:
+        - ipBlock:
+            cidr: 10.9.0.0/16
+    asserts:
+      - hasDocuments:
+          count: 1
+      - equal:
+          path: metadata.name
+          value: r-shipwright-task-store-ingress
+      - equal:
+          path: spec.podSelector.matchLabels["app.kubernetes.io/component"]
+          value: task-store
+      - equal:
+          path: spec.policyTypes
+          value: [Ingress]
+      - equal:
+          path: spec.ingress[0].ports
+          value:
+            - protocol: TCP
+              port: 3000
+      - lengthEqual:
+          path: spec.ingress[0].from
+          count: 3
+      - contains:
+          path: spec.ingress[0].from
+          content:
+            ipBlock:
+              cidr: 10.9.0.0/16
+
+  - it: generic define renders nothing when the option is off
+    asserts:
+      - hasDocuments:
+          count: 0

@@ -4,17 +4,15 @@
  * Builds the production GitHubAuthDeps for setupGitHubAuth() — shared by
  * entrypoint-main.ts (one-shot boot call, Step 5) and index.ts
  * (retry-on-tick via github-auth-startup.ts's startGitHubAuthIfPossible())
- * so the two separate processes wire identical spawnSync/writeToken/
- * tokenPath/credentialHelperPath behavior instead of duplicating it.
+ * so the two separate processes wire identical spawnSync behavior instead of
+ * duplicating it.
  *
- * Only index.ts enables installation discovery (`withInstallations`): it owns
- * repo scope (agentReposRef) and the per-owner `gh-token.d/` files. The
- * entrypoint process keeps the single pinned-installation path, whose
- * refresh rewrites `gh-token` only so it never clobbers index.ts's per-owner
- * files.
+ * Only index.ts enables installation discovery (`withInstallations`) and
+ * holds the credential broker: it owns repo scope (agentReposRef) and
+ * publishes every token to the broker's memory (`appTokenSink`). The
+ * entrypoint process has no broker, so it only configures git (identity).
  */
 
-import { join } from "node:path";
 import { createAppAuth } from "@octokit/auth-app";
 import {
   type AgentGitHubAppsRef,
@@ -22,8 +20,9 @@ import {
   type GitHubAppSource,
   resolveGitHubAppSources,
 } from "./agent-github-apps-ref.ts";
+import { agentMarketplaceSourcesRef } from "./agent-marketplace-sources-ref.ts";
 import { agentReposRef } from "./agent-repos-ref.ts";
-import { writeFileAtomic, writeTokenFiles } from "./gh-token-files.ts";
+import type { AppTokenUpdate } from "./credential-broker-app-tokens.ts";
 import {
   createGitHubTokenManager,
   type GitHubTokenManager,
@@ -42,6 +41,10 @@ import {
   NoopGitHubInstallationsReporter,
   startInstallationsHeartbeat,
 } from "./github-installations-reporter.ts";
+import {
+  buildRepoLimits,
+  type RepoLimits,
+} from "./github-token-repo-limits.ts";
 import type {
   GitHubAuthDeps,
   GitHubInstallationsDeps,
@@ -96,11 +99,18 @@ export function createManagedAppsProvider(
 function createInstallationsManager(
   onTokensChanged: () => void,
   reporter: GitHubInstallationsReporter,
+  getRepoLimits?: () => RepoLimits | null,
 ): GitHubInstallationsManager {
   const manager: GitHubInstallationsManager = new GitHubInstallationsManager({
     getApps: createManagedAppsProvider(agentGitHubAppsRef),
+    getRepoLimits,
     onEvent: (event) => {
-      if (event.type === "minted") onTokensChanged();
+      if (
+        event.type === "minted" ||
+        (event.type === "mint_failed" && event.revoked === true)
+      ) {
+        onTokensChanged();
+      }
     },
     onChange: (state) => {
       onTokensChanged();
@@ -111,34 +121,166 @@ function createInstallationsManager(
   return manager;
 }
 
+/**
+ * Where an agent's GitHub tokens go: the credential broker's memory
+ * (CredentialBrokerSupervisor.setAppTokens), never disk.
+ */
+export interface AppTokenSink {
+  publish(input: AppTokenUpdate): void;
+}
+
+export interface PatBrokerPublisherOptions {
+  sink: AppTokenSink;
+  /** The runtime's env; GH_TOKEN is the agent's PAT. Read at each call. */
+  env: Record<string, string | undefined>;
+  /** True once App auth runs: the App tokens then own the broker's store. */
+  isAppActive: () => boolean;
+}
+
+/**
+ * Publishes a PAT agent's token to the broker as its default token,
+ * the same sink App tokens use, so the broker serves git, gh and signed push
+ * with it for every repo the PAT covers. The runtime keeps its own copy in
+ * env. Call once per config-sync tick, after the env is applied; it publishes
+ * only on change. Returns true while the broker holds the PAT; the caller
+ * hides it from model sessions (setChildEnvPatHidden) once the broker serves
+ * the session's routes (shouldHidePat).
+ */
+export function createPatBrokerPublisher(
+  opts: PatBrokerPublisherOptions,
+): () => boolean {
+  let published: string | undefined;
+  return () => {
+    if (opts.isAppActive()) {
+      // The App's tokens replace the default; never clear them.
+      published = undefined;
+      return false;
+    }
+    const pat = opts.env.GH_TOKEN || undefined;
+    if (pat !== published) {
+      opts.sink.publish(
+        pat === undefined ? { clearDefault: true } : { defaultToken: pat },
+      );
+      published = pat;
+    }
+    return pat !== undefined;
+  };
+}
+
+export interface PatHiddenInput {
+  /** The publisher's last result: the broker holds the PAT. */
+  patPublished: boolean;
+  /** The agent has an enabled gh route (served or not). */
+  ghRouteEnabled: boolean;
+  /** Child envs route gh through the broker socket (applyGhRouting). */
+  ghRouted: boolean;
+  /** git's broker rewrite is in place (applyGitBrokerRewrite). */
+  gitRouted: boolean;
+}
+
+/**
+ * Whether model sessions get the placeholder instead of the PAT
+ * (setChildEnvPatHidden). Only while the broker serves what the session
+ * needs: gh through the socket when the agent has a gh route, otherwise git
+ * through the rewrite (direct gh then fails by design until the gh group is
+ * on). A gh route the broker is not serving yet (broker down, socket not
+ * ready) keeps the real PAT, so gh never calls GitHub with the placeholder.
+ */
+export function shouldHidePat(input: PatHiddenInput): boolean {
+  if (!input.patPublished) return false;
+  return input.ghRouteEnabled ? input.ghRouted : input.gitRouted;
+}
+
+/** The broker's served routes for one sync tick (see syncBrokerPatHiding). */
+export interface BrokerRoutePlan {
+  /** The agent has an enabled gh route (served or not). */
+  ghRouteEnabled: boolean;
+  /** The gh route the broker holds a credential for; null routes gh direct. */
+  ghRouteName: string | null;
+  /** The git route the broker holds a credential for; null leaves git direct. */
+  gitRouteName: string | null;
+}
+
+export interface BrokerPatHidingOptions {
+  /**
+   * Starts/refreshes the broker and its child-env routing and resolves the
+   * served routes. Resolves null when the broker's answer is unknown: the
+   * current routing and PAT hiding are kept. Throws when the broker is down.
+   */
+  refresh: () => Promise<BrokerRoutePlan | null>;
+  /** Routes gh through the broker socket; true while gh is routed. */
+  applyGhRouting: (routeName: string | null) => boolean;
+  /** Applies git's broker rewrite; true while the rewrite is in place. */
+  applyGitRouting: (routeName: string | null) => boolean;
+  /** The PAT publisher's last result (createPatBrokerPublisher). */
+  isPatPublished: () => boolean;
+  /** setChildEnvPatHidden. */
+  setPatHidden: (hidden: boolean) => void;
+  /** Logs a failed sync; it is retried next tick. */
+  onError: (err: unknown) => void;
+}
+
+/**
+ * One credential-broker sync tick: refresh the broker, route gh then git
+ * through it, and hide the PAT from sessions only once shouldHidePat confirms
+ * the broker serves their routes. Never throws: any failure gives sessions
+ * the real PAT back until a later sync confirms the broker serves again.
+ */
+export async function syncBrokerPatHiding(
+  opts: BrokerPatHidingOptions,
+): Promise<void> {
+  try {
+    const plan = await opts.refresh();
+    if (plan === null) return;
+    const ghRouted = opts.applyGhRouting(plan.ghRouteName);
+    const gitRouted = opts.applyGitRouting(plan.gitRouteName);
+    opts.setPatHidden(
+      shouldHidePat({
+        patPublished: opts.isPatPublished(),
+        ghRouteEnabled: plan.ghRouteEnabled,
+        ghRouted,
+        gitRouted,
+      }),
+    );
+  } catch (err) {
+    // Sessions keep the real PAT until a sync confirms the broker serves.
+    opts.setPatHidden(false);
+    opts.onError(err);
+  }
+}
+
 export interface BuildGitHubAuthDepsOptions {
+  /** Where the agent's tokens go (the broker). Absent: none are published. */
+  appTokenSink?: AppTokenSink;
   withInstallations?: boolean;
   installationsReporter?: GitHubInstallationsReporter;
 }
 
 /**
- * @param agentHome persistent agent home dir — the token file lives at `${agentHome}/gh-token`.
- * @param scriptsBin directory containing `git-credential-shipwright.sh`.
  * @param opts.withInstallations enable installation discovery (index.ts only).
  */
 export function buildGitHubAuthDeps(
-  agentHome: string,
-  scriptsBin: string,
   opts: BuildGitHubAuthDepsOptions = {},
 ): GitHubAuthDeps {
-  const tokenPath = join(agentHome, "gh-token");
-
+  const sink = opts.appTokenSink;
   const installations: GitHubInstallationsDeps | undefined =
-    opts.withInstallations
+    opts.withInstallations && sink
       ? {
           createManager: (onTokensChanged) =>
             createInstallationsManager(
               onTokensChanged,
               opts.installationsReporter ??
                 new NoopGitHubInstallationsReporter(),
+              // Tokens limited to the agent's repos and its plugin
+              // marketplace repos.
+              () =>
+                buildRepoLimits(
+                  agentReposRef.get(),
+                  agentMarketplaceSourcesRef.get(),
+                ),
             ),
           getScopeOwners: () => scopeOwnersOf(agentReposRef),
-          writeTokenFiles: (input) => writeTokenFiles(agentHome, input),
+          publishTokens: (input) => sink.publish(input),
           onActivated: (manager) => githubInstallationsManagerRef.set(manager),
         }
       : undefined;
@@ -158,13 +300,15 @@ export function buildGitHubAuthDeps(
       });
       return { status: proc.exitCode };
     },
-    // Single-installation path: `gh-token` only — `gh-token.d/` belongs to
-    // the installations manager (see module docstring).
-    writeToken: (token: string) => {
-      writeFileAtomic(tokenPath, token);
-    },
-    tokenPath,
-    credentialHelperPath: join(scriptsBin, "git-credential-shipwright.sh"),
+    // Single-installation path: the default token only; the broker serves it
+    // for every owner while it holds no per-owner tokens
+    // (AppTokenStore.tokenFor).
+    ...(sink
+      ? {
+          publishToken: (token: string) =>
+            sink.publish({ defaultToken: token }),
+        }
+      : {}),
     installations,
   };
 }

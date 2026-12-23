@@ -50,10 +50,11 @@ export interface ServiceIntegration extends ServiceTokenClient, ServiceEnvSpec {
 }
 
 /** The subset of an integration the deletion flow needs. */
-export type DeletionServiceIntegration = Pick<
-  ServiceIntegration,
-  "name" | "listTokensForAgent" | "revokeToken"
->;
+export interface DeletionServiceIntegration {
+  name: ServiceIntegration["name"];
+  listTokensForAgent: ServiceIntegration["listTokensForAgent"];
+  revokeToken: ServiceIntegration["revokeToken"];
+}
 
 /**
  * The integrations the provisioner should actively wire (mint + env): those

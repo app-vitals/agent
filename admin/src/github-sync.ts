@@ -37,10 +37,6 @@
 
 import type { GithubAccessPreviewFn } from "./github-access-preview.ts";
 import {
-  DEPLOYMENT_WIDE_ACCOUNT_KEY,
-  getAccessRowsAcrossKeys,
-} from "./github-agent-installation-crawler.ts";
-import {
   GITHUB_CAPABILITY_IDS,
   githubCapabilityRefusal,
 } from "./github-apps-capabilities.ts";
@@ -87,23 +83,25 @@ import type {
 } from "./user-repo-access-resolver.ts";
 
 /** `planHash` of the audit row a sync apply writes. */
-export const GITHUB_SYNC_AUDIT_PLAN_HASH = "sync:apply";
+export const GITHUB_SYNC_AUDIT_PLAN_HASH: string = "sync:apply";
 
-export const STILL_PUSHABLE_REASON =
+export const STILL_PUSHABLE_REASON: string =
   "the bound user can still push to this repo";
-export const NOT_ADDABLE_REASON = "the bound user cannot push to this repo";
-export const ALREADY_INSTALLED_REASON = "already on the agent installation";
-export const NOT_INSTALLED_ORG_REASON =
+export const NOT_ADDABLE_REASON: string =
+  "the bound user cannot push to this repo";
+export const ALREADY_INSTALLED_REASON: string =
+  "already on the agent installation";
+export const NOT_INSTALLED_ORG_REASON: string =
   "the agent App is not installed on this org";
-export const REVERIFY_FAILED_REASON =
+export const REVERIFY_FAILED_REASON: string =
   "the live permission re-check failed, so the removal was dropped";
-export const NOT_PRESENT_REASON =
+export const NOT_PRESENT_REASON: string =
   "not on the agent installation or in the agent's repos";
-export const ARCHIVED_REASON =
+export const ARCHIVED_REASON: string =
   "the repo is archived (read-only), so it is not added to the installation";
 
 /** Shown for an org whose agent installation is on All repositories. */
-export const ALL_REPOS_INSTALLATION_REASON =
+export const ALL_REPOS_INSTALLATION_REASON: string =
   "Sync does not work when the app has access to all repositories; uninstall the app and install again with selected repositories.";
 
 export interface SyncLists {
@@ -458,7 +456,7 @@ export class GithubSyncService {
     if (!cache || !lookupRepos) return {};
     const agent = await this.deps.agents.get(agentId);
     const username = agent?.githubUsername?.trim();
-    if (!agent || !username) return {};
+    if (!agent || !username || !agent.accountId) return {};
     const lookup = await lookupRepos(agent.accountId);
     const out: Record<string, string[]> = {};
     for (const org of orgs) {
@@ -471,7 +469,7 @@ export class GithubSyncService {
         ),
       ];
       if (names.length === 0) continue;
-      const rows = await getAccessRowsAcrossKeys(cache, {
+      const rows = await cache.getAccessRows({
         accountId: agent.accountId,
         org,
         username,
@@ -675,7 +673,7 @@ export class GithubSyncService {
     selections: Record<string, "all" | "selected" | null>;
   }> {
     const cache = this.deps.cache as InstallationCachePort;
-    const accountId = agent.accountId || DEPLOYMENT_WIDE_ACCOUNT_KEY;
+    const accountId = agent.accountId;
     const now = (this.deps.now ?? (() => new Date()))();
     const maxAgeMs = this.deps.maxAgeMs ?? DEFAULT_SYNC_MAX_AGE_MS;
     // Each org's snapshot is the one crawled for the App routed to it.
@@ -685,17 +683,18 @@ export class GithubSyncService {
     let lookup: CachedLookupOrg[] = [];
     let readFailed = false;
     try {
-      for (const app of agentApps(agent)) {
-        const snaps = await cache.listAgentSnapshots(
-          accountId,
-          String(app.appId),
-        );
-        agentSnaps.push(
-          ...snaps.filter(
-            (s) => orgApps.get(s.org.toLowerCase())?.appId === app.appId,
-          ),
-        );
-      }
+      if (accountId)
+        for (const app of agentApps(agent)) {
+          const snaps = await cache.listAgentSnapshots(
+            accountId,
+            String(app.appId),
+          );
+          agentSnaps.push(
+            ...snaps.filter(
+              (s) => orgApps.get(s.org.toLowerCase())?.appId === app.appId,
+            ),
+          );
+        }
       if (this.deps.lookupRepos)
         lookup = await this.deps.lookupRepos(agent.accountId);
     } catch {
@@ -752,10 +751,10 @@ export class GithubSyncService {
       let rows: Awaited<ReturnType<InstallationCachePort["getAccessRows"]>> =
         [];
       let failed = readFailed;
-      if (!failed && repos.size > 0) {
+      if (!failed && accountId && repos.size > 0) {
         try {
-          rows = await getAccessRowsAcrossKeys(cache, {
-            accountId: agent.accountId,
+          rows = await cache.getAccessRows({
+            accountId,
             org,
             username,
             repos: [...repos.values()].map((f) => f.slice(f.indexOf("/") + 1)),

@@ -23,6 +23,8 @@ interface InstallationAuthResult {
 type AuthFunction = (params?: {
   type: string;
   installationId?: number;
+  /** Limits the token to these repos (the access_tokens `repositories` param). */
+  repositoryNames?: string[];
 }) => Promise<InstallationAuthResult>;
 
 export interface BotIdentity {
@@ -38,6 +40,8 @@ export type FetchFn = typeof fetch;
 interface TokenCache {
   token: string;
   expiresAt: Date;
+  /** The repo limit the token was minted with (JSON of the names, or ""). */
+  limitKey: string;
 }
 
 const REFRESH_BUFFER_MS = 5 * 60 * 1000; // 5 minutes
@@ -49,6 +53,7 @@ export class GitHubTokenManager {
   private readonly setIntervalFn: typeof setInterval;
   private readonly clearIntervalFn: typeof clearInterval;
   private readonly clock: Clock;
+  private readonly getRepositoryNames: (() => string[] | undefined) | undefined;
   private cache: TokenCache | null = null;
   private refreshTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -58,8 +63,15 @@ export class GitHubTokenManager {
     setIntervalFn?: typeof setInterval;
     clearIntervalFn?: typeof clearInterval;
     clock?: Clock;
+    /**
+     * Read on every getToken. Names restrict the token to those repos; a
+     * change re-mints even a fresh cached token. May throw to refuse the
+     * mint (nothing is minted or cached then). Undefined: unrestricted.
+     */
+    getRepositoryNames?: () => string[] | undefined;
   }) {
     this.auth = opts.auth;
+    this.getRepositoryNames = opts.getRepositoryNames;
     this.installationId = opts.installationId;
     this.setIntervalFn = opts.setIntervalFn ?? setInterval;
     this.clearIntervalFn = opts.clearIntervalFn ?? clearInterval;
@@ -67,18 +79,27 @@ export class GitHubTokenManager {
   }
 
   async getToken(): Promise<string> {
-    if (this.cache && !this.isNearExpiry(this.cache.expiresAt)) {
+    const names = this.getRepositoryNames?.();
+    const limitKey =
+      names === undefined ? "" : JSON.stringify([...names].sort());
+    if (
+      this.cache &&
+      this.cache.limitKey === limitKey &&
+      !this.isNearExpiry(this.cache.expiresAt)
+    ) {
       return this.cache.token;
     }
 
     const result = await this.auth({
       type: "installation",
       installationId: this.installationId,
+      ...(names !== undefined ? { repositoryNames: names } : {}),
     });
 
     this.cache = {
       token: result.token,
       expiresAt: new Date(result.expiresAt),
+      limitKey,
     };
 
     return result.token;

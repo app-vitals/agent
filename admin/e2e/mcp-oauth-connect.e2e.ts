@@ -66,7 +66,7 @@ test.afterAll(() => {
 
 const SECRET = "e2e-client-secret-456";
 const TOKEN = "e2e-pasted-token-789";
-const EXTENSIONS = `${BASE_URL}/admin/agents/${AGENT_ID}/extensions`;
+const EXTENSIONS = `${BASE_URL}/admin/agents/${AGENT_ID}/integrations`;
 const table = (page: Page) => page.locator("#mcp-servers-table");
 
 async function loadExtensions(page: Page, context: BrowserContext) {
@@ -96,7 +96,9 @@ async function loadExtensions(page: Page, context: BrowserContext) {
 }
 
 async function probe(page: Page, name: string, url: string) {
-  const form = page.locator("#add-mcp-url-form");
+  const form = page
+    .getByRole("group", { name: "Connect with OAuth" })
+    .locator("form");
   await form.locator('input[name="name"]').fill(name);
   await form.locator('input[name="url"]').fill(url);
   await form.getByRole("button", { name: "Check server" }).click();
@@ -130,7 +132,7 @@ test("OAuth: probe, Connect, callback, list shows connected as the authorizer", 
   await step.getByRole("button", { name: "Connect" }).click();
 
   // Provider approves, redirects to the callback, which returns to the list.
-  await page.waitForURL(/\/extensions\?success=mcp_connected$/);
+  await page.waitForURL(/\/integrations\?success=mcp_connected$/);
   await expect(page.locator(".alert-success")).toContainText("connected");
   const row = table(page).locator('tr[data-mcp-server="oauth-docs"]');
   await expect(row.locator('[data-oauth-status="connected"]')).toContainText(

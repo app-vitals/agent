@@ -177,8 +177,19 @@ function build(
   };
   const agent =
     opts.agent === undefined
-      ? { id: "a1", repos: [], githubUsername: "dev", appId: 42 }
-      : opts.agent && { id: "a1", repos: [], ...opts.agent };
+      ? {
+          id: "a1",
+          repos: [],
+          githubUsername: "dev",
+          appId: 42,
+          accountId: "acct-1",
+        }
+      : opts.agent && {
+          id: "a1",
+          repos: [],
+          accountId: "acct-1",
+          ...opts.agent,
+        };
   const boom = () => {
     throw new Error("GitHub must not be called");
   };
@@ -221,7 +232,7 @@ describe("InstallationReposService.list (cache read)", () => {
         },
       ],
     });
-    expect(calls[0]).toBe("snapshots:deployment:42");
+    expect(calls[0]).toBe("snapshots:acct-1:42");
   });
 
   it("omits hints when an access pair is errored or missing", async () => {

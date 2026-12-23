@@ -7,7 +7,6 @@
  * never renders a key (the status API only reports `keySet`).
  */
 
-import { renderHelpTip } from "./admin-ui-help-catalogue.ts";
 import { renderAdminPage } from "./admin-ui-layout.ts";
 import {
   buildSettingsNav,
@@ -20,7 +19,8 @@ import {
   type GheWarningCode,
 } from "./github-enterprise-warnings.ts";
 
-export const ADMIN_GITHUB_ENTERPRISE_PATH = "/admin/settings/github-enterprise";
+export const ADMIN_GITHUB_ENTERPRISE_PATH: string =
+  "/admin/settings/github-enterprise";
 
 /** GithubEnterpriseApp shape returned by GET /github-enterprise/apps. */
 export interface GheApp {
@@ -61,15 +61,13 @@ export interface GithubEnterpriseSettingsPageOpts {
   userEmail: string;
   /** Viewer is an admin (drives adminOnly sidebar items). */
   isAdmin?: boolean;
+  /** Viewer is an account owner (drives ownerOnly sidebar items). */
+  isOwner?: boolean;
   /** Settings sidebar nav; defaults to the base Platform nav. */
   nav?: SettingsNav;
   status: GheStatus;
-  /** Account whose pair is shown; omitted for the deployment-wide pair. */
+  /** Account whose pair is shown. */
   accountId?: string;
-  /** Accounts offered by the selector; omitted hides it. */
-  accounts?: { id: string; name: string }[];
-  /** Deployment-wide pair, passed when an account is selected (fallback). */
-  defaultStatus?: GheStatus;
   /** Present when the installer App is configured and the org list loaded. */
   orgs?: GheOrgs;
   /** Readable message when the org list could not be loaded. */
@@ -166,9 +164,10 @@ function statusLine(app: GheApp): string {
 function postButton(
   action: string,
   label: string,
+  hidden: string,
   cls = "btn-secondary",
 ): string {
-  return `<form method="POST" action="${action}" style="display:inline;margin:0"><button type="submit" class="btn ${cls}" style="font-size:12px;padding:4px 10px">${label}</button></form>`;
+  return `<form method="POST" action="${action}" style="display:inline;margin:0">${hidden}<button type="submit" class="btn ${cls}" style="font-size:12px;padding:4px 10px">${label}</button></form>`;
 }
 
 function warningsBlock(
@@ -186,51 +185,11 @@ function warningsBlock(
     .join("");
 }
 
-/** Query suffix carrying the selected account (empty = deployment-wide). */
-function scopeQuery(accountId: string | undefined): string {
-  return accountId ? `?accountId=${encodeURIComponent(accountId)}` : "";
-}
-
-function accountSelector(opts: GithubEnterpriseSettingsPageOpts): string {
-  if (!opts.accounts) return "";
-  // With several accounts a deployment-wide pair cannot be created or
-  // changed, so the option is offered only while it is the open scope.
-  const showDeployment = opts.accounts.length <= 1 || !opts.accountId;
-  const options = [
-    ...(showDeployment
-      ? [
-          `<option value=""${opts.accountId ? "" : " selected"}>Deployment-wide default</option>`,
-        ]
-      : []),
-    ...opts.accounts.map(
-      (a) =>
-        `<option value="${escapeHtml(a.id)}"${a.id === opts.accountId ? " selected" : ""}>${escapeHtml(a.name)}</option>`,
-    ),
-  ].join("");
-  return `<form method="GET" action="${BASE}" class="gh-ent-account-selector" style="display:flex;gap:8px;align-items:center;margin:8px 0">
-        <label>Account <select name="accountId" class="form-input">${options}</select></label>
-        <button type="submit" class="btn btn-secondary" style="font-size:12px;padding:4px 10px">Switch</button>
-      </form>`;
-}
-
-/** Which pair the selected account is using: its own row or the fallback. */
-function scopeNote(
-  role: "installer" | "lookup",
-  opts: GithubEnterpriseSettingsPageOpts,
-  own: GheApp | null,
-  fallbackTip = "",
-): string {
-  if (!opts.accountId) {
-    return opts.accounts && opts.accounts.length > 1
-      ? `<p class="help-text gh-ent-scope" style="font-size:12px;margin:8px 0"><span class="badge badge-gray">Several accounts</span> A deployment-wide ${role} App cannot be created or replaced while there is more than one account; choose an account. An existing one can still be deleted.</p>`
-      : "";
-  }
-  if (own)
-    return `<p class="help-text gh-ent-scope" style="font-size:12px;margin:8px 0"><span class="badge badge-green">Account's own App</span> This account uses its own ${role} App.</p>`;
-  const fallback = opts.defaultStatus?.[role];
-  return fallback
-    ? `<p class="help-text gh-ent-scope" style="font-size:12px;margin:8px 0"><span class="badge badge-gray">Deployment-wide fallback</span>${fallbackTip} This account has no ${role} App of its own and uses the deployment-wide one (slug <strong>${escapeHtml(fallback.slug)}</strong>). Saving credentials below creates an account-specific App.</p>`
-    : `<p class="help-text gh-ent-scope" style="font-size:12px;margin:8px 0"><span class="badge badge-gray">None</span> No ${role} App for this account or deployment-wide.</p>`;
+/** Hidden field carrying the resolved account on every form post. */
+function accountField(accountId: string | undefined): string {
+  return accountId
+    ? `<input type="hidden" name="accountId" value="${escapeHtml(accountId)}" />`
+    : "";
 }
 
 function appCard(
@@ -238,18 +197,16 @@ function appCard(
   app: GheApp | null,
   opts: GithubEnterpriseSettingsPageOpts,
   lookupOnly: string[] | null,
-  fallbackTip = "",
 ): string {
   const warnings = opts.warnings;
   const copy = ROLE_COPY[role];
-  const scope = scopeQuery(opts.accountId);
-  const action = `${BASE}/apps/${role}${scope}`;
-  const actionFor = (suffix: string) =>
-    `${BASE}/apps/${role}/${suffix}${scope}`;
+  const hidden = accountField(opts.accountId);
+  const action = `${BASE}/apps/${role}`;
+  const actionFor = (suffix: string) => `${BASE}/apps/${role}/${suffix}`;
   const summary = app
     ? `<p style="margin:8px 0">App ID <strong>${escapeHtml(app.appId)}</strong> &middot; slug <strong>${escapeHtml(app.slug)}</strong>${app.enterpriseSlug ? ` &middot; enterprise <strong>${escapeHtml(app.enterpriseSlug)}</strong>` : ""}</p>
     ${statusLine(app)}${warningsBlock(role, warnings)}
-    <div style="display:flex;gap:8px;margin:12px 0">${postButton(actionFor("validate"), "Validate")}${postButton(actionFor("delete"), "Delete", "btn-danger")}</div>`
+    <div style="display:flex;gap:8px;margin:12px 0">${postButton(actionFor("validate"), "Validate", hidden)}${postButton(actionFor("delete"), "Delete", hidden, "btn-danger")}</div>`
     : `<p class="help-text" style="font-size:12px;margin:8px 0">Not configured.</p>`;
   const enterprise =
     role === "installer"
@@ -258,11 +215,10 @@ function appCard(
   return `<div class="card">
       <div class="card-title">${copy.title}</div>
       <p class="help-text" style="font-size:12px">${copy.descriptor}</p>
-      ${accountSelector(opts)}
-      ${scopeNote(role, opts, app, fallbackTip)}
       ${guidance(role, lookupOnly)}
       ${summary}
       <form method="POST" action="${action}" enctype="multipart/form-data" style="display:grid;gap:8px;max-width:480px">
+        ${hidden}
         <label>App ID <input name="appId" class="form-input" required inputmode="numeric" pattern="[0-9]+" /></label>
         <label>App slug <input name="slug" class="form-input" required /></label>
         ${enterprise}
@@ -282,8 +238,8 @@ function installedCell(v: boolean | null): string {
 
 function orgsCard(opts: GithubEnterpriseSettingsPageOpts): string {
   const { status } = opts;
-  if (!(status.installer ?? opts.defaultStatus?.installer)) return "";
-  const lookupSlug = (status.lookup ?? opts.defaultStatus?.lookup)?.slug;
+  if (!status.installer) return "";
+  const lookupSlug = status.lookup?.slug;
 
   let body: string;
   if (opts.orgsError) {
@@ -321,20 +277,9 @@ export function renderGithubEnterpriseSettingsPage(
   opts: GithubEnterpriseSettingsPageOpts,
 ): string {
   const { status } = opts;
-  const effectiveInstaller = status.installer ?? opts.defaultStatus?.installer;
-  const effectiveLookup = status.lookup ?? opts.defaultStatus?.lookup;
-  const lookupOnly = effectiveInstaller
+  const lookupOnly = status.installer
     ? null
-    : lookupOnlySteps(effectiveLookup?.slug);
-  // The fallback badge can appear on both cards; the tooltip renders once, on the first.
-  const showsFallback = (role: "installer" | "lookup") =>
-    Boolean(opts.accountId && !status[role] && opts.defaultStatus?.[role]);
-  const fallbackTip = renderHelpTip(
-    "deployment-wide-fallback",
-    "deployment-wide fallback",
-  );
-  const installerTip = showsFallback("installer") ? fallbackTip : "";
-  const lookupTip = !installerTip && showsFallback("lookup") ? fallbackTip : "";
+    : lookupOnlySteps(status.lookup?.slug);
   const error = opts.error
     ? `<div class="alert alert-error">${escapeHtml(opts.error)}</div>`
     : "";
@@ -356,9 +301,10 @@ export function renderGithubEnterpriseSettingsPage(
         buildSettingsNav({ githubEnterprise: true, templates: true }),
       active: BASE,
       isAdmin: opts.isAdmin ?? false,
+      isOwner: opts.isOwner ?? false,
       body: `${error}${notice}${intro}
-    ${appCard("installer", status.installer, opts, lookupOnly, installerTip)}
-    ${appCard("lookup", status.lookup, opts, lookupOnly, lookupTip)}
+    ${appCard("installer", status.installer, opts, lookupOnly)}
+    ${appCard("lookup", status.lookup, opts, lookupOnly)}
     ${orgsCard(opts)}`,
     }),
   });

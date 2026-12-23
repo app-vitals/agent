@@ -2,7 +2,9 @@
  * admin/src/admin-ui-slack-config-token-flows.smoke.test.ts
  * SCT-4.1: the create / connect-slack / sync-manifest / delete flows use a
  * stored Slack config token (minted via the resolver) when no xoxpToken is
- * pasted; a pasted token wins; with neither, behavior is unchanged.
+ * pasted; a pasted token wins; with neither, behavior is unchanged. Tokens
+ * are per account (account-consistency-6.3): only the agent's own account's
+ * row applies, never another account's.
  */
 
 import { beforeAll, describe, expect, it } from "bun:test";
@@ -19,19 +21,21 @@ import {
 } from "./slack-config-token.ts";
 import { resolveDefaultSpecialtyName } from "./specialty-types.ts";
 
-/** Resolver double: `scopes` are the rows that exist; mints sequential tokens. */
-function makeResolver(scopes: Array<string | null>, slackTeamId?: string) {
+/** The account the agents under test belong to. */
+const ACCT = "acct-1";
+
+/**
+ * Resolver double: `scopes` are the accounts with a row; mints sequential
+ * tokens. No deployment-wide default: an account sees only its own row.
+ */
+function makeResolver(scopes: string[], slackTeamId?: string) {
   const mintedFor: Array<string | null> = [];
   let n = 0;
   const resolver = {
     get: async (a: string | null) =>
-      scopes.includes(a) ? { accountId: a, slackTeamId } : null,
+      a && scopes.includes(a) ? { accountId: a, slackTeamId } : null,
     resolveForAccount: async (a: string) =>
-      scopes.includes(a)
-        ? { accountId: a, slackTeamId }
-        : scopes.includes(null)
-          ? { accountId: null, slackTeamId }
-          : null,
+      scopes.includes(a) ? { accountId: a, slackTeamId } : null,
     withSlackConfigAccessToken: async <T>(
       scope: string | null,
       fn: (t: string) => Promise<T>,
@@ -103,7 +107,7 @@ describe("admin UI — stored Slack config token flows", () => {
       slackTeamId?: string;
     } = {},
   ) => ({
-    agentService: agentServiceIn(opts.accountId ?? null, opts.slackTeamId),
+    agentService: agentServiceIn(opts.accountId ?? ACCT, opts.slackTeamId),
     agentEnvService: {
       getByAgentId: async () => ({ env: {}, secretKeys: [] }),
       upsert: async () => {},
@@ -129,7 +133,7 @@ describe("admin UI — stored Slack config token flows", () => {
 
   it("sync-manifest: stored token, nothing pasted → syncs with a minted token", async () => {
     const tokens: string[] = [];
-    const { resolver } = makeResolver([null]);
+    const { resolver } = makeResolver([ACCT]);
     const app = createAdminUIApp(
       makeMockDeps({ ...syncDeps(tokens), slackConfigTokens: resolver }),
     );
@@ -138,22 +142,34 @@ describe("admin UI — stored Slack config token flows", () => {
     expect(tokens).toEqual(["minted-1"]);
   });
 
-  it("sync-manifest: account row overrides the default row", async () => {
+  it("sync-manifest: uses the agent's own account row", async () => {
     const tokens: string[] = [];
-    const { resolver, mintedFor } = makeResolver([null, "acct-1"]);
+    const { resolver, mintedFor } = makeResolver(["acct-2", ACCT]);
     const app = createAdminUIApp(
       makeMockDeps({
-        ...syncDeps(tokens, { accountId: "acct-1" }),
+        ...syncDeps(tokens, { accountId: ACCT }),
         slackConfigTokens: resolver,
       }),
     );
     await post(app, `/admin/agents/${AGENT_ID}/sync-manifest`, {});
-    expect(mintedFor).toEqual(["acct-1"]);
+    expect(mintedFor).toEqual([ACCT]);
+  });
+
+  it("sync-manifest: another account's row never applies (no inheritance)", async () => {
+    const tokens: string[] = [];
+    const { resolver, mintedFor } = makeResolver(["acct-2"]);
+    const app = createAdminUIApp(
+      makeMockDeps({ ...syncDeps(tokens), slackConfigTokens: resolver }),
+    );
+    const res = await post(app, `/admin/agents/${AGENT_ID}/sync-manifest`, {});
+    expect(res.headers.get("location")).toContain("error=");
+    expect(mintedFor).toEqual([]);
+    expect(tokens).toEqual([]);
   });
 
   it("sync-manifest: a pasted token wins over the stored one", async () => {
     const tokens: string[] = [];
-    const { resolver, mintedFor } = makeResolver([null]);
+    const { resolver, mintedFor } = makeResolver([ACCT]);
     const app = createAdminUIApp(
       makeMockDeps({ ...syncDeps(tokens), slackConfigTokens: resolver }),
     );
@@ -167,7 +183,7 @@ describe("admin UI — stored Slack config token flows", () => {
 
   it("sync-manifest: a pasted token with a bad prefix is still rejected when a stored token exists", async () => {
     const tokens: string[] = [];
-    const { resolver } = makeResolver([null]);
+    const { resolver } = makeResolver([ACCT]);
     const app = createAdminUIApp(
       makeMockDeps({ ...syncDeps(tokens), slackConfigTokens: resolver }),
     );
@@ -195,7 +211,7 @@ describe("admin UI — stored Slack config token flows", () => {
 
   it("sync-manifest: token_revoked → one forced rotate + retry succeeds", async () => {
     const tokens: string[] = [];
-    const { resolver } = makeResolver([null]);
+    const { resolver } = makeResolver([ACCT]);
     const app = createAdminUIApp(
       makeMockDeps({
         ...syncDeps(tokens, { rejectFirst: true }),
@@ -211,7 +227,7 @@ describe("admin UI — stored Slack config token flows", () => {
 
   it("sync-manifest: workspace mismatch + nothing pasted → clear error, no Slack call", async () => {
     const tokens: string[] = [];
-    const { resolver, mintedFor } = makeResolver([null], "T-stored");
+    const { resolver, mintedFor } = makeResolver([ACCT], "T-stored");
     const app = createAdminUIApp(
       makeMockDeps({
         ...syncDeps(tokens, { slackTeamId: "T-app" }),
@@ -228,7 +244,7 @@ describe("admin UI — stored Slack config token flows", () => {
 
   it("sync-manifest: workspace mismatch + pasted token → syncs with the pasted token", async () => {
     const tokens: string[] = [];
-    const { resolver, mintedFor } = makeResolver([null], "T-stored");
+    const { resolver, mintedFor } = makeResolver([ACCT], "T-stored");
     const app = createAdminUIApp(
       makeMockDeps({
         ...syncDeps(tokens, { slackTeamId: "T-app" }),
@@ -245,7 +261,7 @@ describe("admin UI — stored Slack config token flows", () => {
 
   it("sync-manifest: matching workspace keeps the stored-token fallback", async () => {
     const tokens: string[] = [];
-    const { resolver } = makeResolver([null], "T-same");
+    const { resolver } = makeResolver([ACCT], "T-same");
     const app = createAdminUIApp(
       makeMockDeps({
         ...syncDeps(tokens, { slackTeamId: "T-same" }),
@@ -261,8 +277,8 @@ describe("admin UI — stored Slack config token flows", () => {
     const get = async (stored: string, agentTeam: string) => {
       const app = createAdminUIApp(
         makeMockDeps({
-          agentService: agentServiceIn(null, agentTeam),
-          slackConfigTokens: makeResolver([null], stored).resolver,
+          agentService: agentServiceIn(ACCT, agentTeam),
+          slackConfigTokens: makeResolver([ACCT], stored).resolver,
         }),
       );
       const res = await app.request(`/admin/agents/${AGENT_ID}`, {
@@ -284,7 +300,7 @@ describe("admin UI — stored Slack config token flows", () => {
     const deleted: string[] = [];
     let rowDeleted = false;
     const base = makeMockDeps();
-    const { resolver, mintedFor } = makeResolver([null], "T-stored");
+    const { resolver, mintedFor } = makeResolver([ACCT], "T-stored");
     const app = createAdminUIApp(
       makeMockDeps({
         slackConfigTokens: resolver,
@@ -300,7 +316,7 @@ describe("admin UI — stored Slack config token flows", () => {
             findUnique: async () => ({
               id: AGENT_ID,
               name: "Test Agent",
-              accountId: null,
+              accountId: ACCT,
               slackTeamId: "T-app",
               anthropicFederationRuleId: null,
               anthropicServiceAccountId: null,
@@ -334,7 +350,7 @@ describe("admin UI — stored Slack config token flows", () => {
   // ── connect-slack ──────────────────────────────────────────────────────────
 
   const connectDeps = (tokens: string[], rejectFirst = false) => ({
-    agentService: agentServiceIn(null),
+    agentService: agentServiceIn(ACCT),
     slackClient: {
       createAppManifest: async (token: string, m: unknown) => {
         tokens.push(token);
@@ -348,7 +364,7 @@ describe("admin UI — stored Slack config token flows", () => {
 
   it("connect-slack: stored token, nothing pasted → redirects to Slack OAuth", async () => {
     const tokens: string[] = [];
-    const { resolver } = makeResolver([null]);
+    const { resolver } = makeResolver([ACCT]);
     const app = createAdminUIApp(
       makeMockDeps({ ...connectDeps(tokens), slackConfigTokens: resolver }),
     );
@@ -361,7 +377,7 @@ describe("admin UI — stored Slack config token flows", () => {
 
   it("connect-slack: a pasted token wins", async () => {
     const tokens: string[] = [];
-    const { resolver, mintedFor } = makeResolver([null]);
+    const { resolver, mintedFor } = makeResolver([ACCT]);
     const app = createAdminUIApp(
       makeMockDeps({ ...connectDeps(tokens), slackConfigTokens: resolver }),
     );
@@ -385,7 +401,7 @@ describe("admin UI — stored Slack config token flows", () => {
 
   it("connect-slack: invalid_auth → one forced rotate + retry succeeds", async () => {
     const tokens: string[] = [];
-    const { resolver } = makeResolver([null]);
+    const { resolver } = makeResolver([ACCT]);
     const app = createAdminUIApp(
       makeMockDeps({
         ...connectDeps(tokens, true),
@@ -416,7 +432,7 @@ describe("admin UI — stored Slack config token flows", () => {
 
   it("create agent: connectSlack with a stored token and no paste → Slack OAuth via a minted token", async () => {
     const tokens: string[] = [];
-    const { resolver } = makeResolver([null]);
+    const { resolver } = makeResolver([ACCT]);
     const app = createAdminUIApp(
       makeMockDeps({ ...createDeps(tokens), slackConfigTokens: resolver }),
     );
@@ -428,7 +444,7 @@ describe("admin UI — stored Slack config token flows", () => {
 
   it("create agent: a pasted token wins over the stored one", async () => {
     const tokens: string[] = [];
-    const { resolver, mintedFor } = makeResolver([null]);
+    const { resolver, mintedFor } = makeResolver([ACCT]);
     const app = createAdminUIApp(
       makeMockDeps({ ...createDeps(tokens), slackConfigTokens: resolver }),
     );
@@ -457,7 +473,7 @@ describe("admin UI — stored Slack config token flows", () => {
     const get = async (slackConfigTokens?: SlackConfigTokenResolver) => {
       const app = createAdminUIApp(
         makeMockDeps({
-          agentService: agentServiceIn(null),
+          agentService: agentServiceIn(ACCT),
           ...(slackConfigTokens ? { slackConfigTokens } : {}),
         }),
       );
@@ -468,7 +484,7 @@ describe("admin UI — stored Slack config token flows", () => {
     };
     const without = await get();
     expect(without).toMatch(/name="xoxpToken"[^>]*required/);
-    const withStored = await get(makeResolver([null]).resolver);
+    const withStored = await get(makeResolver([ACCT]).resolver);
     expect(withStored).not.toMatch(/name="xoxpToken"[^>]*required/);
     expect(withStored).toContain("optional override");
   });

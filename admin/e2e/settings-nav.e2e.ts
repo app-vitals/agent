@@ -3,8 +3,8 @@
  * Admin UI — settings shell navigation E2E (SGL-2.4)
  *
  * Real browser journeys through the settings layout (sidebar + active pill):
- *   1. Agent detail: click through General, Automation, Configuration, Access
- *      and Extensions; the URL and the aria-current pill follow each click.
+ *   1. Agent detail: click through Overview, Automation, Environment & repos,
+ *      Integrations, Access & identity and Policy; the URL and the aria-current pill follow each click.
  *   2. One write action per section; each POST redirects back to the section
  *      that owns the form.
  *   3. /admin/settings redirects to the first nav item; the Account and
@@ -100,15 +100,16 @@ const activePill = (page: Page) =>
   sidebar(page).locator('a[aria-current="page"]');
 
 const SECTIONS = [
-  { label: "General", path: AGENT_BASE },
+  { label: "Overview", path: AGENT_BASE },
   { label: "Automation", path: `${AGENT_BASE}/automation` },
-  { label: "Configuration", path: `${AGENT_BASE}/configuration` },
-  { label: "Access", path: `${AGENT_BASE}/access` },
-  { label: "Extensions", path: `${AGENT_BASE}/extensions` },
+  { label: "Environment & repos", path: `${AGENT_BASE}/environment` },
+  { label: "Integrations", path: `${AGENT_BASE}/integrations` },
+  { label: "Access & identity", path: `${AGENT_BASE}/access` },
+  { label: "Policy", path: `${AGENT_BASE}/policy` },
 ];
 
 test.describe("agent detail sections", () => {
-  test("sidebar navigation moves the URL and the active pill through all five sections", async ({
+  test("sidebar navigation moves the URL and the active pill through all six sections", async ({
     page,
     context,
   }) => {
@@ -117,7 +118,7 @@ test.describe("agent detail sections", () => {
     await expect(sidebar(page).locator("a.settings-nav-link")).toHaveText(
       SECTIONS.map((s) => s.label),
     );
-    await expect(activePill(page)).toHaveText("General");
+    await expect(activePill(page)).toHaveText("Overview");
 
     for (const s of SECTIONS.slice(1)) {
       await sidebar(page).getByRole("link", { name: s.label }).click();
@@ -128,9 +129,9 @@ test.describe("agent detail sections", () => {
     }
 
     // And back to General via the bare agent path.
-    await sidebar(page).getByRole("link", { name: "General" }).click();
+    await sidebar(page).getByRole("link", { name: "Overview" }).click();
     await expect(page).toHaveURL(`${BASE_URL}${AGENT_BASE}`);
-    await expect(activePill(page)).toHaveText("General");
+    await expect(activePill(page)).toHaveText("Overview");
   });
 
   test("a write action in each section lands back on that section", async ({
@@ -145,7 +146,7 @@ test.describe("agent detail sections", () => {
     await page.locator('input[name="xoxpToken"]').fill("not-a-slack-token");
     await page.getByRole("button", { name: "Confirm Sync" }).click();
     await page.waitForURL(new RegExp(`${AGENT_BASE}\\?error=`));
-    await expect(activePill(page)).toHaveText("General");
+    await expect(activePill(page)).toHaveText("Overview");
 
     // Automation: add a cron.
     await sidebar(page).getByRole("link", { name: "Automation" }).click();
@@ -157,8 +158,10 @@ test.describe("agent detail sections", () => {
     await page.waitForURL(`${BASE_URL}${AGENT_BASE}/automation`);
     await expect(activePill(page)).toHaveText("Automation");
 
-    // Configuration: set an env var.
-    await sidebar(page).getByRole("link", { name: "Configuration" }).click();
+    // Environment & repos: set an env var.
+    await sidebar(page)
+      .getByRole("link", { name: "Environment & repos" })
+      .click();
     await page
       .locator('form[action$="/envs"] input[name="key"]')
       .fill("E2E_KEY");
@@ -166,8 +169,8 @@ test.describe("agent detail sections", () => {
       .locator('form[action$="/envs"] input[name="value"]')
       .fill("e2e-value");
     await page.locator('form[action$="/envs"] button[type="submit"]').click();
-    await page.waitForURL(`${BASE_URL}${AGENT_BASE}/configuration`);
-    await expect(activePill(page)).toHaveText("Configuration");
+    await page.waitForURL(`${BASE_URL}${AGENT_BASE}/environment`);
+    await expect(activePill(page)).toHaveText("Environment & repos");
 
     // Access: add a review-author allowlist entry.
     await sidebar(page).getByRole("link", { name: "Access" }).click();
@@ -180,16 +183,16 @@ test.describe("agent detail sections", () => {
       .locator('form[action$="/review-author-allowlist/add"] button')
       .click();
     await page.waitForURL(`${BASE_URL}${AGENT_BASE}/access`);
-    await expect(activePill(page)).toHaveText("Access");
+    await expect(activePill(page)).toHaveText("Access & identity");
 
-    // Extensions: add a plugin.
-    await sidebar(page).getByRole("link", { name: "Extensions" }).click();
+    // Integrations: add a plugin.
+    await sidebar(page).getByRole("link", { name: "Integrations" }).click();
     await page
       .locator("#add-plugin-form input[name='spec']")
       .fill("nav-e2e@seeded-remote");
     await page.locator("#add-plugin-form").getByRole("button").click();
-    await page.waitForURL(`${BASE_URL}${AGENT_BASE}/extensions`);
-    await expect(activePill(page)).toHaveText("Extensions");
+    await page.waitForURL(`${BASE_URL}${AGENT_BASE}/integrations`);
+    await expect(activePill(page)).toHaveText("Integrations");
     await expect(page.locator("body")).toContainText("nav-e2e@seeded-remote");
   });
 });
@@ -211,14 +214,17 @@ test.describe("/admin/settings", () => {
     const items = [
       { label: "GitHub Enterprise", path: "/admin/settings/github-enterprise" },
       { label: "Templates", path: "/admin/settings/templates" },
-      { label: "Accounts", path: "/admin/accounts" },
+      { label: "All accounts", path: "/admin/accounts" },
       { label: "Account", path: "/admin/account" },
     ];
     for (const item of items) {
       await sidebar(page)
         .getByRole("link", { name: item.label, exact: true })
         .click();
-      await expect(page).toHaveURL(`${BASE_URL}${item.path}`);
+      // Account-scoped pages redirect to `?accountId=<first>`; ignore the query.
+      await expect(page).toHaveURL(
+        new RegExp(`^${BASE_URL}${item.path}(\\?.*)?$`),
+      );
       await expect(activePill(page)).toHaveCount(1);
       await expect(activePill(page)).toHaveText(item.label);
     }
@@ -266,12 +272,12 @@ test.describe("/admin/settings", () => {
     await page.setViewportSize({ width: 375, height: 812 });
     await page.goto(`${BASE_URL}${AGENT_BASE}`);
     const disclosure = page.locator("details.settings-nav-mobile");
-    await expect(disclosure.locator("summary")).toHaveText("General");
+    await expect(disclosure.locator("summary")).toHaveText("Overview");
     await disclosure.locator("summary").click();
     await disclosure.getByRole("link", { name: "Access" }).click();
     await expect(page).toHaveURL(`${BASE_URL}${AGENT_BASE}/access`);
     await expect(
       page.locator("details.settings-nav-mobile summary"),
-    ).toHaveText("Access");
+    ).toHaveText("Access & identity");
   });
 });

@@ -1,0 +1,606 @@
+{
+  "none": {
+    "apiVersion": "apps/v1",
+    "kind": "Deployment",
+    "metadata": {
+      "name": "agent-none",
+      "namespace": "ns",
+      "labels": {
+        "app.kubernetes.io/name": "shipwright-agent",
+        "app.kubernetes.io/instance": "agent-none",
+        "app.kubernetes.io/managed-by": "shipwright-admin",
+        "shipwright.dev/agent-id": "agent-none"
+      }
+    },
+    "spec": {
+      "replicas": 1,
+      "strategy": {
+        "type": "Recreate"
+      },
+      "selector": {
+        "matchLabels": {
+          "app.kubernetes.io/name": "shipwright-agent",
+          "app.kubernetes.io/instance": "agent-none"
+        }
+      },
+      "template": {
+        "metadata": {
+          "labels": {
+            "app.kubernetes.io/name": "shipwright-agent",
+            "app.kubernetes.io/instance": "agent-none"
+          }
+        },
+        "spec": {
+          "automountServiceAccountToken": false,
+          "securityContext": {
+            "seccompProfile": {
+              "type": "RuntimeDefault"
+            },
+            "fsGroup": 1000,
+            "fsGroupChangePolicy": "OnRootMismatch",
+            "runAsNonRoot": true,
+            "runAsUser": 1000
+          },
+          "terminationGracePeriodSeconds": 120,
+          "volumes": [
+            {
+              "name": "agent-home",
+              "persistentVolumeClaim": {
+                "claimName": "agent-none-home"
+              }
+            }
+          ],
+          "containers": [
+            {
+              "name": "shipwright-agent",
+              "image": "ghcr.io/x/def:3",
+              "ports": [
+                {
+                  "containerPort": 3459,
+                  "protocol": "TCP"
+                }
+              ],
+              "resources": {
+                "requests": {
+                  "cpu": "500m",
+                  "memory": "2Gi",
+                  "ephemeral-storage": "4Gi"
+                },
+                "limits": {
+                  "memory": "8Gi",
+                  "ephemeral-storage": "4Gi"
+                }
+              },
+              "env": [
+                {
+                  "name": "SHIPWRIGHT_AGENT_ID",
+                  "value": "agent-none"
+                },
+                {
+                  "name": "SHIPWRIGHT_API_URL",
+                  "value": "http://api"
+                },
+                {
+                  "name": "SHIPWRIGHT_AGENT_API_KEY",
+                  "valueFrom": {
+                    "secretKeyRef": {
+                      "name": "agent-none-token",
+                      "key": "token"
+                    }
+                  }
+                },
+                {
+                  "name": "AGENT_HOME",
+                  "value": "/data/agent-home"
+                },
+                {
+                  "name": "SHIPWRIGHT_REPO_DIR",
+                  "value": "/data/agent-home/workspace/repos"
+                },
+                {
+                  "name": "SHIPWRIGHT_WORKTREE_DIR",
+                  "value": "/data/agent-home/workspace/worktrees"
+                }
+              ],
+              "volumeMounts": [
+                {
+                  "name": "agent-home",
+                  "mountPath": "/data/agent-home"
+                }
+              ],
+              "startupProbe": {
+                "httpGet": {
+                  "path": "/health",
+                  "port": 3459
+                },
+                "periodSeconds": 10,
+                "failureThreshold": 12
+              },
+              "livenessProbe": {
+                "httpGet": {
+                  "path": "/health",
+                  "port": 3459
+                },
+                "initialDelaySeconds": 15,
+                "periodSeconds": 30,
+                "timeoutSeconds": 15,
+                "failureThreshold": 3
+              },
+              "readinessProbe": {
+                "httpGet": {
+                  "path": "/health",
+                  "port": 3459
+                },
+                "initialDelaySeconds": 10,
+                "periodSeconds": 10,
+                "timeoutSeconds": 15,
+                "failureThreshold": 3
+              },
+              "securityContext": {
+                "runAsNonRoot": true,
+                "runAsUser": 1000,
+                "allowPrivilegeEscalation": false,
+                "capabilities": {
+                  "drop": ["ALL"]
+                }
+              }
+            }
+          ]
+        }
+      }
+    }
+  },
+  "reviewer": {
+    "apiVersion": "apps/v1",
+    "kind": "Deployment",
+    "metadata": {
+      "name": "agent-reviewer",
+      "namespace": "ns",
+      "labels": {
+        "app.kubernetes.io/name": "shipwright-agent",
+        "app.kubernetes.io/instance": "agent-reviewer",
+        "app.kubernetes.io/managed-by": "shipwright-admin",
+        "shipwright.dev/agent-id": "agent-reviewer"
+      }
+    },
+    "spec": {
+      "replicas": 1,
+      "strategy": {
+        "type": "Recreate"
+      },
+      "selector": {
+        "matchLabels": {
+          "app.kubernetes.io/name": "shipwright-agent",
+          "app.kubernetes.io/instance": "agent-reviewer"
+        }
+      },
+      "template": {
+        "metadata": {
+          "labels": {
+            "app.kubernetes.io/name": "shipwright-agent",
+            "app.kubernetes.io/instance": "agent-reviewer"
+          }
+        },
+        "spec": {
+          "automountServiceAccountToken": false,
+          "securityContext": {
+            "seccompProfile": {
+              "type": "RuntimeDefault"
+            },
+            "fsGroup": 1000,
+            "fsGroupChangePolicy": "OnRootMismatch",
+            "runAsNonRoot": true,
+            "runAsUser": 1000
+          },
+          "terminationGracePeriodSeconds": 120,
+          "volumes": [
+            {
+              "name": "agent-home",
+              "persistentVolumeClaim": {
+                "claimName": "agent-reviewer-home"
+              }
+            }
+          ],
+          "containers": [
+            {
+              "name": "shipwright-agent",
+              "image": "ghcr.io/x/reviewer:2.0.0",
+              "ports": [
+                {
+                  "containerPort": 3459,
+                  "protocol": "TCP"
+                }
+              ],
+              "resources": {
+                "requests": {
+                  "cpu": "500m",
+                  "memory": "2Gi",
+                  "ephemeral-storage": "4Gi"
+                },
+                "limits": {
+                  "memory": "8Gi",
+                  "ephemeral-storage": "4Gi"
+                }
+              },
+              "env": [
+                {
+                  "name": "SHIPWRIGHT_AGENT_ID",
+                  "value": "agent-reviewer"
+                },
+                {
+                  "name": "SHIPWRIGHT_API_URL",
+                  "value": "http://api"
+                },
+                {
+                  "name": "SHIPWRIGHT_AGENT_API_KEY",
+                  "valueFrom": {
+                    "secretKeyRef": {
+                      "name": "agent-reviewer-token",
+                      "key": "token"
+                    }
+                  }
+                },
+                {
+                  "name": "AGENT_HOME",
+                  "value": "/data/agent-home"
+                },
+                {
+                  "name": "SHIPWRIGHT_REPO_DIR",
+                  "value": "/data/agent-home/workspace/repos"
+                },
+                {
+                  "name": "SHIPWRIGHT_WORKTREE_DIR",
+                  "value": "/data/agent-home/workspace/worktrees"
+                }
+              ],
+              "volumeMounts": [
+                {
+                  "name": "agent-home",
+                  "mountPath": "/data/agent-home"
+                }
+              ],
+              "startupProbe": {
+                "httpGet": {
+                  "path": "/health",
+                  "port": 3459
+                },
+                "periodSeconds": 10,
+                "failureThreshold": 12
+              },
+              "livenessProbe": {
+                "httpGet": {
+                  "path": "/health",
+                  "port": 3459
+                },
+                "initialDelaySeconds": 15,
+                "periodSeconds": 30,
+                "timeoutSeconds": 15,
+                "failureThreshold": 3
+              },
+              "readinessProbe": {
+                "httpGet": {
+                  "path": "/health",
+                  "port": 3459
+                },
+                "initialDelaySeconds": 10,
+                "periodSeconds": 10,
+                "timeoutSeconds": 15,
+                "failureThreshold": 3
+              },
+              "securityContext": {
+                "runAsNonRoot": true,
+                "runAsUser": 1000,
+                "allowPrivilegeEscalation": false,
+                "capabilities": {
+                  "drop": ["ALL"]
+                }
+              }
+            }
+          ]
+        }
+      }
+    }
+  },
+  "developer": {
+    "apiVersion": "apps/v1",
+    "kind": "Deployment",
+    "metadata": {
+      "name": "agent-developer",
+      "namespace": "ns",
+      "labels": {
+        "app.kubernetes.io/name": "shipwright-agent",
+        "app.kubernetes.io/instance": "agent-developer",
+        "app.kubernetes.io/managed-by": "shipwright-admin",
+        "shipwright.dev/agent-id": "agent-developer"
+      }
+    },
+    "spec": {
+      "replicas": 1,
+      "strategy": {
+        "type": "Recreate"
+      },
+      "selector": {
+        "matchLabels": {
+          "app.kubernetes.io/name": "shipwright-agent",
+          "app.kubernetes.io/instance": "agent-developer"
+        }
+      },
+      "template": {
+        "metadata": {
+          "labels": {
+            "app.kubernetes.io/name": "shipwright-agent",
+            "app.kubernetes.io/instance": "agent-developer"
+          }
+        },
+        "spec": {
+          "automountServiceAccountToken": false,
+          "securityContext": {
+            "seccompProfile": {
+              "type": "RuntimeDefault"
+            },
+            "fsGroup": 1000,
+            "fsGroupChangePolicy": "OnRootMismatch",
+            "runAsNonRoot": true,
+            "runAsUser": 1000
+          },
+          "terminationGracePeriodSeconds": 120,
+          "volumes": [
+            {
+              "name": "agent-home",
+              "persistentVolumeClaim": {
+                "claimName": "agent-developer-home"
+              }
+            }
+          ],
+          "containers": [
+            {
+              "name": "shipwright-agent",
+              "image": "ghcr.io/x/def:3",
+              "ports": [
+                {
+                  "containerPort": 3459,
+                  "protocol": "TCP"
+                }
+              ],
+              "resources": {
+                "requests": {
+                  "cpu": "500m",
+                  "memory": "2Gi",
+                  "ephemeral-storage": "4Gi"
+                },
+                "limits": {
+                  "memory": "8Gi",
+                  "ephemeral-storage": "4Gi"
+                }
+              },
+              "env": [
+                {
+                  "name": "SHIPWRIGHT_AGENT_ID",
+                  "value": "agent-developer"
+                },
+                {
+                  "name": "SHIPWRIGHT_API_URL",
+                  "value": "http://api"
+                },
+                {
+                  "name": "SHIPWRIGHT_AGENT_API_KEY",
+                  "valueFrom": {
+                    "secretKeyRef": {
+                      "name": "agent-developer-token",
+                      "key": "token"
+                    }
+                  }
+                },
+                {
+                  "name": "AGENT_HOME",
+                  "value": "/data/agent-home"
+                },
+                {
+                  "name": "SHIPWRIGHT_REPO_DIR",
+                  "value": "/data/agent-home/workspace/repos"
+                },
+                {
+                  "name": "SHIPWRIGHT_WORKTREE_DIR",
+                  "value": "/data/agent-home/workspace/worktrees"
+                }
+              ],
+              "volumeMounts": [
+                {
+                  "name": "agent-home",
+                  "mountPath": "/data/agent-home"
+                }
+              ],
+              "startupProbe": {
+                "httpGet": {
+                  "path": "/health",
+                  "port": 3459
+                },
+                "periodSeconds": 10,
+                "failureThreshold": 12
+              },
+              "livenessProbe": {
+                "httpGet": {
+                  "path": "/health",
+                  "port": 3459
+                },
+                "initialDelaySeconds": 15,
+                "periodSeconds": 30,
+                "timeoutSeconds": 15,
+                "failureThreshold": 3
+              },
+              "readinessProbe": {
+                "httpGet": {
+                  "path": "/health",
+                  "port": 3459
+                },
+                "initialDelaySeconds": 10,
+                "periodSeconds": 10,
+                "timeoutSeconds": 15,
+                "failureThreshold": 3
+              },
+              "securityContext": {
+                "runAsNonRoot": true,
+                "runAsUser": 1000,
+                "allowPrivilegeEscalation": false,
+                "capabilities": {
+                  "drop": ["ALL"]
+                }
+              }
+            }
+          ]
+        }
+      }
+    }
+  },
+  "other": {
+    "apiVersion": "apps/v1",
+    "kind": "Deployment",
+    "metadata": {
+      "name": "agent-other",
+      "namespace": "ns",
+      "labels": {
+        "app.kubernetes.io/name": "shipwright-agent",
+        "app.kubernetes.io/instance": "agent-other",
+        "app.kubernetes.io/managed-by": "shipwright-admin",
+        "shipwright.dev/agent-id": "agent-other"
+      }
+    },
+    "spec": {
+      "replicas": 1,
+      "strategy": {
+        "type": "Recreate"
+      },
+      "selector": {
+        "matchLabels": {
+          "app.kubernetes.io/name": "shipwright-agent",
+          "app.kubernetes.io/instance": "agent-other"
+        }
+      },
+      "template": {
+        "metadata": {
+          "labels": {
+            "app.kubernetes.io/name": "shipwright-agent",
+            "app.kubernetes.io/instance": "agent-other"
+          }
+        },
+        "spec": {
+          "automountServiceAccountToken": false,
+          "securityContext": {
+            "seccompProfile": {
+              "type": "RuntimeDefault"
+            },
+            "fsGroup": 1000,
+            "fsGroupChangePolicy": "OnRootMismatch",
+            "runAsNonRoot": true,
+            "runAsUser": 1000
+          },
+          "terminationGracePeriodSeconds": 120,
+          "volumes": [
+            {
+              "name": "agent-home",
+              "persistentVolumeClaim": {
+                "claimName": "agent-other-home"
+              }
+            }
+          ],
+          "containers": [
+            {
+              "name": "shipwright-agent",
+              "image": "ghcr.io/x/def:3",
+              "ports": [
+                {
+                  "containerPort": 3459,
+                  "protocol": "TCP"
+                }
+              ],
+              "resources": {
+                "requests": {
+                  "cpu": "500m",
+                  "memory": "2Gi",
+                  "ephemeral-storage": "4Gi"
+                },
+                "limits": {
+                  "memory": "8Gi",
+                  "ephemeral-storage": "4Gi"
+                }
+              },
+              "env": [
+                {
+                  "name": "SHIPWRIGHT_AGENT_ID",
+                  "value": "agent-other"
+                },
+                {
+                  "name": "SHIPWRIGHT_API_URL",
+                  "value": "http://api"
+                },
+                {
+                  "name": "SHIPWRIGHT_AGENT_API_KEY",
+                  "valueFrom": {
+                    "secretKeyRef": {
+                      "name": "agent-other-token",
+                      "key": "token"
+                    }
+                  }
+                },
+                {
+                  "name": "AGENT_HOME",
+                  "value": "/data/agent-home"
+                },
+                {
+                  "name": "SHIPWRIGHT_REPO_DIR",
+                  "value": "/data/agent-home/workspace/repos"
+                },
+                {
+                  "name": "SHIPWRIGHT_WORKTREE_DIR",
+                  "value": "/data/agent-home/workspace/worktrees"
+                }
+              ],
+              "volumeMounts": [
+                {
+                  "name": "agent-home",
+                  "mountPath": "/data/agent-home"
+                }
+              ],
+              "startupProbe": {
+                "httpGet": {
+                  "path": "/health",
+                  "port": 3459
+                },
+                "periodSeconds": 10,
+                "failureThreshold": 12
+              },
+              "livenessProbe": {
+                "httpGet": {
+                  "path": "/health",
+                  "port": 3459
+                },
+                "initialDelaySeconds": 15,
+                "periodSeconds": 30,
+                "timeoutSeconds": 15,
+                "failureThreshold": 3
+              },
+              "readinessProbe": {
+                "httpGet": {
+                  "path": "/health",
+                  "port": 3459
+                },
+                "initialDelaySeconds": 10,
+                "periodSeconds": 10,
+                "timeoutSeconds": 15,
+                "failureThreshold": 3
+              },
+              "securityContext": {
+                "runAsNonRoot": true,
+                "runAsUser": 1000,
+                "allowPrivilegeEscalation": false,
+                "capabilities": {
+                  "drop": ["ALL"]
+                }
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

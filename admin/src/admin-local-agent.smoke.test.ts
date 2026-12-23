@@ -25,6 +25,7 @@ import {
   resolveDefaultSpecialtyName,
   SpecialtyTypes,
 } from "./specialty-types.ts";
+import { singleAccountTx } from "./test-support/single-account-tx.ts";
 
 // The configured default specialty (the fixture under the platform test run,
 // "coding" in the monorepo).
@@ -247,6 +248,7 @@ function makeMockDeps(overrides?: Partial<AdminUIDeps>): AdminUIDeps {
       listByAgentId: async () => [],
     },
     agentService: {
+      runTransaction: async (fn) => fn(singleAccountTx()),
       listAll: async () => [],
       listByIds: async () => [],
       searchByName: async () => [],
@@ -387,7 +389,7 @@ describe("admin UI — new local agent create flow", () => {
     const html = await res.text();
     expect(html).toMatch(/<select[^>]*name="type"[^>]*required/);
     expect(html).toContain(
-      `<option value="${TYPE}">${TYPE_META.displayName}</option>`,
+      `<option value="${TYPE}" selected>${TYPE_META.displayName}</option>`,
     );
   });
 
@@ -1102,6 +1104,43 @@ describe("admin UI — new local agent create flow", () => {
     expect(calls.envPatches).toHaveLength(1);
     expect(calls.envPatches[0]?.env.ANTHROPIC_API_KEY).toBe(
       "sk-ant-api03-only",
+    );
+  });
+
+  it("agentRuntime=codex stores the runtime, model and a secret Codex key", async () => {
+    const { deps, calls } = makeProvisioningDeps();
+    const res = await postAgent(deps, {
+      name: "codex-agent",
+      type: TYPE,
+      agentRuntime: "codex",
+      codexApiKey: "cx-secret",
+      codexModel: "gpt-x",
+    });
+    expect(res.status).toBe(302);
+    const patch = calls.envPatches[0];
+    expect(patch?.env.SHIPWRIGHT_AGENT_RUNTIME).toBe("codex");
+    expect(patch?.env.CODEX_MODEL).toBe("gpt-x");
+    expect(patch?.env.CODEX_API_KEY).toBe("cx-secret");
+    expect(patch?.secretKeys?.has("CODEX_API_KEY")).toBe(true);
+    expect(res.headers.get("Location") ?? "").not.toContain("cx-secret");
+  });
+
+  it("agentRuntime=claude behaves as today", async () => {
+    const { deps, calls } = makeProvisioningDeps();
+    await postAgent(deps, { name: "c", type: TYPE, agentRuntime: "claude" });
+    expectOnlyDefaultEnv(calls.envPatches);
+  });
+
+  it("an unknown agentRuntime redirects back with an error", async () => {
+    const { deps } = makeProvisioningDeps();
+    const res = await postAgent(deps, {
+      name: "bad",
+      type: TYPE,
+      agentRuntime: "gemini",
+    });
+    expect(res.status).toBe(302);
+    expect(decodeURIComponent(res.headers.get("Location") ?? "")).toContain(
+      "agentRuntime must be one of",
     );
   });
 

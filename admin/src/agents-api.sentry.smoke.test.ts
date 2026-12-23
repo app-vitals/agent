@@ -26,6 +26,7 @@ import type { AgentProvisioner, ProvisionResult } from "./agent-provisioner.ts";
 import type { AdminDeps } from "./agents-api.ts";
 import { createAdminApp, parseAdminApiKeys } from "./agents-api.ts";
 import { BadGatewayError, NotFoundError } from "./errors.ts";
+import { singleAccountTx } from "./test-support/single-account-tx.ts";
 
 /** Sentry double that records scope tags/contexts set inside withScope. */
 function fakeScopedSentryClient() {
@@ -161,10 +162,20 @@ function serverFaultAgentEnvService(): AdminDeps["agentEnvService"] {
   ) as AgentEnvService;
 }
 
+// Routes the runtime allow table does not list; declared as an extension would,
+// because an undeclared runtime-kind route is refused.
+const RUNTIME_DEMO_RULES = [
+  { method: "GET", path: "/agents/{id}/envs" },
+  { method: "GET", path: "/agents/{id}/tools" },
+  { method: "GET", path: "/agents/{id}/cron-runs/stats" },
+  { method: "GET", path: "/agents/{id}/cron-runs/outcomes" },
+];
+
 function makeBaseDeps(
   agentEnvService: AdminDeps["agentEnvService"],
 ): Omit<AdminDeps, "sentryClient"> {
   return {
+    runtimeTokenPolicy: RUNTIME_DEMO_RULES,
     agentService: {
       create: async () => {
         throw new Error("not implemented");
@@ -180,7 +191,7 @@ function makeBaseDeps(
       updateFields: async () => {
         throw new Error("not implemented");
       },
-      runTransaction: async (fn) => fn(undefined as never),
+      runTransaction: async (fn) => fn(singleAccountTx()),
     },
     agentEnvService,
     agentCronJobService: {

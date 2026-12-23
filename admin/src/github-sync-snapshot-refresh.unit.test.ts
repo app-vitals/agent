@@ -35,6 +35,7 @@ function setup(opts: { refreshFails?: boolean; noRefresh?: boolean } = {}) {
     agents: {
       get: async () => ({
         id: "ag",
+        accountId: "acct",
         githubUsername: "octo",
         appId: 7,
         repos: [] as string[],
@@ -119,7 +120,7 @@ describe("Sync apply refreshes the agent snapshot", () => {
   it("refreshes only the changed org, once", async () => {
     const { svc, refreshed } = setup();
     await svc.apply(lists);
-    expect(refreshed).toEqual([[7, "acme", undefined]]);
+    expect(refreshed).toEqual([[7, "acme", "acct"]]);
   });
 
   it("does not refresh on a noop", async () => {

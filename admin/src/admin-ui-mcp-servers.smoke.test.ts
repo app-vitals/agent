@@ -16,7 +16,7 @@ import {
   type CreateAgentMcpServerInput,
   type UpdateAgentMcpServerInput,
   validateMcpServerInput,
-} from "./agent-mcp-servers.ts";
+} from "./agent-mcp-server-contract.ts";
 import { ConflictError, NotFoundError } from "./errors.ts";
 
 const SECRET = "s3cr3t-value-do-not-render";
@@ -114,7 +114,7 @@ function setup() {
     makeMockDeps({ agentMcpServerService: fake.service }),
   );
   const page = async () => {
-    const res = await app.request(`/admin/agents/${AGENT_ID}/extensions`, {
+    const res = await app.request(`/admin/agents/${AGENT_ID}/integrations`, {
       headers: { Cookie: `admin_session=${cookie}` },
     });
     return { res, html: await res.text() };
@@ -151,6 +151,37 @@ describe("admin UI: MCP servers", () => {
     expect(html).toContain('data-mcp-server="docs"');
     expect(html).toContain("API_KEY: ***");
     expect(html).not.toContain(SECRET);
+  });
+
+  it("shows each server's reported state and updates after a new report", async () => {
+    const { app, rows, page } = setup();
+    await app.request(
+      base,
+      post({
+        name: "docs",
+        transport: "stdio",
+        command: "npx",
+        toolAllowlist: "",
+        credentials: `API_KEY=${SECRET}`,
+      }),
+    );
+    const row = [...rows.values()][0] as AgentMcpServerView;
+    const reportedAt = new Date("2026-01-01T00:00:00Z");
+    row.backendStatus = {
+      state: "zero_tools",
+      tools: ["search", "fetch"],
+      reportedAt,
+    };
+    let { html } = await page();
+    expect(html).toContain('data-backend-state="zero_tools"');
+    expect(html).toContain("connected, 2 tools");
+    expect(html).toContain("no tools exposed: the allowlist is blank");
+    expect(html).not.toContain(SECRET);
+    // The next report (after a config sync) replaces it.
+    row.backendStatus = { state: "failed", tools: [], reportedAt };
+    ({ html } = await page());
+    expect(html).toContain('data-backend-state="failed"');
+    expect(html).toContain("failed to connect");
   });
 
   it("adds an http server and lists it masked", async () => {
@@ -287,7 +318,7 @@ describe("admin UI: MCP servers", () => {
 
   it("without the service the card is hidden and routes 404", async () => {
     const app = createAdminUIApp(makeMockDeps());
-    const res = await app.request(`/admin/agents/${AGENT_ID}/extensions`, {
+    const res = await app.request(`/admin/agents/${AGENT_ID}/integrations`, {
       headers: { Cookie: `admin_session=${cookie}` },
     });
     expect(await res.text()).not.toContain("mcp-servers-card");

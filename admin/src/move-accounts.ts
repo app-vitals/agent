@@ -32,7 +32,7 @@ import {
 } from "./account-move.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
 
-export const USAGE = `Move accounts, members, agents and deployment-wide settings in the admin database.
+export const USAGE: string = `Move accounts, members, agents and deployment-wide settings in the admin database.
 
 Usage:
   move-accounts --mapping FILE                       preview (default, writes nothing)

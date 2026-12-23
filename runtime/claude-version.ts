@@ -7,7 +7,7 @@
  * The exec is injected (no mock.module in tests); `bunExec` is the real one.
  */
 
-export const UNKNOWN_CLAUDE_CODE_VERSION = "unknown";
+export const UNKNOWN_CLAUDE_CODE_VERSION: string = "unknown";
 
 /** Upper bound on how long `claude --version` may delay startup. */
 const CLAUDE_VERSION_TIMEOUT_MS = 5_000;

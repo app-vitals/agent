@@ -35,11 +35,10 @@
     "./process-tree-kill": "./process-tree-kill.ts",
     "./process-hardening": "./process-hardening.ts",
     "./run-telemetry": "./run-telemetry.ts",
-    "./scripts-bin": "./scripts-bin.ts",
     "./setup": "./setup.ts",
     "./setup-github-auth": "./setup-github-auth.ts",
     "./shipwright-runtime-client": "./shipwright-runtime-client.ts",
-    "./spawn-env": "./spawn-env.ts",
+    "./tool-cache-env": "./tool-cache-env.ts",
     "./workspace-paths": "./workspace-paths.ts"
   },
   "dependencies": {
@@ -50,6 +49,7 @@
     "@sentry/bun": "^10.63.0",
     "@slack/bolt": "^5.0.0",
     "@slack/web-api": "^8.1.0",
+    "graphql": "^17.1.0",
     "hono": "^4.13.1",
     "node-cron": "^4.6.0",
     "openapi-fetch": "^0.17.0",

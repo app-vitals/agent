@@ -37,6 +37,8 @@ export {
 export interface SpecialtyOption {
   name: string;
   displayName: string;
+  /** True on the configured default type; the new-agent form preselects it. */
+  isDefault?: boolean;
 }
 
 /**
@@ -87,6 +89,8 @@ export class SpecialtyTypes implements SpecialtyTypeResolver {
         displayName: this.defaultTypeName,
       });
     }
-    return options;
+    return options.map((o) =>
+      o.name === this.defaultTypeName ? { ...o, isDefault: true } : o,
+    );
   }
 }

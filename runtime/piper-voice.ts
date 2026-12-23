@@ -23,14 +23,14 @@ import { readdirSync } from "node:fs";
 import { join } from "node:path";
 
 /** Default voice used when PIPER_VOICE is unset. Must be present in every baked image. */
-export const DEFAULT_PIPER_VOICE = "en_US-hfc_female-medium";
+export const DEFAULT_PIPER_VOICE: string = "en_US-hfc_female-medium";
 
 /**
  * Baked voices directory. Hardcoded, not env-configurable — voice
  * availability is an IMAGE property (mirrors BAKED_MARKETPLACES_ROOT in
  * setup.ts).
  */
-export const VOICES_DIR = "/app/agent/voices/";
+export const VOICES_DIR: string = "/app/agent/voices/";
 
 type ReaddirFn = (dir: string) => string[];
 

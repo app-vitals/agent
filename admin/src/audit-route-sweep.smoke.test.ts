@@ -13,10 +13,6 @@ import { describe, expect, it } from "bun:test";
 import { Hono } from "hono";
 import { type AdminUIDeps, createAdminUIApp } from "./admin-ui.ts";
 import { AUDIT_ACTIONS } from "./audit-actions.ts";
-import {
-  AUDIT_BASELINE_MAX,
-  AUDIT_BASELINE_ROUTES,
-} from "./audit-route-baseline.ts";
 import { AUDIT_EXEMPT_ROUTES } from "./audit-route-exempt.ts";
 import {
   assertAuditCoverage,
@@ -77,6 +73,8 @@ function buildRoot(): Hono {
     adminApi: allDeps,
     accounts: allDeps,
     principals: allDeps,
+    accountImages: allDeps,
+    accountAllowedServices: allDeps,
     accountRepoLookup: allDeps,
     templates: allDeps,
     githubEnterprise: allDeps,
@@ -89,16 +87,14 @@ const sweepOptions = () => ({
   routes: buildRoot().routes,
   actions: AUDIT_ACTIONS,
   exempt: AUDIT_EXEMPT_ROUTES,
-  baseline: AUDIT_BASELINE_ROUTES,
 });
 
 describe("audit route sweep (API and console apps)", () => {
-  it("every mutating route is mapped, exempt or in the baseline; nothing is stale", () => {
+  it("every mutating route is mapped or exempt; nothing is stale", () => {
     const result = sweepAuditRoutes(sweepOptions());
     expect(result.unmapped).toEqual([]);
     expect(result.staleActions).toEqual([]);
     expect(result.staleExempt).toEqual([]);
-    expect(result.staleBaseline).toEqual([]);
     expect(result.conflicting).toEqual([]);
     expect(result.invalidParams).toEqual([]);
     assertAuditCoverage(sweepOptions());
@@ -112,12 +108,22 @@ describe("audit route sweep (API and console apps)", () => {
     expect(keys).toContain("PUT /github-enterprise/apps/:role");
   });
 
-  it("the baseline only shrinks", () => {
-    expect(AUDIT_BASELINE_ROUTES.length).toBeLessThanOrEqual(
-      AUDIT_BASELINE_MAX,
+  it("the template sync route is audited as agent.template.sync; apply-settings is retired", () => {
+    const keys = mutatingRouteKeys(buildRoot().routes);
+    expect(keys).toContain("POST /admin/agents/:id/template/sync");
+    expect(keys).not.toContain(
+      "POST /admin/agents/:id/template/apply-settings",
     );
-    expect(new Set(AUDIT_BASELINE_ROUTES).size).toBe(
-      AUDIT_BASELINE_ROUTES.length,
+    const sync = AUDIT_ACTIONS.find(
+      (a) => a.path === "/admin/agents/:id/template/sync",
+    );
+    expect(sync).toMatchObject({
+      method: "POST",
+      action: "agent.template.sync",
+      targetType: "agent-template",
+    });
+    expect(AUDIT_ACTIONS.map((a) => a.action)).not.toContain(
+      "agent.template.apply-settings",
     );
   });
 

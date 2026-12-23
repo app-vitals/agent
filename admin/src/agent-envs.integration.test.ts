@@ -11,6 +11,7 @@ import { AgentEnvService } from "./agent-envs.ts";
 import { AnthropicCredentialsBlockedError } from "./anthropic-credential-guard.ts";
 import { UnprocessableEntityError } from "./errors.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
+import { defaultAccountId } from "./test-support/fixture-account.ts";
 import { identityCrypto } from "./token-crypto.ts";
 
 const TEST_DB = process.env.DATABASE_URL_ADMIN_TEST;
@@ -26,7 +27,9 @@ async function createAgent(
   prisma: PrismaClient,
   name = "Test Agent",
 ): Promise<string> {
-  const agent = await prisma.agent.create({ data: { name } });
+  const agent = await prisma.agent.create({
+    data: { accountId: await defaultAccountId(prisma), name },
+  });
   return agent.id;
 }
 
@@ -312,7 +315,11 @@ describeOrSkip(
 
     async function createAgentWith(selfHosted: boolean): Promise<string> {
       const agent = await prisma.agent.create({
-        data: { name: "Guard Agent", selfHosted },
+        data: {
+          accountId: await defaultAccountId(prisma),
+          name: "Guard Agent",
+          selfHosted,
+        },
       });
       return agent.id;
     }
@@ -480,5 +487,43 @@ describeOrSkip("AgentEnvService source and tombstones (integration)", () => {
     expect(t?.enabled).toBe(false);
     expect(t?.source).toBe("custom");
     expect((await service.getByAgentId(agentId))?.env).toEqual({ K: "v" });
+  });
+
+  it("round-trips runtime and Codex fields, masks the key, rejects a bad runtime", async () => {
+    const agentId = await createAgent(prisma);
+    await service.patch(agentId, {
+      SHIPWRIGHT_AGENT_RUNTIME: "codex",
+      CODEX_MODEL: "codex-model-x",
+      CODEX_API_KEY: "sk-codex-secret",
+    });
+    const view = await service.getByAgentId(agentId);
+    expect(view?.env.SHIPWRIGHT_AGENT_RUNTIME).toBe("codex");
+    expect(view?.env.CODEX_MODEL).toBe("codex-model-x");
+    expect(view?.env.CODEX_API_KEY).toBe("***");
+    expect(view?.secretKeys).toContain("CODEX_API_KEY");
+    expect(JSON.stringify(view)).not.toContain("sk-codex-secret");
+    const stored = await prisma.agentEnv.findUnique({
+      where: { agentId_key: { agentId, key: "CODEX_API_KEY" } },
+    });
+    expect(stored?.secret).toBe(true);
+
+    const bundle = await service.getConfigBundle(agentId);
+    expect(bundle?.env.SHIPWRIGHT_AGENT_RUNTIME).toBe("codex");
+    expect(bundle?.env.CODEX_MODEL).toBe("codex-model-x");
+
+    await expect(
+      service.patch(agentId, { SHIPWRIGHT_AGENT_RUNTIME: "gpt" }),
+    ).rejects.toBeInstanceOf(UnprocessableEntityError);
+  });
+
+  it("upsert() rejects a bad runtime and leaves existing vars untouched", async () => {
+    const agentId = await createAgent(prisma);
+    await service.upsert(agentId, { SHIPWRIGHT_AGENT_RUNTIME: "codex" });
+    await expect(
+      service.upsert(agentId, { SHIPWRIGHT_AGENT_RUNTIME: "gpt" }),
+    ).rejects.toBeInstanceOf(UnprocessableEntityError);
+    expect((await service.getByAgentId(agentId))?.env).toEqual({
+      SHIPWRIGHT_AGENT_RUNTIME: "codex",
+    });
   });
 });

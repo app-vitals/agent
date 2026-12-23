@@ -30,25 +30,70 @@ spec:
       labels:
         {{- include "agent-platform.whisper.selectorLabels" . | nindent 8 }}
     spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        seccompProfile:
+          type: RuntimeDefault
       {{- with .Values.global.imagePullSecrets }}
       imagePullSecrets:
         {{- range . }}
         - name: {{ . }}
         {{- end }}
       {{- end }}
+      volumes:
+        - name: cache
+          emptyDir: {}
+      {{- /*
+        Same fully-qualified-repository check as agent-platform.imageRef: only a
+        bare image (first "/" segment has no "." or ":") gets the
+        global.imageRegistry prefix, so the ghcr.io mirror default is not
+        double-prefixed into <registry>/ghcr.io/... This value carries its own
+        tag/digest, so a single-segment image ("name:tag") is always bare.
+      */}}
+      {{- $whisperImage := .Values.agent.voice.whisper.image }}
+      {{- $whisperSegments := $whisperImage | splitList "/" }}
+      {{- $whisperFirstSegment := "" }}
+      {{- if gt (len $whisperSegments) 1 }}
+      {{- $whisperFirstSegment = first $whisperSegments }}
+      {{- end }}
       containers:
         - name: whisper
-          image: "{{ with .Values.global.imageRegistry }}{{ . }}/{{ end }}{{ .Values.agent.voice.whisper.image }}"
+          {{- if and .Values.global.imageRegistry (not (or (contains "." $whisperFirstSegment) (contains ":" $whisperFirstSegment))) }}
+          image: "{{ .Values.global.imageRegistry }}/{{ $whisperImage }}"
+          {{- else }}
+          image: "{{ $whisperImage }}"
+          {{- end }}
           imagePullPolicy: {{ .Values.imagePullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
           ports:
             - name: http
               containerPort: 9000
               protocol: TCP
-          {{- with .Values.agent.voice.whisper.model }}
+          # The image runs as a non-root uid and cannot write its default cache
+          # locations (/.cache); point HOME at a writable emptyDir instead.
           env:
+            - name: HOME
+              value: /cache
+            {{- with .Values.agent.voice.whisper.model }}
             - name: ASR_MODEL
               value: {{ . | quote }}
-          {{- end }}
+            {{- end }}
+          volumeMounts:
+            - name: cache
+              mountPath: /cache
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 30
           {{- with .Values.agent.voice.whisper.resources }}
           resources:
             {{- toYaml . | nindent 12 }}

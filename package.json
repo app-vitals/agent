@@ -14,13 +14,17 @@
     "test": "NODE_ENV=test bun test",
     "test:unit": "NODE_ENV=test bun test",
     "test:integration": "NODE_ENV=test bun test --config=bunfig.integration.toml .integration.test.ts",
+    "test:integration:env": "bun scripts/test-integration-env.ts",
     "test:smoke": "NODE_ENV=test bun test --config=bunfig.smoke.toml .smoke.test.ts",
     "test:canary": "NODE_ENV=test bun test --config=bunfig.canary.toml .canary.test.ts",
     "lint": "bunx biome lint .",
     "format": "bunx biome format --write .",
+    "format:check": "bunx biome format .",
     "prepare": "git config core.hooksPath .githooks || true",
     "typecheck": "tsc --noEmit",
     "generate:chat-spec": "bun scripts/generate-chat-spec.ts",
+    "plugin-gen": "bun lib/plugin-gen/cli.ts",
+    "generate:plugins": "bun scripts/generate-plugins.ts",
     "generate:admin-types": "bunx openapi-typescript@7.13.0 admin/openapi.platform.json --output lib/admin-types.ts",
     "check:boundary": "bun scripts/check-import-boundary.ts && bun scripts/check-coding-boundary.ts",
     "check:breaking-change": "bun scripts/check-breaking-change.ts",
@@ -42,7 +46,7 @@
     "pg": "^8.16.3",
     "semantic-release": "^25.0.3",
     "typescript": "^7.0.0",
-    "ws": "^8.21.3"
+    "ws": "^8.23.0"
   },
   "dependencies": {
     "@app-vitals/agent-admin": "workspace:*",

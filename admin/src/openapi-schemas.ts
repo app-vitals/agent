@@ -11,6 +11,21 @@ import { isOrgRepo } from "@app-vitals/agent-lib/org-repo";
 import { z } from "@hono/zod-openapi";
 import { AGENT_TEMPLATE_ITEM_KINDS } from "./agent-template-items.ts";
 
+/** Retention bounds for `reviewRetentionDays` (0 keeps review files forever). */
+const REVIEW_RETENTION_DAYS_MAX = 3650;
+
+/** Whether a review is started when one is requested; default true. */
+const reviewOnRequestField = z.boolean().optional().openapi({ example: true });
+
+/** Days review files are kept; integer 0..3650, 0 keeps them forever; default 30. */
+const reviewRetentionDaysField = z
+  .number()
+  .int()
+  .min(0)
+  .max(REVIEW_RETENTION_DAYS_MAX)
+  .optional()
+  .openapi({ example: 30 });
+
 // ─── Common ───────────────────────────────────────────────────────────────────
 
 export const ErrorSchema = z
@@ -38,6 +53,31 @@ export const AgentSummarySchema = z
     specialty: z.string().openapi({ example: "specialist" }),
   })
   .openapi("AgentSummary");
+
+/** AENV-2.3: a rejected services save (superset of ErrorSchema). */
+export const ServicesRejectionSchema = z
+  .object({
+    error: z.string().openapi({ example: "not found" }),
+    code: z.string().optional().openapi({ example: "image_not_allowlisted" }),
+    image: z.string().optional().openapi({ example: "postgres:16" }),
+    action: z
+      .object({
+        type: z.literal("add_to_allowlist"),
+        image: z.string(),
+      })
+      .optional(),
+    errors: z
+      .array(
+        z.object({
+          code: z.string(),
+          service: z.string().optional(),
+          key: z.string().optional(),
+          message: z.string(),
+        }),
+      )
+      .optional(),
+  })
+  .openapi("ServicesRejection");
 
 export const PatchAgentBodySchema = z
   .object({
@@ -90,15 +130,30 @@ export const PatchAgentBodySchema = z
       .openapi({ example: ["octocat"] }),
     restrictSlackToMembers: z.boolean().optional().openapi({ example: false }),
     /**
-     * SSP-5.3: assign the agent to an account (or null to clear). Platform
-     * admin only. Does not move historical task-store rows.
+     * AENV-2.3: the agent's compose-style services document (YAML text).
+     * Validated, and every image must be on the account allowlist (422 with an
+     * add-to-allowlist action otherwise). `null` clears the services.
      */
-    accountId: z
+    services: z
       .string()
-      .min(1)
       .nullable()
       .optional()
-      .openapi({ example: "acct_123" }),
+      .openapi({ example: "services:\n  db:\n    image: postgres:16\n" }),
+    /**
+     * SSP-5.3: reassign the agent to another account (an agent always has
+     * one, so it cannot be cleared). Platform admin only. Does not move
+     * historical task-store rows.
+     */
+    accountId: z.string().min(1).optional().openapi({ example: "acct_123" }),
+    /**
+     * AENV-1.3: the account image the agent runs, or `null` to unassign.
+     * Platform admin only. The image must belong to the agent's account (422).
+     */
+    imageId: z.string().min(1).nullable().optional().openapi({
+      example: "clx3ghi",
+      description:
+        "Account image to assign; null unassigns. Must belong to the agent's account.",
+    }),
     /**
      * COS-49.1: the Kubernetes ServiceAccount the agent's pod runs as
      * (RFC 1123 label). Platform admin only; `null` clears it. Rejected 409
@@ -148,6 +203,8 @@ export const PatchAgentBodySchema = z
     maxFindings: z.number().int().optional().openapi({ example: 5 }),
     cleanupMergedWorktrees: z.boolean().optional().openapi({ example: true }),
     cleanupAfterDays: z.number().int().optional().openapi({ example: 14 }),
+    reviewOnRequest: reviewOnRequestField,
+    reviewRetentionDays: reviewRetentionDaysField,
   })
   .openapi("PatchAgentBody");
 
@@ -190,6 +247,17 @@ export const CreateAgentBodySchema = z
     claudeCodeOauthToken: z.string().optional(),
     anthropicApiKey: z.string().optional(),
     /**
+     * Agent runtime the agent runs on (stored as SHIPWRIGHT_AGENT_RUNTIME).
+     * Distinct from `runtime`, the deployment placement. Defaults to `claude`.
+     */
+    agentRuntime: z.enum(["claude", "codex"]).optional().openapi({
+      example: "codex",
+    }),
+    /** Codex API key (stored encrypted as CODEX_API_KEY, never returned). Used with agentRuntime `codex`. */
+    codexApiKey: z.string().optional(),
+    /** Codex model (stored as CODEX_MODEL). Used with agentRuntime `codex`. */
+    codexModel: z.string().optional(),
+    /**
      * Account for the new agent. Platform admins only: with one account it is
      * used when omitted, with several it must be given. Ignored for account
      * owners, whose agents always go to their own account.
@@ -208,13 +276,15 @@ export const CreateAgentBodySchema = z
      * specialty defaults and no later template writes.
      */
     templateDetached: z.boolean().optional().openapi({ example: false }),
+    reviewOnRequest: reviewOnRequestField,
+    reviewRetentionDays: reviewRetentionDaysField,
   })
   .openapi("CreateAgentBody");
 
 /**
  * DELETE /agents/:id request body. Entirely optional — omit it (or the
  * xoxpToken field) to use the stored Slack config token when one resolves for
- * the agent's account (else the deployment default). With neither a pasted nor
+ * the agent's account (tokens are per account; nothing is inherited). With neither a pasted nor
  * a stored token, a present Slack app becomes a manual checklist entry instead
  * of a hard failure. A pasted xoxpToken wins over the stored token.
  */
@@ -383,6 +453,11 @@ const SkillUsageEntrySchema = z
       example: 9103,
       description:
         "input + cacheCreation of the first usage-bearing turn after the skill's first invoke — the new context admitted when its body loaded. Null for root/agent rows.",
+    }),
+    model: z.string().nullable().optional().openapi({
+      example: "haiku",
+      description:
+        "Model an Agent/Task dispatch requested via its `model` input. Null when no dispatch of this subagent type carried one, and for skill/root rows.",
     }),
   })
   .openapi("SkillUsageEntry");
@@ -1071,6 +1146,28 @@ const McpTransportSchema = z.enum(["stdio", "http", "builtin"]).openapi({
 });
 
 /** Read shape: credential values are masked as `***`, never returned. */
+const McpServerBackendStateSchema = z
+  .enum(["connected", "zero_tools", "failed", "needs_reconnect"])
+  .openapi("McpServerBackendState", {
+    description:
+      "`connected`: exposes at least one allowlisted tool. `zero_tools`: connected, but no advertised tool is allowlisted (a blank allowlist exposes none). `failed`: connecting or listing tools failed. `needs_reconnect`: the server answered 401 and re-resolving did not help.",
+  });
+
+export const AgentMcpServerBackendStatusSchema = z
+  .object({
+    state: McpServerBackendStateSchema,
+    tools: z.array(z.string()).openapi({
+      description:
+        "Tool names the server advertises, before the allowlist filter. Empty unless `connected` or `zero_tools`.",
+      example: ["read_file", "search"],
+    }),
+    reportedAt: z
+      .string()
+      .datetime()
+      .openapi({ example: "2026-01-01T00:00:00.000Z" }),
+  })
+  .openapi("AgentMcpServerBackendStatus");
+
 export const AgentMcpServerSchema = z
   .object({
     id: z.string().openapi({ example: "clx1234567890" }),
@@ -1102,6 +1199,16 @@ export const AgentMcpServerSchema = z
     settings: McpBuiltinSlackSettingsSchema.nullable().optional().openapi({
       description: "Non-secret settings of a built-in entry; null otherwise.",
     }),
+    source: z.enum(["template", "custom"]).optional().openapi({
+      description:
+        "`template`: written and tracked by the agent's template. `custom` (every other row, and a disabled tombstone of a deleted template row): never changed by the template. Editing a template row makes it custom.",
+    }),
+    backendStatus: AgentMcpServerBackendStatusSchema.nullable()
+      .optional()
+      .openapi({
+        description:
+          "The agent's MCP proxy's last report for this server (state and advertised tool names); null when there is none, including for a disabled server. Never carries a setting or credential.",
+      }),
     createdAt: z
       .string()
       .datetime()
@@ -1249,6 +1356,40 @@ export const AgentMcpServerResolvedSchema = z
   })
   .openapi("AgentMcpServerResolved");
 
+/** Body of the runtime-only MCP server status report. */
+export const PutMcpServerStatusBodySchema = z
+  .object({
+    servers: z
+      .array(
+        z
+          .object({
+            name: z.string().max(64).openapi({ example: "files" }),
+            state: McpServerBackendStateSchema,
+            tools: z
+              .array(z.string().max(256))
+              .max(1000)
+              .openapi({
+                description:
+                  "Advertised tool names, before the allowlist filter. Malformed names are dropped, the list is capped at 500.",
+                example: ["read_file"],
+              }),
+          })
+          .strict(),
+      )
+      .max(1000),
+  })
+  .strict()
+  .openapi("PutMcpServerStatusBody");
+
+export const McpServerStatusReportResultSchema = z
+  .object({
+    updated: z.number().int().openapi({
+      description: "How many of the agent's servers the report matched.",
+      example: 1,
+    }),
+  })
+  .openapi("McpServerStatusReportResult");
+
 // ─── AgentCredentialRoute ─────────────────────────────────────────────────────
 
 const CredentialRouteKindSchema = z.enum(["http", "git", "gh"]).openapi({
@@ -1268,11 +1409,18 @@ export const CredentialRoutePolicySchema = z
         "Allowed path patterns: start with `/`; `*` is one whole segment; `**` is only allowed as the last segment.",
       example: ["/v1/**"],
     }),
+    rules: z
+      .array(z.object({ method: z.string(), path: z.string() }))
+      .optional()
+      .openapi({
+        description:
+          "Additive method/path pairs allowed on top of `methods x paths`. When given, `methods` and `paths` may be empty.",
+      }),
   })
   .openapi("CredentialRoutePolicy");
 
 const credentialSourceDescription =
-  "`agent-env:KEY` (an agent env var), `github-app` (git and gh routes only) or `literal` (the value is sent in `credentialValue`).";
+  "`platform:slack-bot`, `platform:groq` or `platform:elevenlabs` (a platform-held runtime credential), `github-app` (git and gh routes only) or `literal` (the value is sent in `credentialValue`).";
 
 /** Read shape: a literal credential is masked as `***`, never returned. */
 export const AgentCredentialRouteSchema = z
@@ -1284,7 +1432,7 @@ export const AgentCredentialRouteSchema = z
     upstream: z.string().openapi({ example: "https://api.example.com/" }),
     credentialSource: z.string().openapi({
       description: credentialSourceDescription,
-      example: "agent-env:WIDGETS_KEY",
+      example: "literal",
     }),
     credentialValue: z.string().nullable().openapi({
       description: "`***` for a literal source; null otherwise.",
@@ -1292,6 +1440,10 @@ export const AgentCredentialRouteSchema = z
     }),
     policy: CredentialRoutePolicySchema,
     enabled: z.boolean(),
+    source: z.enum(["template", "custom"]).optional().openapi({
+      description:
+        "Stored routes only. `template`: written and tracked by the agent's template. `custom` (every other stored route, and a disabled tombstone of a deleted template route): never changed by the template. Editing a template route makes it custom. Absent on generated platform routes.",
+    }),
     createdAt: z
       .string()
       .datetime()
@@ -1364,7 +1516,7 @@ export const AgentCredentialRouteResolvedSchema = z
         source: z.string(),
         value: z.string().nullable().openapi({
           description:
-            "Decrypted value. Never log. Null for `github-app` or an agent-env key that is not set.",
+            "Decrypted value. Never log. Null for `github-app` or a platform credential that is not set.",
         }),
       })
       .openapi("AgentCredentialRouteResolvedCredential"),
@@ -1380,14 +1532,14 @@ export const AgentCredentialRouteResolvedSchema = z
 // shipwright-loop cron can dispatch (PDR-4.1 added "plan-session"/"prd" to the
 // wider pipeline) — see PMC-1.1.
 
-export const AGENT_PHASES = [
+export const AGENT_PHASES: readonly string[] = [
   "prd",
   "plan-session",
   "review",
   "patch",
   "deploy",
   "dev-task",
-] as const;
+];
 
 // ─── AgentEnv ─────────────────────────────────────────────────────────────────
 
@@ -1871,6 +2023,8 @@ export const AgentConfigResponseSchema = z
     maxFindings: z.number().int().openapi({ example: 5 }),
     cleanupMergedWorktrees: z.boolean().openapi({ example: true }),
     cleanupAfterDays: z.number().int().openapi({ example: 14 }),
+    reviewOnRequest: z.boolean().optional().openapi({ example: true }),
+    reviewRetentionDays: z.number().int().optional().openapi({ example: 30 }),
     restrictSlackToMembers: z.boolean().openapi({ example: false }),
     memberEmails: z.array(z.string()).openapi({ example: ["dev@example.com"] }),
     /**
@@ -2016,7 +2170,7 @@ const TemplateItemBaseSchema = z.object({
     .optional()
     .openapi({
       description:
-        "Kind-specific fields. env: {value, secret?}; tool: {enabled?}; plugin: {version?, enabled?}; cron: {schedule, prompt, channel?, user?, silent?, enabled?, preCheck?}; marketplace: {source, ref?} (key = marketplace name); setting: {value: boolean} (key = an allowlisted agent field, currently restrictSlackToMembers; applied only when an agent is created, never to existing agents).",
+        'Kind-specific fields. env: {value, secret?}; tool: {enabled?}; plugin: {version?, enabled?}; cron: {schedule, prompt, channel?, user?, silent?, enabled?, preCheck?}; marketplace: {source, ref?} (key = marketplace name); setting: {value: boolean} (key = an allowlisted agent field, currently restrictSlackToMembers; applied only when an agent is created, never to existing agents); phaseMethodology: {subagentType: string} (key = phase name; validated by the coding extension when installed, 422 for an unknown phase or invalid value); mcpServer: {transport, command?, args?, url?, toolAllowlist?, authType?: none|header|oauth, enabled?, credentials?, settings?} (key = server name; same rules as POST /agents/:id/mcp-servers, 422 otherwise; credentials only with authType header and returned masked as "***", sending "***" back keeps the stored value; oauth is http only; builtin must be named slack with no command, url or credentials); credentialRoute: {kind: http|git|gh, upstream, policy: {methods, paths, rules?}, enabled?, credentialSource?: literal, credentialValue} (key = route name; same rules as POST /agents/:id/credential-routes, 422 otherwise; the source must be a literal (agent-env:, github-app and platform: sources are rejected), the name may not be a platform-generated route name (task-store, admin, chat, git, gh); credentialValue is returned masked as "***", sending "***" back keeps the stored value).',
       example: { value: "lin_abc", secret: true },
     }),
 });
@@ -2026,7 +2180,8 @@ export const TemplateItemInputSchema =
 
 export const TemplateItemSchema = TemplateItemBaseSchema.extend({
   payload: z.record(z.string(), z.unknown()).openapi({
-    description: 'Secret env values are returned masked as "***".',
+    description:
+      'Secret env values, MCP server credential values and credential route literals are returned masked as "***".',
   }),
   updatedAt: z
     .string()
@@ -2069,7 +2224,7 @@ export const PutTemplateBodySchema = z
   .object({
     accountId: z.string().nullable().optional().openapi({
       description:
-        "Owning account; null or omitted = deployment-wide (platform admins only). Account callers may omit it or send their own account.",
+        "Owning account. Templates are per account with no deployment-wide scope: platform admins must name one (422 when null or omitted). Account callers may omit it or send their own account.",
     }),
     specialty: z.string().nullable().optional().openapi({
       description: "Specialty the template applies to; null = every specialty.",

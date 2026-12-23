@@ -18,16 +18,17 @@ import type {
   KubernetesEnvVar,
   KubernetesPvc,
   KubernetesSecret,
+  SecretSpec,
 } from "./kubernetes-client.ts";
 import type { ServiceEnvSpec } from "./service-integration.ts";
 
 // ─── Constants ──────────────────────────────────────────────────────────────
 
 /** Agent health/liveness port (matches the agent's `SHIPWRIGHT_HEALTH_PORT`). */
-export const AGENT_HEALTH_PORT = 3459;
+export const AGENT_HEALTH_PORT: number = 3459;
 
 /** Where the agent's persistent home volume is mounted in the container. */
-export const AGENT_HOME_MOUNT_PATH = "/data/agent-home";
+export const AGENT_HOME_MOUNT_PATH: string = "/data/agent-home";
 
 /**
  * Repo clones and git worktrees must live on the PVC. The plugin commands
@@ -35,6 +36,19 @@ export const AGENT_HOME_MOUNT_PATH = "/data/agent-home";
  * ephemeral overlay layer — a single worktree with node_modules can exceed
  * the pod's ephemeral-storage limit and get the pod evicted.
  */
+/**
+ * Read-only root filesystem support (off by default). Every path an agent
+ * writes outside the persistent volume lands under /tmp or $HOME (observed in
+ * the chart-security-hardening 2.3 discovery), so each gets an emptyDir and
+ * $HOME is redirected to a writable emptyDir. $HOME itself cannot be mounted
+ * over: the image keeps baked content under /home/bun, and start-time files
+ * (.bashrc, .gitconfig, .claude symlinks) live directly in it.
+ */
+export const READONLY_TMP_VOLUME: string = "agent-tmp";
+export const READONLY_TMP_MOUNT_PATH: string = "/tmp";
+export const READONLY_HOME_VOLUME: string = "agent-home-scratch";
+export const READONLY_HOME_MOUNT_PATH: string = "/scratch/home";
+
 const AGENT_REPO_DIR = `${AGENT_HOME_MOUNT_PATH}/workspace/repos`;
 const AGENT_WORKTREE_DIR = `${AGENT_HOME_MOUNT_PATH}/workspace/worktrees`;
 
@@ -89,7 +103,7 @@ const DEFAULT_TENANT_CPU_LIMIT = "2";
  * no room for a single build step's scratch space, and agents were evicted
  * mid-run ("Pod ephemeral local storage usage exceeds the total limit of
  * containers 1Gi"), losing the in-flight task. Tool caches are pinned to the
- * PVC in the agent's runMiseStartup, so this budget only has to cover
+ * PVC by the agent's runToolCacheStartup, so this budget only has to cover
  * genuinely transient writes — e.g. a scan skill staging tool binaries in a
  * mktemp dir. Requests and limits are kept equal because Autopilot bills the
  * request either way.
@@ -129,22 +143,23 @@ const INSTANCE_LABEL = "app.kubernetes.io/instance";
 const MANAGED_BY_LABEL = "app.kubernetes.io/managed-by";
 const AGENT_ID_LABEL = "shipwright.dev/agent-id";
 /** Marks pods belonging to a tenant account (set only when accountId is present). */
-export const TENANT_LABEL = "shipwright.dev/tenant";
+export const TENANT_LABEL: string = "shipwright.dev/tenant";
 const AGENT_APP_NAME = "shipwright-agent";
 
 /** Volume name, mount dir, and ConfigMap key for the Claude Code managed policy. */
-export const CLAUDE_POLICY_VOLUME = "claude-policy";
-export const CLAUDE_POLICY_MOUNT_PATH = "/etc/claude-code";
+export const CLAUDE_POLICY_VOLUME: string = "claude-policy";
+export const CLAUDE_POLICY_MOUNT_PATH: string = "/etc/claude-code";
 const CLAUDE_POLICY_FILE = "managed-settings.json";
 /** Pod-template annotation carrying the policy hash so a policy change rolls pods. */
-export const CLAUDE_POLICY_HASH_ANNOTATION =
+export const CLAUDE_POLICY_HASH_ANNOTATION: string =
   "shipwright.dev/claude-policy-hash";
 /** 0444 — policy is read-only to the agent user. */
 const CLAUDE_POLICY_FILE_MODE = 292;
 
 /** Volume name and mount dir for the projected Anthropic identity token. */
-export const ANTHROPIC_TOKEN_VOLUME = "anthropic-token";
-export const ANTHROPIC_TOKEN_MOUNT_PATH = "/var/run/secrets/anthropic.com";
+export const ANTHROPIC_TOKEN_VOLUME: string = "anthropic-token";
+export const ANTHROPIC_TOKEN_MOUNT_PATH: string =
+  "/var/run/secrets/anthropic.com";
 const ANTHROPIC_TOKEN_FILE = "token";
 
 /**
@@ -152,13 +167,13 @@ const ANTHROPIC_TOKEN_FILE = "token";
  * reconcile patch walks this list so a var that is no longer desired (feature
  * off, or workspace id unset) is deleted from live Deployments.
  */
-export const ANTHROPIC_FEDERATION_ENV_NAMES = [
+export const ANTHROPIC_FEDERATION_ENV_NAMES: readonly string[] = [
   "ANTHROPIC_IDENTITY_TOKEN_FILE",
   "ANTHROPIC_FEDERATION_RULE_ID",
   "ANTHROPIC_ORGANIZATION_ID",
   "ANTHROPIC_SERVICE_ACCOUNT_ID",
   "ANTHROPIC_WORKSPACE_ID",
-] as const;
+];
 
 // ─── Name sanitization ──────────────────────────────────────────────────────
 
@@ -252,8 +267,12 @@ export interface AgentDeploymentOpts {
   namespace: string;
   /** Agent container image (without tag). */
   image: string;
-  /** Image tag, joined as `image:tag`. */
+  /** Image tag, joined as `image:tag`. Ignored when `imageDigest` is set. */
   imageTag: string;
+  /** Run the image by digest: `image@digest` (e.g. `sha256:<hex>`). */
+  imageDigest?: string;
+  /** Name of a pull Secret the pod references as `imagePullSecrets`. */
+  imagePullSecretName?: string;
   /** In-cluster admin/API base URL the agent calls home to. */
   apiUrl: string;
   /** Name of the pre-provisioned PersistentVolumeClaim for the agent home. */
@@ -331,6 +350,12 @@ export interface AgentDeploymentOpts {
    * PodServiceAccountConflictError. Omit for an unchanged manifest.
    */
   podServiceAccountName?: string;
+  /**
+   * When true the agent container runs with `readOnlyRootFilesystem: true`;
+   * /tmp and a redirected $HOME (READONLY_HOME_MOUNT_PATH) are emptyDir
+   * volumes. Omit/false for an unchanged manifest.
+   */
+  readOnlyRootFilesystem?: boolean;
 }
 
 /** Both a pod ServiceAccount and Anthropic federation were supplied. */
@@ -501,6 +526,7 @@ export function buildAgentDeploymentManifest(
     [INSTANCE_LABEL]: name,
   };
 
+  const readOnlyRootFs = opts.readOnlyRootFilesystem === true;
   const policy = opts.claudePolicy;
   const federation = opts.anthropicFederation;
   if (federation && opts.podServiceAccountName) {
@@ -539,7 +565,14 @@ export function buildAgentDeploymentManifest(
             : opts.podServiceAccountName
               ? { serviceAccountName: opts.podServiceAccountName }
               : {}),
+          ...(opts.imagePullSecretName
+            ? { imagePullSecrets: [{ name: opts.imagePullSecretName }] }
+            : {}),
+          // The agent never reads the default API token; federation uses its own
+          // explicit projected volume, which this setting does not affect.
+          automountServiceAccountToken: false,
           securityContext: {
+            seccompProfile: { type: "RuntimeDefault" },
             fsGroup: AGENT_RUN_AS,
             fsGroupChangePolicy: "OnRootMismatch",
             runAsNonRoot: true,
@@ -553,6 +586,12 @@ export function buildAgentDeploymentManifest(
               name: volumeName,
               persistentVolumeClaim: { claimName: opts.pvcName },
             },
+            ...(readOnlyRootFs
+              ? [
+                  { name: READONLY_TMP_VOLUME, emptyDir: {} },
+                  { name: READONLY_HOME_VOLUME, emptyDir: {} },
+                ]
+              : []),
             ...(policy
               ? [
                   {
@@ -589,7 +628,9 @@ export function buildAgentDeploymentManifest(
           containers: [
             {
               name: AGENT_APP_NAME,
-              image: `${opts.image}:${opts.imageTag}`,
+              image: opts.imageDigest
+                ? `${opts.image}@${opts.imageDigest}`
+                : `${opts.image}:${opts.imageTag}`,
               ports: [{ containerPort: AGENT_HEALTH_PORT, protocol: "TCP" }],
               resources: resolveAgentContainerResources(opts.resources, tenant),
               env: [
@@ -618,9 +659,26 @@ export function buildAgentDeploymentManifest(
                 ...voiceEnvEntries(opts.voice),
                 // Workload identity federation env — none when disabled.
                 ...anthropicFederationEnvEntries(federation),
+                // Read-only rootfs: $HOME must be writable (mise, gh, helm,
+                // .bashrc, .gitconfig, .claude symlinks), so point it at an emptyDir.
+                ...(readOnlyRootFs
+                  ? [{ name: "HOME", value: READONLY_HOME_MOUNT_PATH }]
+                  : []),
               ],
               volumeMounts: [
                 { name: volumeName, mountPath: AGENT_HOME_MOUNT_PATH },
+                ...(readOnlyRootFs
+                  ? [
+                      {
+                        name: READONLY_TMP_VOLUME,
+                        mountPath: READONLY_TMP_MOUNT_PATH,
+                      },
+                      {
+                        name: READONLY_HOME_VOLUME,
+                        mountPath: READONLY_HOME_MOUNT_PATH,
+                      },
+                    ]
+                  : []),
                 // Directory mount (not subPath) so ConfigMap updates propagate.
                 ...(policy
                   ? [
@@ -642,15 +700,17 @@ export function buildAgentDeploymentManifest(
                   : []),
               ],
               // Gate liveness/readiness until the agent's health server binds.
-              // Startup runs `mise install` + plugin install, which can exceed a
-              // minute on a cold/contended node; without this, liveness would
-              // restart the container (~75s in) before startup ever finished.
-              // 18 × 10s = 180s grace, aligned with the entrypoint startup
-              // watchdog (DEFAULT_STARTUP_TIMEOUT_MS in agent/src/runtime/entrypoint.ts).
+              // Startup no longer installs tools (they come from the image or
+              // on demand); config fetch, GitHub auth and plugin install remain
+              // and can still take a while on a cold/contended node. Without
+              // this, liveness would restart the container (~75s in) before
+              // startup finished. 12 × 10s = 120s grace, aligned with the
+              // entrypoint startup watchdog (DEFAULT_STARTUP_TIMEOUT_MS in
+              // runtime/entrypoint.ts).
               startupProbe: {
                 httpGet: { path: "/health", port: AGENT_HEALTH_PORT },
                 periodSeconds: 10,
-                failureThreshold: 18,
+                failureThreshold: 12,
               },
               livenessProbe: {
                 httpGet: { path: "/health", port: AGENT_HEALTH_PORT },
@@ -677,6 +737,8 @@ export function buildAgentDeploymentManifest(
                 runAsNonRoot: true,
                 runAsUser: AGENT_RUN_AS,
                 allowPrivilegeEscalation: false,
+                capabilities: { drop: ["ALL"] },
+                ...(readOnlyRootFs ? { readOnlyRootFilesystem: true } : {}),
               },
             },
           ],
@@ -711,6 +773,39 @@ export function buildAgentSecretManifest(
     },
     data: {
       [tokenKey]: Buffer.from(opts.token).toString("base64"),
+    },
+  };
+}
+
+// ─── Image pull Secret builder ──────────────────────────────────────────────
+
+export interface ImagePullSecretOpts {
+  name: string;
+  registry: string;
+  username: string;
+  password: string;
+}
+
+/** A `kubernetes.io/dockerconfigjson` Secret spec for one registry. */
+export function buildImagePullSecretSpec(
+  opts: ImagePullSecretOpts,
+): SecretSpec {
+  const auth = Buffer.from(`${opts.username}:${opts.password}`).toString(
+    "base64",
+  );
+  return {
+    name: opts.name,
+    type: "kubernetes.io/dockerconfigjson",
+    stringData: {
+      ".dockerconfigjson": JSON.stringify({
+        auths: {
+          [opts.registry]: {
+            username: opts.username,
+            password: opts.password,
+            auth,
+          },
+        },
+      }),
     },
   };
 }

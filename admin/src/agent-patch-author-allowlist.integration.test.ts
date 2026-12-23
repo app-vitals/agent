@@ -36,6 +36,7 @@ import type {
   SpecialtyType,
   SpecialtyTypeResolver,
 } from "./specialty-types.ts";
+import { defaultAccountId } from "./test-support/fixture-account.ts";
 import { makeTokenCrypto } from "./token-crypto.ts";
 
 const TEST_DB = process.env.DATABASE_URL_ADMIN_TEST;
@@ -155,14 +156,22 @@ describeOrSkip("Agent.patchAuthorAllowlist (integration)", () => {
 
   it("defaults to [] for a newly created row", async () => {
     const agent = await prisma.agent.create({
-      data: { name: "Default Agent" },
+      data: {
+        accountId: await defaultAccountId(prisma),
+        name: "Default Agent",
+      },
     });
     expect(agent.patchAuthorAllowlist).toEqual([]);
   });
 
   it("round-trips via PATCH /agents/:id and GET /agents/:id, independent of reviewAuthorAllowlist", async () => {
     const agentId = await prisma.agent
-      .create({ data: { name: "Round Trip Agent" } })
+      .create({
+        data: {
+          accountId: await defaultAccountId(prisma),
+          name: "Round Trip Agent",
+        },
+      })
       .then((a) => a.id);
     const cookie = await makeSessionCookie();
     const app = createAdminApp(makeDeps(prisma));

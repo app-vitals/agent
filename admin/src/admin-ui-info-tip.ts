@@ -8,7 +8,8 @@
 import { escapeHtml } from "@app-vitals/agent-lib/web/toolbar.ts";
 
 /** Base URL for product docs links shown in info tooltips. */
-export const ADMIN_DOCS_BASE_URL = "https://shipwrightharness.com/docs/";
+export const ADMIN_DOCS_BASE_URL: string =
+  "https://shipwrightharness.com/docs/";
 
 export interface InfoTipOptions {
   /** Unique id; becomes the popover element id (aria-describedby target). */

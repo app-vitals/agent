@@ -14,6 +14,7 @@ import type {
 } from "./agent-cron-run-stats.ts";
 import type { AdminDeps } from "./agents-api.ts";
 import { createAdminApp, parseAdminApiKeys } from "./agents-api.ts";
+import { singleAccountTx } from "./test-support/single-account-tx.ts";
 
 const SESSION_SECRET = "test-admin-session-secret-32-bytes!";
 const AGENT_ID = "agent-test-123";
@@ -234,8 +235,18 @@ function makeMockStatsService(): Pick<
   };
 }
 
+// Routes the runtime allow table does not list; declared as an extension would,
+// because an undeclared runtime-kind route is refused.
+const RUNTIME_DEMO_RULES = [
+  { method: "GET", path: "/agents/{id}/envs" },
+  { method: "GET", path: "/agents/{id}/tools" },
+  { method: "GET", path: "/agents/{id}/cron-runs/stats" },
+  { method: "GET", path: "/agents/{id}/cron-runs/outcomes" },
+];
+
 function makeMockDeps(): AdminDeps {
   return {
+    runtimeTokenPolicy: RUNTIME_DEMO_RULES,
     agentService: {
       create: async () => {
         throw new Error("not implemented");
@@ -251,7 +262,7 @@ function makeMockDeps(): AdminDeps {
       updateFields: async () => {
         throw new Error("not implemented");
       },
-      runTransaction: async (fn) => fn(undefined as never),
+      runTransaction: async (fn) => fn(singleAccountTx()),
     },
     agentEnvService: {
       upsert: async () => {},

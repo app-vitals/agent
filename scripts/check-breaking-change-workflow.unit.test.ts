@@ -29,6 +29,8 @@ describe("breaking-change gate wiring", () => {
     expect(step.env.PR_NUMBER).toContain("pull_request.number");
     expect(step.env.PR_BASE_SHA).toContain("base.sha");
     expect(step.env.PR_HEAD_SHA).toContain("head.sha");
+    expect(step.env.PR_TITLE).toBe("${{ github.event.pull_request.title }}");
+    expect(step.env.PR_BODY).toBe("${{ github.event.pull_request.body }}");
     expect(step.run).not.toContain("${{");
   });
   test("has no override label and no `if` that bypasses it", () => {
@@ -95,6 +97,7 @@ describe("breaking-change gate wiring", () => {
       "runtime",
       "admin/src",
       "admin/package.json",
+      "agent-types",
     ]);
   });
   test("installs an exactly pinned break-check, with Node >= 22.13, before the gate", () => {
@@ -113,6 +116,25 @@ describe("breaking-change gate wiring", () => {
     expect(
       Number(String(gates[n].with["node-version"]).split(".")[0]),
     ).toBeGreaterThanOrEqual(22);
+  });
+  test("the gate writes a summary and uploads report.json and the log on success and failure", () => {
+    expect(step.env.BREAKING_CHANGE_ARTIFACT_DIR).toContain("runner.temp");
+    const up = gates.find(
+      (s) => s.name === "Upload breaking-change gate report",
+    );
+    expect(up).toBeDefined();
+    expect(gates.indexOf(up)).toBeGreaterThan(gates.indexOf(step));
+    expect(up.if).toBe("always()");
+    expect(up.uses).toMatch(/^actions\/upload-artifact@[0-9a-f]{40}$/);
+    expect(up.with.path).toBe(step.env.BREAKING_CHANGE_ARTIFACT_DIR);
+    expect(JSON.stringify(up)).not.toContain("secrets.");
+    // The summary is written by the script from the always-set GITHUB_STEP_SUMMARY.
+    const src = readFileSync(
+      join(root, "scripts/check-breaking-change.ts"),
+      "utf8",
+    );
+    expect(src).toContain("GITHUB_STEP_SUMMARY");
+    expect(src).toContain("GATE_LOG_FILE");
   });
   test("no Anthropic key reaches the gate step", () => {
     expect(JSON.stringify(step.env)).not.toMatch(/ANTHROPIC|BREAK_CHECK/i);

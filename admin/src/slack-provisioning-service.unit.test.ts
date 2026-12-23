@@ -6,14 +6,25 @@
  */
 import { describe, expect, it } from "bun:test";
 import { sign } from "hono/jwt";
-import { SlackProvisioningService } from "./slack-provisioning-service.ts";
+import {
+  isSlackReinstall,
+  SlackProvisioningService,
+} from "./slack-provisioning-service.ts";
 
 const SECRET = "test-admin-session-secret-32-bytes!";
 const AGENT_ID = "agent-1";
 const CALLBACK =
   "https://example.com/admin/agents/agent-1/connect-slack/callback";
 
-function makeService() {
+function makeService(
+  record: {
+    set: (a: string, v: Record<string, string>) => Promise<unknown[]>;
+  } | null = {
+    set: async () => [],
+  },
+  patches: Array<Record<string, string>> = [],
+  reconciles: string[] = [],
+) {
   return new SlackProvisioningService({
     slackClient: {
       createAppManifest: async () => ({
@@ -32,10 +43,20 @@ function makeService() {
       updateFields: async () => ({}),
     },
     agentEnvService: {
-      patch: async () => {},
+      patch: async (_id: string, v: Record<string, string>) => {
+        patches.push(v);
+      },
       getConfigBundle: async () => null,
     },
-    agentCronJobService: { reconcileSystemCrons: async () => ({}) },
+    runtimeCredentials: record
+      ? { ...record, names: async () => [] }
+      : undefined,
+    agentCronJobService: {
+      reconcileSystemCrons: async (id: string) => {
+        reconciles.push(id);
+        return {};
+      },
+    },
     sessionSecret: SECRET,
     appBaseUrl: "https://example.com",
     secretEnvVars: new Set(),
@@ -120,5 +141,86 @@ describe("SlackProvisioningService deferred GitHub state", () => {
     expect(out.githubOrg).toBeUndefined();
     expect(out.ghAppPublic).toBeUndefined();
     expect(out.resumeGithub).toBeUndefined();
+  });
+});
+
+describe("SlackProvisioningService token storage", () => {
+  it("writes the bot token to the runtime record only, never the env bundle", async () => {
+    const writes: Array<Record<string, string>> = [];
+    const patches: Array<Record<string, string>> = [];
+    const svc = makeService(
+      {
+        set: async (_a, v) => {
+          writes.push(v);
+          return [];
+        },
+      },
+      patches,
+    );
+    const r = await svc.startConnect(
+      AGENT_ID,
+      "xoxe.xoxp-secret-token",
+      CALLBACK,
+      undefined,
+    );
+    if (!r.ok) throw new Error("expected ok");
+    await svc.completeConnect(r.provisionStateToken, "code", CALLBACK);
+    expect(writes).toEqual([{ SLACK_BOT_TOKEN: "xoxb-bot" }]);
+    expect(patches).toEqual([]);
+  });
+
+  it("writes the app token to the runtime record only", async () => {
+    const writes: Array<Record<string, string>> = [];
+    const patches: Array<Record<string, string>> = [];
+    const svc = makeService(
+      {
+        set: async (_a, v) => {
+          writes.push(v);
+          return [];
+        },
+      },
+      patches,
+    );
+    const r = await svc.saveAppToken(AGENT_ID, "xapp-1-token");
+    expect(r.ok).toBe(true);
+    expect(writes).toEqual([{ SLACK_APP_TOKEN: "xapp-1-token" }]);
+    expect(patches).toEqual([]);
+  });
+});
+
+describe("SlackProvisioningService without a runtime credential record", () => {
+  it("completeConnect rejects and stores the bot token nowhere", async () => {
+    const patches: Array<Record<string, string>> = [];
+    const svc = makeService(null, patches);
+    const r = await svc.startConnect(AGENT_ID, "xoxe.xoxp-t", CALLBACK);
+    if (!r.ok) throw new Error("expected ok");
+    await expect(
+      svc.completeConnect(r.provisionStateToken, "code", CALLBACK),
+    ).rejects.toThrow("the runtime credential record is not configured");
+    expect(patches).toEqual([]);
+  });
+
+  it("saveAppToken fails and stores the app token nowhere", async () => {
+    const patches: Array<Record<string, string>> = [];
+    const reconciles: string[] = [];
+    const svc = makeService(null, patches, reconciles);
+    const r = await svc.saveAppToken(AGENT_ID, "xapp-1-token");
+    if (r.ok) throw new Error("expected a failure");
+    expect(r.error).toContain(
+      "the runtime credential record is not configured",
+    );
+    expect(patches).toEqual([]);
+    expect(reconciles).toEqual([]);
+  });
+});
+
+describe("isSlackReinstall", () => {
+  it("is false when the record has no app token", () => {
+    expect(isSlackReinstall([])).toBe(false);
+    expect(isSlackReinstall(["SLACK_BOT_TOKEN"])).toBe(false);
+  });
+
+  it("is true when the record has the app token", () => {
+    expect(isSlackReinstall(["SLACK_APP_TOKEN"])).toBe(true);
   });
 });

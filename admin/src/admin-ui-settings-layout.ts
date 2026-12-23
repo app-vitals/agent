@@ -129,21 +129,32 @@ export function mergeSettingsNavItems(
   return { ...nav, sections };
 }
 
-export const SETTINGS_GHE_PATH = "/admin/settings/github-enterprise";
-export const SETTINGS_ACCOUNT_PATH = "/admin/account";
-export const SETTINGS_ACCOUNTS_PATH = "/admin/accounts";
-export const SETTINGS_TEMPLATES_PATH = "/admin/settings/templates";
-export const SETTINGS_PREFERENCES_PATH = "/admin/settings/preferences";
-export const SETTINGS_SLACK_CONFIG_TOKEN_PATH =
+export const SETTINGS_GHE_PATH: string = "/admin/settings/github-enterprise";
+export const SETTINGS_ACCOUNT_PATH: string = "/admin/account";
+export const SETTINGS_ACCOUNTS_PATH: string = "/admin/accounts";
+export const SETTINGS_TEMPLATES_PATH: string = "/admin/settings/templates";
+export const SETTINGS_REGISTRIES_PATH: string = "/admin/settings/registries";
+export const SETTINGS_IMAGES_PATH: string = "/admin/settings/images";
+export const SETTINGS_AUDIT_EVENTS_PATH: string = "/admin/audit-events";
+export const SETTINGS_PREFERENCES_PATH: string = "/admin/settings/preferences";
+export const SETTINGS_ALLOWED_SERVICES_PATH: string =
+  "/admin/settings/allowed-services";
+export const SETTINGS_SLACK_CONFIG_TOKEN_PATH: string =
   "/admin/settings/slack-config-token";
 
 export interface BuildSettingsNavOptions {
   /** Include the GitHub Enterprise item (its routes are registered). */
   githubEnterprise?: boolean;
-  /** Include Account (members) and, admin-only, Accounts (SGL-2.3). */
+  /** Include the Account item and, admin-only, All accounts (SGL-2.3). */
   accounts?: boolean;
   /** Include the Templates item (its routes are registered). */
   templates?: boolean;
+  /** Include the admin-only Registries and Images items (routes registered). */
+  images?: boolean;
+  /** Include the owner-visible Audit events item (its route is registered). */
+  auditEvents?: boolean;
+  /** Include the admin-only Allowed services item (its routes are registered). */
+  allowedServices?: boolean;
   /** Include the Slack config token item (its routes are registered). */
   slackConfigToken?: boolean;
   /** Include the Preferences item (per-user timezone), visible to every role. */
@@ -154,34 +165,71 @@ export interface BuildSettingsNavOptions {
   help?: PageHelp;
 }
 
+/** Canonical order of the built-in sidebar sections; others follow. */
+const SETTINGS_SECTION_ORDER: readonly string[] = [
+  "Personal",
+  "Account",
+  "Platform",
+];
+
 /**
- * Base settings nav: Personal section (Preferences), Account section (Account,
- * admin-only Accounts; SGL-2.3), Platform section (GitHub Enterprise, Templates) plus extension items. Empty
- * sections are dropped.
+ * Base settings nav, grouped by audience: Personal (Preferences), Account
+ * (Account, Templates, Registries, Images, Allowed services, GitHub
+ * Enterprise, Slack config token, Audit events; owners and platform admins)
+ * and Platform (All accounts; platform admins only), plus extension items
+ * merged into the section they name. Empty sections are dropped; built-in
+ * sections keep their order even when only an extension fills them.
  */
 export function buildSettingsNav(
   opts: BuildSettingsNavOptions = {},
 ): SettingsNav {
-  const platform: SettingsNavItem[] = [];
+  const account: SettingsNavItem[] = [];
+  if (opts.accounts) {
+    account.push({
+      label: "Account",
+      path: SETTINGS_ACCOUNT_PATH,
+      ownerOnly: true,
+    });
+  }
+  if (opts.templates) {
+    account.push({
+      label: "Templates",
+      path: SETTINGS_TEMPLATES_PATH,
+      ownerOnly: true,
+    });
+  }
+  if (opts.images) {
+    account.push(
+      { label: "Registries", path: SETTINGS_REGISTRIES_PATH, ownerOnly: true },
+      { label: "Images", path: SETTINGS_IMAGES_PATH, ownerOnly: true },
+    );
+  }
+  if (opts.allowedServices) {
+    account.push({
+      label: "Allowed services",
+      path: SETTINGS_ALLOWED_SERVICES_PATH,
+      ownerOnly: true,
+    });
+  }
   if (opts.githubEnterprise) {
-    platform.push({
+    account.push({
       label: "GitHub Enterprise",
       path: SETTINGS_GHE_PATH,
-      adminOnly: true,
+      ownerOnly: true,
     });
   }
   if (opts.slackConfigToken) {
-    // ownerOnly, like Templates: account owners manage their own row.
-    platform.push({
+    // ownerOnly: account owners manage their own row.
+    account.push({
       label: "Slack config token",
       path: SETTINGS_SLACK_CONFIG_TOKEN_PATH,
       ownerOnly: true,
     });
   }
-  if (opts.templates) {
-    platform.push({
-      label: "Templates",
-      path: SETTINGS_TEMPLATES_PATH,
+  if (opts.auditEvents) {
+    account.push({
+      label: "Audit events",
+      path: SETTINGS_AUDIT_EVENTS_PATH,
       ownerOnly: true,
     });
   }
@@ -192,21 +240,34 @@ export function buildSettingsNav(
       items: [{ label: "Preferences", path: SETTINGS_PREFERENCES_PATH }],
     });
   }
+  if (account.length > 0) sections.push({ label: "Account", items: account });
   if (opts.accounts) {
     sections.push({
-      label: "Account",
+      label: "Platform",
       items: [
-        { label: "Account", path: SETTINGS_ACCOUNT_PATH, ownerOnly: true },
-        { label: "Accounts", path: SETTINGS_ACCOUNTS_PATH, adminOnly: true },
+        {
+          label: "All accounts",
+          path: SETTINGS_ACCOUNTS_PATH,
+          adminOnly: true,
+        },
       ],
     });
   }
-  if (platform.length > 0)
-    sections.push({ label: "Platform", items: platform });
   const base: SettingsNav = opts.help
     ? { sections, help: opts.help }
     : { sections };
-  return mergeSettingsNavItems(base, [...(opts.extraItems ?? [])]);
+  const merged = mergeSettingsNavItems(base, [...(opts.extraItems ?? [])]);
+  const rank = (label: string): number => {
+    const i = SETTINGS_SECTION_ORDER.indexOf(label);
+    return i === -1 ? SETTINGS_SECTION_ORDER.length : i;
+  };
+  // Stable sort: built-in sections in canonical order, others keep order.
+  return {
+    ...merged,
+    sections: [...merged.sections].sort(
+      (x, y) => rank(x.label) - rank(y.label),
+    ),
+  };
 }
 
 /** The nav minus the Account item, for a viewer who has no account. */
@@ -246,6 +307,7 @@ export function filterSettingsNavForRole(
 }
 
 /** Request-context key under which the viewer-resolved nav is stored. */
+// biome-ignore lint/plugin: literal type kept on purpose: hono's typed c.set/c.get key must stay the literal.
 export const SETTINGS_NAV_CONTEXT_KEY = "settingsNav";
 
 export interface GetSettingsNavOptions {

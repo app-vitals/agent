@@ -1,9 +1,11 @@
 // Shipwright — Admin Service Schema
-// Owns: Agent, AgentEnv, AgentGitHubApp, AgentMcpServer, AgentCredentialRoute, McpOAuthConnection,
+// Owns: Agent, AgentEnv, AgentGitHubApp, AgentMcpServer, AgentCredentialRoute,
+// AgentRuntimeCredential,
+// McpOAuthConnection,
 // McpOAuthRequest, AgentCronJob, AgentTool, AgentToken,
 // AgentPlugin, AgentMarketplace, AgentTemplate, AgentTemplateItem, SlackConfigToken,
 // plus the coding-owned models in coding.prisma (AgentWorkQueueSnapshot,
-// AgentPhaseMethodology, SessionFollow, SessionAlertState).
+// AgentPhaseMethodology).
 // Agent is a first-class model (standalone, not embedded in a User model).
 //
 // WARNING: This schema uses DATABASE_URL_SHIPWRIGHT_ADMIN — a dedicated database
@@ -49,8 +51,8 @@ model Agent {
   // dropped the legacy typeName column.
   specialty              String   @default("specialist")
   // SSP-1.2: owning account. Nullable/additive — existing agents keep NULL.
-  accountId              String?
-  account                Account? @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  accountId              String
+  account                Account  @relation(fields: [accountId], references: [id], onDelete: Restrict)
   // ATE-1.1: trial expiry tracking. Both nullable/additive — null means "no
   // trial configured" / "no warning sent yet". trialExpiresAt is settable via
   // PATCH /agents/:id like other nullable scalar fields; trialExpiryWarnedAt
@@ -87,6 +89,10 @@ model Agent {
   maxFindings            Int      @default(5)
   cleanupMergedWorktrees Boolean  @default(true)
   cleanupAfterDays       Int      @default(14)
+  // CODING-OWNED: review request/retention settings. reviewRetentionDays 0
+  // keeps review files forever; valid range 0..3650 (enforced at the API).
+  reviewOnRequest        Boolean  @default(true)
+  reviewRetentionDays    Int      @default(30)
   // PMK-1.4: names of the marketplaces baked into the agent's image, as last
   // reported by the runtime at boot (overwritten each report). Written ONLY by
   // PUT /agents/:id/baked-marketplaces; never by PATCH or any UI.
@@ -94,6 +100,17 @@ model Agent {
   // ATP-1.1: true once the agent stops following its template (template
   // changes no longer reach its source="template" rows). Additive, default false.
   templateDetached       Boolean  @default(false)
+  // CFGUX-8.1: the template value last applied per setting key (JSON object,
+  // key -> value). Null for agents with no record. Additive, nullable, no backfill.
+  templateApplied        Json?
+  // AENV-1.1: the account image this agent runs, if one is assigned. Nullable/
+  // additive; deleting the image is refused at the service layer while any
+  // agent points at it (the FK only nulls this as a backstop).
+  imageId                String?
+  image                  AccountImage? @relation(fields: [imageId], references: [id], onDelete: Restrict)
+  // AENV-2.1: the agent's compose-style services map, normalized at save
+  // ({ [serviceName]: { image, ... } }). Null = no services. Nullable/additive.
+  services               Json?
   createdAt              DateTime @default(now())
   updatedAt              DateTime @updatedAt
 
@@ -101,6 +118,7 @@ model Agent {
   githubApps       AgentGitHubApp[]
   mcpServers       AgentMcpServer[]
   credentialRoutes AgentCredentialRoute[]
+  runtimeCredentials AgentRuntimeCredential[]
   cronJobs         AgentCronJob[]
   tools            AgentTool[]
   tokens           AgentToken[]
@@ -200,8 +218,14 @@ model AgentMcpServer {
   // nullable; a built-in entry stores no credential.
   builtin              String?
   settings             Json?
+  // CFGUX-10.3: provenance, like AgentPlugin.source: 'template' rows are
+  // written and tracked by the template reconcile; 'custom' (the default, so
+  // every existing row) is never modified by it. A deleted template row
+  // becomes a disabled 'custom' tombstone so it is not re-added.
+  source               String   @default("custom")
   oauthConnection      McpOAuthConnection?
   oauthRequests        McpOAuthRequest[]
+  backendStatus        AgentMcpServerBackendStatus?
   createdAt            DateTime @default(now())
   updatedAt            DateTime @updatedAt
 
@@ -229,8 +253,32 @@ model AgentCredentialRoute {
   literalEncrypted String?
   policy           Json
   enabled          Boolean  @default(true)
+  // CFGUX-10.5: provenance, like AgentMcpServer.source: 'template' rows are
+  // written and tracked by the template reconcile; 'custom' (the default, so
+  // every existing row) is never modified by it. A deleted template row
+  // becomes a disabled 'custom' tombstone so it is not re-added.
+  source           String   @default("custom")
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
+
+  @@unique([agentId, name])
+  @@index([agentId])
+}
+
+// ─── Agent runtime credentials ───────────────────────────────────────────────
+// Secrets only the agent's runtime reads (the Slack bot/app tokens first),
+// one row per name. `valueEncrypted` is AES-256-GCM with the same TokenCrypto
+// as AgentEnv. Write-only for operators: reads return names only; the
+// decrypted values are served only by the runtime-only resolved endpoint.
+
+model AgentRuntimeCredential {
+  id             String   @id @default(cuid())
+  agentId        String
+  agent          Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  name           String   // e.g. 'SLACK_BOT_TOKEN'
+  valueEncrypted String
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
 
   @@unique([agentId, name])
   @@index([agentId])
@@ -240,6 +288,19 @@ model AgentCredentialRoute {
 // MCP-OAUTH-1.1: the OAuth connection for an AgentMcpServer with
 // authType = 'oauth', one per server. The client secret and tokens are
 // AES-256-GCM encrypted (TokenCrypto) and never returned by a read path.
+
+// MCP setup UX 2.1: the proxy's latest report of an MCP server's backend
+// state and the tool names it advertises (before the allowlist filter). One
+// row per reported server, replaced by each runtime report (PUT
+// /agents/{id}/mcp-servers/status); a server missing from a report loses its
+// row. Never holds a setting or credential. `state` is CHECK-constrained.
+model AgentMcpServerBackendStatus {
+  serverId   String         @id
+  server     AgentMcpServer @relation(fields: [serverId], references: [id], onDelete: Cascade)
+  state      String // 'connected' | 'zero_tools' | 'failed' | 'needs_reconnect'
+  tools      String[]       @default([])
+  reportedAt DateTime
+}
 
 model McpOAuthConnection {
   id                       String         @id @default(cuid())
@@ -288,21 +349,15 @@ model McpOAuthRequest {
 
 // ─── GitHub Enterprise Apps ───────────────────────────────────────────────────
 // Optional admin-level GitHub Apps, one per (accountId, role) where role is
-// 'installer' | 'lookup'. accountId null = the deployment-wide pair (at most two
-// rows); an account row overrides it for that account. No rows means the feature
-// is off. Deliberately NOT in AgentEnv so the private key can never reach the
-// agent config bundle.
-//
-// UNIQUENESS: NULLs compare distinct in a plain unique index, so the
-// deployment-wide (accountId NULL) uniqueness is a partial unique index
-// hand-written in 20261116000000_github_enterprise_app_account_id/migration.sql:
-//   GitHubEnterpriseApp_role_global_key  (accountId NULL)
-// Prisma's schema diff does not see it; keep it when editing this model.
+// 'installer' | 'lookup'. accountId is required (account-consistency-6.3):
+// there is no deployment-wide pair and no fallback, so an account with no App
+// of its own has none. No rows means the feature is off. Deliberately NOT in
+// AgentEnv so the private key can never reach the agent config bundle.
 
 model GitHubEnterpriseApp {
   id                    String    @id @default(cuid())
-  accountId             String?
-  account               Account?  @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  accountId             String
+  account               Account   @relation(fields: [accountId], references: [id], onDelete: Cascade)
   role                  String    // 'installer' | 'lookup'
   appId                 String
   slug                  String
@@ -457,28 +512,32 @@ model Account {
   templates AgentTemplate[]
   githubEnterpriseApps GitHubEnterpriseApp[]
   slackConfigTokens SlackConfigToken[]
+  registries AccountRegistry[]
+  images     AccountImage[]
+  allowedServices AccountAllowedService[]
 }
 
 // ─── Agent Templates ──────────────────────────────────────────────────────────
 // ATP-1.1: a template is the default env/tool/plugin/cron set for agents of a
-// given scope. accountId null = deployment-wide; specialty null = every
+// given scope. accountId is required (account-consistency-6.3: no
+// deployment-wide template, no inheritance); specialty null = every
 // specialty. Rows copied from a template onto an agent carry source="template"
 // on AgentEnv/AgentTool/AgentPlugin/AgentCronJob; hand-made rows are "custom".
 //
-// UNIQUENESS: at most one template per (accountId, specialty), with NULL
-// treated as a value. Prisma cannot express partial unique indexes, so they
-// are hand-written in 20261113000000_add_agent_templates/migration.sql:
-//   AgentTemplate_accountId_specialty_key  (both set)
-//   AgentTemplate_specialty_global_key     (accountId NULL)
+// UNIQUENESS: at most one template per (accountId, specialty), with a NULL
+// specialty treated as a value. Prisma cannot express partial unique indexes,
+// so they are hand-written in 20261113000000_add_agent_templates/migration.sql
+// (the two deployment-wide ones were dropped in
+// 20261208000100_require_agent_template_account):
+//   AgentTemplate_accountId_specialty_key  (specialty set)
 //   AgentTemplate_accountId_any_key        (specialty NULL)
-//   AgentTemplate_global_any_key           (both NULL)
 // Prisma's schema diff does not see them, so keep them when editing this
 // model and re-create them by hand if the table is ever rebuilt.
 
 model AgentTemplate {
   id        String   @id @default(cuid())
-  accountId String?
-  account   Account? @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  accountId String
+  account   Account  @relation(fields: [accountId], references: [id], onDelete: Cascade)
   specialty String? // Specialty name (manifest key); null = any specialty
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -512,22 +571,15 @@ model AgentTemplateItem {
 
 // ─── Slack Config Token ───────────────────────────────────────────────────────
 // Slack app-configuration token pair (refresh + short-lived access token) used
-// to manage Slack apps. accountId null = deployment-wide default; an account
-// row overrides the default for that account. Tokens are AES-256-GCM encrypted
-// at the service layer (admin/src/slack-config-token.ts) and never read back.
-//
-// UNIQUENESS: at most one row per scope, with NULL treated as a value. Prisma
-// cannot express partial unique indexes, so they are hand-written in
-// 20261115000000_add_slack_config_token/migration.sql:
-//   SlackConfigToken_accountId_key   (accountId set)
-//   SlackConfigToken_global_key      (accountId NULL)
-// Prisma's schema diff does not see them, so keep them when editing this
-// model and re-create them by hand if the table is ever rebuilt.
+// to manage Slack apps, one row per account. accountId is required
+// (account-consistency-6.3): there is no deployment-wide default and no
+// fallback. Tokens are AES-256-GCM encrypted at the service layer
+// (admin/src/slack-config-token.ts) and never read back.
 
 model SlackConfigToken {
   id                     String    @id @default(cuid())
-  accountId              String?
-  account                Account?  @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  accountId              String    @unique
+  account                Account   @relation(fields: [accountId], references: [id], onDelete: Cascade)
   refreshTokenEncrypted  String
   accessTokenEncrypted   String?
   accessTokenExpiresAt   DateTime?
@@ -537,7 +589,77 @@ model SlackConfigToken {
   lastError              String?
   createdAt              DateTime  @default(now())
   updatedAt              DateTime  @updatedAt
+}
 
+// ─── Account registries and images ───────────────────────────────────────────
+// AENV-1.1: a container registry an account pulls agent images from, and the
+// images registered against it. credentialEncrypted is the read-only pull
+// credential, AES-256-GCM encrypted at the service layer (TokenCrypto) and
+// never returned by a read path. scanStatus is 'not_scanned' | 'scanning' |
+// 'clean' | 'findings' | 'failed' (see account-images.ts); no scanner exists
+// yet. digest/resolvedAt record what the entered tag resolved to.
+// platformBaseVersion is the platform base version the image is built on,
+// when known.
+
+model AccountRegistry {
+  id                  String   @id @default(cuid())
+  accountId           String
+  account             Account  @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  name                String
+  host                String
+  repositoryPrefix    String?
+  credentialEncrypted String?
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  images AccountImage[]
+  allowedServices AccountAllowedService[]
+
+  @@unique([accountId, name])
+}
+
+model AccountImage {
+  id                  String          @id @default(cuid())
+  accountId           String
+  account             Account         @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  registryId          String
+  registry            AccountRegistry @relation(fields: [registryId], references: [id], onDelete: Restrict)
+  repository          String
+  tag                 String
+  digest              String?
+  resolvedAt          DateTime?
+  scanStatus          String          @default("not_scanned")
+  platformBaseVersion String?
+  createdAt           DateTime        @default(now())
+  updatedAt           DateTime        @updatedAt
+
+  agents Agent[]
+
+  @@unique([registryId, repository, tag])
+  @@index([accountId])
+}
+
+// AENV-2.1: the service-image allowlist. An entry approves one image for use
+// in agent services blocks; services run at the resolved digest, whatever tag
+// the block names. tag is the tag as entered. scanStatus follows the same set
+// as AccountImage (see account-images.ts); no scanner exists yet.
+
+model AccountAllowedService {
+  id         String          @id @default(cuid())
+  accountId  String
+  account    Account         @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  registryId String
+  registry   AccountRegistry @relation(fields: [registryId], references: [id], onDelete: Restrict)
+  repository String
+  tag        String
+  digest     String
+  scanStatus String          @default("not_scanned")
+  approvedAt DateTime        @default(now())
+  approvedBy String?
+  createdAt  DateTime        @default(now())
+  updatedAt  DateTime        @updatedAt
+
+  @@unique([accountId, repository, digest])
   @@index([accountId])
 }
 
@@ -646,7 +768,9 @@ model AgentCronRun {
 // last-wins: every turn after an invoke is charged to the most recently
 // invoked skill. invokeContextDelta is input + cacheCreation of the first
 // turn after the skill's first invoke — the new context admitted when its
-// body loaded. The unique constraint on [cronRunId, kind, name] allows upsert.
+// body loaded. model is the model an Agent/Task dispatch requested (agent rows
+// only; null when the dispatch inherited the parent's model). The unique
+// constraint on [cronRunId, kind, name] allows upsert.
 
 model AgentCronRunSkillUsage {
   id                  String       @id @default(cuid())
@@ -660,6 +784,7 @@ model AgentCronRunSkillUsage {
   cacheReadTokens     Int          @default(0)
   cacheCreationTokens Int          @default(0)
   invokeContextDelta  Int?
+  model               String?
   cronRun             AgentCronRun @relation(fields: [cronRunId], references: [id], onDelete: Cascade)
 
   @@unique([cronRunId, kind, name])
@@ -809,27 +934,17 @@ model ChatThreadWatch {
 
 // ─── User Notification Prefs ─────────────────────────────────────────────────
 // One row per user, holding their notification preferences. `memberId` (AccountMember.id) is
-// the primary key (one row per user, not per session). `autoFollowSessions`
-// controls whether sessions *visible to* the user (any session in an agent or
-// repo they can see — not only sessions they started) are auto-followed by
-// session-alert-sweeper.ts; `autoFollowSince` records when that behavior was
-// turned on (null if never explicitly set), and the sweeper skips
-// auto-following sessions that were already waiting before that moment. When
-// it is null the sweeper falls back to this row's `createdAt` as the boundary
-// — `autoFollowSessions` defaults to true and a row is created just by loading
-// the settings page, so "null" must not mean "no boundary", or the first sweep
-// would back-follow and immediately push the whole waiting backlog. Rows that
-// predate the sweeper were stamped once by
-// 20260911000000_backfill_auto_follow_since.
-// `reminderHourLocal` is validated to be an integer in
-// [0, 23] at the service layer (session-follow-service.ts), not here — Prisma
-// has no native CHECK constraint support in this schema style.
+// the primary key (one row per user, not per session).
+// `autoFollowSessions`, `reminderHourLocal` and `autoFollowSince` are retired:
+// nothing reads or writes them. They stay declared (and in the database) for
+// one release so a rolling update or an image rollback to a build that still
+// selects them keeps working; a follow-up migration drops them.
 model UserPrefs {
   memberId           String    @id // AccountMember.id
   timezone           String? // IANA zone name, validated in UserPrefsService
-  autoFollowSessions Boolean   @default(true)
-  reminderHourLocal  Int       @default(9)
-  autoFollowSince    DateTime?
+  autoFollowSessions Boolean   @default(true) // retired, dropped in a follow-up release
+  reminderHourLocal  Int       @default(9) // retired, dropped in a follow-up release
+  autoFollowSince    DateTime? // retired, dropped in a follow-up release
   createdAt          DateTime  @default(now())
   updatedAt          DateTime  @updatedAt
 

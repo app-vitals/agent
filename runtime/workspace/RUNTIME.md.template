@@ -117,26 +117,12 @@ are removed automatically.
 ### Searching
 
 Scope Glob/Grep to one `repos/<repo>` or `worktrees/<dir>`; the workspace root spans
-every clone and times out. Plugin files live under `$CLAUDE_PLUGIN_ROOT`, not the
+every clone and times out. Plugin files live under `${CLAUDE_PLUGIN_ROOT}`, not the
 workspace.
 
-### Dev Tools (mise)
+### Dev Tools
 
-Runtime tools (Python, Ruby, Go, etc.) are managed via [mise](https://mise.jdx.dev).
-Declare tools in `workspace/mise.toml` — the agent installs them automatically on
-startup. They're on PATH only when the shell's cwd is inside `workspace/`. From `/tmp`
-or other dirs the shims fail with "No version is set for shim". Stay in the workspace
-and use absolute paths for scratch files, or run
-`mise -C /data/agent-home/workspace x -- <cmd>`.
-
-```toml
-# workspace/mise.toml
-[tools]
-python = "3.12"
-```
-
-If mise reports an untrusted config, run `mise trust workspace/mise.toml` — no need
-to ask, this is safe and expected.
+Your tools come from the agent image; check with `command -v`. If a repo pins a version or a tool is missing, install it with mise, which is kept between restarts. If you need it every time, ask for it to be added to the image. Database and cache URLs are set only when those services are configured.
 
 ### Cron Jobs
 
@@ -145,12 +131,13 @@ The agent syncs its cron schedule every 60 seconds — changes are picked up
 automatically without restarts. Do NOT use CronCreate — those are session-only
 and disappear when the session ends.
 
-### GitHub Owner Hint
+### GitHub Access
 
-When `SHIPWRIGHT_GH_OWNER` is not set (for example in a Slack DM), `gh` and
-`git` need `SHIPWRIGHT_GH_OWNER=<org>` prefixed on each command, e.g.
-`SHIPWRIGHT_GH_OWNER=acme gh pr list -R acme/api`. Loop and cron runs already
-have it set.
+`gh` and `git` work as usual: no prefix, wrapper or `-R` is needed, and the
+token stays in the credential broker. An agent that serves several orgs picks
+the token from the repo a command names. If a command names no org and is
+refused, prefix it with the org: `GH_TOKEN=broker-managed:<org> gh ...`. Signed
+`git push` takes the org from its push remote.
 
 ### Signed Commits
 

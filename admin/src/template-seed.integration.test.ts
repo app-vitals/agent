@@ -1,9 +1,10 @@
 /**
  * admin/src/template-seed.integration.test.ts
- * TMK-3.2: applying SHIPWRIGHT_TEMPLATE_SEED to the deployment-wide template
- * (apply, removal, unset, empty lists, invalid seed, concurrency, edits being
- * overwritten) and the fan-out into agent rows and the config bundle, against
- * real Postgres.
+ * TMK-3.2: applying SHIPWRIGHT_TEMPLATE_SEED to the bootstrap account's
+ * template (apply, removal, unset, empty lists, invalid seed, concurrency,
+ * edits being overwritten, a missing bootstrap account) and the fan-out into
+ * agent rows and the config bundle, against real Postgres. Templates are per
+ * account (account-consistency-6.3), so other accounts' agents get nothing.
  *
  * Requires DATABASE_URL_ADMIN_TEST to be set; skips otherwise.
  */
@@ -21,7 +22,7 @@ import { parseAdminApiKeys } from "./agents-api.ts";
 import { createAgentRuntimeApp } from "./api.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
 import type { SpecialtyType } from "./specialty-types.ts";
-import { runTemplateSeed } from "./template-seed.ts";
+import { BOOTSTRAP_ACCOUNT_ID, runTemplateSeed } from "./template-seed.ts";
 import { makeStrictTokenCrypto } from "./token-crypto.ts";
 
 const TEST_DB = process.env.DATABASE_URL_ADMIN_TEST;
@@ -77,6 +78,9 @@ describeOrSkip("template seed (integration)", () => {
     await prisma.accountInvite.deleteMany();
     await prisma.accountMember.deleteMany();
     await prisma.account.deleteMany();
+    await prisma.account.create({
+      data: { id: BOOTSTRAP_ACCOUNT_ID, name: "Default", maxAgents: 50 },
+    });
     templates = serviceFor(prisma);
   });
 
@@ -107,7 +111,14 @@ describeOrSkip("template seed (integration)", () => {
   };
 
   const mkAgent = (name: string, data: Record<string, unknown> = {}) =>
-    prisma.agent.create({ data: { name, specialty: "specialist", ...data } });
+    prisma.agent.create({
+      data: {
+        name,
+        specialty: "specialist",
+        accountId: BOOTSTRAP_ACCOUNT_ID,
+        ...data,
+      },
+    });
 
   const templateItems = () =>
     prisma.agentTemplateItem.findMany({
@@ -125,7 +136,7 @@ describeOrSkip("template seed (integration)", () => {
       })
     ).map((p) => ({ name: p.name, source: p.source }));
 
-  it("creates helm-managed deployment-wide items and fans them out to attached agents and their config bundle", async () => {
+  it("creates helm-managed items in the bootstrap account's template and fans them out to attached agents and their config bundle", async () => {
     const agent = await mkAgent("follower");
     const detached = await mkAgent("detached", { templateDetached: true });
 
@@ -134,7 +145,7 @@ describeOrSkip("template seed (integration)", () => {
     expect(outcome.status).toBe("applied");
 
     const template = await prisma.agentTemplate.findFirstOrThrow({
-      where: { accountId: null, specialty: null },
+      where: { accountId: BOOTSTRAP_ACCOUNT_ID, specialty: null },
     });
     expect(template).toBeDefined();
     expect(await templateItems()).toEqual([
@@ -293,13 +304,17 @@ describeOrSkip("template seed (integration)", () => {
   });
 
   it("never takes over a hand-added item that holds a seeded key", async () => {
-    await templates.replace({ kind: "admin" }, {}, [
-      {
-        kind: "marketplace",
-        key: "example-plugins",
-        payload: { source: "example-org/fork" },
-      },
-    ]);
+    await templates.replace(
+      { kind: "admin" },
+      { accountId: BOOTSTRAP_ACCOUNT_ID },
+      [
+        {
+          kind: "marketplace",
+          key: "example-plugins",
+          payload: { source: "example-org/fork" },
+        },
+      ],
+    );
     const { outcome, logs } = await seed(SEED);
     expect(outcome.status === "applied" && outcome.result.skipped).toEqual([
       { kind: "marketplace", key: "example-plugins" },
@@ -327,7 +342,7 @@ describeOrSkip("template seed (integration)", () => {
     const current = (await templates.get({ kind: "admin" }, id)).items;
     await templates.replace(
       { kind: "admin" },
-      {},
+      { accountId: BOOTSTRAP_ACCOUNT_ID },
       current.map(({ kind, key, payload }) => ({ kind, key, payload })),
     );
     let mk = (await templateItems()).find((i) => i.kind === "marketplace");
@@ -392,7 +407,7 @@ describeOrSkip("template seed (integration)", () => {
       expect(b.outcome.status).toBe("applied");
       expect(
         await prisma.agentTemplate.count({
-          where: { accountId: null, specialty: null },
+          where: { accountId: BOOTSTRAP_ACCOUNT_ID, specialty: null },
         }),
       ).toBe(1);
       const items = await templateItems();
@@ -404,5 +419,34 @@ describeOrSkip("template seed (integration)", () => {
     } finally {
       await other.$disconnect();
     }
+  });
+
+  it("reaches only the bootstrap account: another account's agents inherit nothing", async () => {
+    const other = await prisma.account.create({
+      data: { name: "Other", maxAgents: 5 },
+    });
+    const home = await mkAgent("home");
+    const elsewhere = await mkAgent("elsewhere", { accountId: other.id });
+
+    const { outcome } = await seed(SEED);
+    expect(outcome.status).toBe("applied");
+    expect(await prisma.agentTemplate.count()).toBe(1);
+    expect((await pluginNames(home.id)).map((p) => p.name).sort()).toEqual([
+      "other-plugin@example-plugins",
+      "some-plugin@example-plugins",
+    ]);
+    expect(await pluginNames(elsewhere.id)).toEqual([]);
+    expect(
+      await prisma.agentMarketplace.count({ where: { agentId: elsewhere.id } }),
+    ).toBe(0);
+  });
+
+  it("fails closed, logging once and writing nothing, when the bootstrap account does not exist", async () => {
+    await prisma.account.delete({ where: { id: BOOTSTRAP_ACCOUNT_ID } });
+    const { outcome, errors } = await seed(SEED);
+    expect(outcome.status).toBe("failed");
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toContain(`account ${BOOTSTRAP_ACCOUNT_ID} not found`);
+    expect(await prisma.agentTemplate.count()).toBe(0);
   });
 });

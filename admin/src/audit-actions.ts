@@ -3,9 +3,8 @@
  * The declared route-to-action map the audit middleware records from, merged
  * from one module per group so groups can be extended independently. Every
  * mutating route of the admin API and console apps must be mapped here, or be
- * exempt (audit-route-exempt.ts) or, until coverage is finished, listed in
- * the baseline (audit-route-baseline.ts); audit-route-sweep.smoke.test.ts
- * enforces it.
+ * exempt with a reason (audit-route-exempt.ts);
+ * audit-route-sweep.smoke.test.ts enforces it.
  */
 
 import { AUDIT_ACTIONS_AGENT_LIFECYCLE } from "./audit-actions-agent-lifecycle.ts";

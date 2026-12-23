@@ -12,6 +12,7 @@ import { parseAdminApiKeys } from "./api-auth.ts";
 import { PrincipalLookupService } from "./principal-lookup.ts";
 import { createPrincipalsApp } from "./principals-api.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
+import { defaultAccountId } from "./test-support/fixture-account.ts";
 
 const TEST_DB = process.env.DATABASE_URL_ADMIN_TEST;
 const describeOrSkip = TEST_DB ? describe : describe.skip;
@@ -47,7 +48,9 @@ describeOrSkip("/principals API (integration)", () => {
     const member = await prisma.accountMember.create({
       data: { accountId: account.id, email: "owner@acme.com", role: "owner" },
     });
-    const agent = await prisma.agent.create({ data: { name: "bot" } });
+    const agent = await prisma.agent.create({
+      data: { accountId: await defaultAccountId(prisma), name: "bot" },
+    });
 
     const res = await app.request("/principals/lookup", {
       method: "POST",

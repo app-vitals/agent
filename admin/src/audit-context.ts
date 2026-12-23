@@ -14,9 +14,10 @@ import type { Context, MiddlewareHandler } from "hono";
 import { getConnInfo } from "hono/bun";
 import type { AuditActorKind } from "./audit-recorder.ts";
 
-export const REQUEST_ID_HEADER = "X-Request-Id";
-export const TRUSTED_PROXY_HOPS_ENV = "SHIPWRIGHT_ADMIN_TRUSTED_PROXY_HOPS";
-export const AUDIT_USER_AGENT_MAX = 256;
+export const REQUEST_ID_HEADER: string = "X-Request-Id";
+export const TRUSTED_PROXY_HOPS_ENV: string =
+  "SHIPWRIGHT_ADMIN_TRUSTED_PROXY_HOPS";
+export const AUDIT_USER_AGENT_MAX: number = 256;
 const FORWARDED_FOR_MAX = 512;
 const UNKNOWN_IP = "unknown";
 

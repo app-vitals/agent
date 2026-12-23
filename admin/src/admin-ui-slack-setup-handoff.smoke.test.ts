@@ -6,6 +6,7 @@ import { beforeAll, describe, expect, it } from "bun:test";
 import { sign } from "hono/jwt";
 import {
   AGENT_ID,
+  makeFakeRuntimeCredentials,
   makeMockDeps,
   makeSessionCookie,
   SESSION_SECRET,
@@ -19,9 +20,11 @@ function makeApp(
   env: Record<string, string> = {},
   bundle = false,
   hasApp = false,
+  recordNames: string[] = [],
 ) {
   return createAdminUIApp(
     makeMockDeps({
+      agentRuntimeCredentialService: makeFakeRuntimeCredentials(recordNames),
       agentGitHubAppService: {
         getPrimary: async () =>
           hasApp
@@ -175,7 +178,7 @@ describe("Slack -> setup hand-off (SWI-17.3)", () => {
   });
 
   it("carried GitHub step on a Slack reinstall redirects straight to setup", async () => {
-    const app = makeApp({ SLACK_APP_TOKEN: "xapp-x" }, true);
+    const app = makeApp({}, false, false, ["SLACK_APP_TOKEN"]);
     const cb = await callback(app, { githubOrg: "o", resumeGithub: true });
     expect(cb.status).toBe(302);
     expect(cb.headers.get("Location")).toBe(`/admin/agents/${AGENT_ID}/setup`);

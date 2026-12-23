@@ -51,6 +51,7 @@ function setup(selections: Record<number, "all" | "selected"> = {}) {
   };
   const agent: InstallationAgentRecord = {
     id: "ag",
+    accountId: "acct",
     githubUsername: "octo",
     appId: 1,
     apps: [{ appId: 1 }, { appId: 2 }],

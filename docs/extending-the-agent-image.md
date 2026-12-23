@@ -1,0 +1,89 @@
+# Extending the agent image
+
+Tools come from the agent image, not from startup. The platform no longer runs `mise install` at boot.
+
+## What the base image provides
+
+`ghcr.io/app-vitals/agent` includes git, gh, gitleaks, curl, jq, unzip, wget, zip, ripgrep, yq, procps, file, bc, xxd, build tools, Node with npm, pnpm and yarn, Bun, python3 with pip, venv and uv, and the `psql` and `redis-cli` clients. Postgres and Redis servers are per-agent services; their URLs are set only when those services are configured. mise stays in the image as an optional tool.
+
+Not in the base image (add them in an account image): Go, Rust, Java, Ruby, PHP, other Node or Python versions, terraform, helm, ffmpeg and document tools.
+
+## Tools at runtime
+
+- Check what exists with `command -v <tool>`.
+- If a repo pins a version, or a tool is missing, install it with mise. Installs and downloads live on the persistent volume and survive restarts.
+- Declared in a `mise.toml` but not installed: it installs on first use (`mise exec -- <tool>`, a shim, or the not-found handler of the activated bash shell), or explicitly with `mise install`. Startup only logs the declared tools that are not installed yet. Set `MISE_EXEC_AUTO_INSTALL=0` to turn on-demand installs off.
+- If you need a tool every time, add it to the image (below).
+
+Caches and data directories for npm, bun, yarn, pnpm, Go, cargo, rustup, gradle, maven, uv (Pythons and tools) and Playwright browsers are pinned to the volume by `runtime/tool-cache-env.ts`; see [configuration-agent.md](configuration-agent.md). A value the image already sets for a tool marked "kept if set" is respected, so an account image can bake its own toolchain (for example its own `MISE_DATA_DIR` and `PATH`). Browsers baked into the image stay available and are not downloaded again.
+
+## Example account image
+
+```dockerfile
+FROM ghcr.io/app-vitals/agent:latest
+
+USER root
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends golang-go default-jdk-headless \
+    && rm -rf /var/lib/apt/lists/*
+# Anything installed outside apt (a pinned release, a toolchain) goes here too.
+USER 1000
+```
+
+Pin `latest` to a release tag in production. The image keeps `ENTRYPOINT` and the marketplace convention (`/opt/shipwright/marketplaces/<name>/`), so nothing else is needed.
+
+## Baked marketplaces for both runtimes
+
+A marketplace baked into an account image is a directory under `/opt/shipwright/marketplaces/<name>/`. It is registered at boot by whichever runtime the agent selects, and only when it carries that runtime's manifest:
+
+- Claude: `.claude-plugin/marketplace.json`, with each plugin's `.claude-plugin/plugin.json`.
+- Codex: `.agents/plugins/marketplace.json`, with each plugin's `.codex-plugin/plugin.json`.
+
+Bake both manifests and one image serves either runtime. A directory with only one manifest is skipped by the other runtime without a warning. The platform image uses this layout itself (`app-vitals-agent`), so the example below follows it:
+
+```
+/opt/shipwright/marketplaces/
+  my-org-plugins/
+    .claude-plugin/marketplace.json   # Claude
+    .agents/plugins/marketplace.json  # Codex
+    plugins/
+      my-plugin/
+        .claude-plugin/plugin.json
+        .codex-plugin/plugin.json
+```
+
+Codex registers a baked directory as a local marketplace. It is read in place, so it is never upgraded, and it is recorded in the agent's `config.toml`. A Git marketplace added from the admin service is the only kind Codex refreshes. See [agent-runtime-codex.md](agent-runtime-codex.md#plugin-lifecycle) for the rest of the Codex lifecycle, and [agent-ops.md](agent-ops.md#baked-marketplaces-derived-images) for the Claude side.
+
+## Rebuild on each base release
+
+```yaml
+# .github/workflows/rebuild-agent-image.yml (in the account image repo)
+name: rebuild-agent-image
+on:
+  repository_dispatch:
+    types: [agent-base-released]   # sent by the base release, or run on a schedule
+  schedule:
+    - cron: "17 5 * * *"           # daily; the build is skipped when the base is unchanged
+  workflow_dispatch:
+permissions:
+  contents: read
+  packages: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          pull: true
+          push: true
+          tags: ghcr.io/${{ github.repository }}:${{ github.sha }},ghcr.io/${{ github.repository }}:latest
+```
+
+`pull: true` fetches the newest base each run, so the rebuild picks up every base release.

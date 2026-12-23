@@ -7,12 +7,12 @@
 import { describe, expect, it } from "bun:test";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { SpecialtyTypes } from "@app-vitals/agent-admin/specialty-types";
 import {
   resolveDefaultSpecialtyName,
   SHIPPED_AGENT_TYPES_DIR,
 } from "@app-vitals/agent-lib/default-specialty";
 import { SPECIALIST_TYPE } from "@app-vitals/agent-lib/specialist-type";
+import { SpecialtyTypes } from "../admin/src/specialty-types.ts";
 import { resolveTemplatesDir } from "./setup.ts";
 
 const EMPTY_ENV: Record<string, string | undefined> = {};

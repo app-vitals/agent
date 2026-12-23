@@ -15,6 +15,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setChildEnvGhRouting } from "@app-vitals/agent-lib/child-env";
 import {
   GhAuthError,
   getCurrentUser,
@@ -163,71 +164,76 @@ printf '%s\\n' '{"ok":true}'
   });
 });
 
-describe("ghGraphql owner hint", () => {
+describe("gh helpers name their org in the placeholder token", () => {
   let tmpDir: string;
   let savedPath: string | undefined;
-  let savedOwner: string | undefined;
+  const savedEnv: Record<string, string | undefined> = {};
 
   beforeEach(() => {
     tmpDir = mkdtempSync(join(tmpdir(), "gh-graphql-owner-test-"));
     savedPath = process.env.PATH;
-    savedOwner = process.env.SHIPWRIGHT_GH_OWNER;
-    delete process.env.SHIPWRIGHT_GH_OWNER;
+    for (const k of ["GH_TOKEN", "SHIPWRIGHT_GH_OWNER"]) {
+      savedEnv[k] = process.env[k];
+      delete process.env[k];
+    }
     process.env.PATH = `${tmpDir}:${savedPath}`;
-    // Fake gh echoing the owner hint it was spawned with.
+    // gh is routed through the broker socket: the org rides in GH_TOKEN.
+    setChildEnvGhRouting({ configDir: "/tmp/gh-config" });
+    // Fake gh echoing the token it was spawned with.
     writeFileSync(
       join(tmpDir, "gh"),
-      `#!/bin/sh\nprintf '{"owner":"%s"}\\n' "$SHIPWRIGHT_GH_OWNER"\n`,
+      `#!/bin/sh\nprintf '{"token":"%s","owner":"%s"}\\n' "$GH_TOKEN" "$SHIPWRIGHT_GH_OWNER"\n`,
     );
     chmodSync(join(tmpDir, "gh"), 0o755);
   });
 
   afterEach(() => {
+    setChildEnvGhRouting(null);
     if (savedPath !== undefined) process.env.PATH = savedPath;
-    if (savedOwner === undefined) delete process.env.SHIPWRIGHT_GH_OWNER;
-    else process.env.SHIPWRIGHT_GH_OWNER = savedOwner;
+    for (const [k, v] of Object.entries(savedEnv)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
     rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  test("ghGraphql sets SHIPWRIGHT_GH_OWNER in the spawned env", async () => {
-    const result = await ghGraphql<{ owner: string }>("query {}", "acme");
-    expect(result.owner).toBe("acme");
+  test("ghGraphql names the org and sets no owner hint", async () => {
+    const result = await ghGraphql<{ token: string; owner: string }>(
+      "query {}",
+      "Acme",
+    );
+    expect(result.token).toBe("broker-managed:acme");
+    expect(result.owner).toBe("");
   });
 
-  test("ghJson sets SHIPWRIGHT_GH_OWNER in the spawned env", async () => {
-    const result = await ghJson<{ owner: string }>(["api", "x"], "acme");
-    expect(result.owner).toBe("acme");
+  test("ghJson names the org", async () => {
+    const result = await ghJson<{ token: string }>(["api", "x"], "acme");
+    expect(result.token).toBe("broker-managed:acme");
   });
 
-  test("ghRun sets SHIPWRIGHT_GH_OWNER in the spawned env", async () => {
-    const out = join(tmpDir, "run-owner");
+  test("ghRun names the org", async () => {
+    const out = join(tmpDir, "run-token");
     writeFileSync(
       join(tmpDir, "gh"),
-      `#!/bin/sh\nprintf '%s' "$SHIPWRIGHT_GH_OWNER" > "${out}"\n`,
+      `#!/bin/sh\nprintf '%s' "$GH_TOKEN" > "${out}"\n`,
     );
     chmodSync(join(tmpDir, "gh"), 0o755);
     await ghRun(["api", "x"], "acme");
-    expect(readFileSync(out, "utf8")).toBe("acme");
+    expect(readFileSync(out, "utf8")).toBe("broker-managed:acme");
   });
 
-  test("the explicit owner overrides an ambient SHIPWRIGHT_GH_OWNER", async () => {
-    process.env.SHIPWRIGHT_GH_OWNER = "ambient";
-    const result = await ghGraphql<{ owner: string }>("query {}", "acme");
-    expect(result.owner).toBe("acme");
-  });
-
-  test("getCurrentUser forwards its owner to the gh env", async () => {
+  test("getCurrentUser forwards its org to the gh env", async () => {
     writeFileSync(
       join(tmpDir, "gh"),
-      `#!/bin/sh\nprintf '{"data":{"viewer":{"login":"%s"}}}\\n' "$SHIPWRIGHT_GH_OWNER"\n`,
+      `#!/bin/sh\nprintf '{"data":{"viewer":{"login":"%s"}}}\\n' "$GH_TOKEN"\n`,
     );
     chmodSync(join(tmpDir, "gh"), 0o755);
-    expect(await getCurrentUser("acme")).toBe("acme");
+    expect(await getCurrentUser("acme")).toBe("broker-managed:acme");
   });
 
   test("does not mutate the parent process env", async () => {
     await ghGraphql("query {}", "acme");
-    expect(process.env.SHIPWRIGHT_GH_OWNER).toBeUndefined();
+    expect(process.env.GH_TOKEN).toBeUndefined();
   });
 
   test("owner is required at the type level", () => {
@@ -323,7 +329,9 @@ describe("GhAuthError", () => {
       writeFailingGhBinary(tmpDir, 1, "HTTP 401: Bad credentials");
       const err = (await call().catch((e) => e)) as Error;
       expect(err).toBeInstanceOf(GhAuthError);
-      expect(err.message).toContain("failed (exit 1): HTTP 401: Bad credentials");
+      expect(err.message).toContain(
+        "failed (exit 1): HTTP 401: Bad credentials",
+      );
     });
 
     test(`${name} throws GhAuthError on bare HTTP 401`, async () => {

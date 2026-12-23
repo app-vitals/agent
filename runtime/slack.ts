@@ -19,6 +19,13 @@ import {
   agentAccountStatusRef,
 } from "./agent-account-status-ref.ts";
 import {
+  type ProgressCallback,
+  RunAbortedError,
+  RunError,
+  type RunResult,
+  RunTimeoutError,
+} from "./agent-run/types.ts";
+import {
   type AgentSlackMembershipRef,
   agentSlackMembershipRef,
 } from "./agent-slack-membership-ref.ts";
@@ -30,13 +37,7 @@ import {
   type ChatTokenReporter,
   NoopChatTokenReporter,
 } from "./chat-token-reporter.ts";
-import type { ClaudeRunResult, ProgressCallback } from "./claude.ts";
-import {
-  ClaudeAbortedError,
-  ClaudeRunError,
-  ClaudeTimeoutError,
-  reportClaudeError,
-} from "./claude.ts";
+import { reportClaudeError } from "./claude.ts";
 import {
   formatPlanLink,
   markdownToBlocks,
@@ -66,6 +67,8 @@ export interface SlackFile {
   mimetype: string;
   size: number;
   url_private?: string;
+  /** Preferred over url_private when present: avoids the sandboxed-origin redirect Slack uses for some types (e.g. PDFs). */
+  url_private_download?: string;
 }
 
 /** Hosts allowed to receive the bot token (exact match, https only). */
@@ -112,7 +115,7 @@ export async function downloadFile(
     );
     return null;
   }
-  const rawUrl = file.url_private;
+  const rawUrl = file.url_private_download ?? file.url_private;
   if (!rawUrl) return null;
 
   let current = rawUrl;
@@ -218,13 +221,16 @@ export type TranscribeAudioFn = typeof transcribeAudio;
 export type SynthesizeSpeechFn = typeof synthesizeSpeech;
 type GetSessionFn = (key: string) => Promise<string | undefined>;
 
-export type ClaudeRunner = (
+/** Runtime-neutral runner the Slack handlers invoke; any adapter's run function fits. */
+export type SlackRunner = (
   message: string,
   sessionKey?: string,
   onProgress?: ProgressCallback,
   signal?: AbortSignal,
   extraEnv?: Record<string, string>,
-) => Promise<ClaudeRunResult>;
+) => Promise<RunResult>;
+/** Historical name of {@link SlackRunner}; kept so no export is lost. */
+export type ClaudeRunner = SlackRunner;
 
 type ResolveUserFn = (
   userId: string,
@@ -314,7 +320,7 @@ export function isTrialExpired(
  * The message posted (once per inbound event) when isAccountPaused() rejects a
  * Slack message/mention/reaction — SSP-8.3.
  */
-export const ACCOUNT_PAUSED_NOTICE =
+export const ACCOUNT_PAUSED_NOTICE: string =
   "This agent is paused because its account is not active — contact us to resume.";
 
 /**
@@ -558,14 +564,34 @@ export async function dispatchMarkers(
   }
 }
 
-function _classifyError(err: unknown): { lead: string; known: boolean } {
-  if (err instanceof ClaudeTimeoutError) {
+/** A classified run error: the Slack lead line and whether it is a known failure. */
+export interface RunErrorClassification {
+  lead: string;
+  known: boolean;
+}
+
+/**
+ * Adapter-supplied wording hook for {@link formatRunErrorForSlack}. Return a
+ * classification to override the default (Claude/Anthropic) text for an
+ * error, or `undefined` to fall through to the default wording.
+ */
+export type RunErrorClassifier = (
+  err: unknown,
+) => RunErrorClassification | undefined;
+
+function _classifyError(
+  err: unknown,
+  classifier?: RunErrorClassifier,
+): RunErrorClassification {
+  const custom = classifier?.(err);
+  if (custom) return custom;
+  if (err instanceof RunTimeoutError) {
     return {
       lead: `:hourglass_flowing_sand: Session timed out after ${Math.round(err.timeoutMs / 60_000)} minutes. Please retry.`,
       known: true,
     };
   }
-  if (err instanceof ClaudeRunError) {
+  if (err instanceof RunError) {
     const status = err.apiErrorStatus;
     const detail = err.resultMessage;
     if (status === 429 && /usage limit/i.test(detail)) {
@@ -607,13 +633,16 @@ function _classifyError(err: unknown): { lead: string; known: boolean } {
 }
 
 function _detailLine(err: unknown): string {
-  if (err instanceof ClaudeRunError) return err.resultMessage;
+  if (err instanceof RunError) return err.resultMessage;
   if (err instanceof Error) return `${err.name}: ${err.message}`;
   return String(err);
 }
 
-export function formatRunErrorForSlack(err: unknown): string {
-  const { lead, known } = _classifyError(err);
+export function formatRunErrorForSlack(
+  err: unknown,
+  classifier?: RunErrorClassifier,
+): string {
+  const { lead, known } = _classifyError(err, classifier);
   const detail = _detailLine(err);
   const stack =
     !known && err instanceof Error && err.stack ? err.stack : undefined;
@@ -626,6 +655,11 @@ const defaultConversationsRepliesFn: ConversationsRepliesFn = async (
   channel,
   ts,
 ) => client.conversations.replies({ channel, ts, limit: 200 });
+
+/** Prompt line telling the agent an attachment could not be downloaded. */
+function unfetchedNotice(file: SlackFile): string {
+  return `[attachment not fetched: ${safeFilename(file.name)}]`;
+}
 
 async function buildPromptWithFiles(
   text: string,
@@ -656,9 +690,12 @@ async function buildPromptWithFiles(
         } else {
           fileParts.push(`[file: ${filePath}]`);
         }
+      } else {
+        fileParts.push(unfetchedNotice(file));
       }
     } catch (err) {
       console.warn(`[slack] file download error for ${file.name}:`, err);
+      fileParts.push(unfetchedNotice(file));
     }
   }
   return fileParts.length ? `${fileParts.join("\n")}\n${text}`.trim() : text;
@@ -698,7 +735,7 @@ async function finishProgress(
 }
 
 export function createSlackApp(
-  runner: ClaudeRunner,
+  runner: SlackRunner,
   formatter: (text: string) => string = markdownToSlack,
   getThreadKey: typeof defaultThreadKey = defaultThreadKey,
   appFactory: AppFactory = defaultAppFactory,
@@ -718,6 +755,7 @@ export function createSlackApp(
   membershipRef: AgentSlackMembershipRef = agentSlackMembershipRef,
   trialExpiryRef: AgentTrialExpiryRef = agentTrialExpiryRef,
   accountStatusRef: AgentAccountStatusRef = agentAccountStatusRef,
+  runErrorClassifier?: RunErrorClassifier,
 ): App {
   const app = appFactory({
     token: slackConfig.botToken,
@@ -899,7 +937,7 @@ export function createSlackApp(
         // `result` event — treat this the same as a genuine failure rather
         // than silently posting nothing and logging it as a normal
         // markers-only response (see CSU-1.1 review).
-        throw new ClaudeRunError(
+        throw new RunError(
           "claude stream ended without a terminal result event",
           undefined,
           "stream incomplete — no terminal result event",
@@ -971,7 +1009,7 @@ export function createSlackApp(
       // A user-initiated Stop (agent_session_stopped aborts runController) makes
       // the runner reject with ClaudeAbortedError — a deliberate cancel, not a
       // failure: no Sentry report and no error message in the thread.
-      if (err instanceof ClaudeAbortedError) {
+      if (err instanceof RunAbortedError) {
         console.info("[slack] run aborted by user stop");
         return;
       }
@@ -989,7 +1027,7 @@ export function createSlackApp(
       // handler and skip the finally block's finishProgress().
       try {
         await say({
-          text: formatRunErrorForSlack(err),
+          text: formatRunErrorForSlack(err, runErrorClassifier),
           thread_ts: msg.thread_ts ?? msg.ts,
         });
       } catch (sayErr) {
@@ -1159,7 +1197,7 @@ export function createSlackApp(
         // `result` event — treat this the same as a genuine failure rather
         // than silently posting nothing and logging it as a normal
         // markers-only response (see CSU-1.1 review).
-        throw new ClaudeRunError(
+        throw new RunError(
           "claude stream ended without a terminal result event",
           undefined,
           "stream incomplete — no terminal result event",
@@ -1225,7 +1263,7 @@ export function createSlackApp(
       // A user-initiated Stop (agent_session_stopped aborts runController) makes
       // the runner reject with ClaudeAbortedError — a deliberate cancel, not a
       // failure: no Sentry report and no error message in the thread.
-      if (err instanceof ClaudeAbortedError) {
+      if (err instanceof RunAbortedError) {
         console.info("[slack] run aborted by user stop");
         return;
       }
@@ -1242,7 +1280,10 @@ export function createSlackApp(
       // (rate limit, invalid_auth, channel_not_found) must not escape the
       // handler and skip the finally block's finishProgress().
       try {
-        await say({ text: formatRunErrorForSlack(err), thread_ts: replyTs });
+        await say({
+          text: formatRunErrorForSlack(err, runErrorClassifier),
+          thread_ts: replyTs,
+        });
       } catch (sayErr) {
         console.error("[slack] failed to post error notification:", sayErr);
       }
@@ -1329,7 +1370,7 @@ export function createSlackApp(
         // `result` event — treat this the same as a genuine failure rather
         // than silently posting nothing and logging it as a normal
         // markers-only response (see CSU-1.1 review).
-        throw new ClaudeRunError(
+        throw new RunError(
           "claude stream ended without a terminal result event",
           undefined,
           "stream incomplete — no terminal result event",

@@ -211,10 +211,7 @@
             ]
           },
           "accountId": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string"
           },
           "createdAt": {
             "type": "string",
@@ -278,6 +275,14 @@
             "type": "integer",
             "example": 14
           },
+          "reviewOnRequest": {
+            "type": "boolean",
+            "example": true
+          },
+          "reviewRetentionDays": {
+            "type": "integer",
+            "example": 30
+          },
           "ownerEmail": {
             "type": [
               "string",
@@ -327,6 +332,8 @@
           "maxFindings",
           "cleanupMergedWorktrees",
           "cleanupAfterDays",
+          "reviewOnRequest",
+          "reviewRetentionDays",
           "ownerEmail",
           "anthropicIdentityName",
           "anthropicServiceAccountId",
@@ -384,10 +391,7 @@
             "example": false
           },
           "accountId": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": "string",
             "minLength": 1,
             "example": "acct_123"
           },
@@ -438,6 +442,16 @@
           "cleanupAfterDays": {
             "type": "integer",
             "example": 14
+          },
+          "reviewOnRequest": {
+            "type": "boolean",
+            "example": true
+          },
+          "reviewRetentionDays": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 3650,
+            "example": 30
           }
         }
       },
@@ -591,6 +605,16 @@
           },
           "anthropicApiKey": {
             "type": "string"
+          },
+          "reviewOnRequest": {
+            "type": "boolean",
+            "example": true
+          },
+          "reviewRetentionDays": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 3650,
+            "example": 30
           }
         },
         "required": [
@@ -1586,6 +1610,14 @@
             ],
             "example": 9103,
             "description": "input + cacheCreation of the first usage-bearing turn after the skill's first invoke — the new context admitted when its body loaded. Null for root/agent rows."
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "haiku",
+            "description": "Model an Agent/Task dispatch requested via its `model` input. Null when no dispatch of this subagent type carried one, and for skill/root rows."
           }
         },
         "required": [
@@ -2880,6 +2912,14 @@
             "type": "integer",
             "example": 14
           },
+          "reviewOnRequest": {
+            "type": "boolean",
+            "example": true
+          },
+          "reviewRetentionDays": {
+            "type": "integer",
+            "example": 30
+          },
           "restrictSlackToMembers": {
             "type": "boolean",
             "example": false
@@ -3767,7 +3807,7 @@
     "/agents/reconcile": {
       "post": {
         "summary": "Reconcile all agents' K8s state",
-        "description": "Admin-only. Reconciles Kubernetes Deployment state against all managed (non-self-hosted) agents in the DB, returning the recreated/updated deployments plus any orphaned deployments or per-agent failures. In perAgent Anthropic identity mode it also creates the missing identity of each existing agent that has an owner and moves its Deployment off the shared ServiceAccount (`migrated`); agents with no owner are listed in `noOwner` and left alone. Pass `dryRun=true` to only report: nothing is created, saved or patched.",
+        "description": "Admin or `platform.ops` key (`platform.read` keys, agent tokens and non-admin sessions get 403). Fleet-wide: reconciles Kubernetes Deployment state against all managed (non-self-hosted) agents in the DB, returning the recreated/updated deployments plus any orphaned deployments or per-agent failures. In perAgent Anthropic identity mode it also creates the missing identity of each existing agent that has an owner and moves its Deployment off the shared ServiceAccount (`migrated`); agents with no owner are listed in `noOwner` and left alone. Pass `dryRun=true` to only report: nothing is created, saved or patched.",
         "parameters": [
           {
             "schema": {
@@ -3923,7 +3963,7 @@
     "/agents/{id}": {
       "get": {
         "summary": "Get an agent",
-        "description": "Admin-only. Returns the full agent record including `selfHosted`, `repos`, `reviewAuthorAllowlist`, `patchAuthorAllowlist`, `restrictSlackToMembers`, `specialty`, `accountId` (null for unassigned agents), and `missingRequiredEnv` — required env keys declared by the agent's type with no corresponding AgentEnv row yet (informational only).",
+        "description": "Admin or a `platform.read` / `platform.ops` key. Returns the full agent record including `selfHosted`, `repos`, `reviewAuthorAllowlist`, `patchAuthorAllowlist`, `restrictSlackToMembers`, `specialty`, `accountId`, and `missingRequiredEnv` — required env entries declared by the agent's type with no corresponding AgentEnv row yet (informational only); each entry is either an env key or an `A or B` any-of group (e.g. `CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY`) satisfied when any listed key is set.",
         "parameters": [
           {
             "schema": {
@@ -3970,7 +4010,7 @@
       },
       "patch": {
         "summary": "Update an agent",
-        "description": "Admin-only. Updates `selfHosted` (platform admin only to change — 403 otherwise; sending the current value is a no-op), `repos`, `reviewAuthorAllowlist`, `patchAuthorAllowlist`, `restrictSlackToMembers`, `slackId`, `trialExpiresAt`, `githubUsername` (platform admin only — 403 otherwise; `null` clears it; lower-cased on save; 422 for invalid GitHub login syntax; no GitHub call), `accountId` (platform admin only — 403 for session members; `null` clears it; reconciles the workload of in-cluster agents; does not move historical task-store rows), and/or `podServiceAccountName` (platform admin only — 403 otherwise; `null` clears it; 409 unless SHIPWRIGHT_K8S_AGENT_POD_SERVICE_ACCOUNT_ENABLED is on; 422 for agents with a per-agent federated identity; reconciles the workload so the pod is recreated under the new ServiceAccount). `specialty` (platform admin only — 403 otherwise; 422 when the type is unknown; a no-op when unchanged; otherwise persists the new type, reconciles the agent's system crons against it — system crons the new type does not declare are deleted, user crons survive — and reconciles the workload of in-cluster agents so the pod runs the image mapped to the new specialty). `trialExpiryWarnedAt` is not updatable via this route. `repos` here REPLACES the whole list; for incremental changes use `POST /agents/{id}/repos` (add) and `DELETE /agents/{id}/repos/{owner}/{name}` (remove). Returns the updated agent, including a `warning` field when `restrictSlackToMembers` is set true on an agent with zero members.",
+        "description": "Admin-only. Updates `selfHosted` (platform admin only to change — 403 otherwise; sending the current value is a no-op), `repos`, `reviewAuthorAllowlist`, `patchAuthorAllowlist`, `restrictSlackToMembers`, `slackId`, `trialExpiresAt`, `githubUsername` (platform admin only — 403 otherwise; `null` clears it; lower-cased on save; 422 for invalid GitHub login syntax; no GitHub call), `accountId` (platform admin only — 403 for session members; reassigns the agent, it cannot be cleared; reconciles the workload of in-cluster agents; does not move historical task-store rows), and/or `podServiceAccountName` (platform admin only — 403 otherwise; `null` clears it; 409 unless SHIPWRIGHT_K8S_AGENT_POD_SERVICE_ACCOUNT_ENABLED is on; 422 for agents with a per-agent federated identity; reconciles the workload so the pod is recreated under the new ServiceAccount). `specialty` (platform admin only — 403 otherwise; 422 when the type is unknown; a no-op when unchanged; otherwise persists the new type, reconciles the agent's system crons against it — system crons the new type does not declare are deleted, user crons survive — and reconciles the workload of in-cluster agents so the pod runs the image mapped to the new specialty). `trialExpiryWarnedAt` is not updatable via this route. `repos` here REPLACES the whole list; for incremental changes use `POST /agents/{id}/repos` (add) and `DELETE /agents/{id}/repos/{owner}/{name}` (remove). Returns the updated agent, including a `warning` field when `restrictSlackToMembers` is set true on an agent with zero members.",
         "parameters": [
           {
             "schema": {
@@ -4115,7 +4155,7 @@
     "/agents": {
       "get": {
         "summary": "List all agents",
-        "description": "Admin-only. Returns every agent's `id`, `name`, `selfHosted`, and `specialty` — used for metrics name resolution.",
+        "description": "Admin or a `platform.read` / `platform.ops` key. Returns every agent's `id`, `name`, `selfHosted`, and `specialty` — used for metrics name resolution.",
         "responses": {
           "200": {
             "description": "List of agents",
@@ -4191,7 +4231,7 @@
     "/agents/{id}/envs": {
       "post": {
         "summary": "Replace all env vars",
-        "description": "Bulk-replaces all env vars for the agent atomically. Values are stored encrypted (AES-256-GCM).",
+        "description": "Bulk-replaces all env vars for the agent atomically. Values are stored encrypted (AES-256-GCM). Runtime env keys: `SHIPWRIGHT_AGENT_RUNTIME` selects the runtime (`claude`, `codex`). Per runtime: `claude`: `ANTHROPIC_MODEL`, `ANTHROPIC_FALLBACK_MODEL`, `ANTHROPIC_EFFORT_LEVEL`, `ANTHROPIC_API_KEY` (secret), `CLAUDE_CODE_OAUTH_TOKEN` (secret); `codex`: `CODEX_MODEL`, `CODEX_API_KEY` (secret).",
         "parameters": [
           {
             "schema": {
@@ -4264,7 +4304,7 @@
       },
       "patch": {
         "summary": "Update specific env vars",
-        "description": "Updates only the specified keys, leaving other existing env vars untouched.",
+        "description": "Updates only the specified keys, leaving other existing env vars untouched. Runtime env keys: `SHIPWRIGHT_AGENT_RUNTIME` selects the runtime (`claude`, `codex`). Per runtime: `claude`: `ANTHROPIC_MODEL`, `ANTHROPIC_FALLBACK_MODEL`, `ANTHROPIC_EFFORT_LEVEL`, `ANTHROPIC_API_KEY` (secret), `CLAUDE_CODE_OAUTH_TOKEN` (secret); `codex`: `CODEX_MODEL`, `CODEX_API_KEY` (secret).",
         "parameters": [
           {
             "schema": {
@@ -5096,7 +5136,7 @@
     "/agents/{id}/plugins": {
       "post": {
         "summary": "Install a plugin",
-        "description": "Adds a Claude Code marketplace plugin for the agent.",
+        "description": "Adds a marketplace plugin for the agent. The same plugin rows are installed by whichever runtime (Claude Code or Codex) the agent runs.",
         "parameters": [
           {
             "schema": {
@@ -5379,7 +5419,7 @@
     "/agents/all/cron-runs/stats": {
       "get": {
         "summary": "Get aggregated cron-run token stats",
-        "description": "Admin-only. Returns token usage and cost aggregated across all agents' cron runs, broken down by agent, cron, model, day, and pipeline phase. Optional `from`/`to` ISO datetime query params bound the range.",
+        "description": "Admin or a `platform.read` / `platform.ops` key. Returns token usage and cost aggregated across all agents' cron runs, broken down by agent, cron, model, day, and pipeline phase. Optional `from`/`to` ISO datetime query params bound the range.",
         "parameters": [
           {
             "schema": {
@@ -5439,7 +5479,7 @@
     "/agents/all/cron-runs/outcomes": {
       "get": {
         "summary": "Get cron-run outcomes per phase and context fingerprint",
-        "description": "Admin-only. Returns, per (phase, contextFingerprint): run, completed, failed, and skipped counts, a skipReasons histogram, avg and p50 duration, avg turns, avg tool calls, and avg first-turn context tokens. Optional `from`/`to` ISO datetime query params bound the range on startedAt.",
+        "description": "Admin or a `platform.read` / `platform.ops` key. Returns, per (phase, contextFingerprint): run, completed, failed, and skipped counts, a skipReasons histogram, avg and p50 duration, avg turns, avg tool calls, and avg first-turn context tokens. Optional `from`/`to` ISO datetime query params bound the range on startedAt.",
         "parameters": [
           {
             "schema": {
@@ -5786,7 +5826,7 @@
     "/agents/chat-tokens/daily/stats": {
       "get": {
         "summary": "Get aggregated chat token daily stats",
-        "description": "Admin-only. Returns Slack chat token usage aggregated across all agents, broken down by agent, model, and day. Optional `from`/`to` YYYY-MM-DD query params bound the range.",
+        "description": "Admin or a `platform.read` / `platform.ops` key. Returns Slack chat token usage aggregated across all agents, broken down by agent, model, and day. Optional `from`/`to` YYYY-MM-DD query params bound the range.",
         "parameters": [
           {
             "schema": {
@@ -6866,7 +6906,7 @@
           "github-enterprise"
         ],
         "summary": "GitHub Enterprise App status",
-        "description": "Admin-only. Metadata and key-set flag per role; never the key. Returns configured=false with null roles when nothing is set.",
+        "description": "Admin, or the owner of the account (browser session). Metadata and key-set flag per role; never the key. Returns configured=false with null roles when nothing is set.",
         "responses": {
           "200": {
             "description": "Status",
@@ -6907,7 +6947,7 @@
           "github-enterprise"
         ],
         "summary": "Create or replace the App for a role",
-        "description": "Admin-only. Stores the App id, slug, enterprise slug (installer) and the encrypted private key, and resets validation state. 422 when SHIPWRIGHT_ENCRYPTION_KEY is not configured.",
+        "description": "Admin, or the owner of the account (browser session). Stores the App id, slug, enterprise slug (installer) and the encrypted private key, and resets validation state. 422 when SHIPWRIGHT_ENCRYPTION_KEY is not configured.",
         "parameters": [
           {
             "schema": {
@@ -6990,7 +7030,7 @@
           "github-enterprise"
         ],
         "summary": "Remove the App for a role",
-        "description": "Admin-only. No-op when the role is not configured.",
+        "description": "Admin, or the owner of the account (browser session). No-op when the role is not configured.",
         "parameters": [
           {
             "schema": {
@@ -7039,7 +7079,7 @@
           "github-enterprise"
         ],
         "summary": "Validate the App for a role",
-        "description": "Admin-only. Authenticates as the App and checks the required permission (installer: enterprise_organization_installations write; lookup: metadata read). The outcome is persisted and returned; GitHub failures are reported as status=error with a generic message.",
+        "description": "Admin, or the owner of the account (browser session). Authenticates as the App and checks the required permission (installer: enterprise_organization_installations write; lookup: metadata read). The outcome is persisted and returned; GitHub failures are reported as status=error with a generic message.",
         "parameters": [
           {
             "schema": {
@@ -7105,7 +7145,7 @@
           "github-enterprise"
         ],
         "summary": "List installable organizations",
-        "description": "Admin-only. Lists the enterprise's installable organizations, whether each has the lookup App installed, and (with agentId) whether each has that agent's App installed. Returns configured=false and no orgs when the installer App is not set.",
+        "description": "Admin, or the owner of the account (browser session). Lists the enterprise's installable organizations, whether each has the lookup App installed, and (with agentId) whether each has that agent's App installed. Returns configured=false and no orgs when the installer App is not set.",
         "parameters": [
           {
             "schema": {
@@ -7217,7 +7257,7 @@
           "github-enterprise"
         ],
         "summary": "Install an agent's App on an organization",
-        "description": "Admin-only. Resolves the agent's stored slug, looks the App up through the public GET /apps/{slug} to get its client id, and installs it on the org with the installer App. 422 for an agent with no slug and for a private App (not visible to the public lookup); 409 when the installer App is not configured.",
+        "description": "Admin, or the owner of the account (browser session). The App is chosen with `appId` (required, 422, when the agent has more than one App; 404 when the agent has no such App). Uses the App's stored client id when set; otherwise resolves the stored slug and looks the App up through the public GET /apps/{slug} to get its client id. Installs it on the org with the installer App. 422 for an agent with neither a stored client id nor a slug, and for a private App (not visible to the public lookup) with no stored client id; 409 when the installer App is not configured.",
         "parameters": [
           {
             "schema": {
@@ -7357,7 +7397,7 @@
           "github-enterprise"
         ],
         "summary": "Uninstall an agent's App from an organization",
-        "description": "Admin-only. Finds the agent App's installation on the org (client id, slug or app id) and deletes it with the installer App, removes that org's repos from the agent's repos, blocks the agent's open tasks and PRs on them through the open-work port (a port failure is a warning) and writes one audit row (uninstall:org). `preview=true` lists the repos and open work that would be affected and changes nothing. 404 when the App is not installed on the org; 422 when more than 10 repos would be removed without `confirmRemovals=true`; 502 (with a failed audit row) when GitHub refuses.",
+        "description": "Admin, or the owner of the account (browser session). Finds the named App's installation on the org (`appId` is required when the agent has several Apps; the agent's other Apps' installations are untouched; matched by client id, slug or app id) and deletes it with the installer App, removes that org's repos from the agent's repos, blocks the agent's open tasks and PRs on them (both skipped when another App of the agent is still installed on the org) through the open-work port (a port failure is a warning) and writes one audit row (uninstall:org). `preview=true` lists the repos and open work that would be affected and changes nothing. 404 when the App is not installed on the org; 422 when more than 10 repos would be removed without `confirmRemovals=true`; 502 (with a failed audit row) when GitHub refuses.",
         "parameters": [
           {
             "schema": {
@@ -7373,10 +7413,10 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "description": "Account whose App pair to read/write. Omit for the deployment-wide pair."
+              "description": "Account whose App pair to read/write. Apps are per account with no deployment-wide pair: without it reads find nothing and writes are refused (422)."
             },
             "required": false,
-            "description": "Account whose App pair to read/write. Omit for the deployment-wide pair.",
+            "description": "Account whose App pair to read/write. Apps are per account with no deployment-wide pair: without it reads find nothing and writes are refused (422).",
             "name": "accountId",
             "in": "query"
           },

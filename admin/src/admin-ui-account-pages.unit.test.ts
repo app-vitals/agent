@@ -156,6 +156,12 @@ describe("renderZeroQuotaNotice", () => {
     expect(html).not.toContain("trial");
     expect(html).not.toContain("mailto:");
   });
+
+  test("carries no create button", () => {
+    const html = renderZeroQuotaNotice();
+    expect(html).not.toContain("<button");
+    expect(html).not.toContain("+ New agent");
+  });
 });
 
 describe("renderAdminToolbar account nav", () => {

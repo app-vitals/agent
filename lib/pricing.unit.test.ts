@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import {
   CONTEXT_WINDOW,
-  OPUS_MODEL,
-  RATES,
   calculateCost,
   normalizeModelToRateKey,
+  OPUS_MODEL,
+  RATES,
 } from "./pricing.ts";
 
 const SAMPLE_USAGE = {
@@ -56,11 +56,15 @@ describe("normalizeModelToRateKey — haiku family", () => {
   });
 
   test('"claude-haiku-4-5" maps to haiku canonical key', () => {
-    expect(normalizeModelToRateKey("claude-haiku-4-5")).toBe("claude-haiku-4-5");
+    expect(normalizeModelToRateKey("claude-haiku-4-5")).toBe(
+      "claude-haiku-4-5",
+    );
   });
 
   test('"claude-haiku-4-6" maps to haiku canonical key', () => {
-    expect(normalizeModelToRateKey("claude-haiku-4-6")).toBe("claude-haiku-4-5");
+    expect(normalizeModelToRateKey("claude-haiku-4-6")).toBe(
+      "claude-haiku-4-5",
+    );
   });
 });
 
@@ -70,7 +74,9 @@ describe("normalizeModelToRateKey — sonnet family", () => {
   });
 
   test('"claude-sonnet-4-6" maps to sonnet canonical key', () => {
-    expect(normalizeModelToRateKey("claude-sonnet-4-6")).toBe("claude-sonnet-4-6");
+    expect(normalizeModelToRateKey("claude-sonnet-4-6")).toBe(
+      "claude-sonnet-4-6",
+    );
   });
 });
 
@@ -139,7 +145,7 @@ describe("normalizeModelToRateKey — dated CLI snapshot IDs", () => {
     );
   });
 
-  test('unknown dated snapshot still returns null (no crash)', () => {
+  test("unknown dated snapshot still returns null (no crash)", () => {
     expect(normalizeModelToRateKey("claude-nope-1-0-20251001")).toBeNull();
   });
 });
@@ -149,7 +155,7 @@ describe("normalizeModelToRateKey — unknown inputs", () => {
     expect(normalizeModelToRateKey("unknown-model")).toBeNull();
   });
 
-  test('empty string returns null', () => {
+  test("empty string returns null", () => {
     expect(normalizeModelToRateKey("")).toBeNull();
   });
 
@@ -197,7 +203,9 @@ describe("normalizeModelToRateKey — bare aliases resolve to 5.5 keys", () => {
 
 describe("CONTEXT_WINDOW", () => {
   test("has exactly the same keys as RATES", () => {
-    expect(Object.keys(CONTEXT_WINDOW).sort()).toEqual(Object.keys(RATES).sort());
+    expect(Object.keys(CONTEXT_WINDOW).sort()).toEqual(
+      Object.keys(RATES).sort(),
+    );
   });
 
   test("every window is a positive integer", () => {
@@ -210,5 +218,26 @@ describe("CONTEXT_WINDOW", () => {
     expect(CONTEXT_WINDOW["claude-haiku-4-5"]).toBe(200_000);
     expect(CONTEXT_WINDOW["claude-opus-5-5"]).toBe(1_000_000);
     expect(CONTEXT_WINDOW["claude-haiku-5-5"]).toBe(1_000_000);
+  });
+});
+
+describe("GPT models", () => {
+  test("known GPT models have rates, a context window and non-zero cost", () => {
+    for (const m of ["gpt-5", "gpt-5-codex", "gpt-5-mini"]) {
+      expect(RATES[m]).toBeDefined();
+      expect(CONTEXT_WINDOW[m]).toBeGreaterThan(0);
+      expect(calculateCost(SAMPLE_USAGE, m)).toBeGreaterThan(0);
+    }
+  });
+
+  test("dated snapshots normalize to the base key", () => {
+    expect(normalizeModelToRateKey("gpt-5-codex-2025-09-15")).toBe(
+      "gpt-5-codex",
+    );
+  });
+
+  test("unknown gpt model has no rate key and costs 0", () => {
+    expect(normalizeModelToRateKey("gpt-99-future")).toBeNull();
+    expect(calculateCost(SAMPLE_USAGE, "gpt-99-future")).toBe(0);
   });
 });

@@ -20,7 +20,13 @@
       "!**/build",
       "!**/coverage",
       "!**/admin/prisma/client",
-      "!**/chat/prisma/client"
+      "!**/chat/prisma/client",
+      "!admin/openapi.json",
+      "!admin/openapi.platform.json",
+      "!chat/openapi.json",
+      "!lib/admin-types.ts",
+      "!runtime/fixtures/**/*.json",
+      "!state/docs-last-synced.json"
     ]
   },
   "overrides": [
@@ -37,7 +43,11 @@
         "!**/e2e/**",
         "!lib/admin-types.ts"
       ],
-      "plugins": ["./biome-plugins/named-option-types.grit"]
+      "plugins": [
+        "./biome-plugins/named-option-types.grit",
+        "./biome-plugins/forbid-pick-omit-lists.grit",
+        "./biome-plugins/forbid-literal-consts.grit"
+      ]
     }
   ]
 }

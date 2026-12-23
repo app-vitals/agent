@@ -4,41 +4,92 @@
  * get their credential injected, so the agent itself never holds the value.
  *
  * A route has a name, a kind (http|git|gh), an upstream URL, a credential
- * source and a method/path policy. The source is `agent-env:KEY` (an
- * AgentEnv value), `github-app`, or a write-only literal. Literals are
+ * source and a method/path policy. The source is `platform:NAME`,
+ * `github-app`, or a write-only literal. Literals are
  * encrypted with the same TokenCrypto (AES-256-GCM via
  * SHIPWRIGHT_ENCRYPTION_KEY) as AgentEnvService and AgentMcpServerService;
  * reads show them as `***`; only listResolved() decrypts, for the
  * runtime-only resolved endpoint. Validation messages name fields, never
  * values.
+ *
+ * Platform routes (CREDENTIAL-HIDING-10.1, on for every agent since 11.1):
+ * list() and listResolved() also return the routes of every platform group
+ * for every agent, new or existing, with no operator step and no per-agent
+ * switch, generated from code by
+ * generatePlatformCredentialRoutes (default-credential-routes.ts). They have
+ * no stored row: their id is `platform:<name>`, so update and delete answer
+ * 404, and createdAt/updatedAt are the agent's createdAt. The `api`
+ * group's routes need the platform upstream URLs (a route with no URL is left
+ * out); the `git` and `gh` groups' upstreams are fixed, so they need none.
+ *
+ * Collision rule: a generated route wins over a stored route of the same
+ * name. Since the groups are always on, the stored row is left out of both views
+ * (kept in the DB, unchanged, still updatable and deletable by id) and it
+ * is not served while a generated route of that name exists. Who may call `resolved` is decided
+ * by the endpoint and is the same for generated and stored routes.
+ *
+ * Template rows (CFGUX-10.5): a stored row carries `source` (`template` or
+ * `custom`). The template reconcile writes `template` rows; any edit here
+ * makes a row `custom`, and deleting a `template` row keeps it as a disabled
+ * `custom` tombstone with its literal cleared, so the template does not add
+ * it back.
  */
 
-import type { PrismaClient } from "../prisma/client/client.ts";
-import { MASKED_CREDENTIAL } from "./agent-mcp-servers.ts";
+import {
+  PLATFORM_SOURCE_PREFIX,
+  platformCredentialSource,
+  platformRecordName,
+} from "@app-vitals/agent-lib/credential-source";
+import type { Prisma, PrismaClient } from "../prisma/client/client.ts";
+import { MASKED_CREDENTIAL } from "./agent-mcp-server-contract.ts";
+import {
+  type AgentRuntimeCredentialService,
+  resolveRuntimeCredentialsOrEmpty,
+} from "./agent-runtime-credentials.ts";
 import { type Clock, SystemClock } from "./clock.ts";
+import {
+  generatePlatformCredentialRoutes,
+  PLATFORM_CREDENTIAL_ROUTE_GROUPS,
+  PLATFORM_CREDENTIAL_ROUTE_ID_PREFIX,
+  type PlatformCredentialRouteUrls,
+  type PlatformGitRouteOptions,
+} from "./default-credential-routes.ts";
 import {
   ApiError,
   ConflictError,
   NotFoundError,
   UnprocessableEntityError,
 } from "./errors.ts";
-import type { TokenCrypto } from "./token-crypto.ts";
+import {
+  failSecretRead,
+  SecretDecryptError,
+  type TokenCrypto,
+} from "./token-crypto.ts";
 
 export { MASKED_CREDENTIAL };
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
+// biome-ignore lint/plugin: literal type kept on purpose: other types and callers derive from it (typeof/keyof).
 export const CREDENTIAL_ROUTE_KINDS = ["http", "git", "gh"] as const;
 export type CredentialRouteKind = (typeof CREDENTIAL_ROUTE_KINDS)[number];
 
+// biome-ignore lint/plugin: literal type kept on purpose: other types and callers derive from it (typeof/keyof).
 export const CREDENTIAL_SOURCE_KINDS = [
-  "agent-env",
+  "platform",
   "github-app",
   "literal",
 ] as const;
 export type CredentialSourceKind = (typeof CREDENTIAL_SOURCE_KINDS)[number];
 
-export const CREDENTIAL_ROUTE_METHODS = [
+/**
+ * The retired `agent-env:KEY` source. No longer accepted as input or served,
+ * but a not yet migrated row may still hold it: reads show it as
+ * `agent-env:KEY`, and an update that leaves the source unchanged keeps it.
+ */
+const LEGACY_SOURCE_KIND = "agent-env" as const;
+
+export const CREDENTIAL_ROUTE_METHODS: readonly string[] = [
   "GET",
   "HEAD",
   "POST",
@@ -46,19 +97,26 @@ export const CREDENTIAL_ROUTE_METHODS = [
   "PATCH",
   "DELETE",
   "OPTIONS",
-] as const;
+];
 
 /** Method/path allowlist of a route. `methods: ["*"]` allows every method. */
 export interface CredentialRoutePolicy {
   methods: string[];
   paths: string[];
+  /** Additive method/path pairs, allowed on top of `methods x paths`. */
+  rules?: CredentialRouteRule[];
+}
+
+export interface CredentialRouteRule {
+  method: string;
+  path: string;
 }
 
 export interface CreateAgentCredentialRouteInput {
   name: string;
   kind: CredentialRouteKind;
   upstream: string;
-  /** `agent-env:KEY`, `github-app` or `literal`. */
+  /** `platform:NAME`, `github-app` or `literal`. */
   credentialSource: string;
   /** Write-only; required with (and only allowed for) `literal`. */
   credentialValue?: string;
@@ -77,7 +135,8 @@ export interface ValidatedCredentialRoute {
   name: string;
   kind: CredentialRouteKind;
   upstream: string;
-  sourceKind: CredentialSourceKind;
+  /** `agent-env` only for a legacy row kept by `keepLegacySource`. */
+  sourceKind: CredentialSourceKind | "agent-env";
   sourceRef: string | null;
   /** The literal to encrypt; null when none was sent (or none applies). */
   literal: string | null;
@@ -88,6 +147,17 @@ export interface ValidatedCredentialRoute {
 export interface ValidateCredentialRouteOptions {
   /** A literal is already stored and may be kept when no value is sent. */
   keepLiteral?: boolean;
+  /**
+   * Accept the generated `platform:NAME` sources (task-store, admin, chat)
+   * instead of the custom ones: for checking generated routes, never request
+   * input.
+   */
+  allowPlatform?: boolean;
+  /**
+   * The stored `agent-env` key of a legacy row: a `credentialSource` of
+   * exactly `agent-env:KEY` is kept as-is instead of being rejected.
+   */
+  keepLegacySource?: string;
 }
 
 interface AgentCredentialRouteRow {
@@ -101,9 +171,17 @@ interface AgentCredentialRouteRow {
   literalEncrypted: string | null;
   policy: unknown;
   enabled: boolean;
+  /** CFGUX-10.5: "template" | "custom". */
+  source?: string;
   createdAt: Date;
   updatedAt: Date;
 }
+
+/**
+ * CFGUX-10.5: where a stored route row comes from. `template` rows are tracked
+ * by the template reconcile; `custom` rows (the default) are never modified by it.
+ */
+export type CredentialRouteRowSource = "template" | "custom";
 
 /** Read shape: never carries the literal. */
 export interface AgentCredentialRouteView {
@@ -116,6 +194,8 @@ export interface AgentCredentialRouteView {
   hasLiteral: boolean;
   policy: CredentialRoutePolicy;
   enabled: boolean;
+  /** CFGUX-10.5: optional so the exported shape stays additive. */
+  source?: CredentialRouteRowSource;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -131,13 +211,15 @@ export interface AgentCredentialRouteWire {
   credentialValue: string | null;
   policy: CredentialRoutePolicy;
   enabled: boolean;
+  /** CFGUX-10.5: optional so the exported shape stays additive. */
+  source?: CredentialRouteRowSource;
   createdAt: string;
   updatedAt: string;
 }
 
 export interface ResolvedCredential {
   source: string;
-  /** Decrypted value; null for `github-app` or an unset agent-env key. */
+  /** Decrypted value; null for `github-app` or an unset platform credential. */
   value: string | null;
 }
 
@@ -151,6 +233,12 @@ export interface AgentCredentialRouteResolved {
   credential: ResolvedCredential;
 }
 
+/** Upstreams of the generated `api` group routes (see the module comment). */
+export interface AgentCredentialRoutePlatformOptions {
+  /** Upstreams of the generated routes: the URLs the agent pods receive. */
+  urls: PlatformCredentialRouteUrls;
+}
+
 /** The slice of AgentEnvService the resolved view needs. */
 export interface CredentialRouteEnvLookup {
   getValue(agentId: string, key: string): Promise<string | null>;
@@ -159,7 +247,6 @@ export interface CredentialRouteEnvLookup {
 // ─── Validation ───────────────────────────────────────────────────────────────
 
 const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
-const ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
 const PATH_MAX = 512;
 const LITERAL_MAX = 8192;
 
@@ -231,30 +318,58 @@ function validatePath(p: unknown): string {
   return p;
 }
 
+function parseMethod(m: unknown, where: string): string {
+  const up = typeof m === "string" ? m.trim().toUpperCase() : "";
+  if (
+    up !== "*" &&
+    !(CREDENTIAL_ROUTE_METHODS as readonly string[]).includes(up)
+  ) {
+    fail(
+      `${where} must be one of ${CREDENTIAL_ROUTE_METHODS.join(", ")} or '*'`,
+    );
+  }
+  return up;
+}
+
+function parseRules(raw: unknown): CredentialRouteRule[] {
+  if (!Array.isArray(raw)) return fail("policy.rules must be an array");
+  const out: CredentialRouteRule[] = [];
+  for (const r of raw) {
+    if (!isPlainObject(r)) return fail("policy.rules entries must be objects");
+    rejectUnknownFields(r, ["method", "path"], "policy.rules.");
+    const rule = {
+      method: parseMethod(r.method, "policy.rules method"),
+      path: validatePath(r.path),
+    };
+    if (!out.some((o) => o.method === rule.method && o.path === rule.path)) {
+      out.push(rule);
+    }
+  }
+  return out;
+}
+
 /** Validates and normalizes a method/path policy; throws 422. */
 export function parseCredentialRoutePolicy(
   raw: unknown,
 ): CredentialRoutePolicy {
   if (!isPlainObject(raw)) return fail("policy must be an object");
-  rejectUnknownFields(raw, ["methods", "paths"], "policy.");
+  rejectUnknownFields(raw, ["methods", "paths", "rules"], "policy.");
   const { methods, paths } = raw;
-  if (!Array.isArray(methods) || methods.length === 0) {
+  const rules = raw.rules === undefined ? undefined : parseRules(raw.rules);
+  // With `rules`, the methods x paths grid may be empty (pairs only).
+  const gridOptional = rules !== undefined && rules.length > 0;
+  if (!Array.isArray(methods) || (methods.length === 0 && !gridOptional)) {
     return fail("policy.methods must be a non-empty array");
   }
-  if (!Array.isArray(paths) || paths.length === 0) {
+  if (!Array.isArray(paths) || (paths.length === 0 && !gridOptional)) {
     return fail("policy.paths must be a non-empty array");
+  }
+  if (rules !== undefined && rules.length === 0) {
+    return fail("policy.rules must not be empty when given");
   }
   const outMethods: string[] = [];
   for (const m of methods) {
-    const up = typeof m === "string" ? m.trim().toUpperCase() : "";
-    if (
-      up !== "*" &&
-      !(CREDENTIAL_ROUTE_METHODS as readonly string[]).includes(up)
-    ) {
-      fail(
-        `policy.methods entries must be one of ${CREDENTIAL_ROUTE_METHODS.join(", ")} or '*'`,
-      );
-    }
+    const up = parseMethod(m, "policy.methods entries");
     if (!outMethods.includes(up)) outMethods.push(up);
   }
   if (outMethods.includes("*") && outMethods.length > 1) {
@@ -265,27 +380,42 @@ export function parseCredentialRoutePolicy(
     const v = validatePath(p);
     if (!outPaths.includes(v)) outPaths.push(v);
   }
-  return { methods: outMethods, paths: outPaths };
+  return rules
+    ? { methods: outMethods, paths: outPaths, rules }
+    : { methods: outMethods, paths: outPaths };
 }
 
-/** Parses `agent-env:KEY`, `github-app` or `literal`; throws 422. */
-export function parseCredentialSource(raw: unknown): {
+export interface ParseCredentialSourceOptions {
+  /** Accept the generated platform names instead of the custom ones. */
+  allowPlatform?: boolean;
+}
+
+/**
+ * Parses `github-app`, `literal` or `platform:NAME`; throws
+ * 422. Request input may name only the runtime-held platform credentials
+ * (slack-bot, groq, elevenlabs); the generated names (task-store, admin, chat)
+ * are accepted only with `allowPlatform`.
+ */
+export function parseCredentialSource(
+  raw: unknown,
+  opts: ParseCredentialSourceOptions = {},
+): {
   kind: CredentialSourceKind;
   ref: string | null;
 } {
   const fmt =
-    "credentialSource must be 'agent-env:KEY', 'github-app' or 'literal'";
+    "credentialSource must be 'platform:NAME', 'github-app' or 'literal'";
   if (typeof raw !== "string") return fail(fmt);
   if (raw === "github-app") return { kind: "github-app", ref: null };
   if (raw === "literal") return { kind: "literal", ref: null };
-  if (raw.startsWith("agent-env:")) {
-    const key = raw.slice("agent-env:".length);
-    if (!ENV_KEY_RE.test(key)) {
-      return fail(
-        "credentialSource agent-env key must be a valid env var name",
-      );
+  if (raw.startsWith(PLATFORM_SOURCE_PREFIX)) {
+    const name = raw.slice(PLATFORM_SOURCE_PREFIX.length);
+    const platform = platformCredentialSource(name);
+    const generated = platform !== null && !platform.runtimeCredential;
+    if (!platform || generated !== (opts.allowPlatform === true)) {
+      return fail("credentialSource platform name is not recognised");
     }
-    return { kind: "agent-env", ref: key };
+    return { kind: "platform", ref: name };
   }
   return fail(fmt);
 }
@@ -339,7 +469,17 @@ export function validateCredentialRouteInput(
   }
   const routeKind = kind as CredentialRouteKind;
   const upstream = validateUpstream(routeKind, input.upstream);
-  const source = parseCredentialSource(input.credentialSource);
+  const source: {
+    kind: ValidatedCredentialRoute["sourceKind"];
+    ref: string | null;
+  } =
+    opts.keepLegacySource !== undefined &&
+    input.credentialSource ===
+      sourceString(LEGACY_SOURCE_KIND, opts.keepLegacySource)
+      ? { kind: LEGACY_SOURCE_KIND, ref: opts.keepLegacySource }
+      : parseCredentialSource(input.credentialSource, {
+          allowPlatform: opts.allowPlatform,
+        });
   if (source.kind === "github-app" && routeKind === "http") {
     fail("credentialSource github-app is only allowed for git and gh routes");
   }
@@ -379,7 +519,18 @@ export function validateCredentialRouteInput(
 // ─── Serializers ──────────────────────────────────────────────────────────────
 
 function sourceString(kind: string, ref: string | null): string {
-  return kind === "agent-env" ? `agent-env:${ref ?? ""}` : kind;
+  return kind === "platform" || kind === LEGACY_SOURCE_KIND
+    ? `${kind}:${ref ?? ""}`
+    : kind;
+}
+
+/** The policy as the JSON column value. */
+function policyJson(p: CredentialRoutePolicy): Prisma.InputJsonObject {
+  return {
+    methods: [...p.methods],
+    paths: [...p.paths],
+    ...(p.rules ? { rules: p.rules.map((r) => ({ ...r })) } : {}),
+  };
 }
 
 function storedPolicy(raw: unknown): CredentialRoutePolicy {
@@ -387,6 +538,9 @@ function storedPolicy(raw: unknown): CredentialRoutePolicy {
   return {
     methods: Array.isArray(p.methods) ? (p.methods as string[]) : [],
     paths: Array.isArray(p.paths) ? (p.paths as string[]) : [],
+    ...(Array.isArray(p.rules)
+      ? { rules: p.rules as CredentialRouteRule[] }
+      : {}),
   };
 }
 
@@ -404,6 +558,7 @@ export function toAgentCredentialRouteView(
     hasLiteral: row.literalEncrypted !== null,
     policy: storedPolicy(row.policy),
     enabled: row.enabled,
+    source: row.source === "template" ? "template" : "custom",
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
@@ -424,6 +579,8 @@ export function serializeAgentCredentialRoute(
       view.credentialSource === "literal" ? MASKED_CREDENTIAL : null,
     policy: view.policy,
     enabled: view.enabled,
+    // Generated platform routes have no stored row and no source.
+    ...(view.source ? { source: view.source } : {}),
     createdAt: view.createdAt.toISOString(),
     updatedAt: view.updatedAt.toISOString(),
   };
@@ -445,7 +602,88 @@ export class AgentCredentialRouteService {
     private crypto: TokenCrypto,
     private clock: Clock = SystemClock(),
     private envs?: CredentialRouteEnvLookup,
+    private platform?: AgentCredentialRoutePlatformOptions,
+    private runtimeCredentials?: Pick<AgentRuntimeCredentialService, "resolve">,
   ) {}
+
+  /** The agent's repos and marketplace sources, for the git group. */
+  private async gitRouteOptions(
+    agentId: string,
+    repos: string[],
+  ): Promise<PlatformGitRouteOptions> {
+    // Marketplace repos are fetch-only; read now so a change shows on the next read.
+    const marketplaces = await this.prisma.agentMarketplace.findMany({
+      where: { agentId, enabled: true },
+      select: { source: true },
+    });
+    return {
+      repos,
+      marketplaceSources: marketplaces.map((m) => m.source),
+    };
+  }
+
+  /**
+   * The generated routes of the agent's switched-on groups, as read views.
+   * Without platform URLs the `api` group generates nothing, while the
+   * `git` and `gh` groups (fixed upstreams) are still generated. A route whose
+   * definition does not validate (e.g. a malformed URL) is left out.
+   */
+  private async platformViews(
+    agentId: string,
+  ): Promise<AgentCredentialRouteView[]> {
+    const agent = await this.prisma.agent.findUnique({
+      where: { id: agentId },
+      select: { repos: true, createdAt: true },
+    });
+    if (!agent) return [];
+    const views: AgentCredentialRouteView[] = [];
+    // The git group is built from the agent's repo list, read now so a list change shows on the next read.
+    const git = await this.gitRouteOptions(agentId, agent.repos ?? []);
+    for (const group of PLATFORM_CREDENTIAL_ROUTE_GROUPS) {
+      const inputs = generatePlatformCredentialRoutes({
+        agentId,
+        groups: [group],
+        urls: this.platform?.urls ?? {},
+        git,
+      });
+      for (const input of inputs) {
+        if (views.some((v) => v.name === input.name)) continue;
+        let v: ValidatedCredentialRoute;
+        try {
+          v = validateCredentialRouteInput(input, { allowPlatform: true });
+        } catch {
+          continue;
+        }
+        views.push({
+          id: `${PLATFORM_CREDENTIAL_ROUTE_ID_PREFIX}${v.name}`,
+          agentId,
+          name: v.name,
+          kind: v.kind,
+          // As configured (not URL-normalized): it must equal the pod's value.
+          upstream: input.upstream,
+          credentialSource: sourceString(v.sourceKind, v.sourceRef),
+          hasLiteral: false,
+          policy: v.policy,
+          enabled: true,
+          createdAt: agent.createdAt,
+          updatedAt: agent.createdAt,
+        });
+      }
+    }
+    return views;
+  }
+
+  /** Stored views plus generated ones; a generated route wins a name clash. */
+  private merge(
+    stored: AgentCredentialRouteView[],
+    generated: AgentCredentialRouteView[],
+  ): AgentCredentialRouteView[] {
+    if (generated.length === 0) return stored;
+    const names = new Set(generated.map((g) => g.name));
+    return [...stored.filter((r) => !names.has(r.name)), ...generated].sort(
+      (a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0),
+    );
+  }
 
   /** Create a route. 409 when the agent already has this name. */
   async create(
@@ -470,7 +708,7 @@ export class AgentCredentialRouteService {
           sourceRef: v.sourceRef,
           literalEncrypted:
             v.literal === null ? null : this.crypto.encrypt(v.literal),
-          policy: { ...v.policy },
+          policy: policyJson(v.policy),
           enabled: v.enabled,
           createdAt: now,
           updatedAt: now,
@@ -487,13 +725,16 @@ export class AgentCredentialRouteService {
     }
   }
 
-  /** All of the agent's routes, by name. Masked. */
+  /** All of the agent's routes (stored and generated), by name. Masked. */
   async list(agentId: string): Promise<AgentCredentialRouteView[]> {
     const rows = await this.prisma.agentCredentialRoute.findMany({
       where: { agentId },
       orderBy: { name: "asc" },
     });
-    return rows.map(toAgentCredentialRouteView);
+    return this.merge(
+      rows.map(toAgentCredentialRouteView),
+      await this.platformViews(agentId),
+    );
   }
 
   /** Partial update. 404 when the route does not exist for this agent. */
@@ -531,6 +772,10 @@ export class AgentCredentialRouteService {
         keepLiteral:
           existing.literalEncrypted !== null &&
           !(sourceChanged && input.credentialSource !== "literal"),
+        ...(existing.sourceKind === LEGACY_SOURCE_KIND &&
+        existing.sourceRef !== null
+          ? { keepLegacySource: existing.sourceRef }
+          : {}),
       },
     );
     const data: Record<string, unknown> = {
@@ -539,8 +784,11 @@ export class AgentCredentialRouteService {
       upstream: merged.upstream,
       sourceKind: merged.sourceKind,
       sourceRef: merged.sourceRef,
-      policy: { ...merged.policy },
+      policy: policyJson(merged.policy),
       enabled: merged.enabled,
+      // CFGUX-10.5: an edit takes ownership; the template reconcile never
+      // touches a custom row again.
+      source: "custom",
       updatedAt: this.clock.now(),
     };
     if (merged.sourceKind !== "literal") data.literalEncrypted = null;
@@ -570,8 +818,22 @@ export class AgentCredentialRouteService {
     return toAgentCredentialRouteView(row);
   }
 
-  /** Delete one route. Returns false when it did not exist for this agent. */
+  /**
+   * Delete one route. Returns false when it did not exist for this agent.
+   * CFGUX-10.5: a template-sourced route becomes a disabled custom tombstone
+   * instead (literal cleared), so the template reconcile does not add it back.
+   */
   async delete(agentId: string, id: string): Promise<boolean> {
+    const tombstoned = await this.prisma.agentCredentialRoute.updateMany({
+      where: { id, agentId, source: "template" },
+      data: {
+        enabled: false,
+        source: "custom",
+        literalEncrypted: null,
+        updatedAt: this.clock.now(),
+      },
+    });
+    if (tombstoned.count > 0) return true;
     const result = await this.prisma.agentCredentialRoute.deleteMany({
       where: { id, agentId },
     });
@@ -588,37 +850,82 @@ export class AgentCredentialRouteService {
       where: { agentId, enabled: true },
       orderBy: { name: "asc" },
     });
+    const byId = new Map(rows.map((row) => [row.id, row]));
+    const views = this.merge(
+      rows.map(toAgentCredentialRouteView),
+      await this.platformViews(agentId),
+    );
     try {
       return await Promise.all(
-        rows.map(async (row) => ({
-          id: row.id,
-          name: row.name,
-          kind: row.kind as CredentialRouteKind,
-          upstream: row.upstream,
-          policy: storedPolicy(row.policy),
+        views.map(async (view) => ({
+          id: view.id,
+          name: view.name,
+          kind: view.kind,
+          upstream: view.upstream,
+          policy: view.policy,
           credential: {
-            source: sourceString(row.sourceKind, row.sourceRef),
-            value: await this.resolveValue(agentId, row),
+            source: view.credentialSource,
+            value: await this.resolveValue(agentId, view, byId),
           },
         })),
       );
-    } catch {
+    } catch (err) {
+      if (err instanceof SecretDecryptError) {
+        failSecretRead(
+          err,
+          "AgentCredentialRoute",
+          agentId,
+          "failed to resolve credential routes",
+        );
+      }
       throw new ApiError(500, "failed to resolve credential routes");
     }
   }
 
+  /** A stored route reads its row; a generated one its (validated) source. */
   private async resolveValue(
     agentId: string,
-    row: AgentCredentialRouteRow,
+    view: AgentCredentialRouteView,
+    rows: ReadonlyMap<string, AgentCredentialRouteRow>,
   ): Promise<string | null> {
-    if (row.sourceKind === "literal") {
-      return row.literalEncrypted
+    const row = rows.get(view.id);
+    const source = row
+      ? { kind: row.sourceKind, ref: row.sourceRef }
+      : parseCredentialSource(view.credentialSource, { allowPlatform: true });
+    if (source.kind === "literal") {
+      return row?.literalEncrypted
         ? this.crypto.decrypt(row.literalEncrypted)
         : null;
     }
-    if (row.sourceKind === "agent-env" && row.sourceRef && this.envs) {
-      return this.envs.getValue(agentId, row.sourceRef);
+    if (source.kind === "platform" && source.ref && this.envs) {
+      const platform = platformCredentialSource(source.ref);
+      if (!platform) return null;
+      return this.recordOrBundle(
+        agentId,
+        platformRecordName(platform),
+        platform.tokenVar,
+      );
     }
     return null;
+  }
+
+  /**
+   * A name held in the runtime credential record resolves from the record
+   * only (a bundle value under it is ignored); any other source reads the env
+   * bundle value of `envKey`.
+   */
+  private async recordOrBundle(
+    agentId: string,
+    recordName: string | null,
+    envKey: string,
+  ): Promise<string | null> {
+    if (recordName) {
+      const record = await resolveRuntimeCredentialsOrEmpty(
+        this.runtimeCredentials,
+        agentId,
+      );
+      return record[recordName] || null;
+    }
+    return this.envs ? this.envs.getValue(agentId, envKey) : null;
   }
 }

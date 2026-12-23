@@ -36,7 +36,7 @@ export interface GithubLookupRepositories {
 
 /** The extension-facing lister (optional member of AdminPlatformServices). */
 export interface GithubLookupService {
-  /** Lists the account's App pair, else the deployment-wide pair (no argument: deployment-wide). */
+  /** Lists the account's own App pair (no argument: none, Apps are per account). */
   listRepositories(
     accountId?: string | null,
   ): Promise<GithubLookupRepositories>;
@@ -51,7 +51,7 @@ export interface LookupSnapshotView {
 }
 
 /** Default age after which a completed crawl is reported stale (hourly refresh). */
-export const DEFAULT_LOOKUP_TTL_MS = 3_600_000;
+export const DEFAULT_LOOKUP_TTL_MS: number = 3_600_000;
 
 /** Folds per-org snapshots into one result: failed > syncing > stale > ready. */
 export function summarizeLookupSnapshots(

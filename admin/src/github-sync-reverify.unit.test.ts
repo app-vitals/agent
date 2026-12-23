@@ -39,6 +39,7 @@ function build(
     agents: {
       get: async () => ({
         id: "ag",
+        accountId: "acct",
         githubUsername: "octo",
         appId: 7,
         repos: [],

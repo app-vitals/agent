@@ -32,7 +32,7 @@ import { PrismaClient } from "../prisma/client/client.ts";
  * every request) instead of failing fast, so this restores bounded behavior.
  * Slightly above the old 5s to stay tolerant of a cold Cloud SQL connection.
  */
-export const DB_CONNECT_TIMEOUT_MS = 10_000;
+export const DB_CONNECT_TIMEOUT_MS: number = 10_000;
 
 /**
  * Build the `pg.Pool` the admin service's Prisma client runs on.

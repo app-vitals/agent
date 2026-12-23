@@ -6,11 +6,13 @@
 
 import { describe, expect, it } from "bun:test";
 import {
-  AgentMcpServerService,
+  MAX_REPORTED_MCP_TOOLS,
   serializeAgentMcpServer,
   toAgentMcpServerView,
   validateMcpServerInput,
-} from "./agent-mcp-servers.ts";
+  validateMcpServerStatusReport,
+} from "./agent-mcp-server-contract.ts";
+import { AgentMcpServerService } from "./agent-mcp-servers.ts";
 import { UnprocessableEntityError } from "./errors.ts";
 import { makeTokenCrypto } from "./token-crypto.ts";
 
@@ -145,6 +147,119 @@ describe("masking", () => {
     expect(JSON.stringify(wire)).not.toContain("ciphertext");
     expect(wire.createdAt).toBe("2026-01-01T00:00:00.000Z");
   });
+
+  it.each([
+    ["oauth", "oauth"],
+    ["none", "none"],
+    ["header", "header"],
+    [undefined, "header"],
+    ["bogus", "header"],
+  ] as const)("maps row authType %p to view authType %p", (input, expected) => {
+    const view = toAgentMcpServerView({ ...row, authType: input });
+    expect(view.authType).toBe(expected);
+  });
+});
+
+describe("backend status (MCP setup UX 2.1)", () => {
+  const row = {
+    id: "m1",
+    agentId: "a1",
+    name: "files",
+    transport: "stdio",
+    command: "mcp-files",
+    args: [],
+    url: null,
+    toolAllowlist: ["read"],
+    enabled: true,
+    credentialsEncrypted: "ciphertext-not-for-reads",
+    credentialKeys: ["API_KEY"],
+    authorizedBy: null,
+    identityLabel: null,
+    createdAt: new Date("2026-01-01T00:00:00Z"),
+    updatedAt: new Date("2026-01-02T00:00:00Z"),
+  };
+  const reportedAt = new Date("2026-01-03T00:00:00Z");
+
+  it("carries the reported state and tools on the view and the wire", () => {
+    const view = toAgentMcpServerView({
+      ...row,
+      backendStatus: {
+        state: "connected",
+        tools: ["read", "write"],
+        reportedAt,
+      },
+    });
+    expect(view.backendStatus).toEqual({
+      state: "connected",
+      tools: ["read", "write"],
+      reportedAt,
+    });
+    const wire = serializeAgentMcpServer(view);
+    expect(wire.backendStatus).toEqual({
+      state: "connected",
+      tools: ["read", "write"],
+      reportedAt: "2026-01-03T00:00:00.000Z",
+    });
+    expect(JSON.stringify(wire)).not.toContain("ciphertext");
+  });
+
+  it("is null when never reported, for a disabled server, or an unknown state", () => {
+    expect(toAgentMcpServerView(row).backendStatus).toBeNull();
+    expect(
+      serializeAgentMcpServer(toAgentMcpServerView(row)).backendStatus,
+    ).toBeNull();
+    const status = { state: "connected", tools: ["read"], reportedAt };
+    expect(
+      toAgentMcpServerView({ ...row, enabled: false, backendStatus: status })
+        .backendStatus,
+    ).toBeNull();
+    expect(
+      toAgentMcpServerView({
+        ...row,
+        backendStatus: { ...status, state: "bogus" },
+      }).backendStatus,
+    ).toBeNull();
+  });
+
+  it("validates a report: well-formed unique tool names, capped; first name wins", () => {
+    const tools = Array.from(
+      { length: MAX_REPORTED_MCP_TOOLS + 3 },
+      (_, i) => `t${i}`,
+    );
+    expect(
+      validateMcpServerStatusReport([
+        {
+          name: "files",
+          state: "connected",
+          tools: ["read", "read", "bad name", "[REDACTED]", "a.b-c_d"],
+        },
+        { name: "down", state: "failed", tools: ["ignored"] },
+        { name: "files", state: "failed", tools: [] },
+        { name: "big", state: "zero_tools", tools },
+      ]),
+    ).toEqual([
+      { name: "files", state: "connected", tools: ["read", "a.b-c_d"] },
+      { name: "down", state: "failed", tools: [] },
+      {
+        name: "big",
+        state: "zero_tools",
+        tools: tools.slice(0, MAX_REPORTED_MCP_TOOLS),
+      },
+    ]);
+  });
+
+  it("rejects a report with an unknown state or an invalid name (422)", () => {
+    expect(() =>
+      validateMcpServerStatusReport([
+        { name: "files", state: "bogus" as never, tools: [] },
+      ]),
+    ).toThrow(UnprocessableEntityError);
+    expect(() =>
+      validateMcpServerStatusReport([
+        { name: "bad name", state: "failed", tools: [] },
+      ]),
+    ).toThrow(UnprocessableEntityError);
+  });
 });
 
 /** In-memory double for the slice of PrismaClient the service uses. */
@@ -223,7 +338,39 @@ describe("built-in Slack entry in the service", () => {
     name: "slack",
     transport: "builtin" as const,
     builtin: "slack" as const,
+    toolAllowlist: ["post_message"],
   };
+
+  it("rejects an empty or omitted allowlist on create and update", async () => {
+    const prisma = fakePrisma();
+    const svc = new AgentMcpServerService(
+      prisma as never,
+      makeTokenCrypto(KEY),
+    );
+    await expect(
+      svc.create("a1", { ...slack, toolAllowlist: [] }),
+    ).rejects.toThrow(UnprocessableEntityError);
+    await expect(
+      svc.create("a1", { ...slack, toolAllowlist: undefined }),
+    ).rejects.toThrow(UnprocessableEntityError);
+    const created = await svc.create("a1", slack);
+    await expect(
+      svc.update("a1", created.id, { toolAllowlist: [] }),
+    ).rejects.toThrow(UnprocessableEntityError);
+  });
+
+  it("an update that omits toolAllowlist keeps an existing empty entry", async () => {
+    const prisma = fakePrisma();
+    const svc = new AgentMcpServerService(
+      prisma as never,
+      makeTokenCrypto(KEY),
+    );
+    const created = await svc.create("a1", slack);
+    prisma.rows[0].toolAllowlist = [];
+    const view = await svc.update("a1", created.id, { enabled: false });
+    expect(view.enabled).toBe(false);
+    expect(view.toolAllowlist).toEqual([]);
+  });
 
   it("stores no credential and serializes the settings", async () => {
     const prisma = fakePrisma();
@@ -290,6 +437,7 @@ describe("built-in Slack entry in the service", () => {
     const view = await svc.update("a1", created.id, {
       transport: "builtin",
       builtin: "slack",
+      toolAllowlist: ["post_message"],
       command: null,
       args: [],
     });

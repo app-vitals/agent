@@ -29,6 +29,8 @@ export interface ToBackendConfigsOptions {
    * env, so the connector's redaction covers it.
    */
   slackBotToken?: string;
+  /** Operational log sink; defaults to `console.warn`. */
+  log?: (message: string) => void;
 }
 
 /**
@@ -45,6 +47,12 @@ export function toBackendConfigs(
   const out: BackendConfig[] = [];
   for (const s of servers) {
     if (s.transport === "builtin") {
+      if (s.builtin === "slack" && !options.slackBotToken) {
+        // Name only: never log the token or any setting value.
+        (options.log ?? console.warn)(
+          `mcp-proxy: built-in Slack entry "${s.name}" skipped: no bot token`,
+        );
+      }
       if (s.builtin === "slack" && options.slackBotToken) {
         out.push({
           name: s.name,
@@ -174,6 +182,7 @@ export class AdminBackendRegistry implements BackendRegistry {
   async list(): Promise<BackendConfig[]> {
     return toBackendConfigs(this.servers, {
       slackBotToken: this.slackBotToken,
+      log: this.log,
     });
   }
 

@@ -5,7 +5,7 @@
  * the provisioning form's template defaults and opt-out. In-memory doubles.
  */
 
-import { beforeAll, describe, expect, it } from "bun:test";
+import { beforeAll, describe, expect, it, spyOn } from "bun:test";
 import {
   AGENT_ID,
   MOCK_CRON,
@@ -53,11 +53,20 @@ function detailDeps(
   over: {
     detached?: boolean;
     agentsApi?: ReturnType<typeof fakeAgentsApi>["api"];
+    resolveMerged?: () => Promise<unknown>;
   } = {},
 ) {
   const base = makeMockDeps();
   return makeMockDeps({
     ...(over.agentsApi ? { agentsApi: over.agentsApi } : {}),
+    ...(over.resolveMerged
+      ? {
+          templateReconcile: {
+            reconcile: async () => {},
+            resolveMerged: over.resolveMerged,
+          } as never,
+        }
+      : {}),
     agentService: {
       ...base.agentService,
       getDetail: async () => ({
@@ -145,7 +154,14 @@ async function allSectionsHtml(
   app: ReturnType<typeof createAdminUIApp>,
 ): Promise<string> {
   const pages = await Promise.all(
-    ["", "/automation", "/configuration", "/extensions"].map(async (s) =>
+    [
+      "",
+      "/automation",
+      "/environment",
+      "/integrations",
+      "/access",
+      "/policy",
+    ].map(async (s) =>
       (await get(app, `/admin/agents/${AGENT_ID}${s}`)).text(),
     ),
   );
@@ -163,6 +179,69 @@ describe("agent page template badges (ATP-2.4)", () => {
     expect(html.match(/data-source="custom"/g)).toHaveLength(2);
     expect(html).toContain("badge-template");
     expect(html).toContain("badge-custom");
+  });
+
+  it("labels rows Built-in, Template or Custom by winning layer", async () => {
+    const { api } = fakeAgentsApi();
+    const layer = (l: string) => new Map([["x", { layer: l }]]);
+    const merged = {
+      env: new Map([["TPL_KEY", { layer: "account" }]]),
+      tool: new Map([["Read", { layer: "specialty-default" }]]),
+      plugin: new Map([["tpl-plugin", { layer: "specialty-default" }]]),
+      cron: new Map([["tpl-cron", { layer: "account-specialty" }]]),
+      marketplace: layer("x"),
+    };
+    const html = await allSectionsHtml(
+      createAdminUIApp(
+        detailDeps({ agentsApi: api, resolveMerged: async () => merged }),
+      ),
+    );
+    // Specialist defaults: tool + plugin. Account items: env + cron. Custom: env + tool.
+    expect(html.match(/data-source="built-in">Built-in</g)).toHaveLength(2);
+    expect(html.match(/data-source="template">Template</g)).toHaveLength(2);
+    expect(html.match(/data-source="custom">Custom</g)).toHaveLength(2);
+    expect(html).not.toContain(">template</span>");
+    expect(html).not.toContain(">custom</span>");
+  });
+
+  it("labels a template cron whose winning layer is a specialist default Built-in", async () => {
+    const { api } = fakeAgentsApi();
+    const empty = new Map<string, { layer: string }>();
+    const merged = {
+      env: empty,
+      tool: empty,
+      plugin: empty,
+      cron: new Map([["tpl-cron", { layer: "specialty-default" }]]),
+      marketplace: empty,
+    };
+    const html = await (
+      await get(
+        createAdminUIApp(
+          detailDeps({ agentsApi: api, resolveMerged: async () => merged }),
+        ),
+        `/admin/agents/${AGENT_ID}/automation`,
+      )
+    ).text();
+    const row = html
+      .slice(html.lastIndexOf("<tr", html.indexOf(">tpl-cron")))
+      .split("</tr>")[0];
+    expect(row).toContain('data-source="built-in">Built-in<');
+  });
+
+  it("falls back to the stored source when the merged template cannot be resolved", async () => {
+    const { api } = fakeAgentsApi();
+    const html = await allSectionsHtml(
+      createAdminUIApp(
+        detailDeps({
+          agentsApi: api,
+          resolveMerged: async () => {
+            throw new Error("boom");
+          },
+        }),
+      ),
+    );
+    expect(html.match(/data-source="template">Template</g)).toHaveLength(4);
+    expect(html.match(/data-source="custom">Custom</g)).toHaveLength(2);
   });
 
   it("shows no template UI when the agents API seam is not wired", async () => {
@@ -216,7 +295,7 @@ describe("detach / reattach (ATP-2.4)", () => {
 
     const res = await post(app, `/admin/agents/${AGENT_ID}/template/detach`);
     expect(res.status).toBe(302);
-    expect(res.headers.get("Location")).toContain(`/admin/agents/${AGENT_ID}`);
+    expect(res.headers.get("Location")).toBe(`/admin/agents/${AGENT_ID}`);
     expect(calls).toEqual([
       {
         path: `/agents/${AGENT_ID}/template/detach`,
@@ -240,6 +319,7 @@ describe("detach / reattach (ATP-2.4)", () => {
 
     const res = await post(app, `/admin/agents/${AGENT_ID}/template/reattach`);
     expect(res.status).toBe(302);
+    expect(res.headers.get("Location")).toBe(`/admin/agents/${AGENT_ID}`);
     expect(calls.map((c) => c.path)).toEqual([
       `/agents/${AGENT_ID}/template/reattach`,
     ]);
@@ -296,8 +376,30 @@ describe("reset to template (ATP-2.4)", () => {
   it("POST without kind/key resets everything", async () => {
     const { api, calls } = fakeAgentsApi();
     const app = createAdminUIApp(detailDeps({ agentsApi: api }));
-    await post(app, `/admin/agents/${AGENT_ID}/template/reset`);
+    const res = await post(app, `/admin/agents/${AGENT_ID}/template/reset`);
+    expect(res.headers.get("Location")).toBe(`/admin/agents/${AGENT_ID}`);
     expect(calls[0]?.body).toEqual({});
+  });
+
+  it("a per-item reset redirects to the section that owns the row", async () => {
+    const { api } = fakeAgentsApi();
+    const app = createAdminUIApp(detailDeps({ agentsApi: api }));
+    const cases: Array<[string, string]> = [
+      ["env", "/environment"],
+      ["tool", "/integrations"],
+      ["plugin", "/integrations"],
+      ["cron", "/automation"],
+    ];
+    for (const [kind, suffix] of cases) {
+      const res = await post(app, `/admin/agents/${AGENT_ID}/template/reset`, {
+        kind,
+        key: "k",
+      });
+      expect(res.status).toBe(302);
+      expect(res.headers.get("Location")).toBe(
+        `/admin/agents/${AGENT_ID}${suffix}`,
+      );
+    }
   });
 
   it("rejects an unknown kind without calling the API", async () => {
@@ -466,7 +568,7 @@ describe("agent Marketplaces card (TMK-3.1)", () => {
 
   async function card(): Promise<string> {
     const html = await (
-      await get(marketplaceApp(), `/admin/agents/${AGENT_ID}/extensions`)
+      await get(marketplaceApp(), `/admin/agents/${AGENT_ID}/integrations`)
     ).text();
     const start = html.indexOf('id="marketplaces-table"');
     return html.slice(start, html.indexOf("</table>", start));
@@ -503,7 +605,7 @@ describe("agent Marketplaces card (TMK-3.1)", () => {
 
   it("suggests template-sourced marketplace names for the plugin field, not tombstones", async () => {
     const html = await (
-      await get(marketplaceApp(), `/admin/agents/${AGENT_ID}/extensions`)
+      await get(marketplaceApp(), `/admin/agents/${AGENT_ID}/integrations`)
     ).text();
     const list = html.slice(html.indexOf('id="plugin-marketplaces"'));
     const datalist = list.slice(0, list.indexOf("</datalist>"));
@@ -514,27 +616,51 @@ describe("agent Marketplaces card (TMK-3.1)", () => {
   });
 });
 
-describe("apply template settings (manual sync)", () => {
-  const APPLY = `/admin/agents/${AGENT_ID}/template/apply-settings`;
+describe("sync with template (preview and apply)", () => {
+  const PREVIEW = `/admin/agents/${AGENT_ID}/template/sync`;
+  const zero = () => ({ created: 0, updated: 0, adopted: 0, deleted: 0 });
+  const PREVIEW_RESULT = {
+    agentId: AGENT_ID,
+    status: "reconciled" as const,
+    counts: {
+      env: { created: 2, updated: 0, adopted: 0, deleted: 0 },
+      tool: { ...zero(), updated: 3 },
+      plugin: { ...zero(), adopted: 4 },
+      cron: { ...zero(), deleted: 5 },
+      marketplace: zero(),
+    },
+    systemCrons: { created: 0, updated: 0, deleted: 0 },
+    conflicts: [{ kind: "cron", key: "nightly", reason: "cron_name_conflict" }],
+    toolsEmptyGuarded: false,
+    settings: [
+      {
+        key: "restrictSlackToMembers",
+        action: "apply",
+        agentValue: false,
+        templateValue: true,
+      },
+    ],
+    leftAlone: { env: 6, tool: 0, plugin: 0, cron: 0, marketplace: 0 },
+  };
 
   function setup(
     over: {
       detached?: boolean;
-      agentValue?: boolean;
-      templateValue?: boolean | null;
+      drift?: boolean;
       scope?: CallerScope;
+      noEngine?: boolean;
+      throws?: boolean;
+      warning?: string;
     } = {},
   ) {
-    const updates: Record<string, unknown>[] = [];
-    const resolveCalls: unknown[] = [];
-    const base = detailDeps({
-      agentsApi: fakeAgentsApi().api,
-      detached: over.detached,
-    });
-    const tv = over.templateValue === undefined ? true : over.templateValue;
+    const syncs: string[] = [];
+    const previews: string[] = [];
+    const fake = fakeAgentsApi();
+    const base = detailDeps({ agentsApi: fake.api, detached: over.detached });
+    const drift = over.drift === false ? [] : PREVIEW_RESULT.settings.slice();
     const deps = makeMockDeps({
       ...base,
-      agentsApi: fakeAgentsApi().api,
+      agentsApi: fake.api,
       ...(over.scope
         ? { callerScopeResolver: async () => over.scope as CallerScope }
         : {}),
@@ -542,129 +668,597 @@ describe("apply template settings (manual sync)", () => {
         ...base.agentService,
         getDetail: async (id: string) => {
           const detail = await base.agentService.getDetail(id);
+          // The agent still holds the value last applied from the template,
+          // so the template's differing value is an "apply".
           return (
             detail && {
               ...detail,
               accountId: "acct-1",
-              restrictSlackToMembers: over.agentValue ?? false,
+              templateApplied: { restrictSlackToMembers: false },
             }
           );
         },
-        updateFields: async (_id: string, fields: Record<string, unknown>) => {
-          updates.push(fields);
-          return (await base.agentService.getDetail(AGENT_ID)) as never;
-        },
       },
-      templateReconcile: {
-        resolveSettings: async (scope: unknown) => {
-          resolveCalls.push(scope);
-          return tv === null
-            ? {}
-            : { restrictSlackToMembers: tv, selfHosted: true };
-        },
-      } as never,
+      templateReconcile: over.noEngine
+        ? undefined
+        : ({
+            resolveSettings: async () =>
+              over.drift === false ? {} : { restrictSlackToMembers: true },
+            preview: async (id: string) => {
+              previews.push(id);
+              if (over.throws) throw new Error("preview boom");
+              return { ...PREVIEW_RESULT, settings: drift };
+            },
+            sync: async (id: string) => {
+              syncs.push(id);
+              if (over.throws) throw new Error("sync boom");
+              return {
+                ...PREVIEW_RESULT,
+                settings: drift,
+                ...(over.warning ? { warning: over.warning } : {}),
+              };
+            },
+          } as never),
     } as never);
-    return { app: createAdminUIApp(deps), updates, resolveCalls };
+    return { app: createAdminUIApp(deps), syncs, previews, calls: fake.calls };
   }
 
-  it("page shows note and button when values differ", async () => {
+  const asEmail = async (email: string) => ({
+    Cookie: `admin_session=${await makeSessionCookie(undefined, "sub", email, false)}`,
+  });
+  const scoped = (role: "owner" | "member", agentIds = [AGENT_ID]) =>
+    ({ kind: "scoped", accountId: "acct-1", agentIds, role }) as CallerScope;
+
+  it("the preview lists the changes per kind and writes nothing", async () => {
+    const { app, syncs, previews } = setup();
+    const res = await get(app, PREVIEW);
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    expect(html).toContain('data-kind="env"');
+    expect(html).toContain('data-kind="plugin"');
+    expect(html).toContain("Restrict Slack to members");
+    expect(html).toContain("cron_name_conflict");
+    expect(html).toContain('data-left-alone="6"');
+    expect(html).toContain("applied after");
+    expect(html).toContain(`action="${PREVIEW}"`);
+    expect(previews).toEqual([AGENT_ID]);
+    expect(syncs).toEqual([]);
+  });
+
+  it("the confirm applies the sync and returns to Overview with a banner", async () => {
+    const { app, syncs } = setup();
+    const res = await post(app, PREVIEW);
+    expect(res.status).toBe(302);
+    const loc = res.headers.get("Location") ?? "";
+    expect(loc).toContain(`/admin/agents/${AGENT_ID}`);
+    expect(loc).toContain("success=template_synced");
+    expect(syncs).toEqual([AGENT_ID]);
+    const page = await (await get(app, loc)).text();
+    expect(page).toContain("Synced with template.");
+  });
+
+  it("a sync whose workload update failed shows the warning next to the banner", async () => {
+    const warning =
+      "image updated, but reconciling the agent workload failed: cluster unreachable";
+    const { app, syncs } = setup({ warning });
+    const res = await post(app, PREVIEW);
+    expect(res.status).toBe(302);
+    const loc = res.headers.get("Location") ?? "";
+    expect(loc).toContain("success=template_synced");
+    expect(new URL(loc, "http://x").searchParams.get("warning")).toBe(warning);
+    expect(syncs).toEqual([AGENT_ID]);
+    const page = await (await get(app, loc)).text();
+    expect(page).toContain("Synced with template.");
+    expect(page).toContain("cluster unreachable");
+  });
+
+  it("a sync without a warning adds no warning to the redirect", async () => {
     const { app } = setup();
-    const html = await (
-      await get(app, `/admin/agents/${AGENT_ID}/configuration`)
-    ).text();
-    expect(html).toContain("template-setting-drift");
-    expect(html).toContain(APPLY);
+    const loc = (await post(app, PREVIEW)).headers.get("Location") ?? "";
+    expect(loc).not.toContain("warning=");
   });
 
-  it("page hides them when values match", async () => {
-    const { app } = setup({ agentValue: true });
-    const html = await (
-      await get(app, `/admin/agents/${AGENT_ID}/configuration`)
-    ).text();
-    expect(html).not.toContain(APPLY);
+  it("a detached agent can be synced and stays detached", async () => {
+    const { app, syncs, calls } = setup({ detached: true });
+    expect((await get(app, PREVIEW)).status).toBe(200);
+    expect((await post(app, PREVIEW)).status).toBe(302);
+    expect(syncs).toEqual([AGENT_ID]);
+    expect(calls).toEqual([]);
   });
 
-  it("page hides them when detached", async () => {
-    const { app } = setup({ detached: true });
-    const html = await (
-      await get(app, `/admin/agents/${AGENT_ID}/configuration`)
-    ).text();
-    expect(html).not.toContain(APPLY);
-  });
-
-  it("admin applies only allowlisted settings and is redirected with a confirmation", async () => {
-    const { app, updates } = setup();
-    const res = await post(app, APPLY);
-    expect(res.status).toBe(302);
-    expect(res.headers.get("Location")).toContain(
-      "success=template_settings_applied",
-    );
-    expect(updates).toEqual([{ restrictSlackToMembers: true }]);
-  });
-
-  it("owner of the agent's account can apply", async () => {
-    const { app, updates } = setup({
-      scope: {
-        kind: "scoped",
-        accountId: "acct-1",
-        agentIds: [AGENT_ID],
-        role: "owner",
-      },
+  for (const [name, scope, email] of [
+    ["owner", scoped("owner"), "owner@example.com"],
+    ["member", scoped("member"), "member@example.com"],
+  ] as const) {
+    it(`${name} of the agent can preview and sync`, async () => {
+      const { app, syncs } = setup({ scope });
+      const headers = await asEmail(email);
+      expect((await app.request(PREVIEW, { headers })).status).toBe(200);
+      const res = await app.request(PREVIEW, { method: "POST", headers });
+      expect(res.status).toBe(302);
+      expect(syncs).toEqual([AGENT_ID]);
     });
-    const ownerCookie = await makeSessionCookie(
-      undefined,
-      "sub",
-      "owner@example.com",
-      false,
-    );
-    const res = await app.request(APPLY, {
-      method: "POST",
-      headers: { Cookie: `admin_session=${ownerCookie}` },
+  }
+
+  it("a non-member gets 403 on both routes and nothing runs", async () => {
+    const { app, syncs, previews } = setup({
+      scope: scoped("member", ["other-agent"]),
     });
-    expect(res.status).toBe(302);
-    expect(updates).toEqual([{ restrictSlackToMembers: true }]);
+    const headers = await asEmail("stranger@example.com");
+    expect((await app.request(PREVIEW, { headers })).status).toBe(403);
+    expect(
+      (await app.request(PREVIEW, { method: "POST", headers })).status,
+    ).toBe(403);
+    expect(syncs).toEqual([]);
+    expect(previews).toEqual([]);
   });
 
-  it("member gets 403 and nothing is written", async () => {
-    const { app, updates } = setup({
-      scope: {
-        kind: "scoped",
-        accountId: "acct-1",
-        agentIds: [AGENT_ID],
-        role: "member",
-      },
-    });
-    const c = await makeSessionCookie(
-      undefined,
-      "sub",
-      "member@example.com",
-      false,
-    );
-    const res = await app.request(APPLY, {
-      method: "POST",
-      headers: { Cookie: `admin_session=${c}` },
-    });
-    expect(res.status).toBe(403);
-    expect(updates).toEqual([]);
-  });
-
-  it("unauthenticated is not allowed and nothing is written", async () => {
-    const { app, updates } = setup();
-    const res = await app.request(APPLY, { method: "POST" });
+  it("unauthenticated is not allowed and nothing runs", async () => {
+    const { app, syncs } = setup();
+    const res = await app.request(PREVIEW, { method: "POST" });
     expect([301, 302, 401, 403]).toContain(res.status);
     expect(res.status === 302 ? res.headers.get("Location") : "").not.toContain(
       "success=",
     );
-    expect(updates).toEqual([]);
+    expect(syncs).toEqual([]);
   });
 
-  it("a detached agent is not written", async () => {
-    const { app, updates } = setup({ detached: true });
-    const res = await post(app, APPLY);
-    expect(res.status).toBe(302);
-    expect(decodeURIComponent(res.headers.get("Location") ?? "")).toContain(
-      "detached",
+  it("a failed preview or sync logs the error with the agent id", async () => {
+    const { app, syncs, previews } = setup({ throws: true });
+    const spy = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const pre = await get(app, PREVIEW);
+      expect(pre.status).toBe(302);
+      expect(pre.headers.get("Location") ?? "").toContain("error=");
+      const res = await post(app, PREVIEW);
+      expect(res.status).toBe(302);
+      const loc = res.headers.get("Location") ?? "";
+      expect(loc).toContain("error=");
+      expect(loc).not.toContain("success=");
+      expect(previews).toEqual([AGENT_ID]);
+      expect(syncs).toEqual([AGENT_ID]);
+      const logged = spy.mock.calls.map((c) => ({
+        msg: String(c[0]),
+        err: c[1] as Error,
+      }));
+      const previewLog = logged.find((l) => l.msg.includes("preview failed"));
+      const syncLog = logged.find((l) => l.msg.includes("sync failed"));
+      expect(previewLog?.msg).toContain(AGENT_ID);
+      expect(previewLog?.err.message).toBe("preview boom");
+      expect(syncLog?.msg).toContain(AGENT_ID);
+      expect(syncLog?.err.message).toBe("sync boom");
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("without a template engine both routes are 404", async () => {
+    const { app } = setup({ noEngine: true });
+    expect((await get(app, PREVIEW)).status).toBe(404);
+    expect((await post(app, PREVIEW)).status).toBe(404);
+  });
+
+  it("the retired apply-settings route is gone", async () => {
+    const { app, syncs } = setup();
+    const res = await post(
+      app,
+      `/admin/agents/${AGENT_ID}/template/apply-settings`,
     );
-    expect(updates).toEqual([]);
+    expect(res.status).toBe(404);
+    expect(syncs).toEqual([]);
+  });
+
+  describe("card states", () => {
+    const card = async (o: Parameters<typeof setup>[0]) => {
+      const { app } = setup(o);
+      return (
+        await (await get(app, `/admin/agents/${AGENT_ID}`)).text()
+      ).toString();
+    };
+
+    it("following: sync, reset and stop-following; no apply-settings", async () => {
+      const html = await card({ drift: false });
+      expect(html).toContain(`href="${PREVIEW}"`);
+      expect(html).toContain("Sync with template");
+      expect(html).toContain(`href="/admin/agents/${AGENT_ID}/template/reset"`);
+      expect(html).toContain(`/admin/agents/${AGENT_ID}/template/detach`);
+      expect(html).toContain("Stop following template");
+      expect(html).not.toContain("apply-settings");
+      expect(html).not.toContain("template-setting-drift");
+    });
+
+    it("drifted: the card notes the differing settings and links to Sync", async () => {
+      const html = await card({ drift: true });
+      expect(html).toContain("template-setting-drift");
+      expect(html).toContain("Restrict Slack to members");
+      expect(html).not.toContain("apply-settings");
+    });
+
+    it("detached: sync and follow-again, no reset or stop-following", async () => {
+      const html = await card({ detached: true });
+      expect(html).toContain(`href="${PREVIEW}"`);
+      expect(html).toContain("Follow template again");
+      expect(html).toContain(`/admin/agents/${AGENT_ID}/template/reattach`);
+      expect(html).not.toContain("Stop following template");
+      expect(html).not.toContain(`/template/reset"`);
+    });
+  });
+
+  describe("reset to template", () => {
+    it("asks for confirmation first, then resets", async () => {
+      const { app, calls } = setup();
+      const page = await (
+        await get(app, `/admin/agents/${AGENT_ID}/template/reset`)
+      ).text();
+      expect(page).toContain(
+        `action="/admin/agents/${AGENT_ID}/template/reset"`,
+      );
+      expect(calls).toEqual([]);
+      const res = await post(app, `/admin/agents/${AGENT_ID}/template/reset`);
+      expect(res.status).toBe(302);
+      expect(calls.map((c) => c.path)).toEqual([
+        `/agents/${AGENT_ID}/template/reset`,
+      ]);
+    });
+
+    it("the confirm page is 403 for a non-member", async () => {
+      const { app } = setup({ scope: scoped("member", ["other-agent"]) });
+      const headers = await asEmail("stranger@example.com");
+      const res = await app.request(
+        `/admin/agents/${AGENT_ID}/template/reset`,
+        {
+          headers,
+        },
+      );
+      expect(res.status).toBe(403);
+    });
+  });
+});
+
+describe("agent Policy card Template/Custom labels (CFGUX-8.3)", () => {
+  const FIELDS = [
+    "autoPostReviews",
+    "allowSelfReview",
+    "cleanupMergedWorktrees",
+    "minConfidence",
+    "maxFindings",
+    "cleanupAfterDays",
+    "reviewRetentionDays",
+    "reviewOnRequest",
+  ];
+
+  function policyDeps(
+    templateApplied: Record<string, unknown> | null,
+    wired = true,
+  ) {
+    const base = detailDeps();
+    const { api } = fakeAgentsApi();
+    return makeMockDeps({
+      ...(wired ? { agentsApi: api } : {}),
+      agentService: {
+        ...base.agentService,
+        getDetail: (async () => ({
+          ...(await base.agentService.getDetail(AGENT_ID)),
+          autoPostReviews: true,
+          allowSelfReview: false,
+          cleanupMergedWorktrees: true,
+          minConfidence: 40,
+          maxFindings: 5,
+          cleanupAfterDays: 14,
+          reviewRetentionDays: 30,
+          reviewOnRequest: true,
+          templateApplied,
+        })) as never,
+      },
+    });
+  }
+
+  const labelOf = (html: string, key: string) =>
+    new RegExp(`data-policy-source="(\\w+)" data-policy-field="${key}"`).exec(
+      html,
+    )?.[1];
+
+  it("shows Template when a field equals its recorded value and Custom otherwise", async () => {
+    const html = await (
+      await get(
+        createAdminUIApp(
+          policyDeps({
+            autoPostReviews: true, // equal: Template
+            minConfidence: 90, // agent has 40: Custom
+            maxFindings: 5, // equal: Template
+          }),
+        ),
+        `/admin/agents/${AGENT_ID}/policy`,
+      )
+    ).text();
+    expect(labelOf(html, "autoPostReviews")).toBe("template");
+    expect(labelOf(html, "maxFindings")).toBe("template");
+    expect(labelOf(html, "minConfidence")).toBe("custom");
+    // Never recorded by the template: Custom.
+    expect(labelOf(html, "allowSelfReview")).toBe("custom");
+    for (const f of FIELDS) expect(labelOf(html, f)).toBeDefined();
+    expect(html).toContain(">Template</span>");
+    expect(html).toContain(">Custom</span>");
+  });
+
+  it("labels every field Custom when there is no applied record", async () => {
+    const html = await (
+      await get(
+        createAdminUIApp(policyDeps(null)),
+        `/admin/agents/${AGENT_ID}/policy`,
+      )
+    ).text();
+    for (const f of FIELDS) expect(labelOf(html, f)).toBe("custom");
+  });
+
+  it("shows no labels when templates are not available", async () => {
+    const html = await (
+      await get(
+        createAdminUIApp(policyDeps({ minConfidence: 40 }, false)),
+        `/admin/agents/${AGENT_ID}/policy`,
+      )
+    ).text();
+    expect(html).not.toContain("data-policy-source");
+  });
+});
+
+describe("agent repos card Template/Custom labels (CFGUX-8.4)", () => {
+  function repoDeps(templateApplied: Record<string, unknown> | null) {
+    const base = detailDeps();
+    const { api } = fakeAgentsApi();
+    return makeMockDeps({
+      agentsApi: api,
+      agentService: {
+        ...base.agentService,
+        getDetail: (async () => ({
+          ...(await base.agentService.getDetail(AGENT_ID)),
+          repos: ["acme/app", "acme/mine"],
+          templateApplied,
+        })) as never,
+      },
+    });
+  }
+
+  const labelOf = (html: string, repo: string) =>
+    new RegExp(`data-repo-source="(\\w+)" data-repo="${repo}"`).exec(html)?.[1];
+
+  it("labels a repo in the applied list Template and any other Custom", async () => {
+    const html = await (
+      await get(
+        createAdminUIApp(repoDeps({ repos: ["acme/app"] })),
+        `/admin/agents/${AGENT_ID}/environment`,
+      )
+    ).text();
+    expect(labelOf(html, "acme/app")).toBe("template");
+    expect(labelOf(html, "acme/mine")).toBe("custom");
+  });
+
+  it("labels every repo Custom with no applied record", async () => {
+    const html = await (
+      await get(
+        createAdminUIApp(repoDeps(null)),
+        `/admin/agents/${AGENT_ID}/environment`,
+      )
+    ).text();
+    expect(labelOf(html, "acme/app")).toBe("custom");
+    expect(labelOf(html, "acme/mine")).toBe("custom");
+  });
+});
+
+describe("agent image card Template/Custom label (CFGUX-8.5)", () => {
+  const images = [
+    {
+      id: "img-1",
+      registryHost: "ghcr.io",
+      repository: "acme/agent",
+      tag: "1.0",
+      digest: "sha256:a",
+      platformBaseVersion: null,
+    },
+  ];
+
+  function imageDeps(
+    imageId: string | null,
+    templateApplied: Record<string, unknown> | null,
+  ) {
+    const base = detailDeps();
+    const api = async (path: string) =>
+      path.endsWith("/images")
+        ? Response.json({ images })
+        : Response.json({ ok: true });
+    return makeMockDeps({
+      agentsApi: api,
+      agentService: {
+        ...base.agentService,
+        getDetail: (async () => ({
+          ...(await base.agentService.getDetail(AGENT_ID)),
+          accountId: "acct-1",
+          imageId,
+          templateApplied,
+        })) as never,
+      },
+    });
+  }
+
+  const labelOf = (html: string) =>
+    /data-image-source="(\w+)"/.exec(
+      html.slice(html.indexOf('id="agent-image-card"')),
+    )?.[1];
+  const page = async (deps: ReturnType<typeof imageDeps>) =>
+    (
+      await get(createAdminUIApp(deps), `/admin/agents/${AGENT_ID}/environment`)
+    ).text();
+
+  it("shows Template while the agent still holds the image the template applied", async () => {
+    const html = await page(imageDeps("img-1", { imageId: "img-1" }));
+    expect(labelOf(html)).toBe("template");
+  });
+
+  it("shows Custom for another image, the platform default or no record", async () => {
+    expect(labelOf(await page(imageDeps("img-1", { imageId: "img-9" })))).toBe(
+      "custom",
+    );
+    expect(labelOf(await page(imageDeps(null, { imageId: "img-1" })))).toBe(
+      "custom",
+    );
+    expect(labelOf(await page(imageDeps("img-1", null)))).toBe("custom");
+  });
+});
+
+describe("agent services card Template/Custom label (CFGUX-8.6)", () => {
+  const pinned = { db: { image: "ghcr.io/acme/db@sha256:abc" } };
+
+  function servicesDeps(
+    services: Record<string, unknown> | null,
+    templateApplied: Record<string, unknown> | null,
+  ) {
+    const base = detailDeps();
+    return makeMockDeps({
+      agentsApi: async () => Response.json({ ok: true }),
+      agentService: {
+        ...base.agentService,
+        getDetail: (async () => ({
+          ...(await base.agentService.getDetail(AGENT_ID)),
+          accountId: "acct-1",
+          services,
+          templateApplied,
+        })) as never,
+      },
+    });
+  }
+
+  const labelOf = (html: string) =>
+    /data-services-source="(\w+)"/.exec(
+      html.slice(html.indexOf('id="agent-services-card"')),
+    )?.[1];
+  const page = async (deps: ReturnType<typeof servicesDeps>) =>
+    (
+      await get(createAdminUIApp(deps), `/admin/agents/${AGENT_ID}/environment`)
+    ).text();
+
+  it("shows Template while the agent still holds the services the template applied", async () => {
+    const html = await page(servicesDeps(pinned, { services: { ...pinned } }));
+    expect(labelOf(html)).toBe("template");
+  });
+
+  it("shows Custom for changed or cleared services, or no record", async () => {
+    expect(
+      labelOf(await page(servicesDeps(pinned, { services: { other: {} } }))),
+    ).toBe("custom");
+    expect(labelOf(await page(servicesDeps(null, { services: pinned })))).toBe(
+      "custom",
+    );
+    expect(labelOf(await page(servicesDeps(pinned, null)))).toBe("custom");
+  });
+});
+
+describe("agent allowlist cards Template/Custom labels (CFGUX-10.1)", () => {
+  function allowlistDeps(
+    templateApplied: Record<string, unknown> | null,
+    wired = true,
+  ) {
+    const base = detailDeps();
+    const { api } = fakeAgentsApi();
+    return makeMockDeps({
+      ...(wired ? { agentsApi: api } : {}),
+      agentService: {
+        ...base.agentService,
+        getDetail: (async () => ({
+          ...(await base.agentService.getDetail(AGENT_ID)),
+          reviewAuthorAllowlist: ["octocat", "hubot"],
+          patchAuthorAllowlist: ["octocat"],
+          templateApplied,
+        })) as never,
+      },
+    });
+  }
+
+  const labelOf = (html: string, key: string) =>
+    new RegExp(`data-policy-source="(\\w+)" data-policy-field="${key}"`).exec(
+      html,
+    )?.[1];
+  const page = async (deps: ReturnType<typeof allowlistDeps>) =>
+    (
+      await get(createAdminUIApp(deps), `/admin/agents/${AGENT_ID}/access`)
+    ).text();
+
+  it("shows Template for a list equal to its recorded list and Custom otherwise", async () => {
+    const html = await page(
+      allowlistDeps({
+        reviewAuthorAllowlist: ["octocat"], // agent differs: Custom
+        patchAuthorAllowlist: ["octocat"], // equal: Template
+      }),
+    );
+    expect(labelOf(html, "reviewAuthorAllowlist")).toBe("custom");
+    expect(labelOf(html, "patchAuthorAllowlist")).toBe("template");
+  });
+
+  it("shows Template for the review list when it equals the record", async () => {
+    const html = await page(
+      allowlistDeps({ reviewAuthorAllowlist: ["octocat", "hubot"] }),
+    );
+    expect(labelOf(html, "reviewAuthorAllowlist")).toBe("template");
+    // Never recorded: Custom.
+    expect(labelOf(html, "patchAuthorAllowlist")).toBe("custom");
+  });
+
+  it("labels both Custom with no applied record, and shows none without templates", async () => {
+    const html = await page(allowlistDeps(null));
+    expect(labelOf(html, "reviewAuthorAllowlist")).toBe("custom");
+    expect(labelOf(html, "patchAuthorAllowlist")).toBe("custom");
+    const plain = await page(
+      allowlistDeps({ patchAuthorAllowlist: ["octocat"] }, false),
+    );
+    expect(plain).not.toContain("data-policy-source");
+  });
+});
+
+describe("agent members card Template/Custom labels (CFGUX-10.2)", () => {
+  function memberDeps(
+    templateApplied: Record<string, unknown> | null,
+    wired = true,
+  ) {
+    const base = detailDeps();
+    const { api } = fakeAgentsApi();
+    const now = new Date();
+    return makeMockDeps({
+      ...(wired ? { agentsApi: api } : {}),
+      agentMemberService: {
+        ...base.agentMemberService,
+        listByAgentId: (async () => [
+          { id: "m1", email: "a@example.com", createdAt: now },
+          { id: "m2", email: "mine@example.com", createdAt: now },
+        ]) as never,
+      },
+      agentService: {
+        ...base.agentService,
+        getDetail: (async () => ({
+          ...(await base.agentService.getDetail(AGENT_ID)),
+          templateApplied,
+        })) as never,
+      },
+    });
+  }
+
+  const labelOf = (html: string, email: string) =>
+    new RegExp(`data-member-source="(\\w+)" data-member="${email}"`).exec(
+      html,
+    )?.[1];
+  const page = async (deps: ReturnType<typeof memberDeps>) =>
+    (
+      await get(createAdminUIApp(deps), `/admin/agents/${AGENT_ID}/access`)
+    ).text();
+
+  it("labels a member in the applied list Template and any other Custom", async () => {
+    const html = await page(memberDeps({ members: ["a@example.com"] }));
+    expect(labelOf(html, "a@example.com")).toBe("template");
+    expect(labelOf(html, "mine@example.com")).toBe("custom");
+  });
+
+  it("labels every member Custom with no record, and none without templates", async () => {
+    const html = await page(memberDeps(null));
+    expect(labelOf(html, "a@example.com")).toBe("custom");
+    const plain = await page(memberDeps({ members: ["a@example.com"] }, false));
+    expect(plain).not.toContain("data-member-source");
   });
 });

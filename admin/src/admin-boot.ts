@@ -43,12 +43,19 @@ import {
 import * as Sentry from "@sentry/bun";
 import { sentry } from "@sentry/hono/bun";
 import { Hono } from "hono";
+import { AllowedServiceAdder } from "./account-allowed-services.ts";
 import { createAccountCreatedNotifier } from "./account-created-notifier.ts";
+import { AccountImageRegistration } from "./account-image-registration.ts";
+import {
+  AccountImageService,
+  AccountRegistryService,
+} from "./account-images.ts";
 import { AccountInviteService } from "./account-invites.ts";
 import { AccountLifecycle } from "./account-lifecycle.ts";
 import { AccountMemberService } from "./account-members.ts";
 import { AccountOnboardingService } from "./account-onboarding.ts";
 import { AccountRepoLookupService } from "./account-repo-lookup.ts";
+import { AccountServiceAllowlist } from "./account-service-allowlist.ts";
 import { AccountTrialExpirySweeper } from "./account-trial-expiry-sweeper.ts";
 import { AccountTrialWarningSweeper } from "./account-trial-warning-sweeper.ts";
 import { AccountService } from "./accounts.ts";
@@ -60,6 +67,8 @@ import {
   DEFAULT_PORT,
   DEFAULT_TRIAL_EXPIRY_WARNING_SWEEP_INTERVAL_MS,
   isAnthropicFederationEnabled,
+  platformCredentialRouteUrls,
+  resolveStartupReconcileMode,
   resolveTrialExpiryWarningDays,
   runMigrations,
 } from "./admin-boot-config.ts";
@@ -79,6 +88,7 @@ import { createAdminUIApp } from "./admin-ui.ts";
 import { AgentAskService } from "./agent-ask.ts";
 import { parseAgentAskConfig } from "./agent-ask-config.ts";
 import { AgentChatTokenService } from "./agent-chat-tokens.ts";
+import { AgentCredentialRouteService } from "./agent-credential-routes.ts";
 import { AgentCronJobService } from "./agent-cron-jobs.ts";
 import { AgentCronRunStatsService } from "./agent-cron-run-stats.ts";
 import { AgentCronRunService } from "./agent-cron-runs.ts";
@@ -89,11 +99,14 @@ import {
   dropCoveredLegacyGitHubAppEnv,
 } from "./agent-github-apps.ts";
 import { AgentGitHubInstallationsService } from "./agent-github-installations.ts";
+import { agentImageApplier } from "./agent-image-assignment.ts";
 import { AgentMarketplaceService } from "./agent-marketplaces.ts";
-import { AgentCredentialRouteService } from "./agent-credential-routes.ts";
 import { AgentMcpServerService } from "./agent-mcp-servers.ts";
 import { AgentMemberService } from "./agent-members.ts";
 import { AgentPluginService } from "./agent-plugins.ts";
+import { AgentRuntimeCredentialService } from "./agent-runtime-credentials.ts";
+import { agentServicesApplier } from "./agent-services-assignment.ts";
+import { AgentServicesPreparer } from "./agent-services-preparer.ts";
 import { AgentTemplateReconcileService } from "./agent-template-reconcile.ts";
 import { AgentTemplateService } from "./agent-templates.ts";
 import { AgentTokenService } from "./agent-tokens.ts";
@@ -120,6 +133,11 @@ import {
 import { parseChatCredentialConfig } from "./chat-credential-config.ts";
 import { HttpChatServiceProvisioningClient } from "./chat-service-provisioning-client.ts";
 import { SystemClock } from "./clock.ts";
+import {
+  consoleOriginCheck,
+  parseConsoleOriginMode,
+  warnRetiredSecurityModes,
+} from "./console-origin-check.ts";
 import { CronRunNowService } from "./cron-run-now.ts";
 import { parseCronRunNowConfig } from "./cron-run-now-config.ts";
 import { isDevAuthAllowed } from "./dev-auth-guard.ts";
@@ -160,6 +178,7 @@ import { PrincipalLookupService } from "./principal-lookup.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
 import { isPushEnabled } from "./push-sender.ts";
 import { PushService } from "./push-service.ts";
+import { resolveDigest } from "./registry-client.ts";
 import { parseRepoAccessConfig } from "./repo-access-config.ts";
 import { parseSelfServeConfig } from "./self-serve-config.ts";
 import { SlackConfigTokenService } from "./slack-config-token.ts";
@@ -168,7 +187,10 @@ import { SpecialtyTypes } from "./specialty-types.ts";
 import { runStartupPolicyReconcile } from "./startup-policy-reconcile.ts";
 import { runTemplateSeed } from "./template-seed.ts";
 import { createTimezoneResolver } from "./timezone-resolver.ts";
-import { makeStrictTokenCrypto, makeTokenCrypto } from "./token-crypto.ts";
+import {
+  makeSecretTokenCrypto,
+  makeStrictTokenCrypto,
+} from "./token-crypto.ts";
 import { createToolsTokenGuard } from "./tools-token-policy.ts";
 import {
   resolveTrialExpirySweepIntervalMs,
@@ -239,12 +261,30 @@ export async function startAdmin(
   // GithubRepoRefresher (writes) so both see the same store.
   const githubRepoCache = new GitHubRepoCacheService(prisma);
 
+  const accountServiceAllowlist = new AccountServiceAllowlist(prisma);
+
   // Construct TokenCrypto — reads SHIPWRIGHT_ENCRYPTION_KEY at call time
-  const crypto = makeTokenCrypto();
+  const crypto = makeSecretTokenCrypto();
+
+  const registryCrypto = makeStrictTokenCrypto();
+  const accountRegistryService = registryCrypto
+    ? new AccountRegistryService(prisma, registryCrypto)
+    : null;
+  const accountImageService = new AccountImageService(prisma);
+
+  const allowedServiceAdder = new AllowedServiceAdder({
+    prisma,
+    allowlist: accountServiceAllowlist,
+    crypto: registryCrypto ?? crypto,
+    fetch: (url, init) => fetch(url, init),
+  });
 
   // Construct all services with injected deps
-  const agentService = new AgentService(prisma);
   const anthropicFederationEnabled = isAnthropicFederationEnabled(process.env);
+  const agentService = new AgentService(prisma, undefined, undefined, {
+    crypto,
+    anthropicFederationEnabled,
+  });
   const agentEnvService = new AgentEnvService(
     prisma,
     crypto,
@@ -264,11 +304,10 @@ export async function startAdmin(
     SystemClock(),
     mcpOAuthTokenResolver,
   );
-  const agentCredentialRouteService = new AgentCredentialRouteService(
+  const agentRuntimeCredentialService = new AgentRuntimeCredentialService(
     prisma,
     crypto,
     SystemClock(),
-    agentEnvService,
   );
   // Extension-supplied specialty defaults (crons/tools/plugins), consulted by
   // the cron reconcile and create-time seeding before the built-in type.
@@ -293,8 +332,13 @@ export async function startAdmin(
   const agentCronRunService = new AgentCronRunService(prisma);
   const agentToolService = new AgentToolService(prisma);
   const agentTokenService = new AgentTokenService(prisma);
+  // New and rotated tools tokens go to the runtime-only record, which is also
+  // the only place they are read from. The env bundle is read only to adopt a
+  // still-valid leftover token into the record instead of minting a second.
   const toolsTokenService = new AgentToolsTokenService(
     agentTokenService,
+    agentRuntimeCredentialService,
+    console,
     agentEnvService,
   );
   const agentPluginService = new AgentPluginService(prisma);
@@ -323,6 +367,18 @@ export async function startAdmin(
     process.env,
   );
 
+  // Credential routes. Platform routes (task-store, admin, chat) are generated
+  // per agent while its group is switched on, pointing at the same URLs the
+  // provisioner gives the agent pods.
+  const agentCredentialRouteService = new AgentCredentialRouteService(
+    prisma,
+    crypto,
+    SystemClock(),
+    agentEnvService,
+    { urls: platformCredentialRouteUrls(process.env, serviceIntegrations) },
+    agentRuntimeCredentialService,
+  );
+
   // Real K8s provisioner when SHIPWRIGHT_K8S_PROVISIONING=enabled, else Noop.
   const provisioner = buildProvisioner(
     process.env,
@@ -330,6 +386,8 @@ export async function startAdmin(
     prisma,
     serviceIntegrations,
   );
+  // Resolved here so an invalid value fails boot like other provisioner config.
+  const startupReconcileMode = resolveStartupReconcileMode(process.env);
 
   // Read config values at call time (no module-level env reads)
   const sessionSecret = process.env.SHIPWRIGHT_SESSION_SECRET ?? "";
@@ -526,6 +584,9 @@ export async function startAdmin(
     extensions,
     extensionContext,
   );
+  templateReconcileService.setPhaseMethodologyPort(
+    resolvedExtensions.agentPhaseMethodologyService,
+  );
 
   // Reassigned below, after Bun.serve() + registerGracefulShutdown() run —
   // the /health/ready handler only calls this at request time (well after
@@ -560,6 +621,20 @@ export async function startAdmin(
             select: { accountId: true },
           })
         )?.accountId ?? null,
+    }),
+  );
+
+  // Same-origin check for the console's cookie-authenticated unsafe requests
+  // (enforced by default; SHIPWRIGHT_ADMIN_CONSOLE_ORIGIN_CHECK). After the
+  // audit middleware so an enforced refusal is recorded as denied.
+  warnRetiredSecurityModes(process.env, console.warn);
+  root.use(
+    "/admin/*",
+    consoleOriginCheck({
+      mode: parseConsoleOriginMode(
+        process.env.SHIPWRIGHT_ADMIN_CONSOLE_ORIGIN_CHECK,
+      ),
+      appBaseUrl: process.env.SHIPWRIGHT_ADMIN_APP_BASE_URL,
     }),
   );
 
@@ -621,12 +696,45 @@ export async function startAdmin(
     access: githubAccess,
     openWork: resolvedExtensions.openWork,
   });
+  // CFGUX-8.6: template services go through the agent API's services pipeline.
+  const templateServicesPreparer = new AgentServicesPreparer({ prisma });
   const templateService = new AgentTemplateService(
     prisma,
     crypto,
     specialtyRegistry,
     templateReconcileService,
+    resolvedExtensions.agentPhaseMethodologyService,
+    accountImageService,
+    templateServicesPreparer,
   );
+  // CFGUX-8.5: Sync assigns a template image through the agent image service.
+  templateReconcileService.setImageApplier(
+    agentImageApplier({ agentService, provisioner }),
+  );
+  templateReconcileService.setServicesApplier(
+    agentServicesApplier({
+      agentService,
+      servicesPreparer: templateServicesPreparer,
+      provisioner,
+    }),
+  );
+  const accountImagesDeps = accountRegistryService
+    ? {
+        registries: accountRegistryService,
+        images: accountImageService,
+        registration: new AccountImageRegistration({
+          registries: accountRegistryService,
+          images: accountImageService,
+          resolveDigest,
+          fetch: (url, init) => fetch(url, init),
+        }),
+        sessionSecret,
+        adminApiKeys,
+        isAdminSession: isAdminSessionFn,
+        agentTokenService,
+        callerScopeResolver,
+      }
+    : null;
   // GLC-2.4: the github-enterprise Refresh action marks the cache stale (DB
   // only). It asks the refresher (created further down) to re-discover through
   // this hook.
@@ -637,152 +745,175 @@ export async function startAdmin(
     stalenessCapMs: githubRefreshConfig.stalenessCapMs,
     onMarked: () => invalidateGithubDiscovery(),
   });
-  const { adminApiApp, githubEnterpriseApp } = mountPlatformApis(root, {
-    runtime: {
-      agentEnvService,
-      agentGitHubAppService,
-      agentCronJobService,
-      agentService,
-      agentPluginService,
-      agentMarketplaceService,
-      ...(resolvedExtensions.agentPhaseMethodologyService
-        ? {
-            agentPhaseMethodologyService:
-              resolvedExtensions.agentPhaseMethodologyService,
-          }
-        : {}),
-      sessionSecret,
-      adminApiKeys,
-      isAdminSession: isAdminSessionFn,
-      toolsTokenPolicy: resolvedExtensions.toolsTokenPolicy,
-      agentTokenService,
-      anthropicFederationEnabled,
-      repoAccessCheckEnabled: repoAccessConfig.enabled,
-    },
-    adminApi: {
-      ...(resolvedExtensions.openWork
-        ? { openWork: resolvedExtensions.openWork }
-        : {}),
-      githubInstallationRepos,
-      githubSync,
-      agentService,
-      agentEnvService,
-      agentGitHubAppService,
-      agentMcpServerService,
-      agentCredentialRouteService,
-      ...(mcpOAuthConnectService ? { mcpOAuthConnectService } : {}),
-      agentCronJobService,
-      agentCronRunService,
-      agentCronRunStatsService,
-      agentToolService,
-      agentTokenService,
-      agentPluginService,
-      agentMarketplaceService,
-      agentMemberService,
-      callerScopeResolver,
-      specialtyRegistry,
-      specialtyDefaults,
-      agentChatTokenService,
-      agentGitHubInstallationsService,
-      prisma,
-      provisioner,
-      serviceIntegrations,
-      chatService: deletionChatService,
-      slack: slackClient,
-      decrypt: crypto.decrypt,
-      slackConfigTokens,
-      agentTemplateReconcileService: templateReconcileService,
-      toolsTokenService,
-      sessionSecret,
-      adminApiKeys,
-      isAdminSession: isAdminSessionFn,
-      toolsTokenPolicy: resolvedExtensions.toolsTokenPolicy,
-      sentryClient: process.env.SENTRY_DSN ? Sentry : undefined,
-      pool: adminPool,
-      selfServe,
-      anthropicFederationEnabled,
-      podServiceAccountEnabled: parsePodServiceAccountConfig(process.env)
-        .enabled,
-      chatCredentialsEnabled: parseChatCredentialConfig(process.env).enabled,
-      ...(chatCredentialsClient
-        ? { chatCredentials: chatCredentialsClient }
-        : {}),
-      agentAsk: {
-        config: agentAskConfig,
-        store: new AgentAskService(prisma),
-      },
-      cronRunNow: {
-        config: cronRunNowConfig,
-        store: new CronRunNowService(prisma),
-      },
-      ...(chatClient ? { chatClient } : {}),
-      ...resolvedExtensions.apiDeps,
-    },
-    doc: {
-      env: process.env,
-      auth: createAdminAuthFactory({
+  const { adminApiApp, githubEnterpriseApp, accountImagesApp } =
+    mountPlatformApis(root, {
+      runtime: {
+        agentEnvService,
+        agentGitHubAppService,
+        agentCronJobService,
+        agentService,
+        agentPluginService,
+        agentMarketplaceService,
+        ...(resolvedExtensions.agentPhaseMethodologyService
+          ? {
+              agentPhaseMethodologyService:
+                resolvedExtensions.agentPhaseMethodologyService,
+            }
+          : {}),
         sessionSecret,
-        agentTokenService,
         adminApiKeys,
         isAdminSession: isAdminSessionFn,
-      })({ agentMemberService, callerScopeResolver }),
-    },
-    accounts: {
-      accountService: new AccountService(prisma),
-      accountLifecycle,
-      selfServe,
-      sessionSecret,
-      adminApiKeys,
-      isAdminSession: isAdminSessionFn,
-      agentTokenService,
-    },
-    principals: {
-      lookup: new PrincipalLookupService(prisma),
-      sessionSecret,
-      adminApiKeys,
-      isAdminSession: isAdminSessionFn,
-      agentTokenService,
-    },
-    auditEvents: {
-      reader: new AuditEventReader(prisma),
-      sessionSecret,
-      adminApiKeys,
-      isAdminSession: isAdminSessionFn,
-      agentTokenService,
-    },
-    accountRepoLookup: {
-      lookup: new AccountRepoLookupService(prisma),
-      sessionSecret,
-      adminApiKeys,
-      isAdminSession: isAdminSessionFn,
-      agentTokenService,
-    },
-    templates: {
-      templateService,
-      callerScopeResolver,
-      sessionSecret,
-      adminApiKeys,
-      isAdminSession: isAdminSessionFn,
-      agentTokenService,
-    },
-    githubEnterprise: {
-      refreshAction: githubRefreshAction,
-      uninstall: {
-        agents: new PrismaInstallationAgents(prisma),
-        audit: new PrismaInstallationAudit(prisma),
+        toolsTokenPolicy: resolvedExtensions.toolsTokenPolicy,
+        runtimeTokenPolicy: resolvedExtensions.runtimeTokenPolicy,
+        agentTokenService,
+        anthropicFederationEnabled,
+        repoAccessCheckEnabled: repoAccessConfig.enabled,
+      },
+      adminApi: {
+        accountImageService,
+        accountImageListService: accountImageService,
+        ...(accountRegistryService ? { accountRegistryService } : {}),
         ...(resolvedExtensions.openWork
           ? { openWork: resolvedExtensions.openWork }
           : {}),
+        githubInstallationRepos,
+        githubSync,
+        agentService,
+        agentEnvService,
+        agentGitHubAppService,
+        agentMcpServerService,
+        agentMcpServerStatusService: agentMcpServerService,
+        agentCredentialRouteService,
+        agentRuntimeCredentialService,
+        ...(mcpOAuthConnectService ? { mcpOAuthConnectService } : {}),
+        agentCronJobService,
+        agentCronRunService,
+        agentCronRunStatsService,
+        agentToolService,
+        agentTokenService,
+        agentPluginService,
+        agentMarketplaceService,
+        agentMemberService,
+        callerScopeResolver,
+        specialtyRegistry,
+        specialtyDefaults,
+        agentChatTokenService,
+        agentGitHubInstallationsService,
+        prisma,
+        agentServices: new AgentServicesPreparer({ prisma }),
+        provisioner,
+        serviceIntegrations,
+        chatService: deletionChatService,
+        slack: slackClient,
+        decrypt: crypto.decrypt,
+        slackConfigTokens,
+        agentTemplateReconcileService: templateReconcileService,
+        toolsTokenService,
+        sessionSecret,
+        adminApiKeys,
+        isAdminSession: isAdminSessionFn,
+        toolsTokenPolicy: resolvedExtensions.toolsTokenPolicy,
+        runtimeTokenPolicy: resolvedExtensions.runtimeTokenPolicy,
+        sentryClient: process.env.SENTRY_DSN ? Sentry : undefined,
+        pool: adminPool,
+        selfServe,
+        anthropicFederationEnabled,
+        podServiceAccountEnabled: parsePodServiceAccountConfig(process.env)
+          .enabled,
+        chatCredentialsEnabled: parseChatCredentialConfig(process.env).enabled,
+        ...(chatCredentialsClient
+          ? { chatCredentials: chatCredentialsClient }
+          : {}),
+        agentAsk: {
+          config: agentAskConfig,
+          store: new AgentAskService(prisma),
+        },
+        cronRunNow: {
+          config: cronRunNowConfig,
+          store: new CronRunNowService(prisma),
+        },
+        ...(chatClient ? { chatClient } : {}),
+        ...resolvedExtensions.apiDeps,
       },
-      appService: githubEnterpriseAppService,
-      agentService,
-      agentGitHubAppService,
-      sessionSecret,
-      adminApiKeys,
-      isAdminSession: isAdminSessionFn,
-      agentTokenService,
-    },
-  });
+      doc: {
+        env: process.env,
+        auth: createAdminAuthFactory({
+          sessionSecret,
+          agentTokenService,
+          adminApiKeys,
+          isAdminSession: isAdminSessionFn,
+        })({ agentMemberService, callerScopeResolver }),
+      },
+      accounts: {
+        accountService: new AccountService(prisma),
+        accountLifecycle,
+        selfServe,
+        sessionSecret,
+        adminApiKeys,
+        isAdminSession: isAdminSessionFn,
+        agentTokenService,
+      },
+      principals: {
+        lookup: new PrincipalLookupService(prisma),
+        sessionSecret,
+        adminApiKeys,
+        isAdminSession: isAdminSessionFn,
+        agentTokenService,
+      },
+      auditEvents: {
+        reader: new AuditEventReader(prisma),
+        callerScopeResolver,
+        sessionSecret,
+        adminApiKeys,
+        isAdminSession: isAdminSessionFn,
+        agentTokenService,
+      },
+      // Registry credentials need the strict key: without it these routes stay
+      // unmounted rather than storing a pull credential in plain text.
+      ...(accountImagesDeps ? { accountImages: accountImagesDeps } : {}),
+      accountAllowedServices: {
+        allowlist: accountServiceAllowlist,
+        adder: allowedServiceAdder,
+        callerScopeResolver,
+        sessionSecret,
+        adminApiKeys,
+        isAdminSession: isAdminSessionFn,
+        agentTokenService,
+      },
+      accountRepoLookup: {
+        lookup: new AccountRepoLookupService(prisma),
+        sessionSecret,
+        adminApiKeys,
+        isAdminSession: isAdminSessionFn,
+        agentTokenService,
+      },
+      templates: {
+        templateService,
+        callerScopeResolver,
+        sessionSecret,
+        adminApiKeys,
+        isAdminSession: isAdminSessionFn,
+        agentTokenService,
+      },
+      githubEnterprise: {
+        refreshAction: githubRefreshAction,
+        uninstall: {
+          agents: new PrismaInstallationAgents(prisma),
+          audit: new PrismaInstallationAudit(prisma),
+          ...(resolvedExtensions.openWork
+            ? { openWork: resolvedExtensions.openWork }
+            : {}),
+        },
+        appService: githubEnterpriseAppService,
+        agentService,
+        agentGitHubAppService,
+        callerScopeResolver,
+        sessionSecret,
+        adminApiKeys,
+        isAdminSession: isAdminSessionFn,
+        agentTokenService,
+      },
+    });
 
   // 3c. Extension API routes — after every platform API, before the admin UI
   //     (same no-shadowing rule as the admin CRUD API above).
@@ -795,6 +926,7 @@ export async function startAdmin(
       agentTokenService,
       adminApiKeys,
       extensionRules: resolvedExtensions.toolsTokenPolicy,
+      runtimeRules: resolvedExtensions.runtimeTokenPolicy,
     }),
   );
   mountRouteContributions(root, resolvedExtensions.apiRoutes);
@@ -819,6 +951,7 @@ export async function startAdmin(
 
   const adminUIApp = createAdminUIApp({
     prisma: prisma as never,
+    auditEvents: new AuditEventReader(prisma),
     agentEnvService,
     agentGitHubAppService,
     agentCronJobService,
@@ -827,6 +960,8 @@ export async function startAdmin(
     agentPluginService,
     agentMarketplaceService,
     agentMcpServerService,
+    agentCredentialRouteService,
+    agentRuntimeCredentialService,
     ...(mcpOAuthConnectService && mcpOAuthStore
       ? {
           mcpOAuthConnectService,
@@ -843,6 +978,15 @@ export async function startAdmin(
     specialtyDefaults,
     pageHelp: collectPageHelp(extensions),
     templateService,
+    accountImageService,
+    allowedServices: {
+      allowlist: accountServiceAllowlist,
+      adder: allowedServiceAdder,
+      registries: new AccountRegistryService(
+        prisma,
+        makeStrictTokenCrypto() ?? crypto,
+      ),
+    },
     slackConfigToken: {
       tokens: slackConfigTokenService,
       rotateClient: slackClient,
@@ -884,6 +1028,15 @@ export async function startAdmin(
     })(),
     githubEnterpriseApi: (path, init) =>
       githubEnterpriseApp.request(path, init),
+    ...(accountImagesApp
+      ? {
+          accountImagesApi: (path: string, init?: RequestInit) =>
+            accountImagesApp.request(path, init),
+          ...(appVersion !== "0.0.0"
+            ? { latestPlatformVersion: appVersion }
+            : {}),
+        }
+      : {}),
     githubAppsState: githubAppsStateProbe({
       appService: githubEnterpriseAppService,
     }),
@@ -936,6 +1089,7 @@ export async function startAdmin(
       prisma: prisma as never,
       agentService,
       agentEnvService,
+      runtimeCredentials: agentRuntimeCredentialService,
       warningDays: resolveTrialExpiryWarningDays(process.env),
     });
     setInterval(() => {
@@ -1014,6 +1168,7 @@ export async function startAdmin(
     const accountTrialWarningSweeper = new AccountTrialWarningSweeper({
       accounts: accountService,
       agentEnvService,
+      runtimeCredentials: agentRuntimeCredentialService,
       warningDays: resolveTrialExpiryWarningDays(process.env),
     });
     setInterval(() => {
@@ -1090,8 +1245,8 @@ export async function startAdmin(
   console.log(`[admin] admin service listening on port ${port}`);
 
   // Template seed (TMK-3.2): apply SHIPWRIGHT_TEMPLATE_SEED (Helm
-  // admin.templateSeed) to the deployment-wide template through the template
-  // service, whose fan-out reconciles the agents. Migrations already ran
+  // admin.templateSeed) to the bootstrap account's template through the
+  // template service, whose fan-out reconciles the agents. Migrations already ran
   // above. Fire-and-forget: it never throws (an invalid seed logs one error
   // and writes nothing) and must not delay serving.
   void runTemplateSeed({
@@ -1139,11 +1294,14 @@ export async function startAdmin(
   // Policy-only reconcile (ACP-1.3): a Claude policy change restarts admin via
   // the chart's policy-hash env var, so rolling only the agents whose policy
   // wiring drifted happens here. Runs even with no policy configured so agents
-  // lose the mount once it is disabled. Fire-and-forget: it never throws and
-  // must not delay serving.
+  // lose the mount once it is disabled. With
+  // SHIPWRIGHT_K8S_AGENT_STARTUP_RECONCILE=full it also moves drifted agents
+  // onto the configured image, env, resources and probes. Fire-and-forget: it
+  // never throws and must not delay serving.
   void runStartupPolicyReconcile({
     agentService,
     provisioner,
     logger: console,
+    mode: startupReconcileMode,
   });
 }

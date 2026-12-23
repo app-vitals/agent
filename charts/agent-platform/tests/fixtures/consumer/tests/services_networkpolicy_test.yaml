@@ -1,0 +1,302 @@
+suite: service pod ingress NetworkPolicies (opt-in)
+release:
+  name: r
+  namespace: shipwright
+templates:
+  - templates/services-networkpolicy.yaml
+set:
+  chat.enabled: true
+  agent.voice.enabled: true
+tests:
+  - it: renders nothing by default
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: renders nothing when the option is explicitly off
+    set:
+      networkPolicy.services.enabled: false
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: renders one policy per enabled service
+    set:
+      networkPolicy.services.enabled: true
+    asserts:
+      - hasDocuments:
+          count: 3
+      - isKind:
+          of: NetworkPolicy
+      - equal:
+          path: metadata.name
+          value: r-shipwright-admin-ingress
+        documentIndex: 0
+      - equal:
+          path: metadata.name
+          value: r-shipwright-chat-ingress
+        documentIndex: 1
+      - equal:
+          path: metadata.name
+          value: r-shipwright-whisper-ingress
+        documentIndex: 2
+
+  - it: is ingress-only with no egress rules
+    set:
+      networkPolicy.services.enabled: true
+    asserts:
+      - equal:
+          path: spec.policyTypes
+          value: [Ingress]
+        documentIndex: 0
+      - equal:
+          path: spec.policyTypes
+          value: [Ingress]
+        documentIndex: 1
+      - equal:
+          path: spec.policyTypes
+          value: [Ingress]
+        documentIndex: 2
+      - notExists:
+          path: spec.egress
+        documentIndex: 0
+      - notExists:
+          path: spec.egress
+        documentIndex: 1
+      - notExists:
+          path: spec.egress
+        documentIndex: 2
+
+  - it: renders no policy for a disabled service
+    set:
+      networkPolicy.services.enabled: true
+      chat.enabled: false
+      agent.voice.enabled: false
+    asserts:
+      - hasDocuments:
+          count: 1
+      - equal:
+          path: spec.podSelector.matchLabels["app.kubernetes.io/component"]
+          value: admin
+
+  - it: skips whisper when voice uses a cloud provider
+    set:
+      networkPolicy.services.enabled: true
+      agent.voice.provider: groq
+    asserts:
+      - hasDocuments:
+          count: 2
+
+  - it: selects each service's pods in the release namespace
+    set:
+      networkPolicy.services.enabled: true
+    asserts:
+      - equal:
+          path: metadata.namespace
+          value: shipwright
+        documentIndex: 1
+      - equal:
+          path: spec.podSelector.matchLabels["app.kubernetes.io/component"]
+          value: chat
+        documentIndex: 1
+      - equal:
+          path: spec.podSelector.matchLabels["app.kubernetes.io/component"]
+          value: whisper
+        documentIndex: 2
+
+  - it: limits each policy to the service container port
+    set:
+      networkPolicy.services.enabled: true
+    asserts:
+      - equal:
+          path: spec.ingress[0].ports
+          value:
+            - protocol: TCP
+              port: 3001
+        documentIndex: 0
+      - equal:
+          path: spec.ingress[0].ports
+          value:
+            - protocol: TCP
+              port: 3000
+        documentIndex: 1
+      - equal:
+          path: spec.ingress[0].ports
+          value:
+            - protocol: TCP
+              port: 9000
+        documentIndex: 2
+
+  - it: admits agent pods by namespaceSelector in the release namespace by default
+    set:
+      networkPolicy.services.enabled: true
+    asserts:
+      - contains:
+          path: spec.ingress[0].from
+          content:
+            namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: shipwright
+            podSelector:
+              matchLabels:
+                app.kubernetes.io/name: shipwright-agent
+        documentIndex: 0
+
+  - it: admits cross-namespace agent pods via namespaceSelector, not only podSelector
+    set:
+      networkPolicy.services.enabled: true
+      agent.provisioning.namespace: agents
+    asserts:
+      - contains:
+          path: spec.ingress[0].from
+          content:
+            namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: agents
+            podSelector:
+              matchLabels:
+                app.kubernetes.io/name: shipwright-agent
+        documentIndex: 0
+      - contains:
+          path: spec.ingress[0].from
+          content:
+            namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: agents
+            podSelector:
+              matchLabels:
+                app.kubernetes.io/name: shipwright-agent
+        documentIndex: 1
+      - contains:
+          path: spec.ingress[0].from
+          content:
+            namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: agents
+            podSelector:
+              matchLabels:
+                app.kubernetes.io/name: shipwright-agent
+        documentIndex: 2
+
+  - it: admits only the agents to whisper and the admin plus agents to chat
+    set:
+      networkPolicy.services.enabled: true
+    asserts:
+      - lengthEqual:
+          path: spec.ingress[0].from
+          count: 1
+        documentIndex: 2
+      - lengthEqual:
+          path: spec.ingress[0].from
+          count: 2
+        documentIndex: 1
+      - contains:
+          path: spec.ingress[0].from
+          content:
+            namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: shipwright
+            podSelector:
+              matchLabels:
+                app.kubernetes.io/name: shipwright
+                app.kubernetes.io/instance: r
+                app.kubernetes.io/component: admin
+        documentIndex: 1
+
+  - it: admits no ingress controller peer when networking.type is ClusterIP
+    set:
+      networkPolicy.services.enabled: true
+    asserts:
+      - lengthEqual:
+          path: spec.ingress[0].from
+          count: 1
+        documentIndex: 0
+
+  - it: admits the ingress controller to admin when networking.type is ingress
+    set:
+      networkPolicy.services.enabled: true
+      networking.type: ingress
+    asserts:
+      - contains:
+          path: spec.ingress[0].from
+          content:
+            namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: ingress-nginx
+        documentIndex: 0
+      - lengthEqual:
+          path: spec.ingress[0].from
+          count: 2
+        documentIndex: 1
+
+  - it: defaults the ingress controller namespace for traefik
+    set:
+      networkPolicy.services.enabled: true
+      networking.type: ingress
+      networking.ingress.controller: traefik
+      networking.ingress.className: traefik
+    asserts:
+      - contains:
+          path: spec.ingress[0].from
+          content:
+            namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: traefik
+        documentIndex: 0
+
+  - it: admits the gateway namespace to admin when networking.type is gateway
+    set:
+      networkPolicy.services.enabled: true
+      networking.type: gateway
+    asserts:
+      - contains:
+          path: spec.ingress[0].from
+          content:
+            namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: gateway-system
+        documentIndex: 0
+
+  - it: honours an exposureNamespace override
+    set:
+      networkPolicy.services.enabled: true
+      networkPolicy.services.exposureNamespace: edge
+      networking.type: ingress
+    asserts:
+      - contains:
+          path: spec.ingress[0].from
+          content:
+            namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: edge
+        documentIndex: 0
+
+  - it: appends extraIngress peers to every policy
+    set:
+      networkPolicy.services.enabled: true
+      networkPolicy.services.extraIngress:
+        - ipBlock:
+            cidr: 130.211.0.0/22
+        - namespaceSelector:
+            matchLabels:
+              team: obs
+    asserts:
+      - contains:
+          path: spec.ingress[0].from
+          content:
+            ipBlock:
+              cidr: 130.211.0.0/22
+        documentIndex: 0
+      - contains:
+          path: spec.ingress[0].from
+          content:
+            ipBlock:
+              cidr: 130.211.0.0/22
+        documentIndex: 1
+      - contains:
+          path: spec.ingress[0].from
+          content:
+            namespaceSelector:
+              matchLabels:
+                team: obs
+        documentIndex: 2

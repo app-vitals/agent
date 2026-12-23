@@ -15,7 +15,7 @@ import {
   type AgentMcpServerView,
   type CreateAgentMcpServerInput,
   validateMcpServerInput,
-} from "./agent-mcp-servers.ts";
+} from "./agent-mcp-server-contract.ts";
 import { ApiError } from "./errors.ts";
 import type { McpProbeResult } from "./mcp-oauth-connect.ts";
 
@@ -139,7 +139,7 @@ function setup(probe: McpProbeResult | Error) {
   );
   const page = async (query = "") => {
     const res = await app.request(
-      `/admin/agents/${AGENT_ID}/extensions${query}`,
+      `/admin/agents/${AGENT_ID}/integrations${query}`,
       get(),
     );
     return { res, html: await res.text() };
@@ -303,7 +303,7 @@ describe("admin UI: MCP OAuth connect", () => {
     );
     expect(res.status).toBe(302);
     expect(res.headers.get("location")).toBe(
-      `/admin/agents/${AGENT_ID}/extensions?success=mcp_connected`,
+      `/admin/agents/${AGENT_ID}/integrations?success=mcp_connected`,
     );
     expect(t.authorized).toHaveLength(1);
     const { html } = await t.page("?success=mcp_connected");
@@ -352,5 +352,78 @@ describe("admin UI: MCP OAuth connect", () => {
       post({ name: "a", url: "https://a.test" }),
     );
     expect(res.status).toBe(404);
+  });
+});
+
+describe("admin UI: agent MCP card states and labels (CFGUX-10.4)", () => {
+  const seed = (
+    t: ReturnType<typeof setup>,
+    id: string,
+    name: string,
+    source: "template" | "custom",
+    authType: "none" | "header" | "oauth" = "oauth",
+  ) =>
+    t.rows.set(id, {
+      id,
+      agentId: AGENT_ID,
+      name,
+      transport: "http",
+      command: null,
+      args: [],
+      url: `https://${name}.example.test/mcp`,
+      toolAllowlist: [],
+      enabled: true,
+      credentialKeys: [],
+      authorizedBy: null,
+      identityLabel: null,
+      source,
+      authType,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+
+  it("a template-seeded OAuth server is not connected with Connect ready, and starts the flow", async () => {
+    const t = setup(probeResult("oauth"));
+    seed(t, "tpl-1", "tpl", "template");
+    const { html } = await t.page();
+    expect(html).toContain('data-oauth-status="not_connected"');
+    expect(html).toContain("data-connect-ready");
+    expect(html).toContain(`${base}/tpl-1/oauth/start`);
+    expect(html).toContain('data-source="template"');
+
+    const start = await t.app.request(
+      `${base}/tpl-1/oauth/start`,
+      post({ clientId: "", identityLabel: "" }),
+    );
+    expect(start.status).toBe(302);
+    expect(start.headers.get("location")).toContain(
+      "https://auth.example.test/authorize",
+    );
+    expect(t.calls.some((c) => c.fn === "start")).toBe(true);
+  });
+
+  it("connected and custom: no not-connected state, Custom label", async () => {
+    const t = setup(probeResult("oauth"));
+    seed(t, "tpl-1", "tpl", "template");
+    seed(t, "cus-1", "cus", "custom");
+    t.statuses.set("tpl-1", "connected");
+    const { html } = await t.page();
+    expect(html).toContain('data-oauth-status="connected"');
+    expect(html).toContain('data-source="custom"');
+    expect(html).toContain('data-source="template"');
+    // Only the custom oauth row (no connection) reads not connected.
+    expect(html.split('data-oauth-status="not_connected"').length - 1).toBe(1);
+    expect(html).not.toContain(CLIENT_SECRET);
+  });
+
+  it("a credential-less http server with authType none or header is never not connected", async () => {
+    const t = setup(probeResult("oauth"));
+    seed(t, "non-1", "plain", "template", "none");
+    seed(t, "hdr-1", "hdr", "custom", "header");
+    const { html } = await t.page();
+    expect(html).toContain('data-mcp-server="plain"');
+    expect(html).toContain('data-mcp-server="hdr"');
+    expect(html).not.toContain("not_connected");
+    expect(html).not.toContain("data-connect-ready");
   });
 });

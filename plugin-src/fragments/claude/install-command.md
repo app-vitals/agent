@@ -1,0 +1,1 @@
+/plugin install agent-platform --marketplace app-vitals/agent

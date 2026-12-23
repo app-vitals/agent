@@ -17,6 +17,7 @@
  */
 import type { PrismaClient } from "../prisma/client/client.ts";
 
+// biome-ignore lint/plugin: the client has too many delegates to list; Omit of the lifecycle keys is the intent
 export type PrismaTransactionClient = Omit<
   PrismaClient,
   "$connect" | "$disconnect" | "$on" | "$use" | "$extends"

@@ -220,7 +220,7 @@ describe("buildAgentDeploymentManifest", () => {
     expect(c.readinessProbe?.timeoutSeconds).toBe(15);
   });
 
-  it("gates liveness/readiness with a startupProbe granting ~180s for a slow mise startup", () => {
+  it("gates liveness/readiness with a startupProbe granting ~120s (startup no longer installs tools)", () => {
     const d = buildAgentDeploymentManifest(deployOpts);
     const c = d.spec.template.spec.containers[0];
     expect(c.startupProbe?.httpGet?.port).toBe(AGENT_HEALTH_PORT);
@@ -229,7 +229,7 @@ describe("buildAgentDeploymentManifest", () => {
     const grace =
       (c.startupProbe?.periodSeconds as number) *
       (c.startupProbe?.failureThreshold as number);
-    expect(grace).toBe(180);
+    expect(grace).toBe(120);
   });
 
   it("applies a hardened security context (fsGroup, fsGroupChangePolicy, runAsNonRoot, runAsUser)", () => {
@@ -245,6 +245,65 @@ describe("buildAgentDeploymentManifest", () => {
       runAsNonRoot: true,
       runAsUser: 1000,
     });
+  });
+
+  it("hardens the pod spec (no token automount, seccomp RuntimeDefault, drop ALL caps)", () => {
+    const podSpec = buildAgentDeploymentManifest(deployOpts).spec.template.spec;
+    expect(podSpec.automountServiceAccountToken).toBe(false);
+    expect(podSpec.securityContext).toMatchObject({
+      seccompProfile: { type: "RuntimeDefault" },
+    });
+    expect(podSpec.containers[0].securityContext).toMatchObject({
+      allowPrivilegeEscalation: false,
+      capabilities: { drop: ["ALL"] },
+    });
+  });
+
+  it("leaves the manifest unchanged when readOnlyRootFilesystem is off", () => {
+    const base = buildAgentDeploymentManifest(deployOpts);
+    expect(
+      buildAgentDeploymentManifest({
+        ...deployOpts,
+        readOnlyRootFilesystem: false,
+      }),
+    ).toEqual(base);
+    const c = base.spec.template.spec.containers[0];
+    expect(c.securityContext).not.toHaveProperty("readOnlyRootFilesystem");
+    expect(c.env?.some((e) => e.name === "HOME")).toBe(false);
+  });
+
+  it("sets readOnlyRootFilesystem with writable /tmp and $HOME emptyDirs when on", () => {
+    const podSpec = buildAgentDeploymentManifest({
+      ...deployOpts,
+      readOnlyRootFilesystem: true,
+    }).spec.template.spec;
+    const c = podSpec.containers[0];
+    expect(c.securityContext).toMatchObject({
+      readOnlyRootFilesystem: true,
+      allowPrivilegeEscalation: false,
+      capabilities: { drop: ["ALL"] },
+    });
+    expect(podSpec.volumes).toContainEqual({
+      name: "agent-tmp",
+      emptyDir: {},
+    });
+    expect(podSpec.volumes).toContainEqual({
+      name: "agent-home-scratch",
+      emptyDir: {},
+    });
+    expect(c.volumeMounts).toContainEqual({
+      name: "agent-tmp",
+      mountPath: "/tmp",
+    });
+    expect(c.volumeMounts).toContainEqual({
+      name: "agent-home-scratch",
+      mountPath: "/scratch/home",
+    });
+    expect(c.volumeMounts).toContainEqual({
+      name: "agent-home",
+      mountPath: AGENT_HOME_MOUNT_PATH,
+    });
+    expect(c.env).toContainEqual({ name: "HOME", value: "/scratch/home" });
   });
 
   it("does not set ownerReferences", () => {
@@ -835,6 +894,18 @@ describe("buildAgentDeploymentManifest — anthropic federation", () => {
       mountPath: "/var/run/secrets/anthropic.com",
       readOnly: true,
     });
+  });
+
+  it("keeps the projected token volume and mount alongside the hardened spec", () => {
+    const podSpec = buildAgentDeploymentManifest({
+      ...deployOpts,
+      anthropicFederation,
+    }).spec.template.spec;
+    expect(podSpec.automountServiceAccountToken).toBe(false);
+    expect(podSpec.volumes?.map((v) => v.name)).toContain("anthropic-token");
+    expect(podSpec.containers[0]?.volumeMounts?.map((m) => m.name)).toContain(
+      "anthropic-token",
+    );
   });
 
   it("injects the federation env vars (no workspace id when unset)", () => {

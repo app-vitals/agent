@@ -13,6 +13,7 @@ import type { PrismaClient } from "../prisma/client/client.ts";
 import { AgentService } from "./agents.ts";
 import { PatchAgentBodySchema } from "./openapi-schemas.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
+import { defaultAccountId } from "./test-support/fixture-account.ts";
 
 const TEST_DB = process.env.DATABASE_URL_ADMIN_TEST;
 const describeOrSkip = TEST_DB ? describe : describe.skip;
@@ -41,12 +42,16 @@ describeOrSkip("baked marketplaces store (integration)", () => {
   });
 
   it("defaults to an empty list", async () => {
-    const { id } = await prisma.agent.create({ data: { name: "a" } });
+    const { id } = await prisma.agent.create({
+      data: { accountId: await defaultAccountId(prisma), name: "a" },
+    });
     expect((await service.getDetail(id))?.bakedMarketplaces).toEqual([]);
   });
 
   it("stores the reported names and getDetail exposes them", async () => {
-    const { id } = await prisma.agent.create({ data: { name: "a" } });
+    const { id } = await prisma.agent.create({
+      data: { accountId: await defaultAccountId(prisma), name: "a" },
+    });
     const stored = await service.setBakedMarketplaces(id, [
       "vitals-os",
       "shipwright",
@@ -59,7 +64,9 @@ describeOrSkip("baked marketplaces store (integration)", () => {
   });
 
   it("overwrites on every report instead of appending", async () => {
-    const { id } = await prisma.agent.create({ data: { name: "a" } });
+    const { id } = await prisma.agent.create({
+      data: { accountId: await defaultAccountId(prisma), name: "a" },
+    });
     await service.setBakedMarketplaces(id, ["vitals-os", "shipwright"]);
     await service.setBakedMarketplaces(id, ["vitals-os"]);
     expect((await service.getDetail(id))?.bakedMarketplaces).toEqual([
@@ -70,8 +77,12 @@ describeOrSkip("baked marketplaces store (integration)", () => {
   });
 
   it("only touches the reporting agent's row", async () => {
-    const a = await prisma.agent.create({ data: { name: "a" } });
-    const b = await prisma.agent.create({ data: { name: "b" } });
+    const a = await prisma.agent.create({
+      data: { accountId: await defaultAccountId(prisma), name: "a" },
+    });
+    const b = await prisma.agent.create({
+      data: { accountId: await defaultAccountId(prisma), name: "b" },
+    });
     await service.setBakedMarketplaces(a.id, ["x"]);
     expect((await service.getDetail(b.id))?.bakedMarketplaces).toEqual([]);
   });
@@ -81,7 +92,9 @@ describeOrSkip("baked marketplaces store (integration)", () => {
   });
 
   it("updateSelfHosted (the PATCH writer) never writes the baked list", async () => {
-    const { id } = await prisma.agent.create({ data: { name: "a" } });
+    const { id } = await prisma.agent.create({
+      data: { accountId: await defaultAccountId(prisma), name: "a" },
+    });
     await service.setBakedMarketplaces(id, ["vitals-os"]);
     await service.updateSelfHosted(id, {
       selfHosted: true,
@@ -113,10 +126,12 @@ describeOrSkip("baked marketplaces store (integration)", () => {
     // agents.ts: writer + read select; agents-api.ts: report route + read
     // serialization; openapi-schemas.ts: response/read schemas only;
     // admin-ui.ts / admin-ui-pages.ts: read-only display on the agent page
-    // (PMK-1.5), no write path.
+    // (PMK-1.5), no write path; agent-template-coverage.ts: manifest entry
+    // naming the column, no access.
     expect(writers).toEqual([
       "admin-ui-pages.ts",
       "admin-ui.ts",
+      "agent-template-coverage.ts",
       "agents-api.ts",
       "agents.ts",
       "openapi-schemas.ts",

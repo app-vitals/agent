@@ -8,6 +8,9 @@
  * required-env reporting, type validity) and runtime (template lookup).
  */
 
+/** One required-env entry: a single key, or an any-of group (one key suffices). */
+export type RequiredEnvEntry = string | { anyOf: readonly string[] };
+
 export interface SpecialtyType {
   /** The value stored in Agent.specialty. */
   name: string;
@@ -18,6 +21,12 @@ export interface SpecialtyType {
   tools: readonly string[];
   /** Env keys an agent of this type must have; reported when missing. */
   requiredEnv: readonly string[];
+  /**
+   * Optional per-runtime required env, keyed by SHIPWRIGHT_AGENT_RUNTIME value.
+   * When the agent's runtime has an entry it replaces `requiredEnv`; otherwise
+   * `requiredEnv` (the Claude default) applies.
+   */
+  requiredEnvByRuntime?: Readonly<Record<string, readonly RequiredEnvEntry[]>>;
 }
 
 export const SPECIALIST_TYPE: SpecialtyType = {
@@ -26,4 +35,8 @@ export const SPECIALIST_TYPE: SpecialtyType = {
   templatesDir: "agent-types/specialist/templates/",
   tools: ["Bash", "WebSearch", "WebFetch", "Agent"],
   requiredEnv: ["CLAUDE_CODE_OAUTH_TOKEN"],
+  requiredEnvByRuntime: {
+    claude: [{ anyOf: ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"] }],
+    codex: ["CODEX_API_KEY"],
+  },
 };

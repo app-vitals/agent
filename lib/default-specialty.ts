@@ -14,7 +14,7 @@
 import { join } from "node:path";
 
 /** The universal fallback type, shipped under agent-types/. */
-export const DEFAULT_SPECIALTY_NAME = "specialist";
+export const DEFAULT_SPECIALTY_NAME: string = "specialist";
 
 /** The shipped agent-types/ directory (lib/ and agent-types/ are siblings). */
 export const SHIPPED_AGENT_TYPES_DIR = join(

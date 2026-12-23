@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   createPluginSyncGate,
   PLUGIN_REFRESH_INTERVAL_MS,
+  pluginSyncDesired,
   trackExecFailures,
 } from "./plugin-sync-gate.ts";
 
@@ -143,5 +144,23 @@ describe("trackExecFailures", () => {
     });
     await expect(tracked.exec("claude")).rejects.toThrow("spawn ENOENT");
     expect(tracked.failed()).toBe(true);
+  });
+});
+
+describe("pluginSyncDesired", () => {
+  test("re-runs the gate once when the runtime changes between ticks", async () => {
+    const gate = createPluginSyncGate({ refreshIntervalMs: 1_000_000 });
+    const desired = { plugins: [], marketplaces: [] };
+    let runs = 0;
+    const install = async () => {
+      runs++;
+      return true;
+    };
+    await gate.run(pluginSyncDesired("claude", desired), install);
+    await gate.run(pluginSyncDesired("claude", desired), install);
+    expect(runs).toBe(1);
+    await gate.run(pluginSyncDesired("codex", desired), install);
+    await gate.run(pluginSyncDesired("codex", desired), install);
+    expect(runs).toBe(2);
   });
 });

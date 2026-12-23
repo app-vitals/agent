@@ -8,13 +8,15 @@
  * rather than Hono's app.request().
  */
 
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import type { Server } from "bun";
 import { FixedClock } from "./clock.ts";
 import {
   claudeVersionState,
+  cliVersionState,
   markSlackConnected,
   markSlackDisconnected,
+  pluginHealthState,
   SLACK_DOWN_GRACE_MS,
   slackState,
   startHealthServer,
@@ -23,12 +25,19 @@ import {
 describe("startHealthServer", () => {
   const servers: Server<undefined>[] = [];
 
+  beforeEach(() => {
+    delete process.env.SHIPWRIGHT_AGENT_RUNTIME;
+  });
+
   afterEach(() => {
     for (const s of servers) s.stop(true);
     servers.length = 0;
     slackState.connected = false;
     slackState.downSince = null;
     claudeVersionState.version = "unknown";
+    cliVersionState.versions = {};
+    pluginHealthState.current = null;
+    delete process.env.SHIPWRIGHT_AGENT_RUNTIME;
   });
 
   function serve(port: number): Server<undefined> {
@@ -48,6 +57,27 @@ describe("startHealthServer", () => {
       ok: true,
       slack: "disconnected",
       claudeCodeVersion: "unknown",
+      runtime: "claude",
+      cliVersion: "unknown",
+    });
+  });
+
+  it("GET /health adds plugin fields once the plugin manager is wired, keeping the rest", async () => {
+    pluginHealthState.current = () =>
+      ({
+        runtime: "claude",
+        readInstalledState: () => ({
+          plugins: { "shipwright@shipwright": [{ version: "2.0.0" }] },
+        }),
+      }) as never;
+    serve(19920);
+    const body = await (await fetch("http://localhost:19920/health")).json();
+    expect(body).toMatchObject({
+      ok: true,
+      slack: "disconnected",
+      runtime: "claude",
+      pluginRuntime: "claude",
+      plugins: { "shipwright@shipwright": "2.0.0" },
     });
   });
 
@@ -61,6 +91,8 @@ describe("startHealthServer", () => {
       ok: true,
       slack: "connected",
       claudeCodeVersion: "unknown",
+      runtime: "claude",
+      cliVersion: "unknown",
     });
   });
 
@@ -79,6 +111,22 @@ describe("startHealthServer", () => {
     slackState.connected = false;
     const res3 = await fetch("http://localhost:19903/health");
     expect((await res3.json()).slack).toBe("disconnected");
+  });
+
+  it("GET /health picks the live runtime's CLI version on each request", async () => {
+    claudeVersionState.version = "2.1.236";
+    cliVersionState.versions = { claude: "2.1.236", codex: "0.77.0" };
+    serve(19920);
+    const before = await (await fetch("http://localhost:19920/health")).json();
+    expect(before.runtime).toBe("claude");
+    expect(before.cliVersion).toBe("2.1.236");
+    // A config sync switches the runtime live; no restart, no re-probe.
+    process.env.SHIPWRIGHT_AGENT_RUNTIME = "codex";
+    const after = await (await fetch("http://localhost:19920/health")).json();
+    expect(after.runtime).toBe("codex");
+    expect(after.cliVersion).toBe("0.77.0");
+    // claudeCodeVersion stays the Claude CLI's version.
+    expect(after.claudeCodeVersion).toBe("2.1.236");
   });
 
   it("GET /health reports the detected claudeCodeVersion", async () => {
@@ -130,6 +178,8 @@ describe("startHealthServer", () => {
       ok: true,
       slack: "connected",
       claudeCodeVersion: "unknown",
+      runtime: "claude",
+      cliVersion: "unknown",
     });
   });
 
@@ -148,6 +198,8 @@ describe("startHealthServer", () => {
       ok: true,
       slack: "disconnected",
       claudeCodeVersion: "unknown",
+      runtime: "claude",
+      cliVersion: "unknown",
     });
   });
 
@@ -166,6 +218,8 @@ describe("startHealthServer", () => {
       ok: false,
       slack: "disconnected",
       claudeCodeVersion: "unknown",
+      runtime: "claude",
+      cliVersion: "unknown",
     });
   });
 
@@ -191,6 +245,8 @@ describe("startHealthServer", () => {
       ok: true,
       slack: "connected",
       claudeCodeVersion: "unknown",
+      runtime: "claude",
+      cliVersion: "unknown",
     });
   });
 
@@ -207,6 +263,8 @@ describe("startHealthServer", () => {
       ok: true,
       slack: "disconnected",
       claudeCodeVersion: "unknown",
+      runtime: "claude",
+      cliVersion: "unknown",
     });
   });
 

@@ -1,4 +1,3 @@
-#!/usr/bin/env bun
 /**
  * scripts/signed-push.ts
  *
@@ -27,10 +26,9 @@
  *
  * Reads (default branch, remote head) use REST too, so there is one client.
  *
- * Token: `SHIPWRIGHT_GH_OWNER` selects `gh-token.d/<owner>`, a directory next
- * to the file at `$GH_TOKEN_FILE` (same convention as
- * scripts/bin/git-credential-shipwright.sh; owner validation shared with
- * runtime/gh-token-files.ts).
+ * Token: the caller supplies the installation token of the push remote's org
+ * (the credential broker, from its in-memory store); this helper never reads
+ * a token from disk or the environment.
  *
  * Merge commits keep every parent (a parent that is not part of the replay is
  * already on the remote and is used as-is), tree entries carry the real mode
@@ -45,19 +43,13 @@
  * Other failures read like git's own: a non-fast-forward push prints
  * `! [rejected] <branch> -> <branch> (fetch first)` and `error: failed to push
  * some refs to <url>`. A short hint is added only where the cause is the agent
- * environment (a commit GitHub did not sign, a missing owner or token).
+ * environment (a commit GitHub did not sign, a missing token).
  *
  * Size cap: default 10 MB of base64 payload per commit, override with
  * `SHIPWRIGHT_SIGNED_COMMITS_MAX_BYTES`. NOT VERIFIED: GitHub does not
  * document a limit for this flow; the cap is a conservative guard, not a known
  * GitHub constant. Tune it if a real limit is observed.
- *
- * Usage: bun scripts/signed-push.ts [git push args...]
  */
-
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { validateOwner } from "../runtime/gh-token-files.ts";
 
 export const DEFAULT_MAX_BYTES = 10 * 1024 * 1024;
 
@@ -142,7 +134,7 @@ export function refusalMessage(
 }
 
 /** Verified-preserving alternatives to a force push (mirrors RUNTIME.md "Signed Commits"). */
-export const FORCE_PUSH_GUIDANCE = [
+export const FORCE_PUSH_GUIDANCE: string[] = [
   "",
   "To keep commits verified, do not rewrite pushed history:",
   "  - Catch up with the base branch by merging it: git merge origin/main (or gh pr update-branch <n>), then a normal git push.",
@@ -155,7 +147,7 @@ export const FORCE_PUSH_GUIDANCE = [
 ];
 
 /** Guidance for deleting a branch, which the helper never replays. */
-export const DELETE_GUIDANCE = [
+export const DELETE_GUIDANCE: string[] = [
   "",
   "To delete a branch, use the API: gh api -X DELETE repos/{owner}/{repo}/git/refs/heads/<branch>",
   "Only bypass signing if a human approves an unsigned push:",
@@ -332,10 +324,10 @@ export class RateLimitError extends ApiError {
   }
 }
 
-export const DEFAULT_CONCURRENCY = 4;
-export const DEFAULT_MAX_RETRIES = 4;
+export const DEFAULT_CONCURRENCY: number = 4;
+export const DEFAULT_MAX_RETRIES: number = 4;
 /** Longest single wait honoured; a longer Retry-After fails fast instead. */
-export const DEFAULT_MAX_DELAY_MS = 120_000;
+export const DEFAULT_MAX_DELAY_MS: number = 120_000;
 const BASE_BACKOFF_MS = 2_000;
 
 /**
@@ -477,8 +469,12 @@ interface CreatedCommit {
 // Orchestration
 // ---------------------------------------------------------------------------
 
-function runGit(cwd: string, args: string[]) {
-  const p = Bun.spawnSync(["git", ...args], { cwd });
+function runGit(
+  cwd: string,
+  args: string[],
+  env?: Record<string, string | undefined>,
+) {
+  const p = Bun.spawnSync(["git", ...args], env ? { cwd, env } : { cwd });
   return {
     code: p.exitCode,
     stdout: p.stdout as Buffer,
@@ -488,35 +484,24 @@ function runGit(cwd: string, args: string[]) {
 }
 
 /** Blob sha of `path` in commit `rev`, if it exists there. */
-function blobAt(cwd: string, rev: string, path: string): string | undefined {
-  const r = runGit(cwd, ["rev-parse", "--verify", "-q", `${rev}:${path}`]);
+function blobAt(
+  cwd: string,
+  rev: string,
+  path: string,
+  env?: Record<string, string | undefined>,
+): string | undefined {
+  const r = runGit(cwd, ["rev-parse", "--verify", "-q", `${rev}:${path}`], env);
   return r.code === 0 ? r.text : undefined;
 }
 
-function gitOk(cwd: string, args: string[]): string {
-  const r = runGit(cwd, args);
+function gitOk(
+  cwd: string,
+  args: string[],
+  env?: Record<string, string | undefined>,
+): string {
+  const r = runGit(cwd, args, env);
   if (r.code !== 0) throw new Error(`git ${args.join(" ")} failed: ${r.err}`);
   return r.text;
-}
-
-export function readOwnerToken(env: Record<string, string | undefined>) {
-  const owner = env.SHIPWRIGHT_GH_OWNER;
-  if (!owner) {
-    throw new Error(
-      "signed-push: SHIPWRIGHT_GH_OWNER is not set; prefix the command with SHIPWRIGHT_GH_OWNER=<org>.",
-    );
-  }
-  if (!env.GH_TOKEN_FILE)
-    throw new Error("signed-push: GH_TOKEN_FILE is not set");
-  const name = validateOwner(owner);
-  const file = join(dirname(env.GH_TOKEN_FILE), "gh-token.d", name);
-  try {
-    return readFileSync(file, "utf8").trim();
-  } catch {
-    throw new Error(
-      `signed-push: no GitHub App installation token for org '${name}' (${file}).`,
-    );
-  }
 }
 
 export interface SignedPushOptions {
@@ -526,6 +511,19 @@ export interface SignedPushOptions {
   fetch: typeof fetch;
   /** `owner/repo`; derived from the remote URL when omitted. */
   repo?: string;
+  /** The installation token of the push remote's org (the credential broker's in-memory store). */
+  token: string;
+  /**
+   * The env every git call runs with (the credential broker's hardened one,
+   * scripts/signed-push-guard.ts). Omitted: git inherits process.env.
+   */
+  gitEnv?: Record<string, string | undefined>;
+  /**
+   * Runs before every git call and throws to abort the push (the credential
+   * broker re-checks the repo config here, since the child can edit it while
+   * the replay runs).
+   */
+  beforeGit?: () => void;
   /** Test hooks for the request client (concurrency, retries, sleep). */
   client?: Partial<Parameters<typeof createApiClient>[0]>;
 }
@@ -554,7 +552,10 @@ export async function signedPush(
   } catch (err) {
     if (!(err instanceof RateLimitError)) throw err;
     const remote = parseArgs(opts.argv).remote ?? "origin";
-    const url = runGit(opts.cwd, ["remote", "get-url", remote]).text || remote;
+    opts.beforeGit?.();
+    const url =
+      runGit(opts.cwd, ["remote", "get-url", remote], opts.gitEnv).text ||
+      remote;
     const wait =
       err.retryAfter === undefined
         ? ""
@@ -571,25 +572,37 @@ export async function signedPush(
 async function replayPush(
   opts: SignedPushOptions,
 ): Promise<{ message: string }> {
-  const { cwd, env } = opts;
+  const { cwd, env, gitEnv } = opts;
+  const before = opts.beforeGit ?? (() => {});
+  const run = (a: string[]) => {
+    before();
+    return runGit(cwd, a, gitEnv);
+  };
+  const ok = (a: string[]) => {
+    before();
+    return gitOk(cwd, a, gitEnv);
+  };
   const args = parseArgs(opts.argv);
   assertReplayable(args);
   const refuse = (why: string): never => {
     throw new Refusal(refusalMessage(why, args.raw));
   };
 
-  const current = runGit(cwd, ["symbolic-ref", "--short", "-q", "HEAD"]).text;
+  const current = run(["symbolic-ref", "--short", "-q", "HEAD"]).text;
   const branch = resolveBranch(args, current || undefined);
   const remote = args.remote ?? "origin";
-  const token = readOwnerToken(env);
   const maxBytes = readMaxBytes(env);
 
-  const remoteUrl = gitOk(cwd, ["remote", "get-url", remote]);
+  const remoteUrl = ok(["remote", "get-url", remote]);
   const repo = opts.repo ?? parseRepoSlug(remoteUrl);
   if (!repo) {
     throw new Error(`signed-push: remote '${remote}' is not a github.com URL`);
   }
-  const api = createApiClient({ fetch: opts.fetch, token, ...opts.client });
+  const api = createApiClient({
+    fetch: opts.fetch,
+    token: opts.token,
+    ...opts.client,
+  });
   const repoPath = `/repos/${repo}`;
   const rejected = (): never => {
     throw new PushRejected(
@@ -614,9 +627,9 @@ async function replayPush(
   };
 
   const hasObject = (oid: string) =>
-    runGit(cwd, ["cat-file", "-e", `${oid}^{commit}`]).code === 0;
+    run(["cat-file", "-e", `${oid}^{commit}`]).code === 0;
   const ensureObject = (oid: string) => {
-    if (!hasObject(oid)) runGit(cwd, ["fetch", remote]);
+    if (!hasObject(oid)) run(["fetch", remote]);
     return hasObject(oid);
   };
 
@@ -628,10 +641,7 @@ async function replayPush(
   const defaultHead = await readRef(repoInfo.default_branch);
   if (remoteHead) {
     if (!ensureObject(remoteHead)) rejected();
-    if (
-      runGit(cwd, ["merge-base", "--is-ancestor", remoteHead, "HEAD"]).code !==
-      0
-    )
+    if (run(["merge-base", "--is-ancestor", remoteHead, "HEAD"]).code !== 0)
       rejected();
     exclude.push(remoteHead);
   } else {
@@ -643,7 +653,7 @@ async function replayPush(
   }
   if (defaultHead && ensureObject(defaultHead)) exclude.push(defaultHead);
 
-  const lines = gitOk(cwd, [
+  const lines = ok([
     "rev-list",
     "--reverse",
     "--topo-order",
@@ -659,7 +669,7 @@ async function replayPush(
   }
 
   // Validate every commit before any API call so a refusal changes nothing.
-  const emptyTree = gitOk(cwd, ["hash-object", "-t", "tree", "/dev/null"]);
+  const emptyTree = ok(["hash-object", "-t", "tree", "/dev/null"]);
   const replayed = new Set(lines.map((l) => l.split(" ")[0] as string));
   const plans: Plan[] = lines.map((line) => {
     const [sha, ...parents] = line.split(" ") as [string, ...string[]];
@@ -668,7 +678,7 @@ async function replayPush(
     const remoteParents = parents.filter((p) => !replayed.has(p));
     // Diff against the first parent (or the empty tree for a root commit): the
     // tree entries are relative to the first parent's tree.
-    const diff = runGit(cwd, [
+    const diff = run([
       "diff-tree",
       "-r",
       "-z",
@@ -683,10 +693,15 @@ async function replayPush(
       if (entryType(a.mode) === "commit") {
         return { path: a.path, mode: a.mode, commit: a.sha };
       }
-      if (remoteParents.some((p) => blobAt(cwd, p, a.path) === a.sha)) {
+      if (
+        remoteParents.some((p) => {
+          before();
+          return blobAt(cwd, p, a.path, gitEnv) === a.sha;
+        })
+      ) {
         return { path: a.path, mode: a.mode, remoteSha: a.sha };
       }
-      const contents = runGit(cwd, ["cat-file", "blob", a.sha]).stdout;
+      const contents = run(["cat-file", "blob", a.sha]).stdout;
       bytes += Math.ceil((contents.length * 4) / 3);
       if (bytes > maxBytes) {
         refuse(
@@ -695,23 +710,29 @@ async function replayPush(
       }
       return { path: a.path, mode: a.mode, contents };
     });
-    const message = gitOk(cwd, ["log", "-1", "--format=%B", sha]);
+    // --no-show-signature: verifying a signature would run gpg.program.
+    const message = ok([
+      "log",
+      "-1",
+      "--no-show-signature",
+      "--format=%B",
+      sha,
+    ]);
     return { sha, parents, message, additions, deletions: c.deletions };
   });
 
   const bypass = `SHIPWRIGHT_SIGNED_COMMITS=off ${["git", "push", ...args.raw].join(" ")}`;
   const newSha = new Map<string, string>();
   const newTree = new Map<string, string>();
-  let head = gitOk(cwd, ["rev-parse", "HEAD"]);
-  let headTree = gitOk(cwd, ["rev-parse", "HEAD^{tree}"]);
+  let head = ok(["rev-parse", "HEAD"]);
+  let headTree = ok(["rev-parse", "HEAD^{tree}"]);
   for (const [i, plan] of plans.entries()) {
     // A parent outside the replay is already on the remote: use it as-is.
     const parent = plan.parents[0];
     const baseTree =
       parent === undefined
         ? undefined
-        : (newTree.get(parent) ??
-          gitOk(cwd, ["rev-parse", `${parent}^{tree}`]));
+        : (newTree.get(parent) ?? ok(["rev-parse", `${parent}^{tree}`]));
     // Binary files need a blob request; the client caps how many run at once.
     const entries: Record<string, unknown>[] = await Promise.all(
       plan.additions.map(async (a) => {
@@ -734,10 +755,15 @@ async function replayPush(
       }),
     );
     for (const d of plan.deletions) entries.push(deletionEntry(d));
-    const tree = await api<{ sha: string }>("POST", `${repoPath}/git/trees`, {
-      base_tree: baseTree,
-      tree: entries,
-    });
+    // An empty entry list is a 422 (`Invalid tree info`): a commit with no file
+    // changes keeps its parent's tree, so no tree request is needed.
+    const tree: { sha: string } =
+      entries.length === 0 && baseTree !== undefined
+        ? { sha: baseTree }
+        : await api<{ sha: string }>("POST", `${repoPath}/git/trees`, {
+            base_tree: baseTree,
+            tree: entries,
+          });
     // No author/committer: GitHub signs commits it attributes itself.
     const commit = await api<CreatedCommit>("POST", `${repoPath}/git/commits`, {
       message: plan.message,
@@ -760,7 +786,7 @@ async function replayPush(
     headTree = commit.tree.sha;
   }
 
-  const localTree = gitOk(cwd, ["rev-parse", "HEAD^{tree}"]);
+  const localTree = ok(["rev-parse", "HEAD^{tree}"]);
   if (headTree !== localTree) {
     throw new Error(
       `error: tree mismatch after replay: ${head} has tree ${headTree}, local HEAD has ${localTree}. ` +
@@ -793,33 +819,15 @@ async function replayPush(
     throw err;
   }
 
-  gitOk(cwd, ["fetch", remote]);
-  gitOk(cwd, ["reset", "--mixed", head]);
+  ok(["fetch", remote]);
+  // --no-refresh: refreshing the index can run clean filters.
+  ok(["reset", "--mixed", "-q", "--no-refresh", head]);
   if (args.setUpstream) {
-    gitOk(cwd, [
-      "branch",
-      `--set-upstream-to=${remote}/${branch}`,
-      current || branch,
-    ]);
+    ok(["branch", `--set-upstream-to=${remote}/${branch}`, current || branch]);
   }
   return {
     message:
       `Pushed ${plans.length} signed commit(s) to ${remote}/${branch}. ` +
       `Note: commit SHAs changed (the API re-created them); your local branch now points at ${head}.`,
   };
-}
-
-if (import.meta.main) {
-  try {
-    const { message } = await signedPush({
-      argv: process.argv.slice(2),
-      env: process.env,
-      cwd: process.cwd(),
-      fetch,
-    });
-    console.log(message);
-  } catch (err) {
-    console.error((err as Error).message);
-    process.exit(1);
-  }
 }

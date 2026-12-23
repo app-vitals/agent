@@ -24,7 +24,8 @@ global:
   # "docker.io", "localhost:5000"). This avoids double-prefixing the
   # ghcr.io/app-vitals defaults (which would render registry/ghcr.io/...). Only
   # BARE repository names (no registry host, e.g. an override like
-  # "shipwright-admin", or the whisper "onerahmet/..." image) receive the prefix.
+  # "shipwright-admin" or a whisper override like "onerahmet/...") receive the
+  # prefix. The whisper image follows the same rule.
   imageRegistry: ""
   # -- Global image pull secrets (list of secret names) applied to all pods.
   imagePullSecrets: []
@@ -268,14 +269,15 @@ admin:
   # ClusterIP/NodePort/LoadBalancer installs have no chart-known public host,
   # so the env var stays omitted unless set explicitly here.
   appBaseUrl: ""
+  # -- Same-origin check for the console's cookie-authenticated unsafe requests
+  # (sets SHIPWRIGHT_ADMIN_CONSOLE_ORIGIN_CHECK): "off" or "enforce".
+  # Empty omits the env var and the admin default applies ("enforce": a request
+  # that would be refused answers 403). Set "off" to opt out; a leftover "log"
+  # is enforced with a startup warning.
+  consoleOriginCheck: ""
   # -- Extra environment variables injected into the admin container.
   # List of Kubernetes envVar objects (name/value or name/valueFrom). Use for
-  # env vars not otherwise covered by chart values. Example (commented out —
-  # the sweeper's own default of 60000ms applies when unset; see
-  # docs/configuration.md for the session-alert sweeper):
-  #   extraEnv:
-  #     - name: SHIPWRIGHT_ADMIN_SESSION_ALERT_INTERVAL_MS
-  #       value: "60000"
+  # env vars not otherwise covered by chart values.
   extraEnv: []
   # -- Optional Sentry error reporting for the admin service. Leave
   # dsn.existingSecret empty to disable (no Sentry init, no middleware mounted).
@@ -498,15 +500,15 @@ agent:
     # -- Whether the admin service provisions agent workloads at runtime. OFF by
     # default: the chart renders NO provisioning RBAC/ServiceAccount and injects
     # NO provisioning env, so admin stays in Noop mode (no cluster access). Set
-    # true to render the Role/ClusterRole + RoleBinding/ClusterRoleBinding + agent SA
+    # true to render the Role + RoleBinding + agent SA
     # and inject the provisioner env contract (matching admin/src/main.ts buildProvisioner)
-    # into the admin Deployment. RBAC scope depends on provisioning.namespace: empty =
-    # namespace-scoped Role; non-empty = cluster-scoped ClusterRole.
+    # into the admin Deployment. The Role/RoleBinding live in provisioning.namespace
+    # when set, else the release namespace (never cluster-scoped).
     enabled: false
     # -- Override namespace for provisioned agent resources. Empty (default) uses
     # the pod's own release namespace (injected via the downward API). Set to
-    # provision agents into a different namespace — uses ClusterRole RBAC when set,
-    # Role when empty.
+    # provision agents into a different namespace — the Role/RoleBinding are
+    # created in that namespace.
     namespace: ""
     # -- Image the admin provisioner stamps onto agent Deployments.
     image:
@@ -671,10 +673,11 @@ agent:
     # POST /asr endpoint the agent's whisper-svc client targets.
     whisper:
       # -- Whisper ASR image. The onerahmet image exposes POST /asr (multipart
-      # `audio_file`, query task=transcribe&output=txt). Pinned to v1.10.0 — do
+      # `audio_file`, query task=transcribe&output=txt). Pinned to v2.0.1 — do
       # not float to :latest; the plain-text /asr contract is tightly coupled to
       # this tag and a silent image update on helm upgrade can break it.
-      image: onerahmet/openai-whisper-asr-webservice:v1.10.0
+      # An override must serve GET /health (the readiness probe targets it).
+      image: ghcr.io/app-vitals/mirror/onerahmet/openai-whisper-asr-webservice:v2.0.1@sha256:fd36d1c44e4509720b0c4c578e62b62d72b76be194a79a680958b2a548d4070b
       # -- Service exposing the Whisper pod in-cluster. The container listens on
       # 9000 (the image default); the Service port becomes WHISPER_SERVICE_URL.
       service:
@@ -731,6 +734,24 @@ selfServe:
     # renders no extra rule.
     dnsCidrs:
       - 169.254.20.10/32
+
+# -- Ingress NetworkPolicies for the service pods (admin, chat, whisper). OFF by
+# default: nothing renders. Ingress only (no egress rules); only enforced if the
+# cluster CNI supports NetworkPolicy.
+networkPolicy:
+  services:
+    # -- Render one ingress-only NetworkPolicy per enabled service. Admitted:
+    # agent pods (agent namespace), the admin pods (chat only) and, for admin,
+    # the ingress controller / gateway namespace.
+    enabled: false
+    # -- Namespace of the ingress controller / gateway data plane admitted to
+    # the admin pods when networking.type is ingress or gateway. Empty derives
+    # it: nginx -> ingress-nginx, traefik -> traefik, gateway -> gateway-system.
+    exposureNamespace: ""
+    # -- Extra NetworkPolicyPeer entries (podSelector / namespaceSelector /
+    # ipBlock) appended to the ingress rule of every service policy, e.g. a
+    # managed load balancer's source range or a monitoring namespace.
+    extraIngress: []
 
 # -- Authentication mode for the admin service.
 auth:
@@ -812,8 +833,8 @@ postgresql:
   # target. See README "Bitnami registry risk" for the full explanation and how
   # to re-pin when bumping further.
   image:
-    registry: docker.io
-    repository: bitnami/postgresql
+    registry: ghcr.io
+    repository: app-vitals/mirror/bitnami/postgresql
     digest: sha256:b69d1fca390fb131639e86e820f248acfc5d911339dc884796f8009260c598d7
   auth:
     # -- Default database name created on first boot.

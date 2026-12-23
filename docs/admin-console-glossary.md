@@ -5,7 +5,15 @@
 > `docs/admin-console-glossary.content.test.ts` checks that every catalogue anchor has a section here.
 > Some sections (for example the `badge-*` terms and `marketplaces`) have no catalogue entry.
 
+### Agent Overview
+
+The Configured card at the top of the Overview lists each area of the agent with a mark: ✅ set up, ⚠️ needs attention, • for information only. Fix or View on a row takes you to the tab that edits it. Rows: Template (following, with fields that differ, or detached), Slack and GitHub (connected or not), Repos, Environment variables (⚠️ when a required one is missing), Image and services, Crons (how many are active), Integrations (⚠️ when an enabled MCP server still needs authorizing) and Access (members and whether the review and patch allowlists are set).
+
+Some cards on the agent tabs also link to the page that governs the setting, such as the Slack config token, the template for the agent's type, Images, or allowed services. Only account owners and platform admins see those links. Key controls (Restrict Slack to members, the author allowlists, Services and the policy fields) carry a one-sentence explanation under them.
+
 ### New-agent form
+
+The form is grouped as Overview, Environment & repos, and Access & identity, matching the agent page sections.
 
 <h4 id="specialty">Specialty</h4>
 
@@ -19,15 +27,17 @@ Where the agent's code actually runs, for example in the platform's own cluster 
 
 Changing the runtime after creation usually means re-provisioning the agent.
 
+This is where the agent runs. Which coding CLI runs its turns, Claude or Codex, is a separate setting: the agent's agent-runtime value (`SHIPWRIGHT_AGENT_RUNTIME`), shown on the Runtime card. Each choice needs its own provider key.
+
 <h4 id="review-author-allowlist">Review author allowlist</h4>
 
-The GitHub usernames whose pull requests the agent will review automatically. Pull requests from anyone else are skipped.
+The GitHub usernames whose pull requests the agent will review automatically. Once the list has entries, pull requests from anyone else are skipped unless someone requests this agent as reviewer (see Review on request under [Agent policy](#agent-policy)).
 
-Leave it empty only if you want every author reviewed. See also [Patch author allowlist](#patch-author-allowlist).
+An empty list means every author is reviewed. Leave it empty only if you want every author reviewed. See also [Patch author allowlist](#patch-author-allowlist).
 
 <h4 id="patch-author-allowlist">Patch author allowlist</h4>
 
-The GitHub usernames whose pull requests the agent may push fixes to. Anyone not on the list is never patched, even if the agent opened a review on it.
+The GitHub usernames whose pull requests the agent may push fixes to, on top of its own pull requests, which it always patches. With an empty list the agent patches only its own pull requests.
 
 Keep this list tighter than the review allowlist, since patching changes someone else's branch.
 
@@ -87,11 +97,33 @@ Following means a cron still tracks its template, so template changes flow into 
 
 Resetting a detached cron to its template makes it follow again and discards your local edits.
 
+On the agent's template card, Stop following template detaches the whole agent and Follow template again re-attaches it. Both are secondary to Sync with template, which works on a detached agent too and leaves it detached. Reset to template asks for confirmation first because it discards local edits.
+
 <h4 id="template-row-source">Row source</h4>
 
-Where a row on the agent page comes from. template: inherited from the agent template. custom: set on this agent and overrides the template. disabled: removed from this agent and not re-added by the template. from image: baked into the agent image.
+Where a row on the agent page comes from. Built-in: a default of the agent's specialist, such as the system crons. Template: inherited from an account template, which wins over the Built-in default of the same name. Custom: set on this agent and overrides the template. disabled: removed from this agent and not re-added by the template. from image: baked into the agent image.
+
+On Settings > Templates, the page is grouped under the same section names as the agent page. The specialist's Built-in defaults appear as read-only rows; Override opens the add form prefilled so you can set your own account version, after which the default shows Overridden.
+
+Sync with template shows a preview first, per kind: rows to add, update, adopt and remove, settings to apply, adopt or leave customized, customized rows left alone, and conflicts. Nothing is written until you confirm. It never changes Custom rows or rows you deleted on purpose.
 
 Only an image update changes a from image row. See also [Badges](#badge-template).
+
+**Template page sections.** Each section on Settings > Templates folds open and closed and starts closed. Its heading line summarizes what it holds, such as counts of env vars and repos, "image set", or "empty" when nothing is there. A section opens by itself when you arrive from a link to it, and again after you save in it. Expand all and Collapse all open or close every section at once.
+
+**Template coverage**
+
+What a template can carry, by agent tab. Overview: nothing (identity and sync state are never templated). Automation: cron jobs. Environment & repos: env vars, repos, the agent image and services. Integrations: tools, plugins, marketplaces and MCP servers. Access & identity: Restrict Slack to members, default members and the review and patch author allowlists. Policy: auto-post reviews, allow self-review, cleanup merged worktrees, minimum confidence, max findings, cleanup after days, review retention days, review on request and phase methodologies.
+
+The agent remembers the template values it last applied (the applied-values record). Sync with template compares three values per setting: the template, the agent and that record. A setting you changed on the agent since the last apply is left alone and shown as customized; only a setting still equal to the record follows the template. Repos sync is add-only: Sync adds a template repo the agent lacks, never removes one, and leaves a repo you removed on purpose.
+
+Not in templates (the reason each is left out):
+
+Agent identity (name, Slack IDs, owner, GitHub username, provisioned Anthropic identities), the owning account, credentials and secrets issued to one agent (the Anthropic API key, runtime credentials, the Slack bot token, task store tokens, GitHub Apps), platform-admin-only settings (specialty, self-hosted, service account names), per-agent lifecycle and billing state (trial dates), derived or read-only state, and runtime state the agent reports. The full list with each reason is in [admin-service.md](admin-service.md#template-coverage).
+
+MCP servers in a template are created on new agents and kept in sync like plugins: a server you edit on the agent becomes custom and is left alone, and one you delete is kept as a disabled entry so it does not come back. Header credentials are shared by every agent that uses the template: they are encrypted, always shown as `***`, and `***` (or a blank field in the editor) keeps the stored value. An OAuth server is created unconnected, so each agent signs in on its own; a provider that needs a pre-registered client still needs that client ID and secret entered per agent. The built-in Slack entry is a separate card and works once the agent has its own Slack connection. On Settings > Templates, the MCP servers card warns that header credentials are shared and saved credentials show names only.
+
+Custom credential routes in a template are created on agents and kept in sync the same way: an edit on the agent makes the route custom, and the agent's Credential routes card labels each custom row Template or Custom. On Settings > Templates, the Credential routes card under Environment & repos edits the name, kind, upstream, methods, paths and enabled flag. The literal is shared by every agent in the account, is write-only (never shown or prefilled, blank keeps the saved one), and must be a literal source: `agent-env:`, `github-app` and `platform:` sources are rejected. Saving a new literal is reported as a rotation by route name and reaches agents that still follow the template. Details are in [admin-service.md](admin-service.md#template-coverage).
 
 <h4 id="template-managed-by">Managed by Helm values</h4>
 
@@ -99,21 +131,41 @@ An item with the from Helm values badge is set by `admin.templateSeed` in the de
 
 Items without the badge are not affected. See [from Helm values](#badge-from-helm-values).
 
+<h4 id="image-registries">Registries</h4>
+
+The container registries an account pulls agent images from. A registry may carry a pull credential. The credential is write-only: it is stored encrypted and the console never shows it again.
+
+Account owners manage their own account's registries; platform admins see and manage every account's. Members have no access to this page.
+
+<h4 id="account-images">Images</h4>
+
+An image is registered by repository and tag. The console resolves the tag to a digest and shows the digest, the tag as entered, the platform base version read from the image, and the scan status (not scanned until a scan runs). Re-resolve picks up a moved tag. An image whose platform base version is behind the latest release shows a behind latest flag.
+
+Account owners manage their own account's images; platform admins see every account's. Members have no access to this page.
+
+<h4 id="agent-image">Agent image</h4>
+
+The registered image an agent runs, pinned by digest. Choose Platform default to run the deployment's standard agent image. Agent members, the account owner and platform admins can change it; the image must belong to the agent's account. It is on the agent page's Environment & repos section.
+
 <h4 id="agent-policy">Agent Policy</h4>
 
-The rules for what the agent may do on its own, such as whether it can post reviews, merge pull requests, or deploy. It is stored with the agent and applied on each run.
+The rules for what the agent may do on its own, such as whether it can post reviews, merge pull requests, or deploy. It is stored with the agent and applied on each run. It is edited in the agent page's Policy section.
+
+Review on request: when on, anyone with write access can trigger a review of any pull request, including one by an author who is not on the allowlist, by requesting the agent as reviewer. Turn it off and the author allowlists and the self-review exclusion apply to requests too. A template can set it when an agent is created.
+
+Review retention days: how long review files are kept before cleanup. 0 keeps them forever. Review files for pull requests awaiting a human post are never deleted. It is a number, so a template cannot set it.
 
 Tighten the policy for new or untrusted agents and loosen it as trust grows.
 
 <h4 id="task-store-tokens">Task Store Tokens</h4>
 
-Credentials the agent uses to read and update the work queue. Each token has a capability, such as read-only or full tools access, and can be revoked without affecting the agent.
+Credentials the agent uses to read and update the work queue. Each token has a capability, such as read-only or full tools access, and can be revoked without affecting the agent. Tokens are listed on the agent page's Access & identity section.
 
 Rotate a token if you think it leaked.
 
 <h4 id="owner-identities">Owner & identities</h4>
 
-The person responsible for the agent, plus the accounts the agent acts as, such as its Slack and GitHub identities. Ownership decides who can manage the agent.
+The person responsible for the agent, plus the accounts the agent acts as, such as its Slack and GitHub identities. Account owners and platform admins can create and delete the agent; the agent's members can configure it. The GitHub username, GitHub Sync, account assignment, self-hosted flag, agent type and pod service account are platform-admin-only. The Anthropic identity name, service account ID and federation rule ID rows are shown to platform admins only.
 
 Identities are what other people see when the agent posts or commits.
 
@@ -129,11 +181,11 @@ An unscoped `Bash` rule and the web tools (`WebSearch`, `WebFetch`) are powerful
 
 Bundles of commands, skills, and agents that extend what an agent can do. Installing a plugin makes its commands available to the agent's runs.
 
-Plugins come from a marketplace.
+Plugins come from a marketplace. The same plugin rows install under whichever runtime the agent uses, Claude Code or Codex, so a Codex agent needs a Codex build of the plugin in its marketplace.
 
 <h4 id="marketplaces">Marketplaces</h4>
 
-Catalogues of plugins that an agent can install from. A marketplace is a Git repository listing the plugins it offers.
+Catalogues of plugins that an agent can install from. A marketplace is a Git repository listing the plugins it offers. A marketplace baked into the agent's image is a local directory and is read in place.
 
 Add a marketplace before installing plugins from it.
 
@@ -171,9 +223,9 @@ See [not on installation](#badge-not-on-installation).
 
 <h4 id="badge-template">template</h4>
 
-The item came from a shared template rather than being created by hand on this agent.
+The item came from an account template rather than being created by hand on this agent. Rows that come from the specialist's own defaults are labeled Built-in instead.
 
-It follows the template until you detach it.
+It follows the template until you edit it (it then becomes Custom) or stop following the template.
 
 <h4 id="badge-custom">custom</h4>
 
@@ -217,7 +269,9 @@ The repository is not covered by the GitHub App installation, so the agent canno
 
 Add the repository to the installation in GitHub's settings.
 
-### Settings: accounts
+### Settings: All accounts
+
+The Platform section of the Settings sidebar, visible to platform admins only.
 
 <h4 id="account-status">Status</h4>
 
@@ -231,8 +285,69 @@ The date when an account's trial ends. After it, the account needs to be upgrade
 
 Shown only for accounts in a trial.
 
-<h4 id="deployment-wide-fallback">Deployment-wide fallback</h4>
+### Settings: audit events
 
-This value is not set for the account, so the deployment's default is used instead.
+<h4 id="audit-event-outcome">Outcome</h4>
 
-Set a value on the account to override the default.
+Whether the audited action succeeded, was denied by an access check, or failed with an error.
+
+Account owners read only their own account's audit events; platform admins read every account's. Members have no access to this page.
+
+
+### Settings: allowed services
+
+<h4 id="allowed-services">Allowed services</h4>
+
+The service images an account's agents may run beside them, such as a database. Add one by pasting a reference like `postgres:16`; the digest it resolves to is shown for you to confirm, and nothing is approved until you do. Postgres-compatible images (`postgres`, `timescale/timescaledb`, `timescale/timescaledb-ha`, `pgvector/pgvector`, `postgis/postgis`) get a generated password, writable data directories under the read-only root, a default `PGDATA` and a `DATABASE_URL` for the agent; `timescaledb-ha` uses its own data path (`/home/postgres/pgdata/data`).
+
+Services always run the approved digest, even if the tag is later moved to a different image.
+
+Account owners manage their own account's allowed services; platform admins manage any account's. Members have no access to this page.
+
+### Agent: services
+
+<h4 id="agent-services">Services</h4>
+
+A compose-style block of services started with the agent. Every image must already be on the account's allowed services; a block naming one that is not shows an Add to allowlist action that pre-fills the add form.
+
+Saved images are pinned to the approved digest, and a key the platform does not support is rejected by name with nothing saved.
+
+Any database image can run with configuration alone. Besides `image`, `environment`, `ports`, `command`, `healthcheck` and `volumes`, a service may set:
+
+- `user`: a non-root `"uid"` or `"uid:gid"` (1-65535) for images that expect their own user. Root is rejected on save; pods stay unprivileged with a read-only root, so mount writable paths as `volumes`.
+- `credential_env`: variable names that receive the generated credential (for example `MYSQL_ROOT_PASSWORD`).
+- `connection`: the variable the agent gets (`env`) and its `url` template. Placeholders: `{host}`, `{port}`, `{credential}` and `{env.NAME}` or `{env.NAME:-default}` (a value from the service's `environment`), all URL-encoded. Declaring `connection` replaces the built-in URL for that service.
+
+Postgres-compatible image with no built-in profile:
+
+```yaml
+services:
+  db:
+    image: example/pg-variant:16
+    user: "1001"
+    environment: { PGDATA: /data/pg }
+    ports: ["5432"]
+    volumes: ["pgdata:/data", "pgrun:/var/run/postgresql"]
+    credential_env: [POSTGRES_PASSWORD]
+    connection:
+      env: DATABASE_URL
+      url: "postgresql://postgres:{credential}@{host}:{port}/postgres"
+```
+
+MySQL (neither Postgres nor Redis):
+
+```yaml
+services:
+  mysql:
+    image: mysql:8
+    user: "999"
+    environment: { MYSQL_DATABASE: app }
+    ports: ["3306"]
+    volumes: ["data:/var/lib/mysql", "run:/var/run/mysqld"]
+    credential_env: [MYSQL_ROOT_PASSWORD]
+    connection:
+      env: DATABASE_URL
+      url: "mysql://root:{credential}@{host}:{port}/{env.MYSQL_DATABASE}"
+```
+
+`postgres` and `redis` images keep their built-in defaults with no configuration.

@@ -28,7 +28,7 @@ function validEnv(raw: string | undefined, re: RegExp): string | undefined {
 }
 
 /** More removals than this need confirmRemovals. */
-export const MAX_UNCONFIRMED_REMOVALS = 10;
+export const MAX_UNCONFIRMED_REMOVALS: number = 10;
 
 /** One of an agent's own GitHub Apps, as the installation code matches it. */
 export interface AgentAppRef {
@@ -41,7 +41,7 @@ export interface AgentAppRef {
 
 export interface InstallationAgentRecord {
   id: string;
-  /** The agent's account; selects that account's GitHub App pair (null/absent: deployment-wide). */
+  /** The agent's account; selects that account's GitHub App pair (null/absent: none). */
   accountId?: string | null;
   repos: string[];
   githubUsername: string | null;
@@ -85,7 +85,7 @@ export function agentApps(
 export interface AppIdentity {
   clientId?: string;
   slug?: string;
-  /** Account whose installer App makes the calls (null/absent: deployment-wide pair). */
+  /** Account whose installer App makes the calls (null/absent: none, Apps are per account). */
   accountId?: string | null;
 }
 
@@ -149,7 +149,7 @@ export interface InstallationAuditPort {
 }
 
 /** Skip reason when the agent has no usable GitHub App. */
-export const MISSING_APP_ID_REASON =
+export const MISSING_APP_ID_REASON: string =
   "agent has no GitHub App (its own GitHub App is not set up)";
 
 /** Prisma-backed audit store (GitHubReconcileAudit). */

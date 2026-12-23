@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import {
+  existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -8,6 +10,14 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
+import {
+  type ChildOutcome,
+  Diagnostics,
+  boundedTail,
+  childTimeoutMs,
+  describeSpawn,
+  MAX_CAPTURE_BYTES,
+} from "./check-breaking-change-diag.ts";
 import {
   BREAK_CHECK_PACKAGE,
   type ExportsDeps,
@@ -19,6 +29,7 @@ import {
   declarationTarget,
   isExportedSurfaceInput,
   isIgnorableUnderExportDirs,
+  makeLinkIntoCheckout,
   planSubpaths,
   GENERATED_EXCLUSION_REASON,
   GENERATED_SUBPATHS,
@@ -28,6 +39,7 @@ import {
   schemaExportNames,
   scrubbedBreakCheckEnv,
   selectAffectedSubpaths,
+  workspacePaths,
 } from "./check-breaking-change-exports.ts";
 
 const tmp: string[] = [];
@@ -94,14 +106,6 @@ describe("which changed files feed the classifier", () => {
       "admin/src/fixtures/k8s-cassette.json",
       "lib/test-support/a.ts",
       "lib/types.d.ts",
-      "runtime/workspace/BOOTSTRAP.md.template",
-      "runtime/workspace/IDENTITY.md.template",
-      "runtime/workspace/RUNTIME.md.template",
-      "runtime/workspace/SOUL.md.template",
-      "runtime/workspace/SPECIALTY.md.template",
-      "runtime/workspace/VOICE.md.template",
-      "runtime/workspace/mise.toml.template",
-      "runtime/workspace/requirements.txt.template",
     ]) {
       expect(isIgnorableUnderExportDirs(f)).toBe(true);
     }
@@ -112,6 +116,7 @@ describe("which changed files feed the classifier", () => {
       "admin/src/brand-tokens.json",
       "lib/web/app.js",
       "runtime/workspace/nested/x.template",
+      "runtime/workspace/RUNTIME.md.template",
     ]) {
       expect(isIgnorableUnderExportDirs(f)).toBe(false);
     }
@@ -277,10 +282,8 @@ describe("classifyExportedTs with injected tools", () => {
     declOf?: (side: "base" | "head", file: string) => string;
     emitStatus?: (n: number) => number;
     emitError?: boolean;
-    bc?: (
-      args: string[],
-      cwd: string,
-    ) => { status: number | null; error?: boolean; report?: unknown };
+    bc?: (args: string[], cwd: string) => ChildOutcome & { report?: unknown };
+    emitOutcome?: ChildOutcome;
     env?: Record<string, string | undefined>;
     checkout?: (rev: string) => void;
     extraLibExport?: string;
@@ -311,6 +314,7 @@ describe("classifyExportedTs with injected tools", () => {
       },
       emit: (tsconfigPath) => {
         calls.emits++;
+        if (o.emitOutcome) return o.emitOutcome;
         if (o.emitError) return { status: null, error: true };
         const status = o.emitStatus?.(calls.emits) ?? 0;
         if (status !== 0) return { status };
@@ -339,7 +343,8 @@ describe("classifyExportedTs with injected tools", () => {
           if (args[0] === "detect")
             writeFileSync(out, JSON.stringify(r.report));
         }
-        return { status: r.status, error: r.error };
+        const { report: _report, ...outcome } = r;
+        return outcome;
       },
     };
     return { deps, calls };
@@ -358,6 +363,32 @@ describe("classifyExportedTs with injected tools", () => {
     expect(snap?.args.indexOf("--output")).toBeGreaterThan(-1);
   });
 
+  test("each side's emit resolves the generated subpath to its own checkout, outside the compared surface", () => {
+    const { deps, calls } = fakeDeps({
+      extraLibExport: "./admin-types",
+      bc: () => ({ status: 0 }),
+    });
+    const seen: Record<string, ReturnType<typeof JSON.parse>> = {};
+    const emit = deps.emit;
+    deps.emit = (tsconfigPath) => {
+      const cfg = JSON.parse(readFileSync(tsconfigPath, "utf8"));
+      seen[tsconfigPath.includes("base-") ? "base" : "head"] = cfg;
+      return emit(tsconfigPath);
+    };
+    expect(classifyExportedTs("mb", "head", deps)).toBe("clean");
+    expect(calls.emits).toBe(2);
+    for (const side of ["base", "head"]) {
+      const cfg = seen[side];
+      const root = cfg.compilerOptions.rootDir as string;
+      expect(root).toContain(`${side}-src`);
+      expect(
+        cfg.compilerOptions.paths["@app-vitals/agent-lib/admin-types"],
+      ).toEqual([join(root, "lib", "extra.ts")]);
+      // not compared: absent from the emitted entry files
+      expect(cfg.files).not.toContain(join(root, "lib", "extra.ts"));
+    }
+  });
+
   test("breaking: exit 1 with hasBreakingChanges in the report", () => {
     const { deps } = fakeDeps({
       bc: (args) =>
@@ -366,6 +397,30 @@ describe("classifyExportedTs with injected tools", () => {
           : { status: 0 },
     });
     expect(classifyExportedTs("mb", "head", deps)).toBe("breaking");
+  });
+
+  test("reportDir receives report.json after detect, even though scratch is removed", () => {
+    const out = scratchRoot();
+    const { deps } = fakeDeps({
+      bc: (args) =>
+        args[0] === "detect"
+          ? { status: 1, report: { hasBreakingChanges: true, packages: [] } }
+          : { status: 0 },
+    });
+    deps.reportDir = out;
+    expect(classifyExportedTs("mb", "head", deps)).toBe("breaking");
+    expect(JSON.parse(readFileSync(join(out, "report.json"), "utf8"))).toEqual({
+      hasBreakingChanges: true,
+      packages: [],
+    });
+  });
+
+  test("reportDir is left empty when detect wrote no report", () => {
+    const out = scratchRoot();
+    const { deps } = fakeDeps({ bc: () => ({ status: 0 }) });
+    deps.reportDir = out;
+    expect(classifyExportedTs("mb", "head", deps)).toBe("clean");
+    expect(existsSync(join(out, "report.json"))).toBe(false);
   });
 
   test("skipped subpath: exit 1 without a breaking report fails closed", () => {
@@ -689,6 +744,174 @@ describe("classifyExportedTs with injected tools", () => {
     const text = readFileSync(join(dirname(cfgPath), "lib", "x.d.ts"), "utf8");
     expect(text.startsWith('/// <reference types="bun-types" />')).toBe(true);
   });
+  describe("diagnostics", () => {
+    const withDiag = (o: Parameters<typeof fakeDeps>[0]) => {
+      let t = 0;
+      const diag = new Diagnostics({ now: () => (t += 1000) });
+      const f = fakeDeps(o);
+      f.deps.diag = diag;
+      return { ...f, diag };
+    };
+
+    test("a failed detect records the phase, exit status and output tail", () => {
+      const { deps, diag } = withDiag({
+        bc: (args) =>
+          args[0] === "detect"
+            ? { status: 3, output: "boom line 1\nboom line 2" }
+            : { status: 0 },
+      });
+      expect(classifyExportedTs("mb", "head", deps)).toBe("failed");
+      const out = diag.failureLines().join("\n");
+      expect(out).toContain("failing phase: detect");
+      expect(out).toContain("exit status: 3");
+      expect(out).toContain("timed out: no");
+      expect(out).toContain("boom line 2");
+    });
+
+    test("a failed snapshot names the snapshot phase", () => {
+      const { deps, diag } = withDiag({
+        bc: (args) =>
+          args[0] === "snapshot"
+            ? { status: null, signal: "SIGSEGV" }
+            : { status: 0 },
+      });
+      expect(classifyExportedTs("mb", "head", deps)).toBe("failed");
+      const out = diag.failureLines().join("\n");
+      expect(out).toContain("failing phase: snapshot");
+      expect(out).toContain("signal: SIGSEGV");
+    });
+
+    test("a timed-out child names the timeout", () => {
+      const { deps, diag } = withDiag({
+        bc: (args) =>
+          args[0] === "detect"
+            ? { status: null, signal: "SIGKILL", timedOut: true, error: true }
+            : { status: 0 },
+      });
+      expect(classifyExportedTs("mb", "head", deps)).toBe("failed");
+      const out = diag.failureLines().join("\n");
+      expect(out).toContain("timed out: yes");
+      expect(out).toContain("BREAKING_CHANGE_CHILD_TIMEOUT_MS");
+    });
+
+    test("a head emit failure is attributed to emit head", () => {
+      const { deps, diag } = withDiag({
+        emitStatus: (n) => (n === 2 ? 2 : 0),
+      });
+      expect(classifyExportedTs("mb", "head", deps)).toBe("failed");
+      expect(diag.failureLines().join("\n")).toContain(
+        "failing phase: emit head",
+      );
+    });
+
+    test("a skipped subpath (exit 1, no breaking report) is explained", () => {
+      const { deps, diag } = withDiag({
+        bc: (args) =>
+          args[0] === "detect"
+            ? { status: 1, report: { hasBreakingChanges: false } }
+            : { status: 0 },
+      });
+      expect(classifyExportedTs("mb", "head", deps)).toBe("failed");
+      const out = diag.failureLines().join("\n");
+      expect(out).toContain("failing phase: detect");
+      expect(out).toContain("without a breaking report");
+    });
+
+    test("a thrown error prints its message against the running phase", () => {
+      const { deps, diag } = withDiag({
+        checkout: () => {
+          throw new Error("archive exploded");
+        },
+      });
+      expect(classifyExportedTs("mb", "head", deps)).toBe("failed");
+      const out = diag.failureLines().join("\n");
+      expect(out).toContain("failing phase: checkout");
+      expect(out).toContain("archive exploded");
+    });
+
+    test("phase timings cover checkout, both emits, snapshot and detect on success", () => {
+      const { deps, diag } = withDiag({ bc: () => ({ status: 0 }) });
+      expect(classifyExportedTs("mb", "head", deps)).toBe("clean");
+      const out = diag.timingLines().join("\n");
+      for (const p of [
+        "phase checkout: ",
+        "phase emit base: ",
+        "phase emit head: ",
+        "phase snapshot: ",
+        "phase detect: ",
+        "total: ",
+      ]) {
+        expect(out).toContain(p);
+      }
+      expect(diag.failureLines()).toEqual([]);
+    });
+
+    test("secret env values and URLs never reach the printed lines", () => {
+      let t = 0;
+      const diag = new Diagnostics({
+        now: () => (t += 1),
+        env: { MY_API_TOKEN: "s3cr3t-value", PATH: "/bin" },
+      });
+      diag.fail(
+        "detect",
+        {
+          status: 2,
+          output: "auth s3cr3t-value at https://host.example/x?k=1",
+        },
+        "failed with s3cr3t-value",
+      );
+      const out = diag.failureLines().join("\n");
+      expect(out).not.toContain("s3cr3t-value");
+      expect(out).not.toContain("host.example");
+      expect(out).toContain("<redacted>");
+    });
+
+    test("captured output is bounded", () => {
+      const big = `${"x".repeat(100)}\n`.repeat(2000);
+      expect(boundedTail(big).length).toBe(MAX_CAPTURE_BYTES);
+      let t = 0;
+      const diag = new Diagnostics({ now: () => (t += 1) });
+      diag.fail("detect", { status: 2, output: big });
+      expect(diag.failureLines().length).toBeLessThan(40);
+    });
+  });
+
+  describe("child timeout", () => {
+    test("defaults generously and is configurable by env", () => {
+      expect(childTimeoutMs({})).toBeGreaterThanOrEqual(10 * 60 * 1000);
+      expect(childTimeoutMs({ BREAKING_CHANGE_CHILD_TIMEOUT_MS: "1500" })).toBe(
+        1500,
+      );
+      expect(childTimeoutMs({ BREAKING_CHANGE_CHILD_TIMEOUT_MS: "x" })).toBe(
+        childTimeoutMs({}),
+      );
+    });
+
+    test("a real child past the timeout is killed and reported as timed out", async () => {
+      const { spawnSync } = await import("node:child_process");
+      const r = spawnSync("sleep", ["5"], {
+        encoding: "utf8",
+        timeout: 100,
+        killSignal: "SIGKILL",
+      });
+      const o = describeSpawn(r);
+      expect(o.timedOut).toBe(true);
+      expect(o.status).toBeNull();
+      expect(o.signal).toBe("SIGKILL");
+    });
+
+    test("describeSpawn captures a failing child's output tail", async () => {
+      const { spawnSync } = await import("node:child_process");
+      const r = spawnSync("sh", ["-c", "echo out; echo err >&2; exit 4"], {
+        encoding: "utf8",
+      });
+      const o = describeSpawn(r);
+      expect(o.status).toBe(4);
+      expect(o.timedOut).toBeUndefined();
+      expect(o.output).toContain("out");
+      expect(o.output).toContain("err");
+    });
+  });
 });
 
 describe("Zod schema constants", () => {
@@ -722,9 +945,9 @@ describe("Zod schema constants", () => {
     expect(
       removedSchemaExports(base, new Set([...base, "a.d.ts#NewSchema"])),
     ).toEqual([]);
-    expect(
-      removedSchemaExports(base, new Set(["a.d.ts#BarSchema"])),
-    ).toEqual(["a.d.ts#FooSchema"]);
+    expect(removedSchemaExports(base, new Set(["a.d.ts#BarSchema"]))).toEqual([
+      "a.d.ts#FooSchema",
+    ]);
     expect(
       removedSchemaExports(
         base,
@@ -732,7 +955,10 @@ describe("Zod schema constants", () => {
       ),
     ).toEqual(["a.d.ts#FooSchema"]);
     expect(
-      removedSchemaExports(base, new Set(["b.d.ts#FooSchema", "a.d.ts#BarSchema"])),
+      removedSchemaExports(
+        base,
+        new Set(["b.d.ts#FooSchema", "a.d.ts#BarSchema"]),
+      ),
     ).toEqual(["a.d.ts#FooSchema"]);
   });
 
@@ -797,7 +1023,10 @@ describe("Zod schema constants", () => {
         return { status: 1 };
       },
     };
-    return { result: classifyExportedTs("mb", "head", deps), detects: () => detects };
+    return {
+      result: classifyExportedTs("mb", "head", deps),
+      detects: () => detects,
+    };
   };
 
   const schema = (fields: string, name = "FooSchema") =>
@@ -817,12 +1046,18 @@ describe("Zod schema constants", () => {
 
   test("removing a field or changing its kind on an existing schema is accepted (documented gap)", () => {
     expect(
-      run({ base: schema("a: string; b: string"), head: schema("a: string"), change: "FooSchema" })
-        .result,
+      run({
+        base: schema("a: string; b: string"),
+        head: schema("a: string"),
+        change: "FooSchema",
+      }).result,
     ).toBe("clean");
     expect(
-      run({ base: schema("a: string"), head: schema("a: number"), change: "FooSchema" })
-        .result,
+      run({
+        base: schema("a: string"),
+        head: schema("a: number"),
+        change: "FooSchema",
+      }).result,
     ).toBe("clean");
   });
 
@@ -871,12 +1106,131 @@ describe("Zod schema constants", () => {
           : [],
       );
     expect(
-      run({ base: "// OLD", head: "// NEW", change: "x", listSchemaNames: names })
-        .result,
+      run({
+        base: "// OLD",
+        head: "// NEW",
+        change: "x",
+        listSchemaNames: names,
+      }).result,
     ).toBe("breaking");
     expect(
-      run({ base: "// NEW", head: "// OLD", change: "xSchema", listSchemaNames: names })
-        .result,
+      run({
+        base: "// NEW",
+        head: "// OLD",
+        change: "xSchema",
+        listSchemaNames: names,
+      }).result,
     ).toBe("clean");
+  });
+});
+
+describe("makeLinkIntoCheckout", () => {
+  const setup = () => {
+    const repoRoot = scratchRoot();
+    for (const rel of [
+      "node_modules",
+      "admin/prisma/client",
+      "chat/prisma/client",
+    ]) {
+      mkdirSync(join(repoRoot, rel), { recursive: true });
+    }
+    const dest = scratchRoot();
+    for (const rel of ["admin/prisma/schema", "chat/prisma"]) {
+      mkdirSync(join(dest, rel), { recursive: true });
+    }
+    writeFileSync(join(dest, "chat/prisma/schema.prisma"), "");
+    return { repoRoot, dest };
+  };
+
+  test("head symlinks the working tree's Prisma clients and never generates", () => {
+    const { repoRoot, dest } = setup();
+    const generated: string[] = [];
+    makeLinkIntoCheckout(repoRoot, (...a) => generated.push(a.join("|")))(
+      dest,
+      "head",
+    );
+    expect(generated).toEqual([]);
+    for (const rel of ["admin/prisma/client", "chat/prisma/client"]) {
+      expect(lstatSync(join(dest, rel)).isSymbolicLink()).toBe(true);
+    }
+    expect(lstatSync(join(dest, "node_modules")).isSymbolicLink()).toBe(true);
+  });
+
+  test("base generates each client from its own schema and links no client", () => {
+    const { repoRoot, dest } = setup();
+    const generated: string[][] = [];
+    makeLinkIntoCheckout(repoRoot, (...a) => generated.push(a))(dest, "base");
+    expect(generated).toEqual([
+      [dest, "admin", "prisma/schema"],
+      [dest, "chat", "prisma/schema.prisma"],
+    ]);
+    for (const rel of ["admin/prisma/client", "chat/prisma/client"]) {
+      expect(existsSync(join(dest, rel))).toBe(false);
+    }
+    expect(lstatSync(join(dest, "node_modules")).isSymbolicLink()).toBe(true);
+  });
+
+  test("a generate failure propagates (fail closed, no fallback to the head client)", () => {
+    const { repoRoot, dest } = setup();
+    const link = makeLinkIntoCheckout(repoRoot, () => {
+      throw new Error("prisma generate");
+    });
+    expect(() => link(dest, "base")).toThrow("prisma generate");
+    expect(existsSync(join(dest, "admin/prisma/client"))).toBe(false);
+  });
+});
+
+test("makeLinkIntoCheckout skips generation when the base has no schema", () => {
+  const generated: string[] = [];
+  makeLinkIntoCheckout(scratchRoot(), (...a) => generated.push(a.join("|")))(
+    scratchRoot(),
+    "base",
+  );
+  expect(generated).toEqual([]);
+});
+
+test("makeLinkIntoCheckout times prisma generate under its own phase", () => {
+  const repoRoot = scratchRoot();
+  const dest = scratchRoot();
+  mkdirSync(join(dest, "admin/prisma"), { recursive: true });
+  writeFileSync(join(dest, "admin/prisma/schema"), "");
+  let t = 0;
+  const diag = new Diagnostics({ now: () => (t += 1000) });
+  makeLinkIntoCheckout(repoRoot, () => {}, diag)(dest, "base");
+  expect(diag.timingLines().join("\n")).toContain(
+    "phase prisma generate: 1.0s",
+  );
+});
+
+describe("workspacePaths", () => {
+  const plan = { entries: { "./x": "./x.ts" }, excluded: {} };
+  test("maps generated subpaths to this side's own file; they stay out of the plan entries", () => {
+    const paths = workspacePaths("/s", [
+      {
+        name: "p-lib",
+        dir: "lib",
+        plan,
+        exportsMap: { "./x": "./x.ts", "./admin-types": "./admin-types.ts" },
+        generated: ["./admin-types"],
+      },
+    ]);
+    expect(paths).toEqual({
+      "p-lib/x": ["/s/lib/x.ts"],
+      "p-lib/admin-types": ["/s/lib/admin-types.ts"],
+    });
+    expect(Object.keys(plan.entries)).toEqual(["./x"]);
+  });
+
+  test("a generated subpath with a non-TS or missing target is not mapped", () => {
+    const paths = workspacePaths("/s", [
+      {
+        name: "p-lib",
+        dir: "lib",
+        plan,
+        exportsMap: { "./a": "./a.json" },
+        generated: ["./a", "./gone"],
+      },
+    ]);
+    expect(Object.keys(paths)).toEqual(["p-lib/x"]);
   });
 });

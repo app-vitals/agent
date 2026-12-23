@@ -8,9 +8,8 @@
  * Acceptance criteria covered:
  *   1. Every path in the first column of the key-files tables exists in this
  *      repo.
- *   2. The credential-helper row names SHIPWRIGHT_GH_OWNER (not the `path=`
- *      git sends) as the owner source, and the nonexistent resolve-gh-owner.ts
- *      is not mentioned.
+ *   2. The docs mention neither the removed owner hint (SHIPWRIGHT_GH_OWNER)
+ *      nor the nonexistent resolve-gh-owner.ts.
  *   3. The configuration doc lists each platform var once and no coding-only
  *      var (those stay in the shipwright repo's configuration-agent.md).
  */
@@ -51,6 +50,8 @@ const CODING_ONLY_NAMES = [
   "allowSelfReview",
   "minConfidence",
   "maxFindings",
+  "reviewOnRequest",
+  "reviewRetentionDays",
   // loop orchestrator / reconciler / census
   "SHIPWRIGHT_AGENT_AUTONOMOUS_PLAN_SESSION_ENABLED",
   "SHIPWRIGHT_AGENT_PR_CENSUS_ENABLED",
@@ -120,15 +121,8 @@ describe("docs/agent-key-files.md", () => {
     expect(keyFiles).not.toContain("resolve-gh-owner");
   });
 
-  it("documents the credential helper as owner-from-SHIPWRIGHT_GH_OWNER", () => {
-    const row = keyFiles
-      .split("\n")
-      .find((l) =>
-        l.startsWith("| `scripts/bin/git-credential-shipwright.sh`"),
-      );
-    expect(row).toBeDefined();
-    expect(row).toContain("SHIPWRIGHT_GH_OWNER");
-    expect(row).toContain("not** from the request path");
+  it("does not document the removed owner hint", () => {
+    expect(keyFiles).not.toContain("SHIPWRIGHT_GH_OWNER");
   });
 
   it("names no agent/src/ or coding-module paths", () => {
@@ -153,5 +147,15 @@ describe("docs/configuration-agent.md", () => {
   it("lists no coding-only variables", () => {
     const leaked = CODING_ONLY_NAMES.filter((n) => mentions(configuration, n));
     expect(leaked).toEqual([]);
+  });
+});
+
+describe("docs/agent-runtime-codex.md", () => {
+  it("documents the plugin lifecycle", () => {
+    const codexRuntime = readFileSync(
+      join(DOCS_DIR, "agent-runtime-codex.md"),
+      "utf-8",
+    );
+    expect(codexRuntime).toContain("## Plugin lifecycle");
   });
 });

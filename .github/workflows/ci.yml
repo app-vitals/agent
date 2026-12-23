@@ -38,6 +38,9 @@ jobs:
       - name: Lint
         run: bun run lint
 
+      - name: Format check
+        run: bun run format:check
+
       - name: Typecheck
         run: bun run typecheck
 
@@ -78,6 +81,34 @@ jobs:
               || echo "private-terms: unshallow fetch failed; commit-range check may report an internal error."
           fi
           bun run check:private-terms
+
+      # Secret scan: the same gitleaks + .gitleaks.toml the pre-commit hook
+      # runs, over the PR commit range (or the pushed range on main), so a
+      # skipped or bypassed hook cannot let a credential in. Pinned release
+      # binary, sha256-verified; no third-party action, secret or other
+      # network call. Findings are redacted in the log.
+      - name: Secret scan (gitleaks)
+        env:
+          GITLEAKS_VERSION: "8.30.1"
+          GITLEAKS_SHA256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+          PUSH_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          archive="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/${archive}" -o "$RUNNER_TEMP/${archive}"
+          echo "${GITLEAKS_SHA256}  $RUNNER_TEMP/${archive}" | sha256sum -c
+          tar -xzf "$RUNNER_TEMP/${archive}" -C "$RUNNER_TEMP" gitleaks
+          if [ -n "$PR_BASE_SHA" ]; then
+            range="${PR_BASE_SHA}..${PR_HEAD_SHA}"
+          elif [ -n "$PUSH_BEFORE_SHA" ] && [ "$PUSH_BEFORE_SHA" != "0000000000000000000000000000000000000000" ]; then
+            range="${PUSH_BEFORE_SHA}..${PUSH_SHA}"
+          else
+            range="-1 ${PUSH_SHA}"
+          fi
+          "$RUNNER_TEMP/gitleaks" git --redact --no-banner --config .gitleaks.toml --log-opts="$range" .
 
       # break-check classifies the exported TypeScript surface of lib, runtime
       # and admin in the breaking-change gate. It needs Node >= 22.13 and is
@@ -132,7 +163,10 @@ jobs:
       # and head; additive changes pass). Passes on push
       # events and when no contract path changed.
       # Fork PRs receive no secrets, so they fail closed only when a contract
-      # path changed. Output carries counts only, never repo names.
+      # path changed. A PR the gate classifies breaking must also carry a major
+      # marker (`!` after the type in the title, or a `BREAKING CHANGE:` footer
+      # in the body), read from PR_TITLE/PR_BODY; this job reruns on `edited`.
+      # Output carries counts only, never repo names.
       - name: Breaking-change gate
         env:
           SHIPWRIGHT_TASK_STORE_URL: ${{ secrets.SHIPWRIGHT_TASK_STORE_URL }}
@@ -142,7 +176,21 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          # The gate writes break-check's report.json and its log here, and
+          # mirrors its output to $GITHUB_STEP_SUMMARY (counts only).
+          BREAKING_CHANGE_ARTIFACT_DIR: ${{ runner.temp }}/breaking-change
         run: bun run check:breaking-change
+
+      - name: Upload breaking-change gate report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: breaking-change-gate
+          path: ${{ runner.temp }}/breaking-change
+          if-no-files-found: ignore
+          retention-days: 14
 
       # lib/admin-types.ts is generated from admin/openapi.platform.json by a
       # pinned bunx openapi-typescript (needs network; not a dependency). A
@@ -152,6 +200,17 @@ jobs:
           bun run generate:admin-types
           if ! git diff --exit-code lib/admin-types.ts; then
             echo "::error file=lib/admin-types.ts::lib/admin-types.ts is out of date with admin/openapi.platform.json. Run 'bun run generate:admin-types' and commit the result."
+            exit 1
+          fi
+
+      # plugins/agent-platform markdown is generated from plugin-src/ (see
+      # docs/plugin-gen.md). `check` reports differing, missing (not yet
+      # committed) and orphan outputs without writing, which a generate +
+      # `git diff` pair misses for untracked files.
+      - name: Plugin generation drift gate
+        run: |
+          if ! bun run plugin-gen check; then
+            echo "::error file=plugin-src/plugin-gen.json::generated plugin output is out of date with plugin-src. Edit plugin-src/, run 'bun run generate:plugins' and commit the result."
             exit 1
           fi
 
@@ -213,7 +272,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:18@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+        image: ghcr.io/app-vitals/mirror/library/postgres:18@sha256:768da55bc59463b98ff61568830df30af8bd092a37cd58b96de65ce3ceb8b2a1
         env:
           POSTGRES_USER: agent
           POSTGRES_PASSWORD: agent
@@ -225,10 +284,6 @@ jobs:
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
-    env:
-      DATABASE_URL_ADMIN_TEST: postgres://agent:agent@localhost:5432/agent_admin_test
-      DATABASE_URL_SHIPWRIGHT_ADMIN: postgres://agent:agent@localhost:5432/agent_admin_test
-      DATABASE_URL_SHIPWRIGHT_CHAT: postgres://agent:agent@localhost:5432/shipwright_chat_test
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -243,30 +298,23 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      - name: Sync test DB schema
-        run: cd admin && bunx prisma migrate deploy --schema=prisma/schema
-
-      # Dedicated chat database (DATABASE_URL_SHIPWRIGHT_CHAT above).
-      - name: Create chat test database
-        run: createdb -h localhost -U agent shipwright_chat_test
-        env:
-          PGPASSWORD: agent
-
-      - name: Sync chat test DB schema
-        run: cd chat && bunx prisma migrate deploy
-
       # Needed by runtime/browser*.integration.test.ts only.
+      # Drops the packages.microsoft.com apt source first and retries (see script).
       - name: Install Playwright chromium-headless-shell
-        run: bunx playwright install --with-deps chromium-headless-shell
+        run: scripts/ci-install-playwright.sh
 
+      # test:integration:env creates per-run admin and chat databases next to
+      # DATABASE_URL, migrates them, runs the integration layer and drops them.
       - name: Integration tests
         timeout-minutes: 5
+        env:
+          DATABASE_URL: postgres://agent:agent@localhost:5432/agent_admin_test
         run: |
           echo "| Layer | Wall-clock |" >> "$GITHUB_STEP_SUMMARY"
           echo "|---|---|" >> "$GITHUB_STEP_SUMMARY"
           start=$(date +%s)
           rc=0
-          bun run test:integration --coverage --coverage-reporter=lcov --coverage-dir=coverage/integration || rc=$?
+          bun run test:integration:env --coverage --coverage-reporter=lcov --coverage-dir=coverage/integration || rc=$?
           end=$(date +%s)
           echo "| integration | $((end - start))s (exit $rc) |" >> "$GITHUB_STEP_SUMMARY"
           exit "$rc"
@@ -279,6 +327,37 @@ jobs:
           path: coverage/integration/lcov.info
           if-no-files-found: error
 
+  # Drives the Codex plugin manager against the real CLI (isolated CODEX_HOME,
+  # local and Git marketplaces). The test file is skipped unless CODEX_BIN is
+  # set, so the default integration run stays hermetic.
+  codex-plugin-real-cli:
+    name: codex plugin manager (real CLI)
+    timeout-minutes: 10
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: "1.4.5"
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Run the plugin manager against the real Codex CLI
+        env:
+          CODEX_VERSION: "0.179.0" # renovate: datasource=npm depName=@openai/codex
+          NODE_ENV: test
+        run: |
+          set -euo pipefail
+          # Installed outside the repo so the CLI and its native binary stay out of node_modules.
+          npm install --global --prefix "$RUNNER_TEMP/codex-cli" "@openai/codex@$CODEX_VERSION"
+          export CODEX_BIN="$RUNNER_TEMP/codex-cli/bin/codex"
+          echo "Codex CLI: $("$CODEX_BIN" --version)" | tee -a "$GITHUB_STEP_SUMMARY"
+          bun test --config=bunfig.integration.toml runtime/plugins/codex.real-cli.integration.test.ts
+
   # Layer 3: in-process apps against the Postgres service. Skipped when
   # integration (and so unit / gates) fail. Step-level timeout, see unit job.
   smoke:
@@ -288,7 +367,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:18@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+        image: ghcr.io/app-vitals/mirror/library/postgres:18@sha256:768da55bc59463b98ff61568830df30af8bd092a37cd58b96de65ce3ceb8b2a1
         env:
           POSTGRES_USER: agent
           POSTGRES_PASSWORD: agent
@@ -405,6 +484,76 @@ jobs:
           helm dependency build charts/agent-platform/tests/fixtures/consumer
           helm unittest charts/agent-platform/tests/fixtures/consumer
 
+  # Smoke layer for the whisper pod: boots the rendered Deployment + Service in a
+  # kind cluster so a pod that crash-loops (e.g. an unwritable cache dir under
+  # the non-root uid) or never turns ready fails CI. The job always runs (the
+  # required `CI` gate fails on a skipped job); only its steps are skipped when
+  # the diff provably touches no chart files.
+  whisper-boot:
+    name: whisper boot (kind)
+    timeout-minutes: 20
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Detect chart changes
+        id: changes
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          base="$BASE_SHA"
+          [ "$EVENT" = "push" ] && base="$PUSH_BEFORE"
+          run=true
+          if [ -n "$base" ] && git cat-file -e "${base}^{commit}" 2>/dev/null \
+            && files=$(git diff --name-only "$base" "$HEAD_SHA" 2>/dev/null); then
+            if ! echo "$files" | grep -qE '^(charts/|\.github/workflows/ci\.yml$)'; then
+              run=false
+            fi
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          echo "whisper boot check runs: $run"
+
+      - name: Install Helm
+        if: steps.changes.outputs.run == 'true'
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.2
+
+      - name: Create kind cluster
+        if: steps.changes.outputs.run == 'true'
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+
+      - name: Render whisper Deployment and Service
+        if: steps.changes.outputs.run == 'true'
+        run: |
+          helm dependency build charts/agent-platform/tests/fixtures/consumer
+          helm template whisper-smoke charts/agent-platform/tests/fixtures/consumer \
+            --namespace default \
+            --set agent.voice.enabled=true \
+            --set agent.voice.provider=whisper \
+            --set agent.voice.whisper.image=onerahmet/openai-whisper-asr-webservice:v2.0.1 \
+            --show-only templates/whisper-deployment.yaml \
+            --show-only templates/whisper-service.yaml > "$RUNNER_TEMP/whisper.yaml"
+          cat "$RUNNER_TEMP/whisper.yaml"
+
+      - name: Apply and wait for rollout
+        if: steps.changes.outputs.run == 'true'
+        run: |
+          kubectl apply -f "$RUNNER_TEMP/whisper.yaml"
+          deploy=$(kubectl get deploy -o name | head -n1)
+          if ! kubectl rollout status "$deploy" --timeout=600s; then
+            kubectl get pods -o wide
+            kubectl describe pods
+            kubectl logs --all-containers --tail=100 -l app.kubernetes.io/component=whisper || true
+            exit 1
+          fi
+
   # Single required check covering every job above except the main-only
   # coverage publisher. `always()` so a failed, cancelled or skipped job fails
   # it instead of skipping it. It reports late (it needs every other job), so
@@ -416,6 +565,7 @@ jobs:
       - unit
       - integration
       - smoke
+      - codex-plugin-real-cli
       - coverage-check
       - admin-e2e
       - workflow-lint
@@ -424,6 +574,7 @@ jobs:
       - chat-docker-build
       - runtime-docker-build
       - chart-checks
+      - whisper-boot
     if: always()
     timeout-minutes: 2
     runs-on: ubuntu-latest
@@ -518,7 +669,7 @@ jobs:
     # temporary admin and chat database per run on this server and drops them.
     services:
       postgres:
-        image: postgres:18@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+        image: ghcr.io/app-vitals/mirror/library/postgres:18@sha256:768da55bc59463b98ff61568830df30af8bd092a37cd58b96de65ce3ceb8b2a1
         env:
           POSTGRES_USER: agent
           POSTGRES_PASSWORD: agent
@@ -546,8 +697,9 @@ jobs:
 
       # Run from admin/ so the browser revision matches admin's @playwright/test
       # (the root playwright pin can resolve a different chromium revision).
+      # Drops the packages.microsoft.com apt source first and retries (see script).
       - name: Install Playwright chromium-headless-shell
-        run: cd admin && bunx playwright install --with-deps chromium-headless-shell
+        run: scripts/ci-install-playwright.sh admin
 
       # Boots admin/e2e/test-server.ts (in-memory deps, no database) per spec
       # file and drives it with headless Chromium. `bun test` does not pick
@@ -567,7 +719,7 @@ jobs:
           persist-credentials: false
 
       - name: actionlint
-        run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.7 -color
+        run: docker run --rm -v "$PWD:/repo" -w /repo ghcr.io/app-vitals/mirror/rhysd/actionlint:1.7.7 -color
 
       - name: zizmor
         run: pipx run zizmor==1.5.2 --format plain .github/workflows

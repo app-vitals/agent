@@ -10,10 +10,11 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { AgentConfigResponse } from "@app-vitals/agent-admin";
-import type { EntrypointDeps } from "./entrypoint.ts";
-import { runEntrypoint } from "./entrypoint.ts";
+import { RECORD_ONLY_CREDENTIAL_NAMES } from "@app-vitals/agent-lib/credential-source";
 import type { AgentConfigClient } from "./agent-config-client.ts";
 import { RecordedAgentConfigClient } from "./agent-config-client.ts";
+import type { EntrypointDeps } from "./entrypoint.ts";
+import { runEntrypoint } from "./entrypoint.ts";
 
 // ─── Test fixtures ─────────────────────────────────────────────────────────────
 
@@ -164,6 +165,26 @@ describe("runEntrypoint — happy path", () => {
     expect(appliedEnv.CUSTOM_VAR).toBe("custom-value");
   });
 
+  it("never applies a bundle copy of a record-only credential", async () => {
+    const configClient = new RecordedAgentConfigClient({
+      ...SAMPLE_CONFIG,
+      env: {
+        ...SAMPLE_CONFIG.env,
+        ...Object.fromEntries(
+          RECORD_ONLY_CREDENTIAL_NAMES.map((n) => [n, "bundle-leftover"]),
+        ),
+      },
+    });
+    const { deps, appliedEnv } = makeDeps(configClient);
+
+    await runEntrypoint(deps);
+
+    expect(appliedEnv.CUSTOM_VAR).toBe("custom-value");
+    for (const name of RECORD_ONLY_CREDENTIAL_NAMES) {
+      expect(appliedEnv[name]).toBeUndefined();
+    }
+  });
+
   it("symlinks ~/.claude to $AGENT_HOME/dot-claude", async () => {
     const configClient = new RecordedAgentConfigClient(SAMPLE_CONFIG);
     const { deps, symlinkCalls } = makeDeps(configClient);
@@ -172,6 +193,34 @@ describe("runEntrypoint — happy path", () => {
 
     expect(symlinkCalls.length).toBe(1);
     expect(symlinkCalls[0].target).toBe(join(testHome, "dot-claude"));
+  });
+
+  it("links ~/.codex to $AGENT_HOME/dot-codex and points CODEX_HOME at it", async () => {
+    const configClient = new RecordedAgentConfigClient(SAMPLE_CONFIG);
+    const { deps, appliedEnv } = makeDeps(configClient);
+    const codexCalls: Array<{ target: string; linkPath: string }> = [];
+    deps.symlinkDotCodex = (target, linkPath) => {
+      codexCalls.push({ target, linkPath });
+    };
+
+    await runEntrypoint(deps);
+
+    expect(codexCalls.length).toBe(1);
+    expect(codexCalls[0].target).toBe(join(testHome, "dot-codex"));
+    expect(appliedEnv.CODEX_HOME).toBe(codexCalls[0].linkPath);
+  });
+
+  it("keeps an operator-set CODEX_HOME", async () => {
+    const configClient = new RecordedAgentConfigClient({
+      ...SAMPLE_CONFIG,
+      env: { ...SAMPLE_CONFIG.env, CODEX_HOME: "/custom/codex" },
+    });
+    const { deps, appliedEnv } = makeDeps(configClient);
+    deps.symlinkDotCodex = () => {};
+
+    await runEntrypoint(deps);
+
+    expect(appliedEnv.CODEX_HOME).toBe("/custom/codex");
   });
 
   it("calls setupGitHubAuth", async () => {
@@ -191,6 +240,23 @@ describe("runEntrypoint — happy path", () => {
 
     expect(miseCalls.length).toBe(1);
     expect(miseCalls[0][1]).toBe(testHome);
+  });
+
+  it("pins tool caches before mise startup", async () => {
+    const order: string[] = [];
+    const configClient = new RecordedAgentConfigClient(SAMPLE_CONFIG);
+    const { deps } = makeDeps(configClient, {
+      runToolCacheStartup: (home: string) => {
+        order.push(`cache:${home}`);
+      },
+      runMiseStartup: async (home: string) => {
+        order.push(`mise:${home}`);
+      },
+    });
+
+    await runEntrypoint(deps);
+
+    expect(order).toEqual([`cache:${testHome}`, `mise:${testHome}`]);
   });
 
   it("calls installPlugins with plugins from config", async () => {

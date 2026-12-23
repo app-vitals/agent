@@ -58,9 +58,13 @@ System crons reject changes to `schedule`, `prompt` and `preCheck` (403) and can
 When a cron fires, `runtime/cron-handler.ts` handles it as described in [agent-runtime-claude.md](./agent-runtime-claude.md#entry-points-that-call-claude). Two job fields matter for operations:
 
 - `silent`: the job needs no Slack channel or user, and `[silent]` replies are not posted. A non-silent job with neither `channel` nor `user` fails validation with a 422.
-- `preCheck`: a script that runs before Claude from the workspace directory with the live process environment. A path starting with `./`, `../` or `/` is run directly; a `plugin:script` value resolves to that script in the installed plugin's `scripts/` directory. The script's trimmed stdout **replaces the prompt**. Exit code 0 with output runs the job; exit 0 with no output, or any exit code 1, skips the tick (recorded as `preCheck:no-output`); an exit code of 2 or higher is treated as a crash (`preCheck:crash`, with an alert posted when an alerts channel is configured); an unresolvable script is skipped as `preCheck:not-found`. A cron with a `preCheck` therefore only spends a Claude turn when there is real work.
+- `preCheck`: a script that runs before Claude from the workspace directory with the live process environment. A path starting with `./`, `../` or `/` is run directly; a `plugin:script` value resolves to that script in the installed plugin's `scripts/` directory, looked up in the active runtime's installed state. The script's trimmed stdout **replaces the prompt**. Exit code 0 with output runs the job; exit 0 with no output, or any exit code 1, skips the tick (recorded as `preCheck:no-output`); an exit code of 2 or higher is treated as a crash (`preCheck:crash`, with an alert posted when an alerts channel is configured); an unresolvable script is skipped as `preCheck:not-found`. A cron with a `preCheck` therefore only spends a Claude turn when there is real work.
 
 Coding-specific crons (the loop and pipeline crons, patrol crons, and their prechecks) are documented in the [shipwright repository](https://github.com/app-vitals/shipwright/blob/main/docs/agent-ops.md).
+
+## Credential exposure and leak-scan
+
+Credentials routed through the [credential broker](./credential-broker.md) are not in the model's environment, so they do not land in its transcripts. The child env holds the placeholder `broker-managed`, which is not a secret. A leak scan (`/shipwright:leak-scan`) that looks for the exact values of the agent's secret env vars finds nothing for a routed credential, so a hit means a route is not enabled or a value reached the model another way. Rotation is still needed for any credential the model could read, such as a token still passed through the env; a broker-held credential is not a routine rotation case. See the [isolation model](./credential-broker.md#isolation-model-and-its-limits).
 
 ## Environment
 
@@ -78,21 +82,22 @@ The table lists the variables an operator sets for the admin service and the age
 | `SHIPWRIGHT_SESSION_SECRET` | admin | Secret that signs and verifies the `admin_session` JWT cookie. |
 | `SHIPWRIGHT_ADMIN_API_KEYS` | admin | Comma-separated `name:token:scope` tuples for env-based bearer auth on `/agents/*`. Scope is `*` (admin), an agent id (restricted to that agent), `platform.read` or `platform.ops`; see [agent-api.md](./agent-api.md). Optional: when absent only DB tokens and session cookies are accepted. |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | admin UI | Google OAuth 2.0 credentials for the login flow (optional when Okta is used). |
-| `OKTA_ISSUER`, `OKTA_CLIENT_ID`, `OKTA_CLIENT_SECRET` | admin UI | Okta OIDC credentials. Okta login is enabled only when `OKTA_ISSUER` is set; Google login is unaffected either way. |
+| `OKTA_ISSUER`, `OKTA_CLIENT_ID`, `OKTA_CLIENT_SECRET` | admin UI | Okta OIDC credentials. Okta login is enabled only when `OKTA_ISSUER` is set; Google login is unaffected either way. Login uses PKCE, a nonce and ID token validation; see [admin-service.md](admin-service.md#admin-login-hardening-google-and-okta). |
 | `SHIPWRIGHT_ADMIN_TRUSTED_PROXY_HOPS` | admin | Positive integer N: the audit `ip` becomes the Nth address from the right of `X-Forwarded-For` (falls back to the socket peer when the chain is shorter). Unset or invalid: `ip` is always the socket peer and the forwarded header is only recorded, unverified, as `forwardedFor`. Set it to the number of trusted proxies in front of the admin. |
 | `SHIPWRIGHT_ADMIN_ALLOWED_EMAILS` | admin UI | Comma-separated emails allowed to log in with Google or Okta. |
 | `SHIPWRIGHT_ADMIN_APP_BASE_URL` | admin UI | Public base URL of the admin service, used to build the OAuth/OIDC redirect URIs and to decide whether the PWA tags are emitted (see [agent-web-ui.md](./agent-web-ui.md#pwa-shell)). Defaults to `http://localhost:{PORT}`. |
+| `SHIPWRIGHT_ADMIN_CONSOLE_ORIGIN_CHECK` | admin UI | `off` or `enforce` (default). Checks that console form posts and fetches come from the console's own origin (`Sec-Fetch-Site` same-origin or none, or a matching `Origin`). `enforce` returns 403 and logs a `console_origin_check` JSON line. A leftover `log` value is enforced, with a startup warning. Bearer requests and OAuth callbacks are exempt. Helm: `admin.consoleOriginCheck`. |
 | `SHIPWRIGHT_ENCRYPTION_KEY` | secrets at rest | 64-character hex key (32 bytes) for AES-256-GCM. **If unset, secrets are stored in plain text**; set it in any real deployment. |
 | `GH_TOKEN` | GitHub PAT auth | Personal access token for the `gh auth setup-git` path, used only when the agent has no GitHub App (apps are stored per agent in admin, not in env vars; see [github-multi-org.md](./github-multi-org.md)). |
 | `ADMIN_DEV_AUTH` | dev only | `"true"` enables `GET /admin/dev-login`. Always off when `NODE_ENV=production` (`dev-auth-guard.ts`). |
 
 ## Baked marketplaces (derived images)
 
-A derived Docker image can ship extra Claude Code plugin marketplaces that the agent registers at boot, with no env var or database entry. Marketplace availability is an **image property**; which plugins an agent installs stays in the `AgentPlugin` table.
+A derived Docker image can ship extra plugin marketplaces, for Claude Code or Codex, that the agent registers at boot, with no env var or database entry. Marketplace availability is an **image property**; which plugins an agent installs stays in the `AgentPlugin` table.
 
 **Convention root:** `/opt/shipwright/marketplaces/` (`BAKED_MARKETPLACES_ROOT` in `runtime/setup.ts`).
 
-Put one subdirectory per marketplace under it. Each must contain `.claude-plugin/marketplace.json` (the standard marketplace manifest). `installPlugins()` runs `claude plugin marketplace add <dir>` for every discovered directory **before** it registers the built-in marketplace (only when `shipwrightRepoRoot/.claude-plugin/marketplace.json` exists), so plugins from a derived image resolve first.
+Put one subdirectory per marketplace under it. Each must contain the marketplace manifest of the agent's active runtime (`SHIPWRIGHT_AGENT_RUNTIME`): `.claude-plugin/marketplace.json` for Claude, or `.agents/plugins/marketplace.json` for Codex. A derived image can bake both, so one image serves either runtime. `installPlugins()` runs the active runtime's `marketplace add` (`claude plugin marketplace add <dir>` or `codex plugin marketplace add <dir>`) for every discovered directory **before** it registers the built-in marketplace (only when the repo root has that runtime's manifest), so plugins from a derived image resolve first. A derived image should bake both manifests, so one image serves either runtime. The Dockerfile bakes the repo's `.claude-plugin/` and `.agents/` manifests together with `plugins/`, which carries each plugin's `.claude-plugin` and `.codex-plugin` manifests.
 
 ```
 /opt/shipwright/marketplaces/
@@ -103,26 +108,52 @@ Put one subdirectory per marketplace under it. Each must contain `.claude-plugin
       ...
 ```
 
-Directories without `.claude-plugin/marketplace.json` are skipped silently, and a missing root yields no marketplaces. Before adding a directory, `installPlugins()` reads `known_marketplaces.json` (next to `installed_plugins.json`); if a persistent `~/.claude` still maps that marketplace name to a location with no `.claude-plugin/marketplace.json`, it runs `claude plugin marketplace remove <name>` first so the baked path registers cleanly. When the built-in repo root has no `marketplace.json` but a baked `shipwright` marketplace exists, startup logs that it is using the baked one. Registration is idempotent and non-fatal: a non-zero exit from `claude` is logged as a warning and startup continues. This path is part of the base-image contract that `runtime/Dockerfile` and `runtime/base-image-contract.smoke.test.ts` pin; change them together.
+Directories without the active runtime's manifest are skipped silently, and a missing root yields no marketplaces. Before adding a directory, `installPlugins()` reads the active runtime's registry (`known_marketplaces.json` next to `installed_plugins.json` for Claude, `[marketplaces.<name>]` in `config.toml` for Codex). If a persistent home still maps that marketplace name to a location with no manifest, it removes the registration first (`marketplace remove <name>`) so the baked path registers cleanly. When the built-in repo root has no `marketplace.json` but a baked `shipwright` marketplace exists, startup logs that it is using the baked one. Registration is idempotent and non-fatal: a non-zero exit from `claude` is logged as a warning and startup continues. This path is part of the base-image contract that `runtime/Dockerfile` and `runtime/base-image-contract.smoke.test.ts` pin; change them together.
 
 ### Runtime reporting (PMK-1.4)
 
-At boot, the runtime discovers the baked marketplaces and reports their directory basenames to admin with `PUT /agents/:id/baked-marketplaces` (agent-own-key only; fire-and-forget, never blocks startup). Admin stores them in the `bakedMarketplaces` column, which is exposed read-only on `GET /agents/:id`. The agent page in the admin lists them read-only, marked "from image": only an image update changes that list, so there is no add or remove action for a baked row. The list reflects what the agent last reported at boot, so it can lag a freshly deployed image until the agent restarts.
+At boot, the runtime discovers the baked marketplaces that the active runtime can register (a directory counts only when it carries that runtime's manifest) and reports their directory basenames to admin with `PUT /agents/:id/baked-marketplaces` (agent-own-key only; fire-and-forget, never blocks startup). Admin stores them in the `bakedMarketplaces` column, which is exposed read-only on `GET /agents/:id`. The agent page in the admin lists them read-only, marked "from image": only an image update changes that list, so there is no add or remove action for a baked row. The list reflects what the agent last reported at boot, so it can lag a freshly deployed image until the agent restarts.
 
 ## Remote marketplaces (config bundle)
 
-### Lifecycle
+### Runtime reconcile order
 
-`installPlugins()` runs at entrypoint boot and on config-sync ticks. On ticks it is gated (`runtime/plugin-sync-gate.ts`): it runs when the bundle's plugins or marketplaces change, when the previous run failed, or once the 10-minute refresh interval has passed, so an unchanged bundle does not respawn `claude plugin` subprocesses every 60 seconds. When it runs it works in this order:
+`installPlugins()` runs at entrypoint boot and on config-sync ticks. Before it reconciles, it loads the active runtime's installed state (Codex lists it with `codex plugin list --json`). On ticks the plugin sync gate (`runtime/plugin-sync-gate.ts`) decides whether to run: it runs when the bundle's plugins or marketplaces change, when the runtime changes (the runtime is part of its key), when the previous run failed, or once the 10-minute refresh interval has passed. An unchanged bundle therefore does not respawn plugin subprocesses every 60 seconds.
 
-1. **Add baked.** `claude plugin marketplace add <dir>` for each directory under the baked root, then the built-in marketplace when present.
-2. **Uninstall removed plugins.** `claude plugin uninstall <plugin>@<marketplace>` for each ledger spec (see [Removal](#removal-and-the-ledger)) that is no longer in the config bundle.
-3. **Remove deleted marketplaces.** `claude plugin marketplace remove <name>` for each ledger marketplace that no longer has a row.
-4. **Add and update remote.** For each `AgentMarketplace` row, `claude plugin marketplace add <source>[#<ref>]` when it is not registered, then `claude plugin marketplace update <name>`.
-5. **Plugin install.** `claude plugin install <plugin>@<marketplace>` for every `AgentPlugin` row in the bundle.
-6. **Plugin update.** `claude plugin update <plugin>@<marketplace>` for the same specs.
+When it runs, `reconcile()` in `runtime/plugins/reconcile.ts` works in this order. The steps are the same for both runtimes; only the commands and state files differ (see the table below).
 
-Every step warns and continues on failure.
+1. **Baked marketplaces.** Register each baked directory that has the runtime's manifest. A stale registration whose recorded location has lost its manifest is removed first.
+2. **Built-in marketplace.** Register the repo root when it has the runtime's manifest.
+3. **Uninstall removed plugins.** Uninstall each ledger spec that the bundle no longer lists (see [Removal](#removal-and-the-ledger)). A failed uninstall stays in the ledger and is retried.
+4. **Remove deleted marketplaces.** Remove each ledger marketplace that has no row. A baked or built-in name is never removed.
+5. **Remote marketplaces.** For each `AgentMarketplace` row, remove the registration when it is dangling or was added from a different source or ref, add it when it is missing, then update it. Codex upgrades only Git marketplaces.
+6. **Stale paths.** Uninstall any spec whose every recorded install path is gone, so the next install records the current home's path.
+7. **Install.** Install every `AgentPlugin` spec in the bundle.
+8. **Update and read back.** Update the same specs, then compare the installed version with the marketplace's (see [Version read-back](#version-read-back)).
+9. **Ledger.** Write the ledger only when its plugin or marketplace list changed.
+
+Every command warns and continues on failure. A failed command marks the sync `failed` (`/health` reports it as `pluginSync.status`), and the gate retries on the next tick.
+
+| Operation | Claude (`claude plugin ...`) | Codex (`codex plugin ... --json`) |
+|---|---|---|
+| Register a marketplace | `marketplace add <source>[#<ref>]` | `marketplace add <source> [--ref <ref>]`. A `#ref` suffix is split off only for a non-local source. |
+| Refresh a marketplace | `marketplace update <name>` | `marketplace upgrade <name>`, Git marketplaces only. A local one is a no-op success. |
+| Remove a marketplace | `marketplace remove <name>` | `marketplace remove <name>` |
+| Install a plugin | `install <plugin>@<marketplace>` | `add <plugin>@<marketplace>` |
+| Update a plugin | `update <plugin>@<marketplace>` | `add <plugin>@<marketplace>`, the same call as install |
+| Uninstall a plugin | `uninstall <plugin>@<marketplace>` | `remove <plugin>@<marketplace>` |
+| Installed state | `installed_plugins.json` in `~/.claude/plugins/` | `codex plugin list --json` at prime time, then the `add` results, held in memory |
+| Marketplace registry | `known_marketplaces.json` in `~/.claude/plugins/` | `[marketplaces.<name>]` tables in `$CODEX_HOME/config.toml` |
+| Marketplace manifest | `.claude-plugin/marketplace.json` | `.agents/plugins/marketplace.json` |
+| Ledger | `~/.claude/plugins/agent_plugin_ledger.json` | `$CODEX_HOME/agent_plugin_ledger.codex.json` |
+
+The Codex side is detailed in [agent-runtime-codex.md](./agent-runtime-codex.md#plugin-lifecycle): `plugin add` as update, the Git-only upgrade, local marketplaces, cache pruning and `CODEX_HOME`.
+
+### Version read-back
+
+After a successful update, `warnIfPluginBehindMarketplace` (`runtime/plugins/reconcile.ts`) compares the installed version with the version the marketplace advertises. The advertised version comes from the marketplace manifest's entry for the plugin. For a relative source it comes from the plugin's own manifest (`.claude-plugin/plugin.json` or `.codex-plugin/plugin.json`). The check logs a warning when the versions differ, or when the update left no installed entry. It skips the check when no advertised version can be read. It only warns and never fails the sync, so a silently failed marketplace refresh is surfaced without blocking anything.
+
+The installed versions are also reported on `GET /health`: `pluginRuntime`, `plugins` (`plugin@marketplace` to version, `null` when unknown) and `pluginSync` (`status` and `at` of the last reconcile). See [agent-runtime.md](./agent-runtime.md#health-healthts).
 
 ### Managing plugins in the admin
 
@@ -134,13 +165,13 @@ The agent page's **Plugins** card lists the agent's `AgentPlugin` rows and has a
 
 Removing or disabling a plugin, or deleting a remote marketplace, takes effect on the agent without a restart. Earlier versions only ever installed, so deleting a row left the plugin installed in the agent's `~/.claude`; removal now works as follows.
 
-`installPlugins()` records what it installed from the config bundle in `agent_plugin_ledger.json`, next to `installed_plugins.json` (plugin specs plus remote marketplace names). Each run diffs the ledger against the bundle:
+`installPlugins()` records what it installed from the config bundle in the active runtime's ledger: `agent_plugin_ledger.json` next to `installed_plugins.json` for Claude, and `agent_plugin_ledger.codex.json` under `CODEX_HOME` for Codex. Each holds plugin specs plus remote marketplace names. The two ledgers are separate, so switching runtimes never removes the other runtime's installs. Each run diffs the ledger against the bundle:
 
 - A ledger plugin spec absent from the bundle is uninstalled. Disabled plugins are omitted from the bundle, so removed and disabled look the same to the runtime; re-enabling reinstalls the plugin.
 - A ledger marketplace with no remaining row is removed, after its plugins. A name that is now baked or built-in is never removed.
 - A removal that fails (non-zero exit) stays in the ledger and retries on the next tick. The ledger is updated only after the run, and nothing throws.
 
-**Scoping rule:** only ledger entries are ever removed. Baked marketplaces, the built-in marketplace, and anything installed by hand (`claude plugin install` in the agent's shell) are never uninstalled, because the runtime never recorded them. An empty bundle still reconciles, so removing the last plugin uninstalls it. The no-argument boot-time `installPlugins()` skips reconciliation so it cannot wipe the ledger before the first config sync. A missing or unreadable ledger is treated as empty, so a pre-existing install is not touched until the runtime itself records it.
+**Scoping rule:** only ledger entries are ever removed. Baked marketplaces, the built-in marketplace, and anything installed by hand (`claude plugin install` or `codex plugin add` in the agent's shell) are never uninstalled, because the runtime never recorded them. An empty bundle still reconciles, so removing the last plugin uninstalls it. The no-argument boot-time `installPlugins()` skips reconciliation so it cannot wipe the ledger before the first config sync. A missing or unreadable ledger is treated as empty, so a pre-existing install is not touched until the runtime itself records it.
 
 ### Row shape
 
@@ -148,12 +179,26 @@ An `AgentMarketplace` row is `id`, `agentId`, `name`, `source`, `ref` (nullable)
 
 ### Template settings
 
-A `setting` template item (key = an agent field name, payload `{ value: boolean }`) gives new agents an initial value for that field. The allowlist is `TEMPLATE_SETTING_KEYS` in `admin/src/agent-template-items.ts`; it currently holds `restrictSlackToMembers`. An unknown key or a non-boolean payload is a 422 on `PUT /templates` and on the Settings > Templates page.
+A `setting` template item (key = an agent field name, payload `{ value }`) gives new agents an initial value for that field. The allowlist is `TEMPLATE_SETTING_KEYS` in `admin/src/agent-template-items.ts`; it currently holds `restrictSlackToMembers`, `reviewOnRequest` and (CFGUX-8.3) the policy fields `autoPostReviews`, `allowSelfReview`, `cleanupMergedWorktrees` (booleans) and `minConfidence`, `maxFindings`, `cleanupAfterDays`, `reviewRetentionDays` (integers). The policy fields are validated by the same functions the agent update API uses (`admin/src/agent-policy-validators.ts`), seeded and recorded at creation, and classified three ways by Sync; the agent Policy card labels each field Template or Custom. `imageId` (CFGUX-8.5, a text field) names an image of the template's account: saving checks it (422 for another account's or an unknown image), creation seeds it, and Sync assigns it through the same service the agent image API uses (workload update and warning included); an image since deleted from the account shows as an `image_deleted` conflict in the preview and is not applied, and the agent image card labels the image Template or Custom. `services` (CFGUX-8.6, a text field) is the compose-style text the agent API accepts: saving checks it parses and passes the account allowlist (422 otherwise), creation and Sync re-run the same parse, allowlist and digest-pinning pipeline and store the pinned map, Sync updates only an agent that still holds the recorded services, an image no longer allowed shows as a `services_not_allowed` conflict and is not applied, and the agent Services card labels them Template or Custom. An unknown key or an invalid value is a 422 on `PUT /templates` and on the Settings > Templates page.
 
-Settings are applied at agent creation only:
+### Template repos
+
+A `repo` template item (CFGUX-8.4; key = `org/repo`, payload `{}`) gives new agents a repo. The key is validated like the agent's repo list (a bad name is a 422 on `PUT /templates` and on the Settings > Templates page, which edits repos on the Environment & repos card). `createAgent()` adds the template repos after any explicit ones (a repo whose folder name collides with an earlier one is skipped) and records the list under `repos` in `templateApplied`. Sync is add-only, decided by `planTemplateRepos()` in `admin/src/agent-template-repos.ts`, which the preview and the sync share: it adds a template repo only when the agent lacks it and the record does not list it; a repo in the template and the record but missing on the agent was removed on purpose and is reported as left alone (removed on the agent); a repo in the record, still on the agent and no longer in the template is listed as "no longer in template; remove it manually". Sync never removes a repo, and repos added by hand are Custom and untouched. The agent repos card labels each repo Template (in the applied list) or Custom. The reconcile (boot, fan-out, reset) never reads `repo` items.
+
+A `member` template item (CFGUX-10.2; key = lowercased email, payload `{}`) gives new agents a default member. The key must be an email (a bad one is a 422 on `PUT /templates` and on the Settings > Templates page, whose Access & identity card warns that members can configure the agent). `createAgent()` adds each template member through the same account-membership and permission rules as an explicit email (`ensureAccountMember`, then `AgentMemberService.add`); one that cannot be added is skipped and not recorded. The added list is recorded under `members` in `templateApplied`. Sync is add-only, decided by `planTemplateMembers()` in `admin/src/agent-template-members.ts` (shared by preview and sync): it adds a missing, unrecorded member whose account membership already exists, and reports one that cannot be added as a `member_not_addable` conflict; a recorded member no longer in the template and still on the agent is listed as "no longer in template; remove manually". Sync never removes a member, and members added by hand are Custom and untouched. The agent members card labels each member Template or Custom.
+
+An `mcpServer` template item (CFGUX-10.3; key = the server name) is an MCP server definition: `{transport, command?, args?, url?, toolAllowlist?, authType?, enabled?, credentials?, settings?}`. It is validated with the agent API's rules (`validateMcpServerInput`) plus the auth type (`none`, `header` or `oauth`; credentials only with `header`, `oauth` only for `http`); a `builtin` item must be the Slack entry named `slack` with a known tool allowlist and settings and no command, URL or credentials. Anything else is a 422 on `PUT /templates` and on the Settings > Templates page (Integrations section). Header credentials are encrypted value by value with the same key as secret env values (`sealTemplateItemPayload`), always returned as `***`, and a value sent back as `***` keeps the stored one. The template reconcile (`reconcileMcpServers`, rules in `planTemplateMcpServers()` in `admin/src/agent-template-mcp-servers.ts`) works on `AgentMcpServer.source` like plugins: a missing server is created with source `template` (credentials decrypted from the template and re-encrypted for the row; an `oauth` server with no connection, so no authorization header is resolved until someone signs in), a `template` row follows the template (so a rotated credential reaches every following agent), an orphan is deleted, an enabled custom row equal to the template is adopted, and custom rows are never modified. Editing a server makes it `custom`; deleting a `template` server keeps it as a disabled `custom` tombstone with its credentials cleared, so it is not added back. Existing rows read as `custom`.
+
+A `credentialRoute` template item (CFGUX-10.5; key = the route name) is a custom credential route: `{kind, upstream, policy, enabled?, credentialSource?, credentialValue}`. It is validated with the agent API's route rules (`validateCredentialRouteInput`); the source must be a literal (`agent-env:`, `github-app` and `platform:` sources are a 422) and the name may not be a platform-generated route name (`task-store`, `admin`, `chat`, `git`, `gh`; those routes are generated for every agent and never written by a template). The literal is encrypted with the same key as secret env values, always returned as `***`, and a value sent back as `***` keeps the stored one. The template reconcile (`reconcileCredentialRoutes`, rules in `planTemplateCredentialRoutes()` in `admin/src/agent-template-credential-routes.ts`) works on `AgentCredentialRoute.source` like MCP servers: a missing route is created with source `template` (the literal decrypted from the template and re-encrypted for the row), a `template` row follows the template, an orphan is deleted, an enabled custom row equal to the template is adopted, and custom rows are never modified. A changed literal on a template row is a rotation: the sync preview lists it under "Rotated credentials" and the reconcile result's `rotated` names it (kind and key, never a value); template writes and syncs that rotate record the key names in the audit event's `rotated`. Editing a route makes it `custom`; deleting a `template` route keeps it as a disabled `custom` tombstone with its literal cleared. Existing rows read as `custom`.
+
+Settings are applied at agent creation, and by Sync with template (below):
 
 - `createAgent()` resolves the template the same way as the other kinds (account over deployment) and uses the value as the agent's initial one. An explicit value on the create request (`restrictSlackToMembersRaw`) wins, and an agent created with `templateDetached` ignores the template.
-- The reconcile (boot, template-write fan-out, `POST /agents/:id/template/reconcile`, reset) never reads settings. Changing a template setting does not change existing agents; sync them by hand with `PATCH /agents/:id`, or from the agent page: when an attached agent's value differs from its resolved template's, the Configuration section shows a note and an "Apply template settings" button (`POST /admin/agents/:id/template/apply-settings`, admin UI only, not in the OpenAPI document; platform admins and the agent's account owner; writes only allowlisted fields). Settings > Templates edits a setting with the same checkbox and label as the agent page.
+- The reconcile (boot, template-write fan-out, `POST /agents/:id/template/reconcile`, reset) never reads settings. Changing a template setting does not change existing agents; sync them by hand with `PATCH /agents/:id`, or from the agent page: when an attached agent's value differs from its resolved template's, the Overview section shows a note, and "Sync with template" applies those settings along with the rows (`GET /admin/agents/:id/template/sync` previews, `POST` applies and returns to Overview with a banner; admin UI only, not in the OpenAPI document; anyone who can configure the agent; audited as `agent.template.sync`; writes only allowlisted fields). The preview lists, per kind, the rows to add, update, adopt and remove, each template setting's action, the count of customized rows left alone and any conflicts, and notes that phase methodology is applied after sync. It writes nothing. A setting's action is classified against the agent's value and the `templateApplied` record: `apply` (the agent still holds the value last applied from the template, so Sync writes the new one), `leave` (the agent was customized, so it is never overwritten), `adopt` (the agent already matches the template; Sync records it and changes nothing) or `unchanged`. Custom rows and deliberate deletions are never modified, and a detached agent can be synced and stays detached. The card also has "Reset to template" (behind a confirm step), "Stop following template" and "Follow template again". The retired `apply-settings` route and its `agent.template.apply-settings` audit action no longer exist; stored events with that name still display. Settings > Templates edits a setting with the same checkbox and label as the agent page.
+
+`TEMPLATE_PROVISIONING_SETTING_KEYS` is a second allowlist of `setting` items that are not agent fields; it currently holds `githubAppWorkflows` and `githubAppActions` (each `{ value: boolean }`, default off). It is read by `resolveProvisioningSettings()` when a GitHub App is created for an agent (an account template wins over the deployment one) and decides whether the App manifest requests workflows write and whether it raises actions from read to write; see [github-multi-org.md](github-multi-org.md). Settings > Templates shows it as a "GitHub App permissions" card (a key select offering both settings) under the Access & identity heading, next to the Slack access card; the review-on-request setting sits under Policy, matching the agent page's sections. The boot reconcile, `resolveSettings()`, the drift note and "Sync with template" ignore it. An unknown key or non-boolean value is a 422.
+
+The two layers show on Settings > Templates too: the page is grouped under the agent page's section names, the specialist's built-in defaults for crons, tools and plugins appear as read-only `Built-in` rows, and **Override** on one opens that card's add form prefilled for the same kind and key (an account item of that key then wins, and the default shows `Overridden`).
 
 ### Template-managed marketplaces
 
@@ -168,16 +213,33 @@ A `marketplace` template item (key = marketplace name, payload `{source, ref?}`)
 
 Reset-to-template for kind `marketplace` drops the agent's custom rows and tombstones for template-defined names, then re-creates them from the template. Detached agents and unknown specialties are untouched. The reconcile result gains an optional `counts.marketplace` (`created`, `updated`, `adopted`, `deleted`).
 
-### Seeding the deployment-wide template from Helm values
+### Template-managed phase methodology
 
-Operators can declare default marketplaces and plugins for every agent in the chart's `admin.templateSeed` values. The chart renders them as the `SHIPWRIGHT_TEMPLATE_SEED` JSON env var on the admin Deployment ([configuration-agent.md](configuration-agent.md)):
+A `phaseMethodology` template item (key = pipeline phase name, payload `{ subagentType: string }`, no other fields) sets the subagent type an agent uses for one phase. The platform owns the item shape only: the allowed phases and subagent types belong to the extension that supplies the `agentPhaseMethodologyService` port (the six pipeline phases the runtime config knows are listed as `AGENT_PHASES` in `admin/src/openapi-schemas.ts`). The port's optional `validate(phase, value)` runs on `PUT /templates` and on the Settings > Templates page; a throw is a 422 carrying the extension's message. With no port or no `validate`, any non-empty `subagentType` is accepted. Layers merge like the other kinds (most specific layer wins per phase).
+
+The template reconcile applies these items after the agent's own transaction commits, not inside it, because the port owns its rows:
+
+- The reconcile hands the port the full merged list of `{ phase, subagentType }` entries through `applyTemplate(agentId, desired)`. The port may return `{ created, updated, adopted, deleted, conflicts }`; returning nothing reports zero counts.
+- Reset-to-template calls `resetTemplate(agentId, desired, only?)`. `desired` is always the full merged list, because the port deletes template rows missing from it. `only` (a phase name, set when the reset is narrowed to one `phaseMethodology` item) narrows just the drop of the agent's custom rows. A reset narrowed to another kind does not call the port.
+- A phase the port leaves alone because a custom row differs from the template is reported in `conflicts` as `{ kind: "phaseMethodology", key: <phase>, reason: "phase_methodology_conflict" }`. How custom rows and tombstones are stored and adopted is up to the port.
+- The result gains an optional `counts.phaseMethodology` (`created`, `updated`, `adopted`, `deleted`, plus `failed` and `noop`). `failed` holds the error message when a port call throws: the error is logged, never fails or rolls back the other kinds, and the next reconcile retries it. `noop: true` means the port is absent or lacks the method, so nothing was applied.
+- `createAgent()` joins the caller's transaction, which has not committed, so it skips the port. The agent's phase rows are applied by the next standalone reconcile. Detached agents and unknown specialties are untouched, and `counts.phaseMethodology` is not set for them.
+
+The Helm seed does not support this kind: `SHIPWRIGHT_TEMPLATE_SEED` accepts only `marketplaces` and `plugins` (below).
+
+### Seeding the bootstrap account's template from Helm values
+
+Operators can declare default marketplaces and plugins for the bootstrap account's agents in the chart's `admin.templateSeed` values. The chart renders them as the `SHIPWRIGHT_TEMPLATE_SEED` JSON env var on the admin Deployment ([configuration-agent.md](configuration-agent.md)):
 
 ```json
 {"marketplaces":[{"name":"example-plugins","source":"example-org/plugins","ref":"v1.2.0"}],
  "plugins":["some-plugin@example-plugins"]}
 ```
 
-On every boot, after migrations and once it is serving, the admin (`admin/src/template-seed.ts`) validates the seed with the same rules as the `/templates` API and applies it to the deployment-wide, all-specialties template through `AgentTemplateService.applyManagedItems()`:
+On every boot, after migrations and once it is serving, the admin (`admin/src/template-seed.ts`) validates the seed with the same rules as the `/templates` API and applies it to the all-specialties template of the bootstrap account (`BOOTSTRAP_ACCOUNT_ID`, the account with id `default`) through `AgentTemplateService.applyManagedItems()`:
+
+- Templates are per account with no inheritance, so the seed reaches only the bootstrap account's agents. Other accounts start with no template and configure their own.
+- If the bootstrap account does not exist, the apply fails: one `[template-seed] apply failed` error names the account and nothing is written. Create the account (local and self-host installs create it at bootstrap) and restart the admin.
 
 - Each entry becomes a template item with `managedBy = "helm"`, created or updated in place. The template is created when absent.
 - A listed kind (`marketplaces` or `plugins` present, even as `[]`) is replaced: seeded items of that kind that are no longer listed are deleted, so an empty list clears them. A kind whose key is absent keeps its seeded items.
@@ -189,13 +251,26 @@ On every boot, after migrations and once it is serving, the admin (`admin/src/te
 
 Seeded items are not read-only. The template editor shows them with a "from Helm values" badge and they can be edited or removed in the UI or API, but the next admin boot overwrites the edit (or re-adds the item). To change them permanently, change the Helm values. The `/templates` API returns `managedBy: "helm"` on seeded items.
 
+### Migration notes: per-account templates, Slack config token and GitHub Apps
+
+Agent templates (`AgentTemplate`), the Slack config token (`SlackConfigToken`) and the enterprise GitHub Apps (`GitHubEnterpriseApp`) belong to exactly one account. There is no deployment-wide (account-less) row any more and nothing falls back to one:
+
+- Three migrations make `accountId` required: `20261208000100_require_agent_template_account`, `20261208000200_require_slack_config_token_account` and `20261208000300_require_github_enterprise_app_account`. They drop the partial unique indexes for account-less rows and keep one row per account and specialty (templates; a `NULL` specialty still means every specialty), per account (Slack config token, now a plain unique index on `accountId`) and per account and role (GitHub Apps).
+- Each migration fails closed: if any row of its table still has a `NULL` `accountId`, it aborts with `account-consistency-6.3 aborted: N <Table> row(s) have a NULL accountId` and changes nothing. Before upgrading, move every account-less row to an account (the former deployment-wide rows go to the `default` account) or delete it, then re-run the migration.
+- An account with no row of its own has none. It does not inherit another account's row, so accounts other than `default` start with no template, no Slack config token and no GitHub Apps, and configure their own. `GitHubEnterpriseAppService.get()`, `SlackConfigTokenService.resolveForAccount()` and the template reconcile read only the account's own rows; a call without an account finds nothing.
+- Writes without an account are refused with 422 (`SettingAccountRequiredError`): `PUT /templates` from a platform admin must name an `accountId`, and the GitHub Apps and Slack config token services refuse an account-less save. The former guard (`deployment-wide-settings.ts`) is gone.
+- The Helm template seed writes to the bootstrap account (see above).
+- `move-accounts` mappings no longer have deployment-wide settings to move: a `settings` entry is a no-op when the target account already has its own row and is refused otherwise, and a reverse never moves a setting back to deployment-wide ([account-move.md](account-move.md)).
+
 ### Plugin versions and `ref`
 
-The Claude CLI cannot pin a plugin version: `plugin install` takes `plugin[@marketplace]` and `plugin update` moves to the latest. `AgentPlugin.version` is therefore advisory and the runtime does not honor it. To hold plugins at a known state, pin the marketplace instead by setting `ref` (a branch, tag or commit) on its row; changing `ref` makes the runtime remove and re-add the marketplace.
+The Claude CLI cannot pin a plugin version: `plugin install` takes `plugin[@marketplace]` and `plugin update` moves to the latest. `AgentPlugin.version` is therefore advisory and the runtime does not honor it. To hold plugins at a known state, pin the marketplace instead by setting `ref` (a branch, tag or commit) on its row; changing `ref` makes the runtime remove and re-add the marketplace. The Codex manager passes no version to `codex plugin add` either, so a Codex install takes whatever the marketplace advertises at its ref.
 
 ### Reconciliation
 
 An agent's config bundle can declare remote plugin marketplaces (via database, `POST /agents/:id/marketplaces` in [agent-api-resources.md](./agent-api-resources.md#marketplaces)). The runtime reconciles these at entrypoint startup and on config-sync ticks via `installPlugins()`, where the plugin sync gate applies (run on change, on a failed run, or every 10 minutes).
+
+The numbered steps below describe the Claude path (`claude plugin marketplace ...`). The Codex path runs the same checks with the commands in the table under [Runtime reconcile order](#runtime-reconcile-order). Its registry is `config.toml`, and its refresh is the Git-only `upgrade`.
 
 Each remote marketplace row has `name`, `source` (a GitHub `owner/repo` or https git URL), and an optional `ref` (branch, tag or commit). Reconciliation runs after all baked marketplaces are registered and follows these steps:
 
@@ -212,9 +287,9 @@ Each remote marketplace row has `name`, `source` (a GitHub `owner/repo` or https
 
 All marketplace operations are non-fatal: a non-zero exit from `claude` is logged as a warning and reconciliation continues. Operators can enable or remove remote marketplaces at any time via the admin UI or API; changes take effect within one config-sync tick (≤60 s) without a pod restart.
 
-### Remote marketplaces: private repos and the owner hint
+### Remote marketplaces: private repos
 
-Under GitHub App auth the git credential helper only answers when `SHIPWRIGHT_GH_OWNER` is set. For a GitHub source (`owner/repo` or `https://github.com/owner/repo[.git]`), reconciliation runs `claude plugin marketplace add` and `update` with `SHIPWRIGHT_GH_OWNER` set to that owner, so a marketplace in a private repo can be cloned and updated. Other hosts, `remove`, and baked marketplaces run with the plain environment.
+For a GitHub source (`owner/repo` or `https://github.com/owner/repo[.git]`), reconciliation runs `claude plugin marketplace add` and `update` with the plain environment: git reaches GitHub through the credential broker, so a marketplace in a private repo can be cloned and updated when the agent's token covers it. A failure names the owner in its remediation hint. Other hosts, `remove`, and baked marketplaces run the same way.
 
 If `add` or `update` fails for a GitHub source, the log has one warning naming the marketplace and `owner/repo`. Fix it by installing the GitHub App on the owner or adding a repo from that owner to the agent's repo scope. Under PAT auth, check that the token can read the repo.
 

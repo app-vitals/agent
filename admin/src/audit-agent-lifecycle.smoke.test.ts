@@ -23,6 +23,7 @@ import { auditContextMiddleware } from "./audit-context.ts";
 import { auditMiddleware } from "./audit-middleware.ts";
 import { AuditRecorder } from "./audit-recorder.ts";
 import { resolveDefaultSpecialtyName } from "./specialty-types.ts";
+import { singleAccountTx } from "./test-support/single-account-tx.ts";
 
 const d = new Date("2024-01-01");
 const baseAgent = {
@@ -53,7 +54,12 @@ type Row = Record<string, unknown>;
 
 const detailOf = (row: Row | undefined): Row => (row?.detail ?? {}) as Row;
 
-function makeRoot(): { root: Hono; rows: Row[]; calls: string[] } {
+function makeRoot(
+  opts: {
+    syncSettings?: { key: string; action: string }[];
+    syncRotated?: { kind: string; key: string }[];
+  } = {},
+): { root: Hono; rows: Row[]; calls: string[] } {
   const rows: Row[] = [];
   const calls: string[] = [];
   const recorder = new AuditRecorder({
@@ -90,7 +96,7 @@ function makeRoot(): { root: Hono; rows: Row[]; calls: string[] } {
       ...input,
     }),
     runTransaction: async <T>(fn: (tx: never) => Promise<T>) =>
-      fn(undefined as never),
+      fn(singleAccountTx()),
     delete: async () => {},
     getSummary: async () => ({ ...baseAgent, selfHosted: true }),
     updateSelfHosted: async (_id: string, input: Row) =>
@@ -162,6 +168,19 @@ function makeRoot(): { root: Hono; rows: Row[]; calls: string[] } {
           return { ...baseAgent, ...input };
         },
       },
+      ...(opts.syncSettings
+        ? {
+            templateReconcile: {
+              sync: async (id: string) => {
+                calls.push(`sync:${id}`);
+                return {
+                  settings: opts.syncSettings,
+                  ...(opts.syncRotated ? { rotated: opts.syncRotated } : {}),
+                };
+              },
+            },
+          }
+        : {}),
     } as never),
   );
   return { root, rows, calls };
@@ -327,6 +346,51 @@ describe("agent lifecycle audit: console", () => {
       "agent.template.reset",
     ]);
     expect(calls).toHaveLength(3);
+  });
+
+  it("template sync audits only the settings it wrote (apply and adopt)", async () => {
+    const { root, rows, calls } = makeRoot({
+      syncSettings: [
+        { key: "restrictSlackToMembers", action: "apply" },
+        { key: "autoPostReviews", action: "leave" },
+        { key: "minConfidence", action: "adopt" },
+        { key: "reviewAuthorAllowlist", action: "unchanged" },
+      ],
+    });
+    const res = await form(root, `/admin/agents/${AGENT_ID}/template/sync`);
+    expect(res.status).toBe(302);
+    expect(calls).toEqual([`sync:${AGENT_ID}`]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      action: "agent.template.sync",
+      agentId: AGENT_ID,
+      outcome: "success",
+    });
+    expect(detailOf(rows[0]).keys).toEqual([
+      "restrictSlackToMembers",
+      "minConfidence",
+    ]);
+  });
+
+  it("template sync audits rotated shared credentials by key, even with no settings written", async () => {
+    const { root, rows, calls } = makeRoot({
+      syncSettings: [{ key: "autoPostReviews", action: "leave" }],
+      syncRotated: [{ kind: "credentialRoute", key: "widgets" }],
+    });
+    const res = await form(root, `/admin/agents/${AGENT_ID}/template/sync`);
+    expect(res.status).toBe(302);
+    expect(calls).toEqual([`sync:${AGENT_ID}`]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ action: "agent.template.sync" });
+    expect(detailOf(rows[0]).rotated).toEqual(["widgets"]);
+  });
+
+  it("template sync without a rotation records no rotated detail", async () => {
+    const { root, rows } = makeRoot({
+      syncSettings: [{ key: "restrictSlackToMembers", action: "apply" }],
+    });
+    await form(root, `/admin/agents/${AGENT_ID}/template/sync`);
+    expect(detailOf(rows[0]).rotated).toBeUndefined();
   });
 
   it("create records the new agent as the target; delete records the agent", async () => {

@@ -12,7 +12,7 @@ The built-in type is a small typed record, `SPECIALIST_TYPE` in `lib/specialist-
 | `displayName` | `Specialist Agent` | the new-agent picker |
 | `templatesDir` | `agent-types/specialist/templates/` | the runtime's workspace template lookup (`resolveTemplatesDir()` in `runtime/setup.ts`) |
 | `tools` | `Bash`, `WebSearch`, `WebFetch`, `Agent` | seeded as `AgentTool` rows when an agent is created |
-| `requiredEnv` | `CLAUDE_CODE_OAUTH_TOKEN` | `missingRequiredEnv` on the agent detail (key names only, informational, never blocks create) |
+| `requiredEnv` | `CLAUDE_CODE_OAUTH_TOKEN` | `missingRequiredEnv` on the agent detail (entries are an env key or an `A or B` any-of group, names only, informational, never blocks create) |
 
 `specialist` has no system crons and no type-specific plugins (every new agent still gets the platform default `agent-platform@app-vitals-agent`; see [agent-types.md](agent-types.md#default-plugins)). It is specialized after creation through the admin API.
 
@@ -55,7 +55,7 @@ The agent runtime always grants a fixed set of 7 **floor tools** (`Read`, `Write
 
 ### Types never contain secret values
 
-`requiredEnv` is a list of key names only. Secret values are supplied per agent through the admin service's encrypted `AgentEnv` store.
+`requiredEnv` is a list of entries that are either an env key or an `A or B` any-of group (satisfied when any listed key is set), names only. Secret values are supplied per agent through the admin service's encrypted `AgentEnv` store.
 
 ### Crons
 

@@ -17,7 +17,9 @@ import {
   chmodSync,
   mkdirSync,
   mkdtempSync,
+  lstatSync,
   readFileSync,
+  readlinkSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -105,7 +107,7 @@ async function runEntrypoint(opts: {
   const home = join(root, "home");
   const agentHome = join(root, "agent-home");
   mkdirSync(home, { recursive: true });
-  // runMiseStartup only shells out to mise when the workspace declares tools.
+  // runMiseStartup only shells out to mise (to report) when the workspace declares tools.
   mkdirSync(join(agentHome, "workspace"), { recursive: true });
   writeFileSync(join(agentHome, "workspace", "mise.toml"), "[tools]\n");
 
@@ -162,22 +164,32 @@ describe("entrypoint-main boot smoke", () => {
 
     const fetchIdx = index("config-fetch");
     const gitIdx = index("git config --global safe.directory");
-    const miseIdx = index("mise trust");
-    const miseInstallIdx = index("mise install");
+    const miseReportIdx = index("mise ls --missing");
     const serverIdx = index("bun run");
 
     expect(fetchIdx).toBe(0);
     expect(calls[fetchIdx]).toBe(`config-fetch auth=Bearer ${API_KEY}`);
     expect(gitIdx).toBeGreaterThan(fetchIdx);
-    expect(miseIdx).toBeGreaterThan(gitIdx);
+    // Startup only reports declared-but-missing tools; it never installs or
+    // trusts anything itself (installs happen on first use).
+    expect(miseReportIdx).toBeGreaterThan(gitIdx);
+    expect(calls.some((c) => c.startsWith("mise install"))).toBe(false);
+    expect(calls.some((c) => c.startsWith("mise trust"))).toBe(false);
     // The server spawn is last, and points at the repo-root index.ts.
     expect(serverIdx).toBe(calls.length - 1);
-    expect(miseInstallIdx).toBeGreaterThan(miseIdx);
-    expect(serverIdx).toBeGreaterThan(miseInstallIdx);
+    expect(serverIdx).toBeGreaterThan(miseReportIdx);
     expect(calls[serverIdx]).toBe(
       `bun run ${join(import.meta.dir, "..", "index.ts")}`,
     );
     expect(calls.some((c) => c.startsWith("unexpected-request"))).toBe(false);
+    // The production entrypoint wires symlinkDotCodex: ~/.codex -> volume.
+    const codexLink = join(root, "home", ".codex");
+    expect(lstatSync(codexLink).isSymbolicLink()).toBe(true);
+    expect(readlinkSync(codexLink)).toBe(join(root, "agent-home", "dot-codex"));
+    // The existing mise.toml on the volume is left untouched.
+    expect(
+      readFileSync(join(root, "agent-home", "workspace", "mise.toml"), "utf8"),
+    ).toBe("[tools]\n");
   }, 30_000);
 
   test("propagates the agent server's exit code", async () => {

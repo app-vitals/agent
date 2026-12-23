@@ -14,6 +14,11 @@ import type { Prisma } from "../prisma/client/client.ts";
 import { getOwnerAgentSpecialty } from "./account-agent-create.ts";
 import type { PatchAgentCronRunInput } from "./agent-cron-runs.ts";
 import { AgentEnvService } from "./agent-envs.ts";
+import {
+  type McpServerStatusReportEntry,
+  toAgentMcpServerView,
+  validateMcpServerStatusReport,
+} from "./agent-mcp-server-contract.ts";
 import type {
   AgentProvisioner,
   ProvisionResult,
@@ -26,6 +31,7 @@ import { AgentService } from "./agents.ts";
 import type { AdminDeps } from "./agents-api.ts";
 import { createAdminApp, parseAdminApiKeys } from "./agents-api.ts";
 import { PLATFORM_OPS_ROUTES } from "./api-auth.ts";
+import { NotFoundError } from "./errors.ts";
 import { accessFor, appRow } from "./github-installation.fixtures.ts";
 import {
   createGithubInstallationRepos,
@@ -38,6 +44,7 @@ import {
   repoRemovedFromAgentBlockReason,
 } from "./repo-removal-open-work.ts";
 import type { SpecialtyType } from "./specialty-types.ts";
+import { singleAccountTx } from "./test-support/single-account-tx.ts";
 import { identityCrypto } from "./token-crypto.ts";
 
 // ─── Fake SpecialtyTypeResolver ────────────────────────────────────────
@@ -226,8 +233,18 @@ function makeInMemoryGitHubInstallationsService(): AdminDeps["agentGitHubInstall
   };
 }
 
+// Routes the runtime allow table does not list; declared as an extension would,
+// because an undeclared runtime-kind route is refused.
+const RUNTIME_DEMO_RULES = [
+  { method: "GET", path: "/agents/{id}/envs" },
+  { method: "GET", path: "/agents/{id}/tools" },
+  { method: "GET", path: "/agents/{id}/cron-runs/stats" },
+  { method: "GET", path: "/agents/{id}/cron-runs/outcomes" },
+];
+
 function makeMockDeps(): AdminDeps {
   return {
+    runtimeTokenPolicy: RUNTIME_DEMO_RULES,
     agentService: {
       create: async (input: {
         name: string;
@@ -294,7 +311,7 @@ function makeMockDeps(): AdminDeps {
         id: string,
         input: {
           selfHosted?: boolean;
-          accountId?: string | null;
+          accountId?: string;
           repos?: string[];
           restrictSlackToMembers?: boolean;
           slackId?: string | null;
@@ -304,6 +321,8 @@ function makeMockDeps(): AdminDeps {
           maxFindings?: number;
           cleanupMergedWorktrees?: boolean;
           cleanupAfterDays?: number;
+          reviewOnRequest?: boolean;
+          reviewRetentionDays?: number;
         },
       ) => ({
         id,
@@ -325,6 +344,8 @@ function makeMockDeps(): AdminDeps {
         maxFindings: input.maxFindings,
         cleanupMergedWorktrees: input.cleanupMergedWorktrees,
         cleanupAfterDays: input.cleanupAfterDays,
+        reviewOnRequest: input.reviewOnRequest,
+        reviewRetentionDays: input.reviewRetentionDays,
       }),
       updateFields: async (
         id: string,
@@ -355,7 +376,7 @@ function makeMockDeps(): AdminDeps {
       // AgentService.runTransaction contract closely enough for smoke tests
       // that never need real rollback-on-error semantics.
       runTransaction: async <T>(fn: (tx: never) => Promise<T>) =>
-        fn(undefined as never),
+        fn(singleAccountTx()),
     },
     agentEnvService: {
       upsert: async () => {},
@@ -2333,11 +2354,13 @@ describe("admin API — delete agent", () => {
       const slackCalls: Array<{ token: string; appId: string }> = [];
       const mintedFor: Array<string | null> = [];
       let n = 0;
+      // Only acct-1 has a stored token; tokens are per account with no
+      // deployment-wide default (account-consistency-6.3).
       const slackConfigTokens = {
         get: async (a: string | null) =>
-          a === null ? { accountId: null } : null,
+          a === "acct-1" ? { accountId: "acct-1" } : null,
         resolveForAccount: async (a: string) =>
-          a === "acct-1" ? { accountId: "acct-1" } : { accountId: null },
+          a === "acct-1" ? { accountId: "acct-1" } : null,
         withSlackConfigAccessToken: async <T>(
           scope: string | null,
           fn: (t: string) => Promise<T>,
@@ -2362,7 +2385,8 @@ describe("admin API — delete agent", () => {
             findUnique: async () => ({
               id: AGENT_ID,
               name: "Test Agent",
-              accountId: opts.accountId ?? null,
+              accountId:
+                opts.accountId === undefined ? "acct-1" : opts.accountId,
             }),
           },
           agentEnv: {
@@ -2410,10 +2434,20 @@ describe("admin API — delete agent", () => {
       expect(slackCalls).toEqual([{ token: "minted-1", appId: "A123" }]);
     });
 
-    it("the agent's account row is used (not the default)", async () => {
+    it("the agent's account row is used", async () => {
       const { app, mintedFor } = setup({ accountId: "acct-1" });
       await del(app);
       expect(mintedFor).toEqual(["acct-1"]);
+    });
+
+    it("another account's row never applies: the Slack app is a manual step", async () => {
+      const { app, slackCalls, mintedFor } = setup({ accountId: "acct-2" });
+      const body = await (await del(app)).json();
+      expect(mintedFor).toEqual([]);
+      expect(slackCalls).toEqual([]);
+      expect(
+        (body.manualStepsRequired as { key: string }[]).map((s) => s.key),
+      ).toContain("SLACK_APP_ID");
     });
 
     it("a pasted xoxpToken wins over the stored token", async () => {
@@ -3108,6 +3142,235 @@ describe("admin API — selfHosted field", () => {
     expect(body.slackId).toBe(null);
   });
 
+  describe("service readiness and reset (AENV-3.4)", () => {
+    const SERVICES = { db: { image: "docker.io/postgres@sha256:aa" } };
+
+    function depsWithReadiness(
+      provisioner: AgentProvisioner,
+      services: unknown = SERVICES,
+    ): AdminDeps {
+      const base = makeMockDeps();
+      return {
+        ...base,
+        provisioner,
+        agentService: {
+          ...base.agentService,
+          getDetail: async (id: string) => ({
+            ...(await base.agentService.getDetail(id)),
+            services,
+          }),
+        } as AdminDeps["agentService"],
+      } as AdminDeps;
+    }
+
+    function provisionerWith(
+      state: "ready" | "not_ready" | "missing",
+      resets: string[] = [],
+    ): AgentProvisioner {
+      return {
+        ...new RecordingProvisioner(),
+        serviceReadiness: async (_id: string, names: readonly string[]) =>
+          names.map((service) => ({ service, state })),
+        resetService: async (_id: string, service: string) => {
+          resets.push(service);
+          state = "ready";
+        },
+      } as unknown as AgentProvisioner;
+    }
+
+    const asAdmin = () => ({ Cookie: `admin_session=${cookie}` });
+    const reset = (app: ReturnType<typeof createAdminApp>, service = "db") =>
+      app.request(`/agents/${AGENT_ID}/services/${service}/reset`, {
+        method: "POST",
+        headers: asAdmin(),
+      });
+
+    it("GET /agents/:id lists each service's readiness", async () => {
+      const app = createAdminApp(depsWithReadiness(provisionerWith("ready")));
+      const res = await app.request(`/agents/${AGENT_ID}`, {
+        headers: asAdmin(),
+      });
+      expect(res.status).toBe(200);
+      expect((await res.json()).serviceReadiness).toEqual([
+        { service: "db", state: "ready" },
+      ]);
+    });
+
+    it("GET /agents/:id returns an empty list for an agent with no services", async () => {
+      const app = createAdminApp(
+        depsWithReadiness(provisionerWith("ready"), null),
+      );
+      const res = await app.request(`/agents/${AGENT_ID}`, {
+        headers: asAdmin(),
+      });
+      expect((await res.json()).serviceReadiness).toEqual([]);
+    });
+
+    it("GET /agents/:id reports not_ready when readiness cannot be read", async () => {
+      const failing = {
+        ...new RecordingProvisioner(),
+        serviceReadiness: async () => {
+          throw new Error("cluster unreachable");
+        },
+      } as unknown as AgentProvisioner;
+      const app = createAdminApp(depsWithReadiness(failing));
+      const res = await app.request(`/agents/${AGENT_ID}`, {
+        headers: asAdmin(),
+      });
+      expect(res.status).toBe(200);
+      expect((await res.json()).serviceReadiness).toEqual([
+        { service: "db", state: "not_ready" },
+      ]);
+    });
+
+    it("POST reset restarts the service and the status returns to ready", async () => {
+      const resets: string[] = [];
+      const app = createAdminApp(
+        depsWithReadiness(provisionerWith("not_ready", resets)),
+      );
+      const res = await reset(app);
+      expect(res.status).toBe(200);
+      expect(resets).toEqual(["db"]);
+      expect(await res.json()).toEqual({ service: "db", state: "ready" });
+      const status = await app.request(`/agents/${AGENT_ID}`, {
+        headers: asAdmin(),
+      });
+      expect((await status.json()).serviceReadiness).toEqual([
+        { service: "db", state: "ready" },
+      ]);
+    });
+
+    it("POST reset is 404 for a service the agent does not have", async () => {
+      const resets: string[] = [];
+      const app = createAdminApp(
+        depsWithReadiness(provisionerWith("ready", resets)),
+      );
+      expect((await reset(app, "other")).status).toBe(404);
+      expect(resets).toEqual([]);
+    });
+
+    it("POST reset needs the same access as editing the agent", async () => {
+      const resets: string[] = [];
+      const app = createAdminApp(
+        depsWithReadiness(provisionerWith("ready", resets)),
+      );
+      const res = await app.request(`/agents/${AGENT_ID}/services/db/reset`, {
+        method: "POST",
+      });
+      expect(res.status).toBe(401);
+      expect(resets).toEqual([]);
+      expect(
+        PLATFORM_OPS_ROUTES.some(
+          (r) => r.path === "/agents/{id}/services/{service}/reset",
+        ),
+      ).toBe(true);
+    });
+  });
+
+  describe("PATCH /agents/:id services (AENV-2.3)", () => {
+    function depsWithServices(
+      prepare: (
+        accountId: string,
+        yaml: string,
+      ) => ReturnType<NonNullable<AdminDeps["agentServices"]>["prepare"]>,
+      seen: { saved?: unknown } = {},
+    ): AdminDeps {
+      const base = makeMockDeps();
+      return {
+        ...base,
+        agentService: {
+          ...base.agentService,
+          getDetail: async (id: string) => ({
+            ...(await base.agentService.getDetail(id)),
+            accountId: "acct-1",
+          }),
+        } as AdminDeps["agentService"],
+        agentServices: {
+          prepare,
+          save: async (_id: string, services: unknown) => {
+            seen.saved = services;
+            return services as never;
+          },
+        },
+      } as AdminDeps;
+    }
+
+    const patch = (app: ReturnType<typeof createAdminApp>, body: unknown) =>
+      app.request(`/agents/${AGENT_ID}`, {
+        method: "PATCH",
+        body: JSON.stringify(body),
+        headers: {
+          "Content-Type": "application/json",
+          Cookie: `admin_session=${cookie}`,
+        },
+      });
+
+    it("saves the prepared (digest-pinned) services map", async () => {
+      const seen: { saved?: unknown } = {};
+      const stored = { db: { image: "docker.io/postgres@sha256:aa" } };
+      const calls: Array<[string, string]> = [];
+      const app = createAdminApp(
+        depsWithServices(async (acct, yaml) => {
+          calls.push([acct, yaml]);
+          return { ok: true, services: stored as never };
+        }, seen),
+      );
+      const res = await patch(app, {
+        services: "services:\n  db:\n    image: postgres:16\n",
+      });
+      expect(res.status).toBe(200);
+      expect(calls[0]?.[0]).toBe("acct-1");
+      expect(seen.saved).toEqual(stored);
+      expect((await res.json()).services).toEqual(stored);
+    });
+
+    it("rejects a non-allowlisted image with an add-to-allowlist action", async () => {
+      const seen: { saved?: unknown } = {};
+      const app = createAdminApp(
+        depsWithServices(
+          async () => ({
+            ok: false,
+            rejection: {
+              error: 'Image "redis:7" is not on the account allowlist',
+              code: "image_not_allowlisted",
+              image: "redis:7",
+              action: { type: "add_to_allowlist", image: "redis:7" },
+            },
+          }),
+          seen,
+        ),
+      );
+      const res = await patch(app, { services: "x" });
+      expect(res.status).toBe(422);
+      const body = await res.json();
+      expect(body.code).toBe("image_not_allowlisted");
+      expect(body.image).toBe("redis:7");
+      expect(body.action).toEqual({
+        type: "add_to_allowlist",
+        image: "redis:7",
+      });
+      expect("saved" in seen).toBe(false);
+    });
+
+    it("clears services with null without calling the preparer", async () => {
+      const seen: { saved?: unknown } = { saved: "unset" };
+      const app = createAdminApp(
+        depsWithServices(async () => {
+          throw new Error("must not be called");
+        }, seen),
+      );
+      const res = await patch(app, { services: null });
+      expect(res.status).toBe(200);
+      expect(seen.saved).toBeNull();
+    });
+
+    it("is 422 when the deployment has no services support", async () => {
+      const app = createAdminApp(makeMockDeps());
+      const res = await patch(app, { services: "x" });
+      expect(res.status).toBe(422);
+    });
+  });
+
   it("PATCH /agents/:id unknown id → 404", async () => {
     const app = createAdminApp(makeMockDeps());
     const res = await app.request("/agents/does-not-exist", {
@@ -3313,6 +3576,8 @@ describe("admin API — agent policy fields", () => {
     expect(body.maxFindings).toBe(5);
     expect(body.cleanupMergedWorktrees).toBe(true);
     expect(body.cleanupAfterDays).toBe(14);
+    expect(body.reviewOnRequest).toBe(true);
+    expect(body.reviewRetentionDays).toBe(30);
   });
 
   it("PATCH /agents/:id updates all six agent-policy fields and returns them", async () => {
@@ -3497,27 +3762,27 @@ describe("admin API — specialty field", () => {
     expect(body.specialty).toBe("coding");
   });
 
-  it.each([
-    ["maps an unassigned agent to accountId null", undefined, null],
-    ["exposes the owning accountId", "acct-a", "acct-a"],
-  ])("GET /agents/:id %s", async (_name, stored, expected) => {
-    const base = makeMockDeps();
-    const deps: AdminDeps = {
-      ...base,
-      agentService: {
-        ...base.agentService,
-        getDetail: async (id: string) => ({
-          ...(await base.agentService.getDetail(id))!,
-          ...(stored !== undefined ? { accountId: stored } : {}),
-        }),
-      },
-    };
-    const res = await createAdminApp(deps).request(`/agents/${AGENT_ID}`, {
-      headers: { Cookie: `admin_session=${cookie}` },
-    });
-    expect(res.status).toBe(200);
-    expect((await res.json()).accountId).toBe(expected);
-  });
+  it.each([["exposes the owning accountId", "acct-a", "acct-a"]])(
+    "GET /agents/:id %s",
+    async (_name, stored, expected) => {
+      const base = makeMockDeps();
+      const deps: AdminDeps = {
+        ...base,
+        agentService: {
+          ...base.agentService,
+          getDetail: async (id: string) => ({
+            ...(await base.agentService.getDetail(id))!,
+            ...(stored !== undefined ? { accountId: stored } : {}),
+          }),
+        },
+      };
+      const res = await createAdminApp(deps).request(`/agents/${AGENT_ID}`, {
+        headers: { Cookie: `admin_session=${cookie}` },
+      });
+      expect(res.status).toBe(200);
+      expect((await res.json()).accountId).toBe(expected);
+    },
+  );
 });
 
 // ─── missingRequiredEnv field smoke tests (ATS-4.2) ────────────────────────────
@@ -5648,15 +5913,15 @@ describe("admin API — account users create and delete agents (SSP-4.2)", () =>
     return made;
   }
 
-  it("platform admin create with no accounts stays unassigned", async () => {
+  it("platform admin create with no accounts is rejected: an agent needs an account", async () => {
     const { deps, created } = depsWithAccounts([]);
     const res = await post(
       createAdminApp(deps),
       { name: "Admin Made", specialty: "coding" },
       await makeSessionCookie(),
     );
-    expect(res.status).toBe(200);
-    expect(created[0]?.accountId).toBeUndefined();
+    expect(res.status).toBe(400);
+    expect(created).toEqual([]);
   });
 
   it("platform admin create with one account assigns it without asking", async () => {
@@ -5753,7 +6018,7 @@ describe("admin API — account users create and delete agents (SSP-4.2)", () =>
   // agent's own account; members and owners of other accounts are 403.
   const deleteAs = async (
     role: "owner" | "member",
-    agentAccountId: string | null,
+    agentAccountId: string,
     callerAccountId = "acct-a",
   ) => {
     const { deps } = makeAccountDeps(callerAccountId, role);
@@ -5799,10 +6064,6 @@ describe("admin API — account users create and delete agents (SSP-4.2)", () =>
 
   it("owner of another account gets 403 even when they hold access to the agent", async () => {
     expect((await deleteAs("owner", "acct-b")).status).toBe(403);
-  });
-
-  it("owner gets 403 when the agent has no account", async () => {
-    expect((await deleteAs("owner", null)).status).toBe(403);
   });
 
   it("account member can still read the agent (GET) in their account scope", async () => {
@@ -5877,7 +6138,7 @@ describe("admin API — PATCH /agents/:id accountId (SSP-5.3)", () => {
     ]);
   });
 
-  it("admin clears accountId with null and reconciles", async () => {
+  it("rejects clearing accountId with null: an agent always has an account", async () => {
     const provisioner = new RecordingProvisioner();
     const app = createAdminApp({ ...makeMockDeps(), provisioner });
     const cookie = await makeSessionCookie();
@@ -5886,16 +6147,8 @@ describe("admin API — PATCH /agents/:id accountId (SSP-5.3)", () => {
       { accountId: null },
       { Cookie: `admin_session=${cookie}` },
     );
-    expect(res.status).toBe(200);
-    expect(((await res.json()) as { accountId: unknown }).accountId).toBeNull();
-    expect(provisioner.reconciled).toEqual([
-      {
-        id: AGENT_ID,
-        slug: "Existing Agent",
-        accountId: null,
-        specialty: "coding",
-      },
-    ]);
+    expect(res.status).toBe(400);
+    expect(provisioner.reconciled).toEqual([]);
   });
 
   it("skips reconcile for a self-hosted agent", async () => {
@@ -6460,6 +6713,73 @@ describe("admin API — Anthropic credential guards (WIF-2.1)", () => {
       expect((await res).status).toBe(400);
     });
 
+    it("agentRuntime codex is accepted under federation for in-cluster agents; Claude keys still blocked", async () => {
+      const ok = await create(true, {
+        name: "Codex Fed",
+        specialty: "coding",
+        runtime: "in-cluster",
+        agentRuntime: "codex",
+        codexApiKey: "cx-secret",
+      }).res;
+      expect(ok.status).toBe(200);
+      expect(await ok.text()).not.toContain("cx-secret");
+      const blocked = await create(true, {
+        name: "Codex Fed 2",
+        specialty: "coding",
+        runtime: "in-cluster",
+        agentRuntime: "codex",
+        anthropicApiKey: "sk-ant-api-secret",
+      }).res;
+      expect(blocked.status).toBe(400);
+    });
+
+    it("forwards agentRuntime/codexApiKey/codexModel into the agent env", async () => {
+      const patches: Record<string, string>[] = [];
+      const base = makeMockDeps();
+      const app = createAdminApp({
+        ...base,
+        provisioner: new RecordingProvisioner(),
+        agentEnvService: {
+          ...base.agentEnvService,
+          patch: async (_id: string, env: Record<string, string>) => {
+            patches.push(env);
+          },
+        },
+      });
+      const r = await send(app, "POST", "/agents", {
+        name: "Codex Env",
+        specialty: "coding",
+        agentRuntime: "codex",
+        codexApiKey: "cx",
+        codexModel: "gpt-x",
+      });
+      expect(r.status).toBe(200);
+      const env = Object.assign({}, ...patches) as Record<string, string>;
+      expect(env.SHIPWRIGHT_AGENT_RUNTIME).toBe("codex");
+      expect(env.CODEX_API_KEY).toBe("cx");
+      expect(env.CODEX_MODEL).toBe("gpt-x");
+    });
+
+    it("agentRuntime claude and no agentRuntime both create (200)", async () => {
+      for (const extra of [{ agentRuntime: "claude" }, {}]) {
+        const r = await create(undefined, {
+          name: "Plain",
+          specialty: "coding",
+          ...extra,
+        }).res;
+        expect(r.status).toBe(200);
+      }
+    });
+
+    it("rejects an unknown agentRuntime (400)", async () => {
+      const r = await create(undefined, {
+        name: "Bad",
+        specialty: "coding",
+        agentRuntime: "gemini",
+      }).res;
+      expect(r.status).toBe(400);
+    });
+
     it("allows credentials for a self-hosted agent under federation", async () => {
       const { res } = create(true, {
         name: "Local Agent",
@@ -6885,6 +7205,70 @@ describe("platform.read / platform.ops keys over the real route table", () => {
     ).toBe(403);
   });
 
+  describe("fleet-wide stats routes", () => {
+    const AGENT_KEY = "agent-scoped-token";
+    const MEMBER_EMAIL = "member@example.com";
+    const ROUTES = [
+      "/agents/all/cron-runs/stats",
+      "/agents/all/cron-runs/outcomes",
+      "/agents/chat-tokens/daily/stats",
+    ];
+    const statsApp = () => {
+      const base = makeMockDeps();
+      return createAdminApp({
+        ...base,
+        agentTokenService: {
+          ...base.agentTokenService,
+          validate: async (t: string) =>
+            t === AGENT_KEY
+              ? { agentId: AGENT_ID, kind: "runtime" as const }
+              : null,
+        },
+        adminApiKeys: parseAdminApiKeys(
+          `root:root-token:*,reader:${READ}:platform.read,operator:${OPS}:platform.ops`,
+        ),
+      });
+    };
+    const memberCookie = () =>
+      sign(
+        {
+          isAdmin: false,
+          userId: "user-m",
+          email: MEMBER_EMAIL,
+          iat: Math.floor(Date.now() / 1000),
+          exp: Math.floor(Date.now() / 1000) + 3600,
+        },
+        SESSION_SECRET,
+        "HS256",
+      );
+
+    for (const path of ROUTES) {
+      it(`${path}: admin, platform.read and platform.ops get 200; others keep 403/401`, async () => {
+        const app = statsApp();
+        for (const token of ["root-token", READ, OPS]) {
+          expect((await send(app, token, "GET", path)).status).toBe(200);
+        }
+        expect((await send(app, AGENT_KEY, "GET", path)).status).toBe(403);
+        const member = await app.request(path, {
+          headers: { Cookie: `admin_session=${await memberCookie()}` },
+        });
+        expect(member.status).toBe(403);
+        expect((await app.request(path)).status).toBe(401);
+      });
+    }
+
+    it("platform.read still cannot mutate accounts or agents", async () => {
+      const app = statsApp();
+      expect(
+        (await send(app, READ, "POST", "/agents", { name: "x" })).status,
+      ).toBe(403);
+      expect(
+        (await send(app, READ, "PATCH", `/agents/${AGENT_ID}`, { repos: [] }))
+          .status,
+      ).toBe(403);
+    });
+  });
+
   it("platform.ops can patch repos but not accountId, envs, or delete", async () => {
     const app = makeApp();
     expect(
@@ -6910,6 +7294,59 @@ describe("platform.read / platform.ops keys over the real route table", () => {
     );
   });
 
+  it("platform.ops cannot change imageId (AENV-1.3)", async () => {
+    const app = makeApp();
+    const res = await send(app, OPS, "PATCH", `/agents/${AGENT_ID}`, {
+      imageId: null,
+    });
+    expect(res.status).toBe(403);
+  });
+
+  it("platform.ops cannot change services, but other fields still work", async () => {
+    const app = makeApp();
+    const services = await send(app, OPS, "PATCH", `/agents/${AGENT_ID}`, {
+      services: null,
+    });
+    expect(services.status).toBe(403);
+    const withRepos = await send(app, OPS, "PATCH", `/agents/${AGENT_ID}`, {
+      repos: [],
+      slackId: "U123",
+    });
+    expect(withRepos.status).toBe(200);
+  });
+
+  it("platform.ops cannot change imageId or services in a mixed body", async () => {
+    const app = makeApp();
+    const res = await send(app, OPS, "PATCH", `/agents/${AGENT_ID}`, {
+      repos: [],
+      services: null,
+      imageId: null,
+    });
+    expect(res.status).toBe(403);
+  });
+
+  it("POST /agents/reconcile: platform.ops 200, platform.read 403, agent token 403, admin 200", async () => {
+    const app = createAdminApp({
+      ...makeMockDeps(),
+      provisioner: new RecordingProvisioner(),
+      adminApiKeys: parseAdminApiKeys(
+        `reader:${READ}:platform.read,operator:${OPS}:platform.ops,root:admin-key:*,own:agent-key:${AGENT_ID}`,
+      ),
+    });
+    expect((await send(app, OPS, "POST", "/agents/reconcile")).status).toBe(
+      200,
+    );
+    expect((await send(app, READ, "POST", "/agents/reconcile")).status).toBe(
+      403,
+    );
+    expect(
+      (await send(app, "agent-key", "POST", "/agents/reconcile")).status,
+    ).toBe(403);
+    expect(
+      (await send(app, "admin-key", "POST", "/agents/reconcile")).status,
+    ).toBe(200);
+  });
+
   it("every mounted PLATFORM_OPS_ROUTES entry is reachable with platform.ops and 403 with platform.read", async () => {
     const app = makeApp();
     for (const r of PLATFORM_OPS_ROUTES) {
@@ -6922,6 +7359,9 @@ describe("platform.read / platform.ops keys over the real route table", () => {
       if (mounted) {
         expect(ops.status).not.toBe(403);
       }
+      // /accounts/... routes live in the account images app, not this one
+      // (covered by account-images-api.smoke.test.ts).
+      if (!mounted && r.path.startsWith("/accounts/")) continue;
       expect((await send(app, READ, r.method, path)).status).toBe(403);
     }
   });
@@ -7408,6 +7848,190 @@ describe("admin API — baked marketplaces report", () => {
   });
 });
 
+// ─── PUT /agents/:id/mcp-servers/status (MCP setup UX 2.1) ───────────────────
+
+describe("admin API — MCP server status report", () => {
+  const STATUS_URL = `/agents/${AGENT_ID}/mcp-servers/status`;
+  const LIST_URL = `/agents/${AGENT_ID}/mcp-servers`;
+  const CRED = "sk-smoke-fake-backend-credential";
+  let cookie: string;
+
+  beforeAll(async () => {
+    cookie = await makeSessionCookie();
+  });
+
+  /** In-memory MCP servers built on the real contract mapping. */
+  function makeStatusDeps(
+    kind: "runtime" | "tools",
+    tokenAgentId = AGENT_ID,
+    withReport = true,
+  ) {
+    const now = new Date("2026-01-01T00:00:00Z");
+    const statuses = new Map<
+      string,
+      { state: string; tools: string[]; reportedAt: Date }
+    >();
+    const row = (name: string, toolAllowlist: string[]) => ({
+      id: `id-${name}`,
+      agentId: AGENT_ID,
+      name,
+      transport: "http",
+      command: null,
+      args: [],
+      url: "https://mcp.example.com/mcp",
+      toolAllowlist,
+      enabled: true,
+      credentialsEncrypted: `cipher-${CRED}`,
+      credentialKeys: ["Authorization"],
+      authorizedBy: null,
+      identityLabel: null,
+      createdAt: now,
+      updatedAt: now,
+    });
+    const rows = [row("docs", ["search"]), row("files", [])];
+    const base = makeDepsWithTokenValidation(async () => ({
+      agentId: tokenAgentId,
+      kind,
+    }));
+    const service = {
+      list: async () =>
+        rows.map((r) =>
+          toAgentMcpServerView({
+            ...r,
+            backendStatus: statuses.get(r.name) ?? null,
+          }),
+        ),
+      listResolved: async () => [],
+      create: async () => {
+        throw new Error("unused");
+      },
+      update: async () => {
+        throw new Error("unused");
+      },
+      delete: async () => false,
+    };
+    const statusService = {
+      reportStatus: async (
+        _agentId: string,
+        entries: McpServerStatusReportEntry[],
+      ) => {
+        statuses.clear();
+        for (const e of validateMcpServerStatusReport(entries)) {
+          statuses.set(e.name, { ...e, reportedAt: now });
+        }
+        return statuses.size;
+      },
+    };
+    const deps: AdminDeps = {
+      ...base,
+      agentMcpServerService: service as AdminDeps["agentMcpServerService"],
+      ...(withReport ? { agentMcpServerStatusService: statusService } : {}),
+    };
+    return { app: createAdminApp(deps), statuses };
+  }
+
+  const put = (
+    app: ReturnType<typeof createAdminApp>,
+    body: unknown,
+    headers: Record<string, string> = {
+      Authorization: `Bearer ${VALID_BEARER_TOKEN}`,
+    },
+  ) =>
+    app.request(STATUS_URL, {
+      method: "PUT",
+      body: JSON.stringify(body),
+      headers: { "Content-Type": "application/json", ...headers },
+    });
+
+  const report = {
+    servers: [
+      { name: "docs", state: "connected", tools: ["search", "fetch"] },
+      { name: "files", state: "zero_tools", tools: ["read"] },
+    ],
+  };
+
+  it("stores the runtime key's report; the masked list returns it without credentials", async () => {
+    const { app } = makeStatusDeps("runtime");
+    const res = await put(app, report);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ updated: 2 });
+
+    const list = await app.request(LIST_URL, {
+      headers: { Cookie: `admin_session=${cookie}` },
+    });
+    expect(list.status).toBe(200);
+    const text = await list.text();
+    expect(text).not.toContain(CRED);
+    expect(text).not.toContain("cipher-");
+    const { servers } = JSON.parse(text) as {
+      servers: Array<{
+        name: string;
+        credentials: Record<string, string>;
+        backendStatus: unknown;
+      }>;
+    };
+    expect(servers.map((s) => [s.name, s.backendStatus])).toEqual([
+      [
+        "docs",
+        {
+          state: "connected",
+          tools: ["search", "fetch"],
+          reportedAt: "2026-01-01T00:00:00.000Z",
+        },
+      ],
+      [
+        "files",
+        {
+          state: "zero_tools",
+          tools: ["read"],
+          reportedAt: "2026-01-01T00:00:00.000Z",
+        },
+      ],
+    ]);
+    expect(servers[0]?.credentials).toEqual({ Authorization: "***" });
+  });
+
+  it("refuses the tools key, another agent's key and an admin session (403)", async () => {
+    for (const { app, statuses } of [
+      makeStatusDeps("tools"),
+      makeStatusDeps("runtime", "other-agent"),
+    ]) {
+      expect((await put(app, report)).status).toBe(403);
+      expect(statuses.size).toBe(0);
+    }
+    const { app, statuses } = makeStatusDeps("runtime");
+    const res = await put(app, report, { Cookie: `admin_session=${cookie}` });
+    expect(res.status).toBe(403);
+    expect(statuses.size).toBe(0);
+    expect((await put(app, report, {})).status).toBe(401);
+  });
+
+  it("rejects an unknown state or an extra field (400)", async () => {
+    const { app } = makeStatusDeps("runtime");
+    expect(
+      (
+        await put(app, {
+          servers: [{ name: "docs", state: "bogus", tools: [] }],
+        })
+      ).status,
+    ).toBe(400);
+    expect(
+      (
+        await put(app, {
+          servers: [
+            { name: "docs", state: "failed", tools: [], url: "https://x" },
+          ],
+        })
+      ).status,
+    ).toBe(400);
+  });
+
+  it("answers 503 when the service cannot store status", async () => {
+    const { app } = makeStatusDeps("runtime", AGENT_ID, false);
+    expect((await put(app, report)).status).toBe(503);
+  });
+});
+
 // ─── GHE-2.1: PATCH /agents/:id githubUsername ───────────────────────────────
 
 describe("admin API — PATCH /agents/:id githubUsername (GHE-2.1)", () => {
@@ -7729,6 +8353,7 @@ describe("admin API — agent App installation repos and GitHub Sync (IRM-1.2, I
             ? null
             : {
                 id: AGENT_ID,
+                accountId: "acct-1",
                 repos: [...state.repos],
                 githubUsername:
                   opts.username === undefined ? "dev" : opts.username,
@@ -8707,5 +9332,430 @@ describe("PATCH /agents/:id review threshold bounds", () => {
     const { res, writes } = await patch({ maxFindings: 0 });
     expect(res.status).toBe(422);
     expect(writes()).toBe(0);
+  });
+});
+
+// ─── review request and retention settings ────────────────────────────────────
+
+describe("admin API — review request and retention settings", () => {
+  let cookie: string;
+
+  beforeAll(async () => {
+    cookie = await makeSessionCookie();
+  });
+
+  function patch(app: ReturnType<typeof createAdminApp>, body: unknown) {
+    return app.request(`/agents/${AGENT_ID}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: `admin_session=${cookie}`,
+      },
+    });
+  }
+
+  it("PATCH /agents/:id updates both fields and returns them", async () => {
+    const res = await patch(createAdminApp(makeMockDeps()), {
+      reviewOnRequest: false,
+      reviewRetentionDays: 90,
+    });
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.reviewOnRequest).toBe(false);
+    expect(body.reviewRetentionDays).toBe(90);
+  });
+
+  it("PATCH /agents/:id accepts the range bounds 0 and 3650", async () => {
+    for (const days of [0, 3650]) {
+      const res = await patch(createAdminApp(makeMockDeps()), {
+        reviewRetentionDays: days,
+      });
+      expect(res.status).toBe(200);
+      expect((await res.json()).reviewRetentionDays).toBe(days);
+    }
+  });
+
+  it("PATCH /agents/:id rejects a non-integer or out-of-range retention with 400", async () => {
+    for (const days of [-1, 3651, 1.5, "30", null]) {
+      const res = await patch(createAdminApp(makeMockDeps()), {
+        reviewRetentionDays: days,
+      });
+      expect(res.status).toBe(400);
+    }
+  });
+
+  it("PATCH /agents/:id rejects a non-boolean reviewOnRequest with 400", async () => {
+    const res = await patch(createAdminApp(makeMockDeps()), {
+      reviewOnRequest: "yes",
+    });
+    expect(res.status).toBe(400);
+  });
+
+  it("POST /agents rejects an out-of-range retention with 400", async () => {
+    const app = createAdminApp(makeMockDeps());
+    for (const days of [-1, 3651, 2.5]) {
+      const res = await app.request("/agents", {
+        method: "POST",
+        body: JSON.stringify({
+          name: "New Agent",
+          specialty: "coding",
+          reviewRetentionDays: days,
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          Cookie: `admin_session=${cookie}`,
+        },
+      });
+      expect(res.status).toBe(400);
+    }
+  });
+
+  it("POST /agents forwards both fields to the service and omits them when unset", async () => {
+    const base = makeMockDeps();
+    const seen: Array<Record<string, unknown>> = [];
+    const app = createAdminApp({
+      ...base,
+      agentService: {
+        ...base.agentService,
+        create: async (...args) => {
+          seen.push(args[0] as unknown as Record<string, unknown>);
+          return base.agentService.create(
+            ...(args as Parameters<typeof base.agentService.create>),
+          );
+        },
+      },
+    });
+    const res = await app.request("/agents", {
+      method: "POST",
+      body: JSON.stringify({
+        name: "New Agent",
+        specialty: "coding",
+        reviewOnRequest: false,
+        reviewRetentionDays: 7,
+      }),
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: `admin_session=${cookie}`,
+      },
+    });
+    expect(res.status).toBe(200);
+    expect(seen[0]?.reviewOnRequest).toBe(false);
+    expect(seen[0]?.reviewRetentionDays).toBe(7);
+
+    const res2 = await app.request("/agents", {
+      method: "POST",
+      body: JSON.stringify({ name: "Other Agent", specialty: "coding" }),
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: `admin_session=${cookie}`,
+      },
+    });
+    expect(res2.status).toBe(200);
+    expect(seen[1]).not.toHaveProperty("reviewOnRequest");
+    expect(seen[1]).not.toHaveProperty("reviewRetentionDays");
+  });
+});
+
+describe("admin API — PATCH /agents/:id imageId (AENV-1.3)", () => {
+  let cookie: string;
+
+  beforeAll(async () => {
+    cookie = await makeSessionCookie();
+  });
+
+  function imageDeps(currentImageId: string | null = null) {
+    const base = makeMockDeps();
+    const updates: Array<Record<string, unknown>> = [];
+    const deps: AdminDeps = {
+      ...base,
+      accountImageService: {
+        get: async (accountId: string, id: string) => {
+          if (accountId === "acc-own" && id === "img-own")
+            return { id } as never;
+          if (accountId === "acc-b" && id === "img-b") return { id } as never;
+          throw new NotFoundError("Image not found");
+        },
+      },
+      agentService: {
+        ...base.agentService,
+        getDetail: async (id: string) =>
+          id === AGENT_ID
+            ? ({
+                id: AGENT_ID,
+                name: "Existing Agent",
+                slackId: null,
+                selfHosted: false,
+                repos: [],
+                reviewAuthorAllowlist: [],
+                patchAuthorAllowlist: [],
+                restrictSlackToMembers: false,
+                specialty: "coding",
+                accountId: "acc-own",
+                imageId: currentImageId,
+                createdAt: new Date("2024-01-01"),
+                updatedAt: new Date("2024-01-01"),
+                missingRequiredEnv: [],
+              } as never)
+            : null,
+        updateSelfHosted: async (
+          id: string,
+          input: Record<string, unknown>,
+        ) => {
+          updates.push(input);
+          return {
+            id,
+            name: "Existing Agent",
+            slackId: null,
+            selfHosted: false,
+            specialty: "coding",
+            createdAt: new Date("2024-01-01"),
+            updatedAt: new Date("2024-01-01"),
+            missingRequiredEnv: [],
+            imageId: (input.imageId as string | null | undefined) ?? null,
+          } as never;
+        },
+      },
+    };
+    return { deps, updates };
+  }
+
+  function patch(deps: AdminDeps, body: unknown, sessionCookie = cookie) {
+    return createAdminApp(deps).request(`/agents/${AGENT_ID}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: `admin_session=${sessionCookie}`,
+      },
+    });
+  }
+
+  it("assigns an image of the agent's account and returns it", async () => {
+    const { deps, updates } = imageDeps();
+    const res = await patch(deps, { imageId: "img-own" });
+    expect(res.status).toBe(200);
+    expect((await res.json()).imageId).toBe("img-own");
+    expect(updates[0]?.imageId).toBe("img-own");
+  });
+
+  it("unassigns with null", async () => {
+    const { deps, updates } = imageDeps();
+    const res = await patch(deps, { imageId: null });
+    expect(res.status).toBe(200);
+    expect((await res.json()).imageId).toBeNull();
+    expect(updates[0]).toHaveProperty("imageId", null);
+  });
+
+  it("rejects an image of another account and changes nothing", async () => {
+    const { deps, updates } = imageDeps();
+    const res = await patch(deps, { imageId: "img-other-account" });
+    expect(res.status).toBe(422);
+    expect(updates).toHaveLength(0);
+  });
+
+  async function scopedCookie(role: "owner" | "member", agentIds: string[]) {
+    const cookieValue = await sign(
+      {
+        isAdmin: false,
+        userId: "user-acct",
+        email: `${role}@acc-own.example.com`,
+        iat: Math.floor(Date.now() / 1000),
+        exp: Math.floor(Date.now() / 1000) + 3600,
+      },
+      SESSION_SECRET,
+      "HS256",
+    );
+    const resolver: AdminDeps["callerScopeResolver"] = async () => ({
+      kind: "scoped",
+      accountId: "acc-own",
+      agentIds,
+      role,
+    });
+    return { cookieValue, resolver };
+  }
+
+  for (const role of ["owner", "member"] as const) {
+    it(`non-admin account ${role} can set an own-account image and clear it`, async () => {
+      const { deps: imgDeps, updates } = imageDeps();
+      const { cookieValue, resolver } = await scopedCookie(role, [AGENT_ID]);
+      const deps: AdminDeps = { ...imgDeps, callerScopeResolver: resolver };
+      let res = await patch(deps, { imageId: "img-own" }, cookieValue);
+      expect(res.status).toBe(200);
+      expect(updates[0]?.imageId).toBe("img-own");
+      res = await patch(deps, { imageId: null }, cookieValue);
+      expect(res.status).toBe(200);
+      expect(updates[1]).toHaveProperty("imageId", null);
+    });
+
+    it(`non-admin account ${role} gets 422 for a foreign image and 403 for githubUsername`, async () => {
+      const { deps: imgDeps, updates } = imageDeps();
+      const { cookieValue, resolver } = await scopedCookie(role, [AGENT_ID]);
+      const deps: AdminDeps = { ...imgDeps, callerScopeResolver: resolver };
+      expect(
+        (await patch(deps, { imageId: "img-b" }, cookieValue)).status,
+      ).toBe(422);
+      expect(
+        (await patch(deps, { githubUsername: "someone" }, cookieValue)).status,
+      ).toBe(403);
+      expect(updates).toHaveLength(0);
+    });
+  }
+
+  it("validates imageId against the new account when accountId changes too", async () => {
+    const { deps, updates } = imageDeps();
+    const res = await patch(deps, { accountId: "acc-b", imageId: "img-own" });
+    expect(res.status).toBe(422);
+    expect(updates).toHaveLength(0);
+  });
+
+  it("assigns an image of the new account alongside the account move", async () => {
+    const { deps, updates } = imageDeps("img-own");
+    const res = await patch(deps, { accountId: "acc-b", imageId: "img-b" });
+    expect(res.status).toBe(200);
+    expect(updates[0]).toMatchObject({ accountId: "acc-b", imageId: "img-b" });
+  });
+
+  it("rejects an account move that would keep the old account's image", async () => {
+    const { deps, updates } = imageDeps("img-own");
+    const res = await patch(deps, { accountId: "acc-b" });
+    expect(res.status).toBe(422);
+    expect(updates).toHaveLength(0);
+  });
+
+  it("allows an account move that clears the image", async () => {
+    const { deps, updates } = imageDeps("img-own");
+    const res = await patch(deps, { accountId: "acc-b", imageId: null });
+    expect(res.status).toBe(200);
+    expect(updates[0]).toMatchObject({ accountId: "acc-b", imageId: null });
+  });
+});
+
+describe("admin API — GET /agents/:id/images", () => {
+  let cookie: string;
+
+  beforeAll(async () => {
+    cookie = await makeSessionCookie();
+  });
+
+  function imagesDeps() {
+    const base = makeMockDeps();
+    const deps: AdminDeps = {
+      ...base,
+      accountImageListService: {
+        list: async (accountId: string) =>
+          accountId === "acc-own"
+            ? ([
+                {
+                  id: "img-own",
+                  accountId,
+                  registryId: "reg-1",
+                  repository: "team/agent",
+                  tag: "1.0.0",
+                  digest: null,
+                  resolvedAt: null,
+                  scanStatus: "not_scanned",
+                  platformBaseVersion: "0.9.0",
+                  createdAt: new Date("2024-01-01"),
+                  updatedAt: new Date("2024-01-01"),
+                },
+              ] as never)
+            : [],
+      },
+      accountRegistryService: {
+        list: async () =>
+          [
+            {
+              id: "reg-1",
+              host: "registry.example",
+              hasCredential: true,
+            },
+          ] as never,
+      },
+      agentService: {
+        ...base.agentService,
+        getDetail: async (id: string) =>
+          id === AGENT_ID ? ({ id, accountId: "acc-own" } as never) : null,
+      },
+    };
+    return deps;
+  }
+
+  const get = (deps: AdminDeps, id = AGENT_ID, c: string | null = cookie) =>
+    createAdminApp(deps).request(`/agents/${id}/images`, {
+      headers: c ? { Cookie: `admin_session=${c}` } : {},
+    });
+
+  const memberCookie = (email: string) =>
+    sign(
+      {
+        isAdmin: false,
+        userId: "user-acct",
+        email,
+        iat: Math.floor(Date.now() / 1000),
+        exp: Math.floor(Date.now() / 1000) + 3600,
+      },
+      SESSION_SECRET,
+      "HS256",
+    );
+
+  it("admin gets the account's images with the registry host and no credential", async () => {
+    const res = await get(imagesDeps());
+    expect(res.status).toBe(200);
+    const text = await res.text();
+    expect(JSON.parse(text)).toEqual({
+      images: [
+        {
+          id: "img-own",
+          registryHost: "registry.example",
+          repository: "team/agent",
+          tag: "1.0.0",
+          digest: null,
+          digestState: "unresolved",
+          platformBaseVersion: "0.9.0",
+        },
+      ],
+    });
+    expect(text).not.toMatch(/credential|secret|password/i);
+  });
+
+  for (const role of ["owner", "member"] as const) {
+    it(`${role} with access gets 200`, async () => {
+      const deps: AdminDeps = {
+        ...imagesDeps(),
+        callerScopeResolver: async () => ({
+          kind: "scoped",
+          accountId: "acc-own",
+          agentIds: [AGENT_ID],
+          role,
+        }),
+      };
+      const res = await get(
+        deps,
+        AGENT_ID,
+        await memberCookie(`${role}@x.test`),
+      );
+      expect(res.status).toBe(200);
+      expect((await res.json()).images).toHaveLength(1);
+    });
+  }
+
+  it("a caller without access to the agent gets 403", async () => {
+    const deps: AdminDeps = {
+      ...imagesDeps(),
+      callerScopeResolver: async () => ({
+        kind: "scoped",
+        accountId: "acc-own",
+        agentIds: ["another-agent"],
+        role: "member",
+      }),
+    };
+    const res = await get(deps, AGENT_ID, await memberCookie("m@x.test"));
+    expect(res.status).toBe(403);
+  });
+
+  it("an unauthenticated caller gets 401 and an unknown agent 404", async () => {
+    expect((await get(imagesDeps(), AGENT_ID, null)).status).toBe(401);
+    expect((await get(imagesDeps(), "nope")).status).toBe(404);
   });
 });

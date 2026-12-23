@@ -45,7 +45,7 @@ import type { PrismaClient } from "./index.ts";
 import type { Message, MessageServiceLike } from "./message-service.ts";
 
 /** Default stall threshold: 300s = 2.5x the UI's 120s STALL_WARN_AFTER_MS. */
-export const DEFAULT_STALLED_AFTER_MS = 300_000;
+export const DEFAULT_STALLED_AFTER_MS: number = 300_000;
 
 const STALLED_REPLY_BODY =
   "This message stalled and did not receive a response.";

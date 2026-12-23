@@ -17,13 +17,13 @@ export interface VoiceConfig {
 }
 
 /** Env vars that make up VoiceConfig — the keys per-agent env may set/remove live. */
-export const VOICE_ENV_KEYS = [
+export const VOICE_ENV_KEYS: readonly string[] = [
   "GROQ_API_KEY",
   "ELEVENLABS_API_KEY",
   "ELEVENLABS_VOICE_ID",
   "PIPER_VOICE",
   "WHISPER_SERVICE_URL",
-] as const;
+];
 
 /**
  * Resolve VoiceConfig from the live process env (COS-62.1). Per-agent env only

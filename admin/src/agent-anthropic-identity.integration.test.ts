@@ -11,6 +11,7 @@ import type { PrismaClient } from "../prisma/client/client.ts";
 import { AgentAnthropicIdentityService } from "./agent-anthropic-identity.ts";
 import { ConflictError, NotFoundError } from "./errors.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
+import { defaultAccountId } from "./test-support/fixture-account.ts";
 
 const TEST_DB = process.env.DATABASE_URL_ADMIN_TEST;
 
@@ -41,7 +42,9 @@ describeOrSkip("AgentAnthropicIdentityService (integration)", () => {
   });
 
   it("a newly created agent has null identity fields", async () => {
-    const agent = await prisma.agent.create({ data: { name: "A" } });
+    const agent = await prisma.agent.create({
+      data: { accountId: await defaultAccountId(prisma), name: "A" },
+    });
     expect(await service.get(agent.id)).toEqual({
       ownerEmail: null,
       anthropicIdentityName: null,
@@ -52,7 +55,9 @@ describeOrSkip("AgentAnthropicIdentityService (integration)", () => {
   });
 
   it("set() round-trips and supports partial updates", async () => {
-    const agent = await prisma.agent.create({ data: { name: "A" } });
+    const agent = await prisma.agent.create({
+      data: { accountId: await defaultAccountId(prisma), name: "A" },
+    });
     await service.set(agent.id, {
       ownerEmail: "o@example.com",
       anthropicIdentityName: "agent-a",
@@ -71,8 +76,12 @@ describeOrSkip("AgentAnthropicIdentityService (integration)", () => {
   });
 
   it("rejects a duplicate anthropicIdentityName with ConflictError", async () => {
-    const a = await prisma.agent.create({ data: { name: "A" } });
-    const b = await prisma.agent.create({ data: { name: "B" } });
+    const a = await prisma.agent.create({
+      data: { accountId: await defaultAccountId(prisma), name: "A" },
+    });
+    const b = await prisma.agent.create({
+      data: { accountId: await defaultAccountId(prisma), name: "B" },
+    });
     await service.set(a.id, { anthropicIdentityName: "dup" });
     await expect(
       service.set(b.id, { anthropicIdentityName: "dup" }),
@@ -81,12 +90,20 @@ describeOrSkip("AgentAnthropicIdentityService (integration)", () => {
 
   it("the unique index also rejects duplicates at the DB level", async () => {
     await prisma.agent.create({
-      data: { name: "A", anthropicIdentityName: "dup" },
+      data: {
+        accountId: await defaultAccountId(prisma),
+        name: "A",
+        anthropicIdentityName: "dup",
+      },
     });
     await expect(
       (async () =>
         prisma.agent.create({
-          data: { name: "B", anthropicIdentityName: "dup" },
+          data: {
+            accountId: await defaultAccountId(prisma),
+            name: "B",
+            anthropicIdentityName: "dup",
+          },
         }))(),
     ).rejects.toThrow();
   });

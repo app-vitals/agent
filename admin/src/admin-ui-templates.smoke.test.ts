@@ -101,6 +101,15 @@ function setup(
     role?: "owner" | "member";
     /** Number of accounts listed; default 2. */
     accounts?: number;
+    /** Extension defaults for "specialist" (else the built-in type). */
+    withDefaults?: boolean;
+    /** Images of acct-1 for the image select (CFGUX-8.5); absent = not wired. */
+    images?: {
+      id: string;
+      repository: string;
+      tag: string;
+      digest: string | null;
+    }[];
   } = {},
 ): { app: Hono<AdminUIEnv> } & ReturnType<typeof fakeService> {
   const svc = fakeService();
@@ -134,10 +143,41 @@ function setup(
       getWithCounts: async (id: string) =>
         ({ id, name: id === "acct-1" ? "Acme" : "Globex" }) as never,
     },
+    accountCookieName: "admin_account",
+    ...(opts.images
+      ? {
+          accountImages: {
+            list: async (accountId: string) =>
+              (accountId === "acct-1" ? opts.images : []) as never,
+          },
+        }
+      : {}),
     specialtyRegistry: {
       listTypes: () =>
         SPECIALTIES.map((name) => ({ name, displayName: `Type ${name}` })),
+      tryGetType: (name: string) =>
+        SPECIALTIES.includes(name)
+          ? ({ name, displayName: `Type ${name}`, tools: [] } as never)
+          : undefined,
     },
+    ...(opts.withDefaults
+      ? {
+          specialtyDefaults: (name: string) =>
+            name === "specialist"
+              ? {
+                  tools: ["Bash(ls *)"],
+                  plugins: ["demo@market"],
+                  crons: [
+                    {
+                      name: "daily-digest",
+                      schedule: "0 9 * * *",
+                      prompt: "Summarize <b>work</b>",
+                    },
+                  ],
+                }
+              : undefined,
+        }
+      : {}),
     html: (content, o) =>
       new Response(content, {
         status: o?.status ?? 200,
@@ -162,22 +202,38 @@ const ownerScope: CallerScope = {
 describe("/admin/settings/templates smoke", () => {
   it("renders the page with the scope picker for an admin", async () => {
     const { app } = setup();
-    const res = await app.request(`${BASE}?accountId=`);
+    const res = await app.request(BASE);
     expect(res.status).toBe(200);
     const html = await res.text();
-    expect(html).toContain("Deployment-wide");
+    expect(html).not.toContain("Deployment-wide");
+    expect(html).not.toContain('<select name="accountId"');
     expect(html).toContain("Acme");
-    expect(html).toContain("Globex");
     expect(html).toContain("All agent types");
     expect(html).toContain("Type reviewer");
+    for (const h of [
+      "Automation",
+      "Environment &amp; repos",
+      "Integrations",
+      "Access &amp; identity",
+      "Policy",
+    ]) {
+      expect(html).toContain(`<span>${h}</span>`);
+      expect(html).not.toMatch(/<h2[^>]*template-section/);
+    }
+    expect(html.indexOf('id="template-cron"')).toBeLessThan(
+      html.indexOf('id="template-env"'),
+    );
+    expect(html.indexOf('id="template-setting-restrict-slack"')).toBeLessThan(
+      html.indexOf('id="template-setting-review-on-request"'),
+    );
   });
 
-  it("creates a deployment-wide secret env var and shows it masked", async () => {
+  it("creates an account secret env var and shows it masked", async () => {
     const { app, rows, secrets } = setup({ accounts: 1 });
     const res = await app.request(
       `${BASE}/items`,
       form({
-        accountId: "",
+        accountId: "acct-1",
         specialty: "",
         kind: "env",
         key: "API_KEY",
@@ -186,7 +242,7 @@ describe("/admin/settings/templates smoke", () => {
       }),
     );
     expect(res.status).toBe(302);
-    expect(rows[0]).toMatchObject({ accountId: null, specialty: null });
+    expect(rows[0]).toMatchObject({ accountId: "acct-1", specialty: null });
     expect(secrets.get("t1:API_KEY")).toBe("s3cr3t");
     const page = await app.request(res.headers.get("location") as string);
     const html = await page.text();
@@ -224,7 +280,7 @@ describe("/admin/settings/templates smoke", () => {
     await app.request(
       `${BASE}/items`,
       form({
-        accountId: "",
+        accountId: "acct-1",
         specialty: "",
         kind: "cron",
         key: "digest",
@@ -245,7 +301,7 @@ describe("/admin/settings/templates smoke", () => {
     const res = await app.request(
       `${BASE}/items`,
       form({
-        accountId: "",
+        accountId: "acct-1",
         specialty: "",
         kind: "env",
         key: "SLACK_BOT_TOKEN",
@@ -264,7 +320,7 @@ describe("/admin/settings/templates smoke", () => {
     const res = await app.request(
       `${BASE}/items`,
       form({
-        accountId: "",
+        accountId: "acct-1",
         specialty: "ghost",
         kind: "tool",
         key: "Bash",
@@ -302,7 +358,7 @@ describe("/admin/settings/templates smoke", () => {
     const { app, rows } = setup({ accounts: 1 });
     rows.push({
       id: "t-seed",
-      accountId: null,
+      accountId: "acct-1",
       specialty: null,
       createdAt: now,
       updatedAt: now,
@@ -337,6 +393,22 @@ describe("/admin/settings/templates smoke", () => {
     expect(seeded).toContain("Remove");
   });
 
+  it("shows the collapsed not-in-templates note to an owner and a platform admin (CFGUX-8.2)", async () => {
+    for (const opts of [
+      { isAdmin: true },
+      { isAdmin: false, scope: ownerScope },
+    ]) {
+      const { app } = setup(opts);
+      const html = await (await app.request(BASE)).text();
+      expect(html).toContain(
+        '<details class="card" id="template-not-included"',
+      );
+      expect(html).toContain("Not in templates, and why");
+      expect(html).toContain("<code>slackBotToken</code>");
+      expect(html).not.toContain("<details open");
+    }
+  });
+
   it("403s a plain account member on GET and every mutating route (ACM-7.2)", async () => {
     const { app, rows } = setup({
       isAdmin: false,
@@ -347,7 +419,7 @@ describe("/admin/settings/templates smoke", () => {
     for (const path of ["items", "items/delete", "delete"]) {
       const res = await app.request(
         `${BASE}/${path}`,
-        form({ accountId: "", specialty: "", kind: "tool", key: "Bash" }),
+        form({ accountId: "acct-1", specialty: "", kind: "tool", key: "Bash" }),
       );
       expect(res.status).toBe(403);
     }
@@ -370,7 +442,7 @@ describe("/admin/settings/templates smoke", () => {
 });
 
 describe("/admin/settings/templates marketplace items (TMK-3.1)", () => {
-  const scope = { accountId: "", specialty: "" };
+  const scope = { accountId: "acct-1", specialty: "" };
 
   it("creates a marketplace item with name, source and ref and lists it", async () => {
     const { app, rows } = setup({ accounts: 1 });
@@ -451,25 +523,665 @@ describe("/admin/settings/templates marketplace items (TMK-3.1)", () => {
 });
 
 describe("/admin/settings/templates with several accounts", () => {
-  it("opens the first account when none is named and hides the deployment-wide option", async () => {
+  it("opens the first account when none is named; no deployment-wide option", async () => {
     const { app } = setup();
     const html = await (await app.request(BASE)).text();
-    expect(html).toContain('<option value="acct-1" selected>Acme</option>');
-    expect(html).not.toContain("Deployment-wide (all accounts)");
+    expect(html).not.toContain('<select name="accountId"');
+    expect(html).toContain(
+      '<input type="hidden" name="accountId" value="acct-1" />',
+    );
+    expect(html).not.toContain("Deployment-wide");
     expect(html).not.toContain("cannot be created or changed");
   });
 
-  it("still opens the deployment-wide scope on request, with a notice", async () => {
+  const withCookie = (v: string) => ({
+    headers: { Cookie: `admin_account=${v}` },
+  });
+  const hidden = (id: string) =>
+    `<input type="hidden" name="accountId" value="${id}" />`;
+
+  it("follows the navbar account cookie", async () => {
     const { app } = setup();
-    const html = await (await app.request(`${BASE}?accountId=`)).text();
-    expect(html).toContain("Deployment-wide (all accounts)");
-    expect(html).toContain("cannot be created or changed");
+    const html = await (await app.request(BASE, withCookie("acct-2"))).text();
+    expect(html).toContain(hidden("acct-2"));
+    expect(html).toContain("Globex");
   });
 
-  it("with one account the deployment-wide scope is the default", async () => {
-    const { app } = setup({ accounts: 1 });
+  it("an explicit accountId overrides the cookie", async () => {
+    const { app } = setup();
+    const html = await (
+      await app.request(`${BASE}?accountId=acct-1`, withCookie("acct-2"))
+    ).text();
+    expect(html).toContain(hidden("acct-1"));
+    expect(html).not.toContain(hidden("acct-2"));
+  });
+
+  it("all accounts (empty param) falls back to the first account by name", async () => {
+    const { app } = setup();
+    const html = await (
+      await app.request(`${BASE}?accountId=`, withCookie("acct-2"))
+    ).text();
+    expect(html).toContain(hidden("acct-1"));
+  });
+
+  it("a form post with the hidden field edits that account", async () => {
+    const { app, rows } = setup();
+    await app.request(`${BASE}/items`, {
+      ...form({
+        accountId: "acct-2",
+        specialty: "",
+        kind: "tool",
+        key: "Bash",
+      }),
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded",
+        Cookie: "admin_account=acct-1",
+      },
+    });
+    expect(rows[0]?.accountId).toBe("acct-2");
+  });
+
+  it("a stale form naming a deleted account 404s and writes nothing", async () => {
+    const { app, rows } = setup();
+    const res = await app.request(
+      `${BASE}/items`,
+      form({
+        accountId: "acct-gone",
+        specialty: "",
+        kind: "tool",
+        key: "Bash",
+      }),
+    );
+    expect(res.status).toBe(404);
+    expect(rows).toEqual([]);
+  });
+
+  it("edits one account at a time and keeps the other untouched", async () => {
+    const { app, rows } = setup();
+    await app.request(
+      `${BASE}/items`,
+      form({
+        accountId: "acct-2",
+        specialty: "",
+        kind: "tool",
+        key: "ZedTool",
+      }),
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.accountId).toBe("acct-2");
+    const one = await (await app.request(`${BASE}?accountId=acct-1`)).text();
+    const two = await (await app.request(`${BASE}?accountId=acct-2`)).text();
+    expect(one).not.toContain("ZedTool");
+    expect(two).toContain("ZedTool");
+  });
+});
+
+describe("/admin/settings/templates phaseMethodology items", () => {
+  const scope = { accountId: "acct-1", specialty: "" };
+
+  it("adds, edits and removes a phaseMethodology item", async () => {
+    const { app, rows } = setup({ accounts: 1 });
+    const add = await app.request(
+      `${BASE}/items`,
+      form({
+        ...scope,
+        kind: "phaseMethodology",
+        key: "review",
+        subagentType: "base:code-reviewer",
+      }),
+    );
+    expect(add.status).toBe(302);
+    expect(rows[0]?.items[0]).toMatchObject({
+      kind: "phaseMethodology",
+      key: "review",
+      payload: { subagentType: "base:code-reviewer" },
+    });
+    let html = await (await app.request(BASE)).text();
+    expect(html).toContain('data-kind="phaseMethodology" data-key="review"');
+    expect(html).toContain('value="base:code-reviewer"');
+
+    const edit = await app.request(
+      `${BASE}/items`,
+      form({
+        ...scope,
+        kind: "phaseMethodology",
+        key: "review",
+        subagentType: "base:code-reviewer,extra:deploy-reviewer@opus",
+      }),
+    );
+    expect(edit.status).toBe(302);
+    expect(rows[0]?.items).toHaveLength(1);
+    expect(rows[0]?.items[0]?.payload).toEqual({
+      subagentType: "base:code-reviewer,extra:deploy-reviewer@opus",
+    });
+    html = await (await app.request(BASE)).text();
+    expect(html).toContain(
+      'value="base:code-reviewer,extra:deploy-reviewer@opus"',
+    );
+
+    const del = await app.request(
+      `${BASE}/items/delete`,
+      form({ ...scope, kind: "phaseMethodology", key: "review" }),
+    );
+    expect(del.status).toBe(302);
+    expect(rows[0]?.items).toHaveLength(0);
+  });
+
+  it("shows an invalid value as an inline 422 and creates nothing", async () => {
+    const { app, rows } = setup();
+    const res = await app.request(
+      `${BASE}/items`,
+      form({
+        ...scope,
+        kind: "phaseMethodology",
+        key: "review",
+        subagentType: "",
+      }),
+    );
+    expect(res.status).toBe(422);
+    const html = await res.text();
+    expect(html).toContain("alert-error");
+    expect(rows).toHaveLength(0);
+  });
+});
+
+describe("/admin/settings/templates Built-in specialist defaults", () => {
+  const q = (extra = "") =>
+    `${BASE}?accountId=acct-1&specialty=specialist${extra}`;
+
+  for (const [label, opts] of [
+    ["admin", { withDefaults: true }],
+    [
+      "account owner",
+      { withDefaults: true, isAdmin: false, scope: ownerScope },
+    ],
+  ] as const) {
+    it(`shows Built-in rows with Override for a ${label}, none without a type`, async () => {
+      const { app } = setup(opts);
+      const html = await (await app.request(q())).text();
+      expect(html).toContain('data-kind="cron" data-key="daily-digest"');
+      expect(html).toContain('data-kind="tool" data-key="Bash(ls *)"');
+      expect(html).toContain('data-kind="plugin" data-key="demo@market"');
+      expect(html).toContain("Built-in");
+      expect(html).toContain("Summarize &lt;b&gt;work&lt;/b&gt;");
+      expect(html).toContain("override=cron%3Adaily-digest");
+      const none = await (await app.request(`${BASE}?accountId=acct-1`)).text();
+      expect(none).not.toContain("template-builtin");
+    });
+  }
+
+  it("prefills the add form from Override and saving creates an account item", async () => {
+    const { app, rows } = setup({ withDefaults: true });
+    const html = await (
+      await app.request(q("&override=cron:daily-digest"))
+    ).text();
+    expect(html).toContain('name="key" class="form-input" required');
+    expect(html).toContain('value="daily-digest"');
+    expect(html).toContain('value="0 9 * * *"');
+    const res = await app.request(
+      `${BASE}/items`,
+      form({
+        accountId: "acct-1",
+        specialty: "specialist",
+        kind: "cron",
+        key: "daily-digest",
+        schedule: "0 9 * * *",
+        prompt: "mine",
+        enabled: "1",
+      }),
+    );
+    expect(res.status).toBe(302);
+    expect(rows[0]?.items.map((i) => i.key)).toEqual(["daily-digest"]);
+    const after = await (await app.request(q())).text();
+    expect(after).toContain("Overridden");
+    expect(after).not.toContain("override=cron%3Adaily-digest");
+  });
+
+  it("ignores an unknown override", async () => {
+    const { app } = setup({ withDefaults: true });
+    const html = await (await app.request(q("&override=cron:nope&x=1"))).text();
+    expect(html).not.toContain('value="nope"');
+    const bad = await (await app.request(q("&override=env:K"))).text();
+    expect(bad).not.toContain('value="K"');
+  });
+});
+
+describe("/admin/settings/templates policy settings (CFGUX-8.3)", () => {
+  const save = (key: string, value: string) =>
+    form({ accountId: "acct-1", specialty: "", kind: "setting", key, value });
+
+  it("saves an integer policy field as a number and a boolean as a flag", async () => {
+    const { app, rows } = setup();
+    expect(
+      (await app.request(`${BASE}/items`, save("minConfidence", "80"))).status,
+    ).toBe(302);
+    expect(
+      (await app.request(`${BASE}/items`, save("autoPostReviews", "false")))
+        .status,
+    ).toBe(302);
+    expect(rows[0]?.items).toMatchObject([
+      { key: "minConfidence", payload: { value: 80 } },
+      { key: "autoPostReviews", payload: { value: false } },
+    ]);
+  });
+
+  it("rejects the values the agent update API rejects with an inline error", async () => {
+    for (const [key, value] of [
+      ["minConfidence", "101"],
+      ["maxFindings", "0"],
+      ["cleanupAfterDays", "-1"],
+      ["reviewRetentionDays", "3651"],
+      ["minConfidence", "abc"],
+      ["minConfidence", ""],
+      ["maxFindings", "2.5"],
+    ] as const) {
+      const { app, rows } = setup();
+      const res = await app.request(`${BASE}/items`, save(key, value));
+      expect(res.status).toBe(422);
+      expect(await res.text()).toContain(`invalid setting ${key}`);
+      expect(rows).toHaveLength(0);
+    }
+  });
+
+  it("renders the saved values in the Policy section's policy card", async () => {
+    const { app } = setup();
+    await app.request(`${BASE}/items`, save("minConfidence", "80"));
+    const html = await (
+      await app.request(`${BASE}?accountId=acct-1&specialty=`)
+    ).text();
+    const policy = html.slice(html.indexOf('id="template-section-policy"'));
+    const card = policy.slice(policy.indexOf('id="template-setting-policy"'));
+    expect(card).toContain('data-key="minConfidence"');
+    expect(card).toMatch(/type="number"[^>]*name="value"[^>]*value="80"/);
+  });
+});
+
+describe("/admin/settings/templates repos (CFGUX-8.4)", () => {
+  const save = (key: string) =>
+    form({ accountId: "acct-1", specialty: "", kind: "repo", key });
+
+  it("saves a repo item and renders it in the Environment & repos section", async () => {
+    const { app, rows } = setup();
+    expect((await app.request(`${BASE}/items`, save("acme/app"))).status).toBe(
+      302,
+    );
+    expect(rows[0]?.items).toMatchObject([
+      { kind: "repo", key: "acme/app", payload: {} },
+    ]);
+    const html = await (
+      await app.request(`${BASE}?accountId=acct-1&specialty=`)
+    ).text();
+    const env = html.slice(html.indexOf('id="template-section-environment"'));
+    const card = env.slice(env.indexOf('id="template-repo"'));
+    expect(card).toContain('data-kind="repo" data-key="acme/app"');
+    expect(card).toContain('placeholder="org/repo"');
+  });
+
+  it("rejects an invalid repo name with a 422 and saves nothing", async () => {
+    for (const key of ["acme", "a/b/c", "acme/"]) {
+      const { app, rows } = setup();
+      const res = await app.request(`${BASE}/items`, save(key));
+      expect(res.status).toBe(422);
+      expect(await res.text()).toContain(`repo ${key} must be in org/repo`);
+      expect(rows).toHaveLength(0);
+    }
+  });
+});
+
+describe("/admin/settings/templates image select (CFGUX-8.5)", () => {
+  const IMAGES = [
+    { id: "img-1", repository: "acme/agent", tag: "1.0", digest: "sha256:a" },
+    { id: "img-2", repository: "acme/agent", tag: "2.0", digest: null },
+  ];
+  const envSection = (html: string) => {
+    const from = html.slice(html.indexOf('id="template-section-environment"'));
+    return from.slice(0, from.indexOf('id="template-section-integrations"'));
+  };
+  const saveImage = (value: string) =>
+    form({
+      accountId: "acct-1",
+      specialty: "",
+      kind: "setting",
+      key: "imageId",
+      value,
+    });
+
+  it("lists the account's resolved images plus the platform default on the Environment card", async () => {
+    const { app } = setup({ images: IMAGES });
+    const html = await (
+      await app.request(`${BASE}?accountId=acct-1&specialty=`)
+    ).text();
+    const card = envSection(html);
+    expect(card).toContain('id="template-setting-image"');
+    expect(card).toContain(
+      '<option value="" selected>Platform default</option>',
+    );
+    expect(card).toContain('<option value="img-1">acme/agent:1.0</option>');
+    // No digest yet: it cannot be assigned, so it is not offered.
+    expect(card).not.toContain("img-2");
+  });
+
+  it("saves the chosen image and shows it selected", async () => {
+    const { app, rows } = setup({ images: IMAGES });
+    expect(
+      (await app.request(`${BASE}/items`, saveImage("img-1"))).status,
+    ).toBe(302);
+    expect(rows[0]?.items).toMatchObject([
+      { key: "imageId", payload: { value: "img-1" } },
+    ]);
+    const html = await (
+      await app.request(`${BASE}?accountId=acct-1&specialty=`)
+    ).text();
+    expect(envSection(html)).toContain(
+      '<option value="img-1" selected>acme/agent:1.0</option>',
+    );
+  });
+
+  it("choosing Platform default removes the image from the template", async () => {
+    const { app, rows } = setup({ images: IMAGES });
+    await app.request(`${BASE}/items`, saveImage("img-1"));
+    expect((await app.request(`${BASE}/items`, saveImage(""))).status).toBe(
+      302,
+    );
+    expect(rows[0]?.items).toEqual([]);
+    // With no template at all, Platform default is a no-op, not an error.
+    const fresh = setup({ images: IMAGES });
+    expect(
+      (await fresh.app.request(`${BASE}/items`, saveImage(""))).status,
+    ).toBe(302);
+    expect(fresh.rows).toHaveLength(0);
+  });
+
+  it("marks a saved image that was since deleted from the account", async () => {
+    const { app } = setup({ images: [IMAGES[0] as (typeof IMAGES)[number]] });
+    await app.request(`${BASE}/items`, saveImage("img-gone"));
+    const html = await (
+      await app.request(`${BASE}?accountId=acct-1&specialty=`)
+    ).text();
+    expect(envSection(html)).toContain("Deleted image (img-gone)");
+  });
+
+  it("hides the select when no image service is wired", async () => {
+    const { app } = setup();
+    const html = await (
+      await app.request(`${BASE}?accountId=acct-1&specialty=`)
+    ).text();
+    expect(html).not.toContain("template-setting-image");
+  });
+});
+
+describe("/admin/settings/templates services editor (CFGUX-8.6)", () => {
+  const TEXT = "services:\n  db:\n    image: ghcr.io/acme/db:1\n";
+  const envSection = (html: string) => {
+    const from = html.slice(html.indexOf('id="template-section-environment"'));
+    return from.slice(0, from.indexOf('id="template-section-integrations"'));
+  };
+  const saveServices = (value: string) =>
+    form({
+      accountId: "acct-1",
+      specialty: "",
+      kind: "setting",
+      key: "services",
+      value,
+    });
+  const page = async (app: ReturnType<typeof setup>["app"]) =>
+    (await app.request(`${BASE}?accountId=acct-1&specialty=`)).text();
+
+  it("shows an empty services editor on the Environment card", async () => {
+    const { app } = setup();
+    const card = envSection(await page(app));
+    expect(card).toContain('id="template-setting-services"');
+    expect(card).toContain('id="template-services"');
+  });
+
+  it("saves the text as typed (indentation kept) and shows it back", async () => {
+    const { app, rows } = setup();
+    expect(
+      (await app.request(`${BASE}/items`, saveServices(TEXT))).status,
+    ).toBe(302);
+    expect(rows[0]?.items).toMatchObject([
+      { key: "services", payload: { value: TEXT.trimEnd() } },
+    ]);
+    expect(envSection(await page(app))).toContain("image: ghcr.io/acme/db:1");
+  });
+
+  it("saving it empty removes the item", async () => {
+    const { app, rows } = setup();
+    await app.request(`${BASE}/items`, saveServices(TEXT));
+    expect((await app.request(`${BASE}/items`, saveServices(""))).status).toBe(
+      302,
+    );
+    expect(rows[0]?.items).toEqual([]);
+  });
+});
+
+describe("/admin/settings/templates author allowlists (CFGUX-10.1)", () => {
+  const save = (key: string, value: string) =>
+    form({ accountId: "acct-1", specialty: "", kind: "setting", key, value });
+
+  it("saves one login per line as a list and renders it in the Access card", async () => {
+    const { app, rows } = setup();
+    expect(
+      (
+        await app.request(
+          `${BASE}/items`,
+          save("reviewAuthorAllowlist", "octocat\r\n\n  hubot  \n"),
+        )
+      ).status,
+    ).toBe(302);
+    expect(rows[0]?.items).toMatchObject([
+      {
+        key: "reviewAuthorAllowlist",
+        payload: { value: ["octocat", "hubot"] },
+      },
+    ]);
+    const html = await (
+      await app.request(`${BASE}?accountId=acct-1&specialty=`)
+    ).text();
+    const access = html.slice(html.indexOf('id="template-section-access"'));
+    const card = access.slice(
+      access.indexOf('id="template-setting-allowlists"'),
+    );
+    expect(card).toContain('data-key="reviewAuthorAllowlist"');
+    expect(card).toContain('data-key="patchAuthorAllowlist"');
+    expect(card).toMatch(
+      /<textarea[^>]*name="value"[^>]*>octocat\nhubot<\/textarea>/,
+    );
+    // The card sits under Access & identity, before the Policy section.
+    expect(html.indexOf('id="template-setting-allowlists"')).toBeLessThan(
+      html.indexOf('id="template-section-policy"'),
+    );
+  });
+
+  it("rejects an invalid login with a 422 and saves nothing", async () => {
+    for (const value of ["-bad", "octocat\na--b", "has space"]) {
+      const { app, rows } = setup();
+      const res = await app.request(
+        `${BASE}/items`,
+        save("patchAuthorAllowlist", value),
+      );
+      expect(res.status).toBe(422);
+      expect(await res.text()).toContain(
+        "invalid setting patchAuthorAllowlist",
+      );
+      expect(rows).toHaveLength(0);
+    }
+  });
+
+  it("an emptied editor removes the item", async () => {
+    const { app, rows } = setup();
+    await app.request(`${BASE}/items`, save("patchAuthorAllowlist", "octocat"));
+    expect(rows[0]?.items).toHaveLength(1);
+    expect(
+      (await app.request(`${BASE}/items`, save("patchAuthorAllowlist", "  \n")))
+        .status,
+    ).toBe(302);
+    expect(rows[0]?.items ?? []).toHaveLength(0);
+  });
+});
+
+describe("/admin/settings/templates members (CFGUX-10.2)", () => {
+  const save = (key: string) =>
+    form({ accountId: "acct-1", specialty: "", kind: "member", key });
+
+  it("saves a lowercased member and renders the editor with a warning in Access", async () => {
+    const { app, rows } = setup();
+    expect(
+      (await app.request(`${BASE}/items`, save(" Pat@Example.com "))).status,
+    ).toBe(302);
+    expect(rows[0]?.items).toMatchObject([
+      { kind: "member", key: "pat@example.com", payload: {} },
+    ]);
+    const html = await (
+      await app.request(`${BASE}?accountId=acct-1&specialty=`)
+    ).text();
+    const access = html.slice(html.indexOf('id="template-section-access"'));
+    const card = access.slice(access.indexOf('id="template-member"'));
+    expect(card).toContain('data-kind="member" data-key="pat@example.com"');
+    expect(card).toContain("Members can configure the agent");
+    expect(html.indexOf('id="template-member"')).toBeLessThan(
+      html.indexOf('id="template-section-policy"'),
+    );
+  });
+
+  it("rejects an invalid email with a 422 and saves nothing", async () => {
+    for (const key of ["pat", "pat@", "@example.com"]) {
+      const { app, rows } = setup();
+      const res = await app.request(`${BASE}/items`, save(key));
+      expect(res.status).toBe(422);
+      expect(await res.text()).toContain(`member ${key} must be an email`);
+      expect(rows).toHaveLength(0);
+    }
+  });
+});
+
+describe("/admin/settings/templates collapsible sections (config-ux 13.4)", () => {
+  const SECTIONS = [
+    "automation",
+    "environment",
+    "integrations",
+    "access",
+    "policy",
+  ];
+  const viewers: { name: string; opts: Parameters<typeof setup>[0] }[] = [
+    { name: "admin", opts: { isAdmin: true } },
+    { name: "owner", opts: { isAdmin: false, scope: ownerScope, accounts: 1 } },
+  ];
+  const openIds = (html: string): string[] =>
+    [...html.matchAll(/<details id="template-section-(\w+)"[^>]*? open/g)].map(
+      (m) => m[1] as string,
+    );
+
+  for (const v of viewers) {
+    describe(v.name, () => {
+      it("loads all sections collapsed with summary lines", async () => {
+        const { app } = setup(v.opts);
+        const html = await (await app.request(BASE)).text();
+        for (const s of SECTIONS) {
+          expect(html).toContain(`<details id="template-section-${s}"`);
+        }
+        expect(openIds(html)).toEqual([]);
+        expect(html).toContain(
+          'class="help-text template-section-summary">empty<',
+        );
+        expect(html).toContain('data-template-sections="expand"');
+        expect(html).toContain("location.hash");
+      });
+
+      // The URL fragment never reaches the server, so this only checks the
+      // markup the hash opener relies on; e2e/real/template-sections.real.e2e.ts
+      // proves in a browser that the hash opens the section.
+      it("serves every section anchor collapsed, with the hash opener script", async () => {
+        const { app } = setup(v.opts);
+        const html = await (await app.request(BASE)).text();
+        for (const s of SECTIONS) {
+          expect(html).toContain(`id="template-section-${s}"`);
+        }
+        expect(openIds(html)).toEqual([]);
+        expect(html).toContain('el.closest("details.template-section")');
+        expect(html).toContain('addEventListener("hashchange", openHash)');
+      });
+
+      it("shows populated summary lines and still saves from a card", async () => {
+        const { app, rows } = setup(v.opts);
+        const scope = { accountId: "acct-1", specialty: "" };
+        for (const [kind, key, extra] of [
+          ["env", "A", { value: "1" }],
+          ["env", "B", { value: "2" }],
+          ["repo", "o/r", {}],
+        ] as const) {
+          const res = await app.request(
+            `${BASE}/items`,
+            form({ ...scope, kind, key, section: "environment", ...extra }),
+          );
+          expect(res.status).toBe(302);
+        }
+        expect(rows[0]?.items.length).toBe(3);
+        const html = await (
+          await app.request(`${BASE}?accountId=acct-1`)
+        ).text();
+        expect(html).toContain("2 env vars, 1 repo<");
+      });
+
+      it("opens the section a save landed in (post-save redirect)", async () => {
+        const { app } = setup(v.opts);
+        const res = await app.request(
+          `${BASE}/items`,
+          form({
+            accountId: "acct-1",
+            specialty: "",
+            kind: "tool",
+            key: "Bash",
+            enabled: "1",
+            section: "integrations",
+          }),
+        );
+        expect(res.status).toBe(302);
+        const loc = res.headers.get("location") as string;
+        expect(new URL(loc, "http://x").searchParams.get("section")).toBe(
+          "integrations",
+        );
+        const html = await (await app.request(loc)).text();
+        expect(openIds(html)).toEqual(["integrations"]);
+        expect(html).toContain("1 tool<");
+      });
+
+      it("opens a section named by the section query, ignoring unknown values", async () => {
+        const { app } = setup(v.opts);
+        const html = await (await app.request(`${BASE}?section=policy`)).text();
+        expect(openIds(html)).toEqual(["policy"]);
+        const bad = await (await app.request(`${BASE}?section=nope`)).text();
+        expect(openIds(bad)).toEqual([]);
+      });
+
+      it("opens the section of a card that fails to save", async () => {
+        const { app } = setup(v.opts);
+        const res = await app.request(
+          `${BASE}/items`,
+          form({
+            accountId: "acct-1",
+            specialty: "",
+            kind: "env",
+            key: "bad key!",
+            value: "x",
+            section: "environment",
+          }),
+        );
+        expect(res.status).toBeGreaterThanOrEqual(400);
+        expect(res.status).toBeLessThan(500);
+        const html = await res.text();
+        expect(html).toContain("alert-error");
+        expect(openIds(html)).toEqual(["environment"]);
+      });
+    });
+  }
+
+  it("puts the section value in every card form of the page", async () => {
+    const { app } = setup();
     const html = await (await app.request(BASE)).text();
-    expect(html).toContain("Deployment-wide (all accounts)");
-    expect(html).not.toContain("cannot be created or changed");
+    expect(html).toContain(
+      '<input type="hidden" name="section" value="environment" />',
+    );
+    expect(html).toContain('id="template-not-included"');
   });
 });

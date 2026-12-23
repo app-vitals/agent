@@ -14,21 +14,12 @@ import {
   spyOn,
   test,
 } from "bun:test";
-import {
-  existsSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import type {
   AgentConfigGitHubApp,
   GitHubAppSource,
 } from "./agent-github-apps-ref.ts";
 import { createAgentReposRef } from "./agent-repos-ref.ts";
-import { writeTokenFiles } from "./gh-token-files.ts";
+import { AppTokenStore } from "./credential-broker-app-tokens.ts";
 import type { BotIdentity } from "./github-app-auth.ts";
 import {
   createGitHubAuthActiveRef,
@@ -93,27 +84,18 @@ function neverCalledBotIdentity() {
   });
 }
 
-const TEST_TOKEN_PATH = "/tmp/test-vitals-agent-gh-token";
-const TEST_HELPER_PATH = "/tmp/test-bin/git-credential-vitals.sh";
-
-function makeWriteToken() {
+function makePublishToken() {
   return mock((_token: string) => {});
-}
-
-function neverCalledWriteToken() {
-  return mock((_token: string) => {
-    throw new Error("should not be called");
-  });
 }
 
 // ─── Tests: App path ──────────────────────────────────────────────────────────
 
 describe("setupGitHubAuth — App path", () => {
-  test("writes token to file, registers credential helper via git config, configures bot identity, starts background refresh", async () => {
+  test("publishes the token, configures bot identity (no credential helper), starts background refresh", async () => {
     const { getToken, startBackgroundRefresh } =
       makeTokenManager("ghs_app_token");
     const spawnSync = makeSpawnSync();
-    const writeToken = makeWriteToken();
+    const publishToken = makePublishToken();
     const getBotIdentity = makeBotIdentity({
       slug: "sample-agent",
       name: "Sample Agent",
@@ -126,9 +108,7 @@ describe("setupGitHubAuth — App path", () => {
       createTokenManager: mock(() => ({ getToken, startBackgroundRefresh })),
       getBotIdentity,
       spawnSync,
-      writeToken,
-      tokenPath: TEST_TOKEN_PATH,
-      credentialHelperPath: TEST_HELPER_PATH,
+      publishToken,
     };
 
     await setupGitHubAuth(deps);
@@ -136,42 +116,16 @@ describe("setupGitHubAuth — App path", () => {
     expect(deps.createTokenManager).toHaveBeenCalledTimes(1);
     expect(getToken).toHaveBeenCalledTimes(1);
 
-    // App path must NOT mutate env.GH_TOKEN — the credential helper reads from
-    // GH_TOKEN_FILE on disk, not from a process-env var that doesn't propagate
-    // to subprocesses through the kernel-level env snapshot.
+    // The App path never puts a token or a token file path in the env.
     expect(deps.env.GH_TOKEN).toBeUndefined();
-    expect(deps.env.GH_TOKEN_FILE).toBe(TEST_TOKEN_PATH);
+    expect(deps.env.GH_TOKEN_FILE).toBeUndefined();
 
-    // Token written to disk via the injected writeToken
-    expect(writeToken).toHaveBeenCalledTimes(1);
-    expect(writeToken).toHaveBeenCalledWith("ghs_app_token");
+    expect(publishToken).toHaveBeenCalledTimes(1);
+    expect(publishToken).toHaveBeenCalledWith("ghs_app_token");
 
     expect(getBotIdentity).toHaveBeenCalledTimes(1);
 
-    // Credential helper registered via git config (no `gh auth setup-git`)
-    const expectedEnv = expect.objectContaining({
-      GH_TOKEN_FILE: TEST_TOKEN_PATH,
-    });
-    expect(spawnSync).toHaveBeenCalledWith(
-      "git",
-      [
-        "config",
-        "--global",
-        "credential.https://github.com.helper",
-        `!${TEST_HELPER_PATH}`,
-      ],
-      { stdio: "inherit", env: expectedEnv },
-    );
-    expect(spawnSync).toHaveBeenCalledWith(
-      "git",
-      [
-        "config",
-        "--global",
-        "credential.https://github.com.useHttpPath",
-        "true",
-      ],
-      { stdio: "inherit", env: expectedEnv },
-    );
+    const expectedEnv = expect.any(Object);
     expect(spawnSync).toHaveBeenCalledWith(
       "git",
       ["config", "--global", "user.name", "sample-agent[bot]"],
@@ -193,15 +147,16 @@ describe("setupGitHubAuth — App path", () => {
       ["config", "--global", "safe.directory", "*"],
       { stdio: "inherit", env: expect.any(Object) },
     );
-    // No `gh auth setup-git` invocation on the App path anymore
+    // No credential helper and no `gh` invocation: git and gh reach the broker.
     for (const call of spawnSync.mock.calls) {
-      expect(call[0]).not.toBe("gh");
+      expect(call[0]).toBe("git");
+      expect(call[1].join(" ")).not.toContain("credential");
     }
-    expect(spawnSync).toHaveBeenCalledTimes(5);
+    expect(spawnSync).toHaveBeenCalledTimes(3);
     expect(startBackgroundRefresh).toHaveBeenCalledTimes(1);
   });
 
-  test("logs an error when git config credential helper registration exits non-zero", async () => {
+  test("logs an error when a git config call exits non-zero", async () => {
     const { getToken, startBackgroundRefresh } = makeTokenManager();
     const spawnSync = makeSpawnSync(1);
     const errorSpy = mock((..._args: unknown[]) => {});
@@ -212,9 +167,7 @@ describe("setupGitHubAuth — App path", () => {
       createTokenManager: mock(() => ({ getToken, startBackgroundRefresh })),
       getBotIdentity: makeBotIdentity(),
       spawnSync,
-      writeToken: makeWriteToken(),
-      tokenPath: TEST_TOKEN_PATH,
-      credentialHelperPath: TEST_HELPER_PATH,
+      publishToken: makePublishToken(),
       logger: { error: errorSpy },
     });
 
@@ -223,45 +176,37 @@ describe("setupGitHubAuth — App path", () => {
     const safeDirectoryCall = errorSpy.mock.calls[0]?.[0] as string;
     expect(safeDirectoryCall).toContain("safe.directory");
     expect(safeDirectoryCall).toContain("status 1");
-    // call[1] = credential helper failure (the actual subject of this test)
-    const credHelperCall = errorSpy.mock.calls[1]?.[0] as string;
-    expect(credHelperCall).toContain("credential");
-    expect(credHelperCall).toContain("status 1");
   });
 
-  test("missing credential helper logs an error naming the path and still writes the config", async () => {
-    const { getToken, startBackgroundRefresh } = makeTokenManager();
-    const spawnSync = makeSpawnSync(0);
-    const errorSpy = mock((..._args: unknown[]) => {});
+  test("without a publisher (the entrypoint process) only the identity is configured", async () => {
+    const createTokenManager = mock(() => {
+      throw new Error("should not be called");
+    });
+    const spawnSync = makeSpawnSync();
+    const getBotIdentity = makeBotIdentity();
 
     const result = await setupGitHubAuth({
       env: {},
       getApps: () => [appSource(456)],
-      createTokenManager: mock(() => ({ getToken, startBackgroundRefresh })),
-      getBotIdentity: makeBotIdentity(),
+      createTokenManager,
+      getBotIdentity,
       spawnSync,
-      writeToken: makeWriteToken(),
-      tokenPath: TEST_TOKEN_PATH,
-      credentialHelperPath: TEST_HELPER_PATH,
-      logger: { error: errorSpy },
     });
 
     expect(result).toBe(true);
-    expect(errorSpy).toHaveBeenCalledTimes(1);
-    expect(errorSpy.mock.calls[0]?.[0] as string).toContain(TEST_HELPER_PATH);
-    expect(spawnSync.mock.calls.map((c) => c[1].join(" "))).toContain(
-      `config --global credential.https://github.com.helper !${TEST_HELPER_PATH}`,
-    );
+    expect(createTokenManager).not.toHaveBeenCalled();
+    expect(getBotIdentity).toHaveBeenCalledTimes(1);
+    expect(spawnSync).toHaveBeenCalledTimes(3);
   });
 
-  test("background refresh callback rewrites the token file only — no env mutation, no further spawnSync calls", async () => {
+  test("background refresh callback publishes the token only — no env mutation, no further spawnSync calls", async () => {
     let capturedCallback: ((t: string) => Promise<void>) | null = null;
     const getToken = mock(async () => "ghs_first_token");
     const startBackgroundRefresh = mock((cb: (t: string) => Promise<void>) => {
       capturedCallback = cb;
     });
     const spawnSync = makeSpawnSync();
-    const writeToken = makeWriteToken();
+    const publishToken = makePublishToken();
 
     const deps: GitHubAuthDeps = {
       env: {},
@@ -269,38 +214,33 @@ describe("setupGitHubAuth — App path", () => {
       createTokenManager: mock(() => ({ getToken, startBackgroundRefresh })),
       getBotIdentity: makeBotIdentity(),
       spawnSync,
-      writeToken,
-      tokenPath: TEST_TOKEN_PATH,
-      credentialHelperPath: TEST_HELPER_PATH,
+      publishToken,
     };
 
     await setupGitHubAuth(deps);
-    const writeCallsBeforeRefresh = writeToken.mock.calls.length;
+    const publishCallsBeforeRefresh = publishToken.mock.calls.length;
     const spawnCallsBeforeRefresh = spawnSync.mock.calls.length;
 
     expect(capturedCallback).not.toBeNull();
     // biome-ignore lint/style/noNonNullAssertion: asserted above
     await capturedCallback!("ghs_refreshed_token");
 
-    // refresh writes the new token to the file...
-    expect(writeToken.mock.calls.length).toBe(writeCallsBeforeRefresh + 1);
-    expect(writeToken).toHaveBeenLastCalledWith("ghs_refreshed_token");
-    // ...and does NOT mutate env.GH_TOKEN or spawn anything
+    expect(publishToken.mock.calls.length).toBe(publishCallsBeforeRefresh + 1);
+    expect(publishToken).toHaveBeenLastCalledWith("ghs_refreshed_token");
     expect(deps.env.GH_TOKEN).toBeUndefined();
     expect(spawnSync.mock.calls.length).toBe(spawnCallsBeforeRefresh);
   });
 });
 
-// ─── Tests: PAT path ─────────────────────────────────────────────────────────
+// ─── Tests: PAT agent ────────────────────────────────────────────────────────
 
-describe("setupGitHubAuth — PAT path", () => {
-  test("calls spawnSync with gh auth setup-git when only GH_TOKEN is set", async () => {
+describe("setupGitHubAuth — PAT agent", () => {
+  test("sets up no git credential helper and runs no gh when only GH_TOKEN is set", async () => {
     const spawnSync = makeSpawnSync();
     const createTokenManager = mock(() => {
       throw new Error("should not be called");
     });
     const getBotIdentity = neverCalledBotIdentity();
-    const writeToken = neverCalledWriteToken();
 
     const deps: GitHubAuthDeps = {
       env: { GH_TOKEN: "ghp_test_pat" },
@@ -308,27 +248,19 @@ describe("setupGitHubAuth — PAT path", () => {
       createTokenManager,
       getBotIdentity,
       spawnSync,
-      writeToken,
-      tokenPath: TEST_TOKEN_PATH,
-      credentialHelperPath: TEST_HELPER_PATH,
     };
 
-    await setupGitHubAuth(deps);
+    expect(await setupGitHubAuth(deps)).toBe(false);
 
-    expect(spawnSync).toHaveBeenCalledTimes(2);
+    // Only safe.directory: the broker serves the PAT, nothing is installed.
+    expect(spawnSync).toHaveBeenCalledTimes(1);
     expect(spawnSync).toHaveBeenCalledWith(
       "git",
       ["config", "--global", "safe.directory", "*"],
       { stdio: "inherit", env: expect.any(Object) },
     );
-    expect(spawnSync).toHaveBeenCalledWith("gh", ["auth", "setup-git"], {
-      stdio: "inherit",
-      env: expect.objectContaining({ GH_TOKEN: "ghp_test_pat" }),
-    });
     expect(createTokenManager).not.toHaveBeenCalled();
     expect(getBotIdentity).not.toHaveBeenCalled();
-    expect(writeToken).not.toHaveBeenCalled();
-    // PAT path doesn't touch GH_TOKEN_FILE — it relies on gh's helper
     expect(deps.env.GH_TOKEN_FILE).toBeUndefined();
   });
 });
@@ -342,7 +274,6 @@ describe("setupGitHubAuth — no auth configured", () => {
       throw new Error("should not be called");
     });
     const getBotIdentity = neverCalledBotIdentity();
-    const writeToken = neverCalledWriteToken();
 
     const deps: GitHubAuthDeps = {
       env: {},
@@ -350,9 +281,6 @@ describe("setupGitHubAuth — no auth configured", () => {
       createTokenManager,
       getBotIdentity,
       spawnSync,
-      writeToken,
-      tokenPath: TEST_TOKEN_PATH,
-      credentialHelperPath: TEST_HELPER_PATH,
     };
 
     await setupGitHubAuth(deps);
@@ -366,7 +294,6 @@ describe("setupGitHubAuth — no auth configured", () => {
     );
     expect(createTokenManager).not.toHaveBeenCalled();
     expect(getBotIdentity).not.toHaveBeenCalled();
-    expect(writeToken).not.toHaveBeenCalled();
   });
 
   test("skips when the app has no private key (incomplete)", async () => {
@@ -375,7 +302,6 @@ describe("setupGitHubAuth — no auth configured", () => {
       throw new Error("should not be called");
     });
     const getBotIdentity = neverCalledBotIdentity();
-    const writeToken = neverCalledWriteToken();
 
     const deps: GitHubAuthDeps = {
       env: {},
@@ -383,9 +309,6 @@ describe("setupGitHubAuth — no auth configured", () => {
       createTokenManager,
       getBotIdentity,
       spawnSync,
-      writeToken,
-      tokenPath: TEST_TOKEN_PATH,
-      credentialHelperPath: TEST_HELPER_PATH,
     };
 
     await setupGitHubAuth(deps);
@@ -399,7 +322,6 @@ describe("setupGitHubAuth — no auth configured", () => {
     );
     expect(createTokenManager).not.toHaveBeenCalled();
     expect(getBotIdentity).not.toHaveBeenCalled();
-    expect(writeToken).not.toHaveBeenCalled();
   });
 });
 
@@ -409,7 +331,7 @@ type RawInstall = { id: number; owner: string };
 
 /**
  * Real GitHubInstallationsManager with injected auth/fetch/clock and a fake
- * setIntervalFn, plus real token files in a temp agent home.
+ * setIntervalFn, plus an in-memory token store standing in for the broker.
  */
 function makeInstallationsHarness(
   opts: {
@@ -417,9 +339,13 @@ function makeInstallationsHarness(
     pin?: number;
     scopeOwners?: string[] | null;
     discoveryStatus?: number;
+    /** Installation ids GitHub reports as suspended at discovery. */
+    suspended?: number[];
+    /** Installation ids whose mint is rejected with 403 (suspended at mint). */
+    rejectMint?: number[];
   } = {},
 ) {
-  const home = mkdtempSync(join(tmpdir(), "mgi-24-"));
+  const store = new AppTokenStore();
   let installs = opts.installs ?? [];
   let discoveryStatus = opts.discoveryStatus ?? 200;
   let scopeOwners = opts.scopeOwners === undefined ? null : opts.scopeOwners;
@@ -428,10 +354,16 @@ function makeInstallationsHarness(
   const activated: unknown[] = [];
   let nowYear = 2029;
   const failMintIds = new Set<number>();
+  const suspendedIds = new Set(opts.suspended ?? []);
+  const rejectMintIds = new Set(opts.rejectMint ?? []);
 
   const auth = async (p?: { type: string; installationId?: number }) => {
     if (p?.type === "app")
       return { token: "jwt", expiresAt: "", type: "app", tokenType: "app" };
+    if (p?.installationId !== undefined && rejectMintIds.has(p.installationId))
+      throw Object.assign(new Error("This installation has been suspended"), {
+        status: 403,
+      });
     if (p?.installationId !== undefined && failMintIds.has(p.installationId))
       throw new Error("mint failed");
     return {
@@ -447,7 +379,7 @@ function makeInstallationsHarness(
         installs.map((i) => ({
           id: i.id,
           account: { login: i.owner },
-          suspended_at: null,
+          suspended_at: suspendedIds.has(i.id) ? "2026-01-01T00:00:00Z" : null,
         })),
       ),
       { status: discoveryStatus },
@@ -479,7 +411,7 @@ function makeInstallationsHarness(
       return m;
     },
     getScopeOwners: () => scopeOwners,
-    writeTokenFiles: (input) => writeTokenFiles(home, input),
+    publishTokens: (input) => store.apply(input),
     onActivated: (m) => activated.push(m),
   };
 
@@ -499,7 +431,13 @@ function makeInstallationsHarness(
   ];
 
   return {
-    home,
+    store,
+    /** The held default token and owner names. */
+    held: () => ({
+      defaultToken: store.snapshot().defaultToken,
+      owners: Object.keys(store.snapshot().ownerTokens).sort(),
+      ownerTokens: store.snapshot().ownerTokens,
+    }),
     env,
     apps,
     bundleApps,
@@ -507,7 +445,6 @@ function makeInstallationsHarness(
     intervals,
     created,
     activated,
-    tokenPath: join(home, "gh-token"),
     /** Expires every cached token and makes the given installations fail to re-mint. */
     expireTokens: (failIds: number[] = []) => {
       nowYear += 2;
@@ -523,11 +460,11 @@ function makeInstallationsHarness(
     setDiscoveryStatus: (s: number) => {
       discoveryStatus = s;
     },
-    cleanup: () => rmSync(home, { recursive: true, force: true }),
+    cleanup: () => {},
   };
 }
 
-/** Lets fire-and-forget token-file writes settle. */
+/** Lets fire-and-forget token publishes settle. */
 async function flush(): Promise<void> {
   for (let i = 0; i < 10; i++) await new Promise((r) => setTimeout(r, 0));
 }
@@ -548,8 +485,9 @@ describe("setupGitHubAuth — installations manager", () => {
     return h;
   }
 
-  test("pinned-only (unsynced scope) produces the same spawnSync calls and token file as the legacy pinned path", async () => {
+  test("pinned-only (unsynced scope) produces the same spawnSync calls and default token as the legacy pinned path", async () => {
     // Legacy pinned path (no installations deps) — today's behavior.
+    const legacyPublish = makePublishToken();
     const legacy = harness({ pin: 456 });
     const legacySpawn = makeSpawnSync();
     const legacyTm = makeTokenManager("ghs_inst_456");
@@ -559,9 +497,7 @@ describe("setupGitHubAuth — installations manager", () => {
       createTokenManager: mock(() => legacyTm),
       getBotIdentity: makeBotIdentity(),
       spawnSync: legacySpawn,
-      writeToken: (t) => writeTokenFiles(legacy.home, { defaultToken: t }),
-      tokenPath: legacy.tokenPath,
-      credentialHelperPath: TEST_HELPER_PATH,
+      publishToken: legacyPublish,
     });
 
     const h = harness({
@@ -580,30 +516,24 @@ describe("setupGitHubAuth — installations manager", () => {
       createTokenManager,
       getBotIdentity: makeBotIdentity(),
       spawnSync,
-      writeToken: neverCalledWriteToken(),
-      tokenPath: h.tokenPath,
-      credentialHelperPath: TEST_HELPER_PATH,
       installations: h.installations,
     });
 
     expect(legacyActivated).toBe(true);
     expect(activated).toBe(true);
-    const norm = (calls: unknown[][], tokenPath: string) =>
-      JSON.stringify(calls).replaceAll(tokenPath, "<TOKEN_PATH>");
-    expect(norm(spawnSync.mock.calls, h.tokenPath)).toBe(
-      norm(legacySpawn.mock.calls, legacy.tokenPath),
+    expect(JSON.stringify(spawnSync.mock.calls)).toBe(
+      JSON.stringify(legacySpawn.mock.calls),
     );
-    expect(readFileSync(h.tokenPath, "utf8")).toBe(
-      readFileSync(legacy.tokenPath, "utf8"),
-    );
-    expect(readdirSync(join(h.home, "gh-token.d"))).toEqual(["acme"]);
-    expect(h.env.GH_TOKEN_FILE).toBe(h.tokenPath);
+    expect(legacyPublish).toHaveBeenCalledWith("ghs_inst_456");
+    expect(h.held().defaultToken).toBe("ghs_inst_456");
+    expect(h.held().owners).toEqual(["acme"]);
+    expect(h.env.GH_TOKEN_FILE).toBeUndefined();
     expect(createTokenManager).not.toHaveBeenCalled();
     expect(h.intervals).toHaveLength(1);
     expect(h.activated).toEqual([h.created[0]]);
   });
 
-  test("a single in-scope installation writes gh-token.d/<owner>", async () => {
+  test("a single in-scope installation publishes its owner token", async () => {
     const h = harness({
       installs: [{ id: 11, owner: "Acme" }],
       scopeOwners: ["acme"],
@@ -614,19 +544,14 @@ describe("setupGitHubAuth — installations manager", () => {
       createTokenManager: mock(() => makeTokenManager()),
       getBotIdentity: makeBotIdentity(),
       spawnSync: makeSpawnSync(),
-      writeToken: neverCalledWriteToken(),
-      tokenPath: h.tokenPath,
-      credentialHelperPath: TEST_HELPER_PATH,
       installations: h.installations,
     });
-    expect(readFileSync(h.tokenPath, "utf8")).toBe("ghs_inst_11");
-    expect(readdirSync(join(h.home, "gh-token.d"))).toEqual(["acme"]);
-    expect(readFileSync(join(h.home, "gh-token.d", "acme"), "utf8")).toBe(
-      "ghs_inst_11",
-    );
+    expect(h.held().defaultToken).toBe("ghs_inst_11");
+    expect(h.held().owners).toEqual(["acme"]);
+    expect(h.held().ownerTokens.acme).toBe("ghs_inst_11");
   });
 
-  test("App id + key with two in-scope installations activates and writes per-owner token files", async () => {
+  test("App id + key with two in-scope installations activates and publishes per-owner tokens", async () => {
     const h = harness({
       installs: [
         { id: 11, owner: "Acme" },
@@ -644,39 +569,22 @@ describe("setupGitHubAuth — installations manager", () => {
       }),
       getBotIdentity: makeBotIdentity(),
       spawnSync,
-      writeToken: neverCalledWriteToken(),
-      tokenPath: h.tokenPath,
-      credentialHelperPath: TEST_HELPER_PATH,
       installations: h.installations,
     });
 
     expect(activated).toBe(true);
-    expect(readFileSync(h.tokenPath, "utf8")).toBe("ghs_inst_11");
-    expect(readdirSync(join(h.home, "gh-token.d")).sort()).toEqual([
-      "acme",
-      "other",
-    ]);
-    expect(readFileSync(join(h.home, "gh-token.d", "acme"), "utf8")).toBe(
-      "ghs_inst_11",
-    );
-    expect(readFileSync(join(h.home, "gh-token.d", "other"), "utf8")).toBe(
-      "ghs_inst_22",
-    );
-    expect(spawnSync).toHaveBeenCalledWith(
-      "git",
-      [
-        "config",
-        "--global",
-        "credential.https://github.com.helper",
-        `!${TEST_HELPER_PATH}`,
-      ],
-      expect.any(Object),
-    );
+    expect(h.held().defaultToken).toBe("ghs_inst_11");
+    expect(h.held().owners).toEqual(["acme", "other"]);
+    expect(h.held().ownerTokens.acme).toBe("ghs_inst_11");
+    expect(h.held().ownerTokens.other).toBe("ghs_inst_22");
+    for (const call of spawnSync.mock.calls) {
+      expect(call[1].join(" ")).not.toContain("credential");
+    }
     expect(h.intervals).toHaveLength(1);
     expect(h.activated).toHaveLength(1);
   });
 
-  test("a transient mint failure for one of two installations keeps its last good file; the other still refreshes", async () => {
+  test("a transient mint failure for one of two installations keeps its last good token; the other still refreshes", async () => {
     const h = harness({
       installs: [
         { id: 11, owner: "acme" },
@@ -690,31 +598,24 @@ describe("setupGitHubAuth — installations manager", () => {
       createTokenManager: mock(() => makeTokenManager()),
       getBotIdentity: makeBotIdentity(),
       spawnSync: makeSpawnSync(),
-      writeToken: neverCalledWriteToken(),
-      tokenPath: h.tokenPath,
-      credentialHelperPath: TEST_HELPER_PATH,
       installations: h.installations,
     });
     h.expireTokens([22]);
     await h.intervals[0].fn();
     await flush();
 
-    expect(readFileSync(h.tokenPath, "utf8")).toBe("ghs_inst_11_r2031");
-    expect(readFileSync(join(h.home, "gh-token.d", "acme"), "utf8")).toBe(
-      "ghs_inst_11_r2031",
-    );
-    expect(readFileSync(join(h.home, "gh-token.d", "other"), "utf8")).toBe(
-      "ghs_inst_22",
-    );
+    expect(h.held().defaultToken).toBe("ghs_inst_11_r2031");
+    expect(h.held().ownerTokens.acme).toBe("ghs_inst_11_r2031");
+    expect(h.held().ownerTokens.other).toBe("ghs_inst_22");
     const lines = logSpy.mock.calls.map((c: unknown[]) => c.join(" "));
-    // one line per token-file write; a refresh can trigger more than one write
+    // one line per publish; a refresh can trigger more than one publish
     expect(lines).toContain(
-      "[github-auth] mint failed for other — keeping last good token file",
+      "[github-auth] mint failed for other — keeping last good token",
     );
     expect(lines.join("\n")).not.toContain("ghs_inst_");
   });
 
-  test("when the default installation's mint fails, gh-token keeps its last good value", async () => {
+  test("when the default installation's mint fails, the default token keeps its last good value", async () => {
     const h = harness({
       installs: [
         { id: 11, owner: "acme" },
@@ -728,22 +629,15 @@ describe("setupGitHubAuth — installations manager", () => {
       createTokenManager: mock(() => makeTokenManager()),
       getBotIdentity: makeBotIdentity(),
       spawnSync: makeSpawnSync(),
-      writeToken: neverCalledWriteToken(),
-      tokenPath: h.tokenPath,
-      credentialHelperPath: TEST_HELPER_PATH,
       installations: h.installations,
     });
     h.expireTokens([11]);
     await h.intervals[0].fn();
     await flush();
 
-    expect(readFileSync(h.tokenPath, "utf8")).toBe("ghs_inst_11");
-    expect(readFileSync(join(h.home, "gh-token.d", "acme"), "utf8")).toBe(
-      "ghs_inst_11",
-    );
-    expect(readFileSync(join(h.home, "gh-token.d", "other"), "utf8")).toBe(
-      "ghs_inst_22_r2031",
-    );
+    expect(h.held().defaultToken).toBe("ghs_inst_11");
+    expect(h.held().ownerTokens.acme).toBe("ghs_inst_11");
+    expect(h.held().ownerTokens.other).toBe("ghs_inst_22_r2031");
   });
 
   test("initial boot is unchanged: a failed non-default mint is dropped and the default is written", async () => {
@@ -761,16 +655,13 @@ describe("setupGitHubAuth — installations manager", () => {
       createTokenManager: mock(() => makeTokenManager()),
       getBotIdentity: makeBotIdentity(),
       spawnSync: makeSpawnSync(),
-      writeToken: neverCalledWriteToken(),
-      tokenPath: h.tokenPath,
-      credentialHelperPath: TEST_HELPER_PATH,
       installations: h.installations,
     });
-    expect(readFileSync(h.tokenPath, "utf8")).toBe("ghs_inst_11_r2031");
-    expect(readdirSync(join(h.home, "gh-token.d"))).toEqual(["acme"]);
+    expect(h.held().defaultToken).toBe("ghs_inst_11_r2031");
+    expect(h.held().owners).toEqual(["acme"]);
   });
 
-  test("App id + key + PAT with zero installations stays on the PAT path", async () => {
+  test("App id + key + PAT with zero installations does not activate and installs nothing", async () => {
     const h = harness({ installs: [], scopeOwners: ["acme"] });
     h.env.GH_TOKEN = "ghp_test_pat";
     const spawnSync = makeSpawnSync();
@@ -782,21 +673,14 @@ describe("setupGitHubAuth — installations manager", () => {
       }),
       getBotIdentity: neverCalledBotIdentity(),
       spawnSync,
-      writeToken: neverCalledWriteToken(),
-      tokenPath: h.tokenPath,
-      credentialHelperPath: TEST_HELPER_PATH,
       installations: h.installations,
     });
 
     expect(activated).toBe(false);
-    expect(spawnSync).toHaveBeenCalledWith("gh", ["auth", "setup-git"], {
-      stdio: "inherit",
-      env: expect.objectContaining({ GH_TOKEN: "ghp_test_pat" }),
-    });
-    expect(spawnSync).toHaveBeenCalledTimes(2);
+    for (const call of spawnSync.mock.calls) expect(call[0]).toBe("git");
+    expect(spawnSync).toHaveBeenCalledTimes(1);
     expect(h.env.GH_TOKEN_FILE).toBeUndefined();
-    expect(existsSync(h.tokenPath)).toBe(false);
-    expect(existsSync(join(h.home, "gh-token.d"))).toBe(false);
+    expect(h.store.isEmpty).toBe(true);
     expect(h.intervals).toHaveLength(0);
     expect(h.activated).toHaveLength(0);
   });
@@ -815,9 +699,6 @@ describe("setupGitHubAuth — installations manager", () => {
       }),
       getBotIdentity: neverCalledBotIdentity(),
       spawnSync,
-      writeToken: neverCalledWriteToken(),
-      tokenPath: h.tokenPath,
-      credentialHelperPath: TEST_HELPER_PATH,
       installations: h.installations,
     });
 
@@ -829,24 +710,136 @@ describe("setupGitHubAuth — installations manager", () => {
   test("a pin whose discovery fails falls back to the legacy pinned token manager", async () => {
     const h = harness({ pin: 456, discoveryStatus: 503 });
     const tm = makeTokenManager("ghs_legacy_456");
-    const writeToken = makeWriteToken();
+    const publishToken = makePublishToken();
     const activated = await setupGitHubAuth({
       env: h.env,
       getApps: () => h.apps,
       createTokenManager: mock(() => tm),
       getBotIdentity: makeBotIdentity(),
       spawnSync: makeSpawnSync(),
-      writeToken,
-      tokenPath: h.tokenPath,
-      credentialHelperPath: TEST_HELPER_PATH,
+      publishToken,
       installations: h.installations,
     });
 
     expect(activated).toBe(true);
-    expect(writeToken).toHaveBeenCalledWith("ghs_legacy_456");
+    expect(publishToken).toHaveBeenCalledWith("ghs_legacy_456");
     expect(tm.startBackgroundRefresh).toHaveBeenCalledTimes(1);
     expect(h.intervals).toHaveLength(0);
     expect(h.activated).toHaveLength(0);
+  });
+
+  test("boot with one suspended and one healthy installation activates with the healthy token and reports the suspended one broken", async () => {
+    const h = harness({
+      installs: [
+        { id: 11, owner: "acme" },
+        { id: 22, owner: "other" },
+      ],
+      scopeOwners: ["acme", "other"],
+      pin: 11,
+      suspended: [11],
+    });
+    const activated = await setupGitHubAuth({
+      env: h.env,
+      getApps: () => h.apps,
+      createTokenManager: mock(() => makeTokenManager("ghs_legacy")),
+      getBotIdentity: makeBotIdentity(),
+      spawnSync: makeSpawnSync(),
+      installations: h.installations,
+    });
+    expect(activated).toBe(true);
+    expect(h.held().defaultToken).toBe("ghs_inst_22");
+    expect(h.held().owners).toEqual(["other"]);
+    const state = h.created[0]?.getState().installations ?? [];
+    expect(state.find((i) => i.id === 11)?.health).toBe("broken");
+    expect(state.find((i) => i.id === 11)?.reason).toBe("suspended");
+  });
+
+  test("boot where one installation is suspended only at mint activates with the other and marks it broken", async () => {
+    const h = harness({
+      installs: [
+        { id: 11, owner: "acme" },
+        { id: 22, owner: "other" },
+      ],
+      scopeOwners: ["acme", "other"],
+      pin: 11,
+      rejectMint: [11],
+    });
+    const activated = await setupGitHubAuth({
+      env: h.env,
+      getApps: () => h.apps,
+      createTokenManager: mock(() => makeTokenManager("ghs_legacy")),
+      getBotIdentity: makeBotIdentity(),
+      spawnSync: makeSpawnSync(),
+      installations: h.installations,
+    });
+    expect(activated).toBe(true);
+    expect(h.held().defaultToken).toBe("ghs_inst_22");
+    expect(h.held().owners).toEqual(["other"]);
+    const state = h.created[0]?.getState().installations ?? [];
+    expect(state.find((i) => i.id === 11)?.health).toBe("broken");
+  });
+
+  test("boot with every installation suspended returns not-active without throwing, and startGitHubAuthIfPossible retries next tick", async () => {
+    const h = harness({
+      installs: [{ id: 11, owner: "acme" }],
+      scopeOwners: ["acme"],
+      pin: 11,
+      suspended: [11],
+    });
+    const failingLegacy = {
+      getToken: mock(async () => {
+        throw Object.assign(new Error("This installation has been suspended"), {
+          status: 403,
+        });
+      }),
+      startBackgroundRefresh: mock(() => {}),
+    };
+    const errSpy = spyOn(console, "error").mockImplementation(() => {});
+    const run = () =>
+      setupGitHubAuth({
+        env: h.env,
+        getApps: () => h.apps,
+        createTokenManager: mock(() => failingLegacy),
+        getBotIdentity: makeBotIdentity(),
+        spawnSync: makeSpawnSync(),
+        publishToken: makePublishToken(),
+        installations: h.installations,
+      });
+    let marked = 0;
+    const deps = {
+      getApps: () => h.bundleApps,
+      isActive: () => false,
+      markActive: () => {
+        marked++;
+      },
+      setupGitHubAuth: run,
+      guard: createGitHubAuthStartGuard(),
+    };
+    expect(await startGitHubAuthIfPossible(deps)).toBe(false);
+    expect(await startGitHubAuthIfPossible(deps)).toBe(false);
+    errSpy.mockRestore();
+    expect(marked).toBe(0);
+    expect(h.store.isEmpty).toBe(true);
+    expect(h.intervals).toHaveLength(0);
+  });
+
+  test("boot with every installation rejecting the mint returns not-active without throwing", async () => {
+    const h = harness({
+      installs: [{ id: 11, owner: "acme" }],
+      scopeOwners: ["acme"],
+      rejectMint: [11],
+    });
+    const activated = await setupGitHubAuth({
+      env: h.env,
+      getApps: () => h.apps,
+      createTokenManager: mock(() => makeTokenManager()),
+      getBotIdentity: neverCalledBotIdentity(),
+      spawnSync: makeSpawnSync(),
+      installations: h.installations,
+    });
+    expect(activated).toBe(false);
+    expect(h.store.isEmpty).toBe(true);
+    expect(h.intervals).toHaveLength(0);
   });
 
   test("after N config-sync ticks there is still exactly one refresh interval, and reconcile picks up new installations", async () => {
@@ -875,9 +868,6 @@ describe("setupGitHubAuth — installations manager", () => {
             }),
             getBotIdentity: makeBotIdentity(),
             spawnSync,
-            writeToken: neverCalledWriteToken(),
-            tokenPath: h.tokenPath,
-            credentialHelperPath: TEST_HELPER_PATH,
             installations: h.installations,
           }),
       });
@@ -895,7 +885,7 @@ describe("setupGitHubAuth — installations manager", () => {
     for (let i = 0; i < 5; i++) expect(await tick()).toBe(false);
     expect(h.intervals).toHaveLength(1);
     expect(h.intervals[0].cleared).toBe(false);
-    expect(readdirSync(join(h.home, "gh-token.d"))).toEqual(["acme"]);
+    expect(h.held().owners).toEqual(["acme"]);
 
     // A second in-scope installation is picked up by a later tick's reconcile.
     h.setInstalls([
@@ -905,9 +895,7 @@ describe("setupGitHubAuth — installations manager", () => {
     await tick();
     await flush();
     expect(h.intervals).toHaveLength(1);
-    expect(readFileSync(h.tokenPath, "utf8")).toBe("ghs_inst_11");
-    expect(readFileSync(join(h.home, "gh-token.d", "other"), "utf8")).toBe(
-      "ghs_inst_22",
-    );
+    expect(h.held().defaultToken).toBe("ghs_inst_11");
+    expect(h.held().ownerTokens.other).toBe("ghs_inst_22");
   });
 });

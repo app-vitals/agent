@@ -10,15 +10,30 @@
  * coding/ (AEP-3.2) and are mounted by the coding AdminExtension.
  */
 
+import { RECORD_ONLY_CREDENTIAL_NAMES } from "@app-vitals/agent-lib/credential-source";
 import { PROGRESS_LABELS } from "@app-vitals/agent-lib/progress-phases";
 import { getOwnerAgentSpecialty } from "./account-agent-create.ts";
+import {
+  buildConfiguredRows,
+  renderConfiguredCard,
+} from "./admin-ui-agent-configured.ts";
+import type { AgentSettingLinks } from "./admin-ui-agent-setting-links.ts";
+import {
+  type AgentServicesCardOptions,
+  renderAgentServicesCard,
+} from "./admin-ui-allowed-services-pages.ts";
+import {
+  type CredentialRouteItem,
+  type CredentialRoutesCardOptions,
+  renderCredentialRoutesCard,
+} from "./admin-ui-credential-routes.ts";
 import {
   type GithubAppCardApp,
   type GithubAppCardInstallation,
   renderGithubAppsCard,
 } from "./admin-ui-github-apps-card.ts";
 import { renderGithubUsernameRow } from "./admin-ui-github-identity-pages.ts";
-import { renderHelpTip } from "./admin-ui-help-catalogue.ts";
+import { renderHelpTip, renderInlineHelp } from "./admin-ui-help-catalogue.ts";
 import { renderInfoTip } from "./admin-ui-info-tip.ts";
 import {
   type InstallationSyncView,
@@ -34,6 +49,7 @@ import {
   type McpServerItem,
   renderMcpServersCard,
 } from "./admin-ui-mcp-servers.ts";
+import { renderSettingLinks } from "./admin-ui-setting-link-render.ts";
 import { renderSettingsLayout } from "./admin-ui-settings-layout.ts";
 import {
   BREAKPOINT_MOBILE_MAX,
@@ -42,7 +58,34 @@ import {
 } from "./admin-ui-styles.ts";
 import type { ManualStep } from "./agent-deletion-checklist.ts";
 import type { GitHubAppPrimary } from "./agent-github-apps.ts";
+import {
+  AGENT_RUNTIMES,
+  codexToolRuleWarning,
+  RUNTIME_DEFINITIONS,
+  RUNTIME_ENV_KEY,
+  type RuntimeFieldView,
+  runtimeFields,
+  runtimeFieldViews,
+} from "./agent-runtime-fields.ts";
+import {
+  SOURCE_LABEL_CUSTOM,
+  SOURCE_LABEL_TEMPLATE,
+  sourceLabel,
+  type TemplateLayerLookup,
+} from "./agent-source-label.ts";
+import {
+  getTemplateField,
+  type TemplateFieldClassification as TemplateSettingClassification,
+  templateValuesEqual,
+} from "./agent-template-fields.ts";
 import type { TemplateSettingKey } from "./agent-template-items.ts";
+import { memberSource } from "./agent-template-members.ts";
+import type {
+  TemplateLeftAloneKind,
+  TemplateReconcileCounts,
+  TemplateReconcilePreview,
+} from "./agent-template-reconcile.ts";
+import { repoSource } from "./agent-template-repos.ts";
 import { isAudioFilename } from "./attachment-validation.ts";
 import { parseChatMarkers } from "./chat-markers.ts";
 import type { CronHelpLookup } from "./cron-help.ts";
@@ -134,6 +177,9 @@ export interface AgentDetail {
   maxFindings: number;
   cleanupMergedWorktrees: boolean;
   cleanupAfterDays: number;
+  /** Optional so literal builds that predate the fields stay valid; absent renders the column defaults (true, 30). */
+  reviewOnRequest?: boolean;
+  reviewRetentionDays?: number;
   /**
    * PAI-2.5: owner and Anthropic identity, shown in the "Owner & Anthropic
    * identity" card. Optional so literal builds that predate the fields stay
@@ -153,6 +199,12 @@ export interface AgentDetail {
   bakedMarketplaces?: string[];
   /** ATP-2.4: the agent no longer follows its template. */
   templateDetached?: boolean;
+  /** The agent's own image; absent or null means the platform default (Configured card). */
+  imageId?: string | null;
+  /** Number of services set on the agent (Configured card). */
+  servicesCount?: number;
+  /** CFGUX-8.3: template values last applied per setting key; drives the Template/Custom label on the Policy card. */
+  templateApplied?: unknown;
 }
 
 export interface CronJobItem {
@@ -427,6 +479,9 @@ export function renderLoginPage(opts?: RenderLoginPageOptions): string {
 }
 
 // ─── Admin account filter ─────────────────────────────────────────────────────
+// Deprecated: the admin UI now follows the navbar account selection and no
+// longer renders this in-page filter. Kept, with the `accountFilter` options
+// below, because the exported surface is additive-only (see CLAUDE.md).
 
 export interface RenderAccountFilterOptions {
   action: string;
@@ -436,6 +491,7 @@ export interface RenderAccountFilterOptions {
 }
 
 /**
+ * @deprecated The admin UI uses the navbar account selection instead.
  * Account selector shown to platform admins on the Agents and Chat pages.
  * A GET form: "All accounts" (empty value) is the default. `hidden` carries
  * other query params (e.g. the selected chat agent) across the switch.
@@ -471,8 +527,14 @@ export interface RenderAgentsPageOptionsAccountFilter {
 export interface RenderAgentsPageOptions {
   successMsg?: string;
   manualSteps?: ManualStep[];
-  /** Pre-rendered zero-quota notice + disabled button (replaces the CTA). */
+  /** Pre-rendered agent-limit notice (replaces the CTA; no button). */
   zeroQuotaNotice?: string;
+  /**
+   * Whether the viewer may create agents (button + empty-state link).
+   * Defaults to isAdmin; the route passes false for members and for owners at
+   * their account's limit.
+   */
+  canCreateAgent?: boolean;
   /**
    * accountId -> name. Admin-only (SSP-5.2): when set AND isAdmin, an
    * Account column is rendered. Ignored for non-admins.
@@ -483,7 +545,10 @@ export interface RenderAgentsPageOptions {
    * mounts /admin/agents/:id/queue-activity; absent/false omits the link.
    */
   queueActivityLinks?: boolean;
-  /** Admin-only account filter (Account selector above the table). */
+  /**
+   * @deprecated The admin UI uses the navbar account selection instead.
+   * Admin-only account filter (Account selector above the table).
+   */
   accountFilter?: RenderAgentsPageOptionsAccountFilter;
 }
 
@@ -523,9 +588,10 @@ export function renderAgentsPage(
     </div>`
       : "";
 
+  const canCreate = opts?.canCreateAgent ?? isAdmin;
   const rows =
     agents.length === 0
-      ? `<tr><td colspan="${showAccount ? 5 : 4}" class="empty-state">${isAdmin ? 'No agents yet. <a href="/admin/agents/new">Create one →</a>' : "No agents."}</td></tr>`
+      ? `<tr><td colspan="${showAccount ? 5 : 4}" class="empty-state">${canCreate ? 'No agents yet. <a href="/admin/agents/new">Create one →</a>' : "No agents."}</td></tr>`
       : agents
           .map(
             (a) => `<tr>
@@ -549,7 +615,7 @@ export function renderAgentsPage(
   // creation and provides inline options to connect Slack/GitHub if desired.
   const createAgentButtons = opts?.zeroQuotaNotice
     ? opts.zeroQuotaNotice
-    : isAdmin
+    : canCreate
       ? `<a href="/admin/agents/new" class="btn btn-primary">+ New agent</a>`
       : "";
 
@@ -715,6 +781,34 @@ export function renderNewLocalAgentPage(
             Stored as the agent's <span class="mono">ANTHROPIC_API_KEY</span>.
           </p>
         </div>`;
+  // Agent runtime selector: each runtime's credential fields come from the
+  // per-runtime table and are shown only while that runtime is selected.
+  const runtimeToggle =
+    "document.querySelectorAll('[data-runtime-fields]').forEach(function(e){e.style.display=e.getAttribute('data-runtime-fields')===(document.querySelector('input[name=agentRuntime]:checked')||{}).value?'block':'none'})";
+  const runtimeOptions = RUNTIME_DEFINITIONS.map(
+    (r) =>
+      `<label style="margin-right:16px"><input type="radio" name="agentRuntime" value="${escapeHtml(r.id)}"${r.id === "claude" ? " checked" : ""} onchange="${runtimeToggle}" /> ${escapeHtml(r.label)}</label>`,
+  ).join("");
+  const codexFieldsHtml = runtimeFields("codex")
+    .map((f) => {
+      const name = f.secret ? "codexApiKey" : "codexModel";
+      return `<div class="form-group">
+          <label class="form-label" for="${name}">${escapeHtml(f.label)} (optional)</label>
+          <input id="${name}" name="${name}" type="${f.secret ? "password" : "text"}" class="form-input" placeholder="${escapeHtml(f.placeholder ?? "")}" />
+          <p style="font-size:12px;color:var(--vos-text-muted);margin-top:4px">Stored as the agent's <span class="mono">${escapeHtml(f.key)}</span>.</p>
+        </div>`;
+    })
+    .join("\n");
+  const agentRuntimeFields = `        <div class="form-group">
+          <label class="form-label" for="agentRuntime">Agent runtime</label>
+          <div id="agentRuntime">${runtimeOptions}</div>
+        </div>
+        <div data-runtime-fields="claude">
+${claudeCredentialFields}
+        </div>
+        <div data-runtime-fields="codex" style="display:none">
+${codexFieldsHtml}
+        </div>`;
   // Whether the admin service can actually create cluster resources. When it
   // can't (NoopAgentProvisioner — SHIPWRIGHT_K8S_PROVISIONING unset), offering
   // "in-cluster" would silently produce an agent row with no pod, so the option
@@ -731,7 +825,7 @@ export function renderNewLocalAgentPage(
   const typeOptions = types
     .map(
       (t) =>
-        `<option value="${escapeHtml(t.name)}">${escapeHtml(t.displayName)}</option>`,
+        `<option value="${escapeHtml(t.name)}"${t.isDefault ? " selected" : ""}>${escapeHtml(t.displayName)}</option>`,
     )
     .join("\n");
   const selfServeHtml = selfServe
@@ -750,7 +844,7 @@ export function renderNewLocalAgentPage(
       <ul style="font-size:13px;color:var(--vos-text-muted);margin-left:20px">
         ${opts?.slackConfigTokenStored ? "" : "<li>A Slack App Configuration Token</li>"}
         <li>A GitHub org with an App, or a personal access token (PAT)</li>
-        <li>A Claude API key or OAuth token</li>
+        <li>A credential for the runtime you pick: a Claude API key or OAuth token, or a Codex API key</li>
       </ul>
     </div>`
     : "";
@@ -761,7 +855,7 @@ export function renderNewLocalAgentPage(
           ${
             tplOpts.items.length === 0
               ? `<p style="font-size:13px;color:var(--vos-text-muted);margin-bottom:12px">No template items apply to new agents.</p>`
-              : `<p style="font-size:13px;color:var(--vos-text-muted);margin-bottom:8px">New agents start with these template defaults${tplOpts.allowEnv ? "; anything you enter below overrides them" : ""}:</p>
+              : `<p style="font-size:13px;color:var(--vos-text-muted);margin-bottom:8px">New agents start with these template defaults${tplOpts.allowEnv ? "; env overrides below win over them" : ""}:</p>
           <table class="data-table" style="margin-bottom:12px">
             <thead><tr><th>Kind</th><th>Key</th><th>Default</th><th>Applies to</th></tr></thead>
             <tbody>${tplOpts.items
@@ -771,17 +865,6 @@ export function renderNewLocalAgentPage(
               )
               .join("")}</tbody>
           </table>`
-          }
-          ${
-            tplOpts.allowEnv
-              ? `<div class="form-group">
-            <label class="form-label" for="env">Env overrides (optional)</label>
-            <textarea id="env" name="env" class="form-input mono" rows="3" placeholder="KEY=value (one per line)"></textarea>
-            <p style="font-size:12px;color:var(--vos-text-muted);margin-top:4px">
-              Values entered here win over the template defaults above and stay fixed when the template changes.
-            </p>
-          </div>`
-              : ""
           }
           <div class="form-group" style="margin-bottom:0">
             <label style="font-size:13px">
@@ -793,6 +876,15 @@ export function renderNewLocalAgentPage(
             </p>
           </div>
         </fieldset>`
+    : "";
+  const envOverridesHtml = tplOpts?.allowEnv
+    ? `<div class="form-group">
+            <label class="form-label" for="env">Env overrides (optional)</label>
+            <textarea id="env" name="env" class="form-input mono" rows="3" placeholder="KEY=value (one per line)"></textarea>
+            <p style="font-size:12px;color:var(--vos-text-muted);margin-top:4px">
+              Values entered here win over the template defaults and stay fixed when the template changes.
+            </p>
+          </div>`
     : "";
   const accountFieldHtml = opts?.accountChoices
     ? `<div class="form-group">
@@ -831,6 +923,11 @@ export function renderNewLocalAgentPage(
         the agent detail page.
       </p>
       <form method="POST" action="/admin/agents" enctype="multipart/form-data" style="display:flex;flex-direction:column;gap:16px">
+        <section data-form-section="overview" aria-labelledby="section-overview">
+          <h2 id="section-overview" class="form-section-title">Overview</h2>
+        ${templateFieldsetHtml}
+        ${accountFieldHtml}
+        ${typeFieldHtml}
         <div class="form-group">
           <label class="form-label" for="name">Agent name <span style="color:#ef4444">*</span></label>
           <input
@@ -843,8 +940,6 @@ export function renderNewLocalAgentPage(
             autofocus
           />
         </div>
-        ${typeFieldHtml}
-        ${accountFieldHtml}
         <fieldset style="border:1px solid var(--vos-border);border-radius:8px;padding:16px">
           <legend style="font-size:13px;font-weight:600;padding:0 8px">Runtime${renderHelpTip("runtime", "Runtime")}</legend>
           <div class="form-group" style="margin-bottom:0">
@@ -875,7 +970,9 @@ export function renderNewLocalAgentPage(
             }
           </div>
         </fieldset>
-        ${claudeCredentialFields}
+        </section>
+        <section data-form-section="environment" aria-labelledby="section-environment">
+          <h2 id="section-environment" class="form-section-title">Environment &amp; repos</h2>
         <div class="form-group">
           <label class="form-label" for="repos">Repos (optional, one per line)</label>
           <textarea
@@ -887,57 +984,11 @@ export function renderNewLocalAgentPage(
           ></textarea>
           <p style="font-size:12px;color:var(--vos-text-muted);margin-top:4px">Format: <span class="mono">org/repo</span></p>
         </div>
-        <div class="form-group">
-          <label class="form-label" for="authorAllowlist">Author allowlist (review) (optional, one GitHub login per line)</label>${renderHelpTip("review-author-allowlist", "review author allowlist")}
-          <textarea
-            id="authorAllowlist"
-            name="authorAllowlist"
-            class="form-input"
-            rows="4"
-            placeholder="octocat&#10;another-user"
-          ></textarea>
-          <p style="font-size:12px;color:var(--vos-text-muted);margin-top:4px">GitHub login, one per line</p>
-        </div>
-        <div class="form-group">
-          <label class="form-label" for="patchAuthorAllowlist">Patch author allowlist (optional, one GitHub login per line)</label>${renderHelpTip("patch-author-allowlist", "patch author allowlist")}
-          <textarea
-            id="patchAuthorAllowlist"
-            name="patchAuthorAllowlist"
-            class="form-input"
-            rows="4"
-            placeholder="octocat&#10;another-user"
-          ></textarea>
-          <p style="font-size:12px;color:var(--vos-text-muted);margin-top:4px">GitHub login, one per line</p>
-        </div>
-        <div id="restrict-slack-group" style="display:${runtimeSectionsDisplay}">
-          <div class="form-group" style="display:flex;align-items:center;gap:6px">
-            <input
-              id="restrictSlackToMembers"
-              name="restrictSlackToMembers"
-              type="checkbox"
-              value="true"
-              onchange="document.getElementById('member-emails-fields').style.display=this.checked?'block':'none'"
-            />
-            <label class="form-label" for="restrictSlackToMembers" style="margin-bottom:0">${TEMPLATE_SETTING_LABELS.restrictSlackToMembers}</label>${renderHelpTip("restrict-slack-to-members", TEMPLATE_SETTING_LABELS.restrictSlackToMembers)}
-          </div>
-          <p style="font-size:12px;color:var(--vos-text-muted);margin-top:-12px">
-            When enabled, only AgentMember emails may message this agent over Slack. If the agent has no
-            members yet, enabling this will block all Slack senders.
-          </p>
-          <div id="member-emails-fields" style="display:none;margin-top:12px">
-            <div class="form-group">
-              <label class="form-label" for="memberEmails">Member emails (optional, one per line)</label>
-              <textarea
-                id="memberEmails"
-                name="memberEmails"
-                class="form-input"
-                rows="4"
-                placeholder="alice@example.com&#10;bob@example.com"
-              ></textarea>
-              <p style="font-size:12px;color:var(--vos-text-muted);margin-top:4px">Email address, one per line</p>
-            </div>
-          </div>
-        </div>
+        ${agentRuntimeFields}
+        ${envOverridesHtml}
+        </section>
+        <section data-form-section="access" aria-labelledby="section-access">
+          <h2 id="section-access" class="form-section-title">Access &amp; identity</h2>
         <fieldset id="slack-section" style="display:${runtimeSectionsDisplay};border:1px solid var(--vos-border);border-radius:8px;padding:16px">
           <legend style="font-size:13px;font-weight:600;padding:0 8px">Slack (optional)</legend>
           <div class="form-group" style="display:flex;align-items:center;gap:6px;margin-bottom:0">
@@ -1039,7 +1090,55 @@ export function renderNewLocalAgentPage(
             </div>
           </div>
         </fieldset>
-        ${templateFieldsetHtml}
+        <div class="form-group">
+          <label class="form-label" for="authorAllowlist">Author allowlist (review) (optional, one GitHub login per line)</label>${renderHelpTip("review-author-allowlist", "review author allowlist")}
+          <textarea
+            id="authorAllowlist"
+            name="authorAllowlist"
+            class="form-input"
+            rows="4"
+            placeholder="octocat&#10;another-user"
+          ></textarea>
+          ${renderInlineHelp("review-author-allowlist", "font-size:12px;color:var(--vos-text-muted);margin-top:4px")}
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="patchAuthorAllowlist">Patch author allowlist (optional, one GitHub login per line)</label>${renderHelpTip("patch-author-allowlist", "patch author allowlist")}
+          <textarea
+            id="patchAuthorAllowlist"
+            name="patchAuthorAllowlist"
+            class="form-input"
+            rows="4"
+            placeholder="octocat&#10;another-user"
+          ></textarea>
+          ${renderInlineHelp("patch-author-allowlist", "font-size:12px;color:var(--vos-text-muted);margin-top:4px")}
+        </div>
+        <div id="restrict-slack-group" style="display:${runtimeSectionsDisplay}">
+          <div class="form-group" style="display:flex;align-items:center;gap:6px">
+            <input
+              id="restrictSlackToMembers"
+              name="restrictSlackToMembers"
+              type="checkbox"
+              value="true"
+              onchange="document.getElementById('member-emails-fields').style.display=this.checked?'block':'none'"
+            />
+            <label class="form-label" for="restrictSlackToMembers" style="margin-bottom:0">${TEMPLATE_SETTING_LABELS.restrictSlackToMembers}</label>${renderHelpTip("restrict-slack-to-members", TEMPLATE_SETTING_LABELS.restrictSlackToMembers)}
+          </div>
+          ${renderInlineHelp("restrict-slack-to-members", "font-size:12px;color:var(--vos-text-muted);margin:4px 0 12px")}
+          <div id="member-emails-fields" style="display:none;margin-top:12px">
+            <div class="form-group">
+              <label class="form-label" for="memberEmails">Member emails (optional, one per line)</label>
+              <textarea
+                id="memberEmails"
+                name="memberEmails"
+                class="form-input"
+                rows="4"
+                placeholder="alice@example.com&#10;bob@example.com"
+              ></textarea>
+              <p style="font-size:12px;color:var(--vos-text-muted);margin-top:4px">Email address, one per line</p>
+            </div>
+          </div>
+        </div>
+        </section>
         <div>
           <button type="submit" class="btn btn-primary">Create agent →</button>
           <a href="/admin/agents" class="btn btn-secondary" style="margin-left:8px">Cancel</a>
@@ -1136,15 +1235,34 @@ export interface AgentSetupStep {
 }
 
 /**
+ * The env keys a connect signal checks: the env bundle minus the record-only
+ * credential names (a leftover bundle copy the runtime ignores), plus the
+ * runtime credential record's names (masked). So SLACK_APP_TOKEN counts only
+ * when the record holds it, while GH_TOKEN still comes from the bundle.
+ */
+function withRuntimeCredentialNames<T>(
+  envVars: Record<string, T>,
+  names: readonly string[] | undefined,
+): Record<string, T | string> {
+  const out: Record<string, T | string> = { ...envVars };
+  for (const name of RECORD_ONLY_CREDENTIAL_NAMES) delete out[name];
+  for (const name of names ?? []) if (!(name in out)) out[name] = "***";
+  return out;
+}
+
+/**
  * Setup steps derived from the agent's env keys and GitHub App, the same
- * signals the agent page connect cards hide on: SLACK_APP_TOKEN for Slack, a
- * GitHub App row or GH_TOKEN for GitHub. Pure and stateless.
+ * signals the agent page connect cards hide on: SLACK_APP_TOKEN in the runtime
+ * credential record for Slack (a bundle copy does not count), a GitHub App row
+ * or GH_TOKEN for GitHub. Pure and stateless.
  */
 export function deriveAgentSetupSteps(
   agentId: string,
   envVars: Record<string, unknown>,
   githubApp?: GitHubAppPrimary | null,
+  runtimeCredentialNames?: readonly string[],
 ): AgentSetupStep[] {
+  envVars = withRuntimeCredentialNames(envVars, runtimeCredentialNames);
   const hasApp = githubApp != null;
   const href = agentSectionPath(agentId, "access");
   return [
@@ -1211,12 +1329,231 @@ export function renderAgentSetupPage(
   });
 }
 
+const TEMPLATE_SYNC_KIND_LABELS: Readonly<
+  Record<TemplateLeftAloneKind, string>
+> = {
+  env: "Environment variables",
+  tool: "Tools",
+  plugin: "Plugins",
+  cron: "Crons",
+  marketplace: "Marketplaces",
+};
+
+export interface RenderTemplateSyncPageOptions {
+  agent: RenderAgentSetupPageOptions;
+  preview: TemplateReconcilePreview;
+  detached: boolean;
+}
+
+/** GET /admin/agents/:id/template/sync: the no-write preview and confirm form. */
+export function renderTemplateSyncPage(
+  userName: string,
+  opts: RenderTemplateSyncPageOptions,
+): string {
+  const { agent, preview } = opts;
+  const agentPath = `/admin/agents/${escapeHtml(agent.id)}`;
+  const back = agentSectionPath(agent.id, "general");
+  const kinds = Object.keys(
+    TEMPLATE_SYNC_KIND_LABELS,
+  ) as TemplateLeftAloneKind[];
+  const countsOf = (kind: TemplateLeftAloneKind): TemplateReconcileCounts =>
+    preview.counts[kind] ?? { created: 0, updated: 0, adopted: 0, deleted: 0 };
+  const row = (
+    kind: string,
+    label: string,
+    c: TemplateReconcileCounts,
+    left: number,
+  ) => `<tr data-kind="${kind}" data-left-alone="${left}">
+        <td>${label}</td>
+        <td>${c.created}</td><td>${c.updated}</td><td>${c.adopted}</td><td>${c.deleted}</td>
+        <td>${left}</td>
+      </tr>`;
+  const mcp = preview.counts.mcpServer;
+  const routes = preview.counts.credentialRoute;
+  const rows = [
+    ...kinds.map((kind) =>
+      row(
+        kind,
+        TEMPLATE_SYNC_KIND_LABELS[kind],
+        countsOf(kind),
+        preview.leftAlone[kind],
+      ),
+    ),
+    // CFGUX-10.3: optional in the result shape, so shown only when reported.
+    ...(mcp
+      ? [row("mcpServer", "MCP servers", mcp, preview.leftAlone.mcpServer ?? 0)]
+      : []),
+    // CFGUX-10.5: same for custom credential routes.
+    ...(routes
+      ? [
+          row(
+            "credentialRoute",
+            "Credential routes",
+            routes,
+            preview.leftAlone.credentialRoute ?? 0,
+          ),
+        ]
+      : []),
+  ].join("\n");
+  // CFGUX-10.5: a rotated shared credential is named, never shown.
+  const rotated = preview.rotated ?? [];
+  const rotatedHtml =
+    rotated.length === 0
+      ? ""
+      : `<h2 style="font-size:15px;margin-top:16px">Rotated credentials</h2>
+      <ul id="template-sync-rotated" style="font-size:13px">${rotated
+        .map(
+          (r) =>
+            `<li data-kind="${escapeHtml(r.kind)}" data-key="${escapeHtml(r.key)}"><span class="mono">${escapeHtml(r.key)}</span>: credential rotated (the template's value replaces the agent's)</li>`,
+        )
+        .join("")}</ul>`;
+  const sc = preview.systemCrons;
+  const shown = preview.settings.filter((d) => d.action !== "unchanged");
+  const settingsHtml =
+    shown.length === 0
+      ? `<p style="font-size:13px">No settings differ from the template.</p>`
+      : `<ul style="font-size:13px">${shown
+          .map((d) => {
+            const label = escapeHtml(
+              TEMPLATE_SETTING_LABELS[d.key as TemplateSettingKey],
+            );
+            const was = formatSettingValue(d.agentValue);
+            const want = formatSettingValue(d.templateValue);
+            if (d.action === "leave") {
+              return `<li data-setting-action="leave"><strong>${label}</strong>: customized on the agent (${was}), left as is; template ${want}</li>`;
+            }
+            if (d.action === "adopt") {
+              return `<li data-setting-action="adopt"><strong>${label}</strong>: already ${was}, recorded as applied</li>`;
+            }
+            return `<li data-setting-action="apply"><strong>${label}</strong>: agent ${was}, will become ${want}</li>`;
+          })
+          .join("")}</ul>`;
+  const reposPlan = preview.repos;
+  const repoItems = reposPlan
+    ? [
+        ...reposPlan.add.map(
+          (r) =>
+            `<li data-repo-action="add"><span class="mono">${escapeHtml(r)}</span>: will be added</li>`,
+        ),
+        ...reposPlan.removedOnAgent.map(
+          (r) =>
+            `<li data-repo-action="removed-on-agent"><span class="mono">${escapeHtml(r)}</span>: left alone (removed on the agent)</li>`,
+        ),
+        ...reposPlan.noLongerInTemplate.map(
+          (r) =>
+            `<li data-repo-action="no-longer-in-template"><span class="mono">${escapeHtml(r)}</span>: no longer in template; remove it manually</li>`,
+        ),
+      ]
+    : [];
+  const membersPlan = preview.members;
+  const memberItems = membersPlan
+    ? [
+        ...membersPlan.add.map(
+          (m) =>
+            `<li data-member-action="add"><span class="mono">${escapeHtml(m)}</span>: will be added</li>`,
+        ),
+        ...membersPlan.cannotAdd.map(
+          (m) =>
+            `<li data-member-action="cannot-add"><span class="mono">${escapeHtml(m)}</span>: cannot be added (no account membership); not applied</li>`,
+        ),
+        ...membersPlan.removedOnAgent.map(
+          (m) =>
+            `<li data-member-action="removed-on-agent"><span class="mono">${escapeHtml(m)}</span>: left alone (removed on the agent)</li>`,
+        ),
+        ...membersPlan.noLongerInTemplate.map(
+          (m) =>
+            `<li data-member-action="no-longer-in-template"><span class="mono">${escapeHtml(m)}</span>: no longer in template; remove manually</li>`,
+        ),
+      ]
+    : [];
+  const membersHtml =
+    memberItems.length === 0
+      ? ""
+      : `<h2 style="font-size:15px;margin-top:16px">Members</h2>
+      <ul id="template-sync-members" style="font-size:13px">${memberItems.join("")}</ul>`;
+  const reposHtml =
+    repoItems.length === 0
+      ? ""
+      : `<h2 style="font-size:15px;margin-top:16px">Repos</h2>
+      <ul id="template-sync-repos" style="font-size:13px">${repoItems.join("")}</ul>`;
+  const conflictsHtml =
+    preview.conflicts.length === 0
+      ? ""
+      : `<h2 style="font-size:15px;margin-top:16px">Conflicts</h2>
+      <p style="font-size:13px">These template items are not applied.</p>
+      <ul id="template-sync-conflicts" style="font-size:13px">${preview.conflicts
+        .map(
+          (x) =>
+            `<li><span class="mono">${escapeHtml(x.kind)}</span> <span class="mono">${escapeHtml(x.key)}</span>: <span class="mono">${escapeHtml(x.reason)}</span></li>`,
+        )
+        .join("")}</ul>`;
+  const nothing = preview.status === "unknown_specialty";
+  const confirmHtml = nothing
+    ? `<div class="alert alert-warning">This agent's type has no template, so there is nothing to sync.</div>
+      <a class="btn btn-secondary" href="${escapeHtml(back)}">Back</a>`
+    : `<form method="POST" action="${agentPath}/template/sync">
+        <button type="submit" class="btn btn-primary">Confirm sync</button>
+        <a class="btn btn-secondary" style="margin-left:8px" href="${escapeHtml(back)}">Cancel</a>
+      </form>`;
+  return renderAdminPage({
+    title: `Sync with template — ${agent.name} — Shipwright Admin`,
+    body: `${renderAdminToolbar(userName, "/admin/agents")}
+  <div class="vos-page">
+    <div class="page-header">
+      <h1 class="page-title">Sync ${escapeHtml(agent.name)} with its template</h1>
+    </div>
+    <div class="card" id="template-sync-preview">
+      <p style="font-size:13px;margin-bottom:12px">Nothing has been changed yet. Custom rows and rows you deleted on purpose are left as they are${opts.detached ? "; the agent stays detached from its template" : ""}.</p>
+      <div class="data-table-wrapper"><table class="data-table">
+        <thead><tr><th>Kind</th><th>To add</th><th>To update</th><th>To adopt</th><th>To remove</th><th>Customized, left alone</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table></div>
+      <p style="font-size:13px;margin-top:8px">System crons: ${sc.created} to add, ${sc.updated} to update, ${sc.deleted} to remove.</p>
+      <h2 style="font-size:15px;margin-top:16px">Settings</h2>
+      ${settingsHtml}
+      ${rotatedHtml}
+      ${reposHtml}
+      ${membersHtml}
+      ${conflictsHtml}
+      <p style="font-size:13px;margin:16px 0">Phase methodology is applied after sync and is not shown here.</p>
+      ${confirmHtml}
+    </div>
+  </div>`,
+  });
+}
+
+/** GET /admin/agents/:id/template/reset: confirm before dropping every override. */
+export function renderTemplateResetConfirmPage(
+  userName: string,
+  agent: RenderAgentSetupPageOptions,
+): string {
+  const agentPath = `/admin/agents/${escapeHtml(agent.id)}`;
+  return renderAdminPage({
+    title: `Reset to template — ${agent.name} — Shipwright Admin`,
+    body: `${renderAdminToolbar(userName, "/admin/agents")}
+  <div class="vos-page">
+    <div class="page-header">
+      <h1 class="page-title">Reset ${escapeHtml(agent.name)} to its template</h1>
+    </div>
+    <div class="card">
+      <p style="font-size:13px;margin-bottom:12px">This drops every override of a key the template defines, so those rows return to the template value. Rows for keys the template does not define are kept.</p>
+      <form method="POST" action="${agentPath}/template/reset">
+        <button type="submit" class="btn btn-danger">Reset to template</button>
+        <a class="btn btn-secondary" style="margin-left:8px" href="${escapeHtml(agentSectionPath(agent.id, "general"))}">Cancel</a>
+      </form>
+    </div>
+  </div>`,
+  });
+}
+
+// biome-ignore lint/plugin: literal type kept on purpose: other types and callers derive from it (typeof/keyof).
 export const AGENT_SECTIONS = [
   "general",
   "automation",
-  "configuration",
+  "environment",
+  "integrations",
   "access",
-  "extensions",
+  "policy",
 ] as const;
 export type AgentSection = (typeof AGENT_SECTIONS)[number];
 
@@ -1224,12 +1561,24 @@ export function isAgentSection(value: string): value is AgentSection {
   return (AGENT_SECTIONS as readonly string[]).includes(value);
 }
 
-const AGENT_SECTION_LABELS: Record<AgentSection, string> = {
-  general: "General",
+export const AGENT_SECTION_LABELS: Record<AgentSection, string> = {
+  general: "Overview",
   automation: "Automation",
-  configuration: "Configuration",
-  access: "Access",
-  extensions: "Extensions",
+  environment: "Environment & repos",
+  integrations: "Integrations",
+  access: "Access & identity",
+  policy: "Policy",
+};
+
+/**
+ * Retired section paths and the section each now redirects to (302, query
+ * string kept). Their cards were regrouped into the six current sections.
+ */
+export const RETIRED_AGENT_SECTION_REDIRECTS: Readonly<
+  Record<string, AgentSection>
+> = {
+  configuration: "environment",
+  extensions: "integrations",
 };
 
 /**
@@ -1268,40 +1617,46 @@ export const AGENT_POST_SECTIONS: Readonly<Record<string, AgentSection>> = {
   "/github-apps/new": "access",
   "/github-apps/:rowId/update": "access",
   "/github-apps/:rowId/remove": "access",
-  "/repos/remove-confirmed": "configuration",
-  "/envs": "configuration",
-  "/template/detach": "configuration",
-  "/template/reattach": "configuration",
-  "/template/reset": "configuration",
-  "/template/apply-settings": "configuration",
-  "/envs/delete": "configuration",
-  "/repos/add": "configuration",
-  "/repos/delete": "configuration",
+  "/repos/remove-confirmed": "environment",
+  "/envs": "environment",
+  "/template/detach": "general",
+  "/template/reattach": "general",
+  "/template/reset": "general",
+  "/template/sync": "general",
+  "/envs/delete": "environment",
+  "/services": "environment",
+  "/services/:service/reset": "environment",
+  "/repos/add": "environment",
+  "/repos/delete": "environment",
   "/review-author-allowlist/add": "access",
   "/review-author-allowlist/delete": "access",
   "/patch-author-allowlist/add": "access",
   "/patch-author-allowlist/delete": "access",
   // Shared by the Slack card (access) and the Agent Policy card
-  // (configuration); see settingsRedirectSection.
-  "/settings": "configuration",
+  // (policy); see settingsRedirectSection.
+  "/settings": "policy",
+  "/image": "environment",
   "/crons": "automation",
   "/crons/:cronId/toggle": "automation",
   "/crons/:cronId/update": "automation",
   "/crons/:cronId/delete": "automation",
-  "/tools": "extensions",
-  "/tools/:toolId/toggle": "extensions",
-  "/tools/:toolId/delete": "extensions",
-  "/marketplaces": "extensions",
-  "/marketplaces/delete": "extensions",
-  "/mcp-servers": "extensions",
-  "/mcp-servers/probe": "extensions",
-  "/mcp-servers/:serverId/oauth/start": "extensions",
-  "/mcp-servers/:serverId/oauth/disconnect": "extensions",
-  "/mcp-servers/:serverId/update": "extensions",
-  "/mcp-servers/:serverId/toggle": "extensions",
-  "/mcp-servers/:serverId/delete": "extensions",
-  "/plugins": "extensions",
-  "/plugins/delete": "extensions",
+  "/tools": "integrations",
+  "/tools/:toolId/toggle": "integrations",
+  "/tools/:toolId/delete": "integrations",
+  "/marketplaces": "integrations",
+  "/marketplaces/delete": "integrations",
+  "/credential-routes": "environment",
+  "/credential-routes/:routeId/update": "environment",
+  "/credential-routes/:routeId/delete": "environment",
+  "/mcp-servers": "integrations",
+  "/mcp-servers/probe": "integrations",
+  "/mcp-servers/:serverId/oauth/start": "integrations",
+  "/mcp-servers/:serverId/oauth/disconnect": "integrations",
+  "/mcp-servers/:serverId/update": "integrations",
+  "/mcp-servers/:serverId/toggle": "integrations",
+  "/mcp-servers/:serverId/delete": "integrations",
+  "/plugins": "integrations",
+  "/plugins/delete": "integrations",
   "/tokens": "access",
   "/tokens/:tokenId/revoke": "access",
   "/sync-manifest": "general",
@@ -1318,7 +1673,7 @@ export const AGENT_POST_SECTIONS: Readonly<Record<string, AgentSection>> = {
  * restrictSlackToMembers) and Agent Policy (configuration section).
  */
 export function settingsRedirectSection(formData: FormData): AgentSection {
-  return formData.has("restrictSlackToMembers") ? "access" : "configuration";
+  return formData.has("restrictSlackToMembers") ? "access" : "policy";
 }
 
 /**
@@ -1348,9 +1703,13 @@ function stripManagementControls(html: string): string {
 
 export interface RenderAgentDetailPageOptionsTemplate {
   detached: boolean;
+  /** Winning template layer per (kind, key); absent labels by stored source. */
+  layerOf?: TemplateLayerLookup;
 }
 
 export interface RenderAgentDetailPageOptions {
+  /** Anthropic federation is enabled: the Runtime card hides the Claude credential fields. */
+  anthropicFederationEnabled?: boolean;
   /**
    * The agent's primary AgentGitHubApp row (multi-github-apps 1.5). When
    * present it, not the env keys, decides whether the agent has an App and
@@ -1365,6 +1724,11 @@ export interface RenderAgentDetailPageOptions {
    * self-serve is enabled.
    */
   canManage?: boolean;
+  /**
+   * Render the Danger Zone (delete agent). Defaults to isAdmin; true only for
+   * platform admins and the account owner, never for agent members.
+   */
+  canAdminister?: boolean;
   error?: string;
   newToken?: string;
   successMsg?: string;
@@ -1383,9 +1747,20 @@ export interface RenderAgentDetailPageOptions {
    */
   extensionCardsHtml?: readonly string[];
   /**
-   * Pre-rendered extension card HTML for the "configuration" placement
-   * (AEP-3.2), rendered in order inside the Configuration group between
-   * Repos and Agent Policy. Absent or empty adds no card.
+   * Pre-rendered extension card HTML per section placement (admin-extension.ts
+   * AgentDetailCardPlacement), rendered in order at the end of that section's
+   * tab. Cards placed in the deprecated "configuration" placement arrive in
+   * `environment`. Absent or empty adds no card.
+   */
+  sectionCardsHtml?: Partial<
+    Record<
+      "environment" | "integrations" | "access" | "policy",
+      readonly string[]
+    >
+  >;
+  /**
+   * @deprecated Use `sectionCardsHtml.environment`. Still rendered, after any
+   * `sectionCardsHtml.environment` cards, at the end of the environment section.
    */
   configurationCardsHtml?: readonly string[];
   /**
@@ -1405,6 +1780,17 @@ export interface RenderAgentDetailPageOptions {
   marketplaces?: MarketplaceItem[];
   /** The agent's MCP servers (masked); absent hides the MCP Servers card. */
   mcpServers?: McpServerItem[];
+  /** The agent's credential routes; absent hides the Credential routes card. */
+  credentialRoutes?: CredentialRouteItem[];
+  /** Controls and inline error of the Credential routes card. */
+  credentialRoutesCard?: CredentialRoutesCardOptions;
+  /** Services card (AENV-2.4); absent hides it. */
+  servicesCard?: AgentServicesCardOptions;
+  /**
+   * CFGUX-13.2: links from the cards to the page that governs the setting,
+   * built only for viewers who can configure the account; absent shows none.
+   */
+  settingLinks?: AgentSettingLinks;
   /** OAuth probe/connect options for the MCP Servers card. */
   mcpCard?: McpCardOptions;
   /**
@@ -1431,6 +1817,12 @@ export interface RenderAgentDetailPageOptions {
    */
   slackConfigTokenWorkspaceMismatch?: boolean;
   /**
+   * Names stored in the agent's runtime-only credential record (no values).
+   * A connect action whose env key is here counts as connected, the same as
+   * an env bundle key.
+   */
+  runtimeCredentialNames?: readonly string[];
+  /**
    * IRM-1.4: every repo (owner/repo) on the agent App's installation, when it
    * could be listed. Absent means unknown: no coverage warning is shown.
    */
@@ -1450,20 +1842,51 @@ export interface RenderAgentDetailPageOptions {
    * reset controls.
    */
   template?: RenderAgentDetailPageOptionsTemplate;
-  /** Allowlisted settings whose agent value differs from the template's. */
+  /**
+   * Each template setting classified against the agent
+   * (apply/leave/adopt/unchanged). An entry without `action` counts as
+   * apply, so callers built before the three-way classification keep working.
+   */
   templateSettingDrift?: TemplateSettingDrift[];
 }
 
-/** One agent setting whose value differs from its resolved template's. */
+/** A template setting on the agent page; a missing `action` means apply. */
 export interface TemplateSettingDrift {
-  key: TemplateSettingKey;
-  agentValue: boolean;
-  templateValue: boolean;
+  key: string;
+  action?: TemplateSettingClassification["action"];
+  agentValue: unknown;
+  templateValue: unknown;
+}
+
+export type { TemplateSettingClassification };
+
+/** A setting value for display: on/off for booleans, else its JSON text. */
+function formatSettingValue(v: unknown): string {
+  // CFGUX-8.6: a services map shows as its service names, not its JSON.
+  if (v !== null && typeof v === "object" && !Array.isArray(v)) {
+    const names = Object.keys(v);
+    return names.length > 0 ? names.join(", ") : "none";
+  }
+  // CFGUX-10.1: an allowlist shows as its logins.
+  if (Array.isArray(v)) return v.length > 0 ? v.join(", ") : "none";
+  return typeof v === "boolean" ? (v ? "on" : "off") : JSON.stringify(v);
 }
 
 /** Label shown beside a template-settable agent field (agent and templates pages). */
 export const TEMPLATE_SETTING_LABELS: Record<TemplateSettingKey, string> = {
   restrictSlackToMembers: "Restrict Slack to members",
+  reviewOnRequest: "Review on request",
+  autoPostReviews: "Auto-post reviews",
+  allowSelfReview: "Allow self-review",
+  cleanupMergedWorktrees: "Cleanup merged worktrees",
+  minConfidence: "Min confidence (0-100)",
+  maxFindings: "Max findings",
+  cleanupAfterDays: "Cleanup after days",
+  reviewRetentionDays: "Review retention days",
+  imageId: "Agent image",
+  services: "Services",
+  reviewAuthorAllowlist: "Review author allowlist",
+  patchAuthorAllowlist: "Patch author allowlist",
 };
 
 export function renderAgentDetailPage(
@@ -1509,12 +1932,23 @@ export function renderAgentDetailPage(
   // ATP-2.4: inherited/custom badge, per-item reset and agent-wide controls.
   const tpl = opts?.template;
   const agentPath = `/admin/agents/${escapeHtml(agent.id)}`;
-  const sourceBadge = (source: string | undefined): string =>
-    !tpl || (source !== "template" && source !== "custom")
-      ? ""
-      : source === "template"
-        ? ` <span class="badge badge-template" data-source="template">template</span>`
-        : ` <span class="badge badge-custom" data-source="custom">custom</span>`;
+  const sourceBadge = (
+    kind: string,
+    key: string | null | undefined,
+    source: string | undefined,
+    system = false,
+  ): string => {
+    if (!tpl) return "";
+    const label = sourceLabel({
+      source,
+      system,
+      layer: key ? tpl.layerOf?.(kind, key) : undefined,
+    });
+    if (!label) return "";
+    const cls =
+      label === SOURCE_LABEL_CUSTOM ? "badge-custom" : "badge-template";
+    return ` <span class="badge ${cls}" data-source="${label.toLowerCase()}">${label}</span>`;
+  };
   const resetForm = (
     source: string | undefined,
     kind: string,
@@ -1531,42 +1965,41 @@ export function renderAgentDetailPage(
     envResult && "sources" in envResult
       ? ((envResult as { sources?: Record<string, string> }).sources ?? {})
       : {};
-  const drift = tpl && !tpl.detached ? (opts?.templateSettingDrift ?? []) : [];
-  const onOff = (b: boolean) => (b ? "on" : "off");
+  const drift =
+    tpl && !tpl.detached
+      ? (opts?.templateSettingDrift ?? []).filter(
+          (d) => (d.action ?? "apply") === "apply",
+        )
+      : [];
   const settingDriftHtml =
     drift.length === 0
       ? ""
-      : `<div id="template-setting-drift" style="margin-top:12px">
-        <p style="font-size:13px;margin-bottom:8px">The template sets different values for: ${drift
+      : `<p id="template-setting-drift" style="font-size:13px;margin-top:12px">The template sets different values for: ${drift
           .map(
             (d) =>
-              `<strong>${escapeHtml(TEMPLATE_SETTING_LABELS[d.key])}</strong> (agent ${onOff(d.agentValue)}, template ${onOff(d.templateValue)})`,
+              `<strong>${escapeHtml(TEMPLATE_SETTING_LABELS[d.key as TemplateSettingKey])}</strong> (agent ${formatSettingValue(d.agentValue)}, template ${formatSettingValue(d.templateValue)})`,
           )
-          .join(
-            "; ",
-          )}. Template settings apply only when an agent is created; they are not synced automatically.</p>
-        <form method="POST" action="${agentPath}/template/apply-settings">
-          <button type="submit" class="btn btn-secondary">Apply template settings</button>
-        </form>
-      </div>`;
+          .join("; ")}. Sync with template applies them.</p>`;
+  const syncButton = `<a class="btn btn-primary" href="${agentPath}/template/sync">Sync with template</a>`;
   const templateCard = tpl
     ? `<div class="card" id="template">
       <div class="card-title">Agent template${renderHelpTip("template-following-detached", "template following and detached")}${renderHelpTip("template-row-source", "template row sources")}</div>
+      ${renderSettingLinks("template", opts?.settingLinks?.template)}
       ${
         tpl.detached
           ? `<p style="font-size:13px;margin-bottom:12px"><span class="badge badge-gray">Detached from template</span>
-        Template changes no longer reach this agent. Reattaching reconciles it against the template now; your custom rows are kept.</p>
-      <form method="POST" action="${agentPath}/template/reattach">
-        <button type="submit" class="btn btn-primary">Reattach to template</button>
+        Template changes no longer reach this agent. Sync with template applies them once and keeps it detached; your custom rows are kept.</p>
+      ${syncButton}
+      <form method="POST" action="${agentPath}/template/reattach" style="display:inline;margin-left:8px">
+        <button type="submit" class="btn btn-secondary">Follow template again</button>
       </form>`
           : `<p style="font-size:13px;margin-bottom:12px"><span class="badge badge-template">Following template</span>
-        Rows marked <em>template</em> are managed from Settings &gt; Templates; editing one makes it <em>custom</em>.</p>
-      <form method="POST" action="${agentPath}/template/detach" style="display:inline">
-        <button type="submit" class="btn btn-secondary">Detach from template</button>
-      </form>${settingDriftHtml}
-      <form method="POST" action="${agentPath}/template/reset" style="display:inline;margin-left:8px">
-        <button type="submit" class="btn btn-secondary" title="Drop every override of a key the template defines">Reset all to template</button>
-      </form>`
+        Rows marked <em>Template</em> or <em>Built-in</em> are managed from Settings &gt; Templates; editing one makes it <em>Custom</em>.</p>
+      ${syncButton}
+      <a class="btn btn-secondary" style="margin-left:8px" href="${agentPath}/template/reset" title="Drop every override of a key the template defines">Reset to template</a>
+      <form method="POST" action="${agentPath}/template/detach" style="display:inline;margin-left:8px">
+        <button type="submit" class="btn btn-secondary">Stop following template</button>
+      </form>${settingDriftHtml}`
       }
     </div>`
     : "";
@@ -1577,7 +2010,7 @@ export function renderAgentDetailPage(
       : Object.entries(envVars)
           .map(
             ([k]) => `<tr>
-      <td class="mono">${escapeHtml(k)}${secretKeySet.has(k) ? ' <span title="Secret">🔒</span>' : ""}${sourceBadge(envSources[k])}</td>
+      <td class="mono">${escapeHtml(k)}${secretKeySet.has(k) ? ' <span title="Secret">🔒</span>' : ""}${sourceBadge("env", k, envSources[k])}</td>
       <td class="mono" style="color:var(--vos-text-muted)">••••••••</td>
       <td>
         <form method="POST" action="/admin/agents/${escapeHtml(agent.id)}/envs/delete" style="display:inline">
@@ -1669,15 +2102,20 @@ export function renderAgentDetailPage(
       : `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px">
         ${items.join("\n        ")}
       </div>`;
+  // A key stored in the runtime credential record counts as set.
+  const connectEnv = withRuntimeCredentialNames(
+    envVars,
+    opts?.runtimeCredentialNames,
+  );
   const slackConnectActionsHtml = connectActionsDiv(
     slackConnectActionConfigs
-      .map((cfg) => renderConnectAction(envVars, cfg, hasGithubApp))
+      .map((cfg) => renderConnectAction(connectEnv, cfg, hasGithubApp))
       .filter(Boolean),
   );
   const githubConnectActionsHtml = connectActionsDiv(
     [
       ...githubConnectActionConfigs.map((cfg) =>
-        renderConnectAction(envVars, cfg, hasGithubApp),
+        renderConnectAction(connectEnv, cfg, hasGithubApp),
       ),
       renderAddAnotherOrgAction(agent.id, opts?.githubApp ?? null),
     ].filter(Boolean),
@@ -1818,7 +2256,7 @@ export function renderAgentDetailPage(
 
     return `<tr>
       <td class="mono">${escapeHtml(c.schedule)}</td>
-      <td style="max-width:280px;overflow-wrap:anywhere">${escapeHtml(c.name ? `${c.name}: ${c.prompt}` : c.prompt)}${renderCronHelpTip(c)}${sourceBadge(c.system ? undefined : c.source)}</td>
+      <td style="max-width:280px;overflow-wrap:anywhere">${escapeHtml(c.name ? `${c.name}: ${c.prompt}` : c.prompt)}${renderCronHelpTip(c)}${sourceBadge("cron", c.name, c.source, c.system)}</td>
       <td class="mono" style="font-size:11px;color:var(--vos-text-muted);max-width:170px;overflow:hidden;text-overflow:ellipsis">${c.preCheck ? escapeHtml(c.preCheck) : "—"}</td>
       <td>${c.channel ? escapeHtml(c.channel) : c.user ? escapeHtml(c.user) : "—"}</td>
       <td><span class="badge ${c.enabled ? "badge-green" : "badge-gray"}">${c.enabled ? "enabled" : "disabled"}</span></td>
@@ -1845,7 +2283,7 @@ export function renderAgentDetailPage(
       : tools
           .map(
             (t) => `<tr>
-      <td class="mono">${escapeHtml(t.pattern)}${sourceBadge(t.source)}</td>
+      <td class="mono">${escapeHtml(t.pattern)}${sourceBadge("tool", t.pattern, t.source)}</td>
       <td><span class="badge ${t.enabled ? "badge-green" : "badge-gray"}">${t.enabled ? "enabled" : "disabled"}</span></td>
       <td>${escapeHtml(new Date(t.createdAt).toLocaleDateString("en-US", { timeZone: timezone }))}</td>
       <td style="white-space:nowrap">
@@ -1888,7 +2326,7 @@ export function renderAgentDetailPage(
       : plugins
           .map(
             (p) => `<tr>
-      <td class="mono">${escapeHtml(p.name)}${sourceBadge(p.source)}</td>
+      <td class="mono">${escapeHtml(p.name)}${sourceBadge("plugin", p.name, p.source)}</td>
       <td class="mono">${p.version ? escapeHtml(p.version) : "latest"}</td>
       <td><span class="badge ${p.enabled ? "badge-green" : "badge-gray"}">${p.enabled ? "enabled" : "disabled"}</span></td>
       <td>${escapeHtml(new Date(p.createdAt).toLocaleDateString("en-US", { timeZone: timezone }))}</td>
@@ -1908,7 +2346,7 @@ export function renderAgentDetailPage(
     .map((m) => {
       const tombstone = m.enabled === false;
       return `<tr${tombstone ? ' data-disabled="true" style="opacity:.6"' : ""}>
-      <td class="mono">${escapeHtml(m.name)}${sourceBadge(m.rowSource)}</td>
+      <td class="mono">${escapeHtml(m.name)}${sourceBadge("marketplace", m.name, m.rowSource)}</td>
       <td class="mono">${escapeHtml(m.source)}</td>
       <td class="mono">${m.ref ? escapeHtml(m.ref) : "default"}</td>
       <td>${
@@ -1943,13 +2381,22 @@ export function renderAgentDetailPage(
     marketplaceRows + bakedMarketplaceRows ||
     `<tr><td colspan="5" class="empty-state">No marketplaces.</td></tr>`;
 
+  // CFGUX-10.2: Template when the email is in the applied list, Custom otherwise.
+  const memberSourceBadge = (email: string): string => {
+    if (!tpl) return "";
+    const source = memberSource(email, agent.templateApplied);
+    const label =
+      source === "template" ? SOURCE_LABEL_TEMPLATE : SOURCE_LABEL_CUSTOM;
+    const cls = source === "template" ? "badge-template" : "badge-custom";
+    return ` <span class="badge ${cls}" data-member-source="${source}" data-member="${escapeHtml(email)}">${label}</span>`;
+  };
   const memberRows =
     members.length === 0
       ? `<tr><td colspan="3" class="empty-state">No members yet.</td></tr>`
       : members
           .map(
             (m) => `<tr>
-      <td>${escapeHtml(m.email)}</td>
+      <td>${escapeHtml(m.email)}${memberSourceBadge(m.email)}</td>
       <td>${escapeHtml(new Date(m.createdAt).toLocaleDateString("en-US", { timeZone: timezone }))}</td>
       <td>
         <form method="POST" action="/admin/agents/${escapeHtml(agent.id)}/members/delete" style="display:inline">
@@ -2010,6 +2457,7 @@ export function renderAgentDetailPage(
   const envVarsSection = !agent.selfHosted
     ? `<div class="card" id="env-vars">
       <div class="card-title">Env Vars</div>
+      ${renderSettingLinks("envTemplate", opts?.settingLinks?.envTemplate)}
       ${
         agent.missingRequiredEnv.length > 0
           ? `<div class="alert alert-warning">
@@ -2110,6 +2558,16 @@ export function renderAgentDetailPage(
       ? uncoveredRepos(agent.repos, opts.installationRepos)
       : [],
   );
+  // CFGUX-8.4: Template when the repo is in the applied list, Custom otherwise.
+  // Shown only where agent templates are available.
+  const repoSourceBadge = (repo: string): string => {
+    if (!tpl) return "";
+    const source = repoSource(repo, agent.templateApplied);
+    const label =
+      source === "template" ? SOURCE_LABEL_TEMPLATE : SOURCE_LABEL_CUSTOM;
+    const cls = source === "template" ? "badge-template" : "badge-custom";
+    return ` <span class="badge ${cls}" data-repo-source="${source}" data-repo="${escapeHtml(repo)}">${label}</span>`;
+  };
   const reposSection = `<div class="card" id="agent-repos">
       <div class="card-title">Repos${renderHelpTip("repo-uncovered", "repos not on the installation")}</div>
       <form method="POST" action="/admin/agents/${escapeHtml(agent.id)}/repos/add" style="margin-bottom:16px">
@@ -2136,7 +2594,7 @@ export function renderAgentDetailPage(
                 : agent.repos
                     .map(
                       (repo) => `<tr>
-            <td class="mono">${escapeHtml(repo)}${uncovered.has(repo) ? renderUncoveredBadge() : ""}</td>
+            <td class="mono">${escapeHtml(repo)}${repoSourceBadge(repo)}${uncovered.has(repo) ? renderUncoveredBadge() : ""}</td>
             <td>${
               repoRemovalCheckEnabled
                 ? `<button type="button" class="btn btn-danger repo-removal-preview-btn" style="font-size:11px;padding:3px 8px" data-repo="${escapeHtml(repo)}" data-url="/admin/agents/${escapeHtml(agent.id)}/repos/removal-confirm?repo=${encodeURIComponent(repo)}">Remove</button>`
@@ -2161,8 +2619,38 @@ export function renderAgentDetailPage(
       ${isAdmin && repoRemovalCheckReason ? `<div class="alert alert-warning" data-reason="repo-removal-check-disabled" style="margin-top:12px">Repo-removal check disabled: ${escapeHtml(repoRemovalCheckReason)}</div>` : ""}
     </div>`;
 
+  // CFGUX-8.3: Template when the field still equals the value the template last
+  // applied to it, Custom otherwise (also when no value was ever applied).
+  // Shown only where agent templates are available.
+  const policySourceBadge = (key: TemplateSettingKey): string => {
+    if (!tpl) return "";
+    const record =
+      agent.templateApplied &&
+      typeof agent.templateApplied === "object" &&
+      !Array.isArray(agent.templateApplied)
+        ? (agent.templateApplied as Record<string, unknown>)
+        : {};
+    const field = getTemplateField(key);
+    const recorded = record[key];
+    const isTemplate =
+      field !== undefined &&
+      recorded !== undefined &&
+      templateValuesEqual(
+        field.read({
+          ...(agent as unknown as Record<string, unknown>),
+          // The page view model names the review list `authorAllowlist`.
+          reviewAuthorAllowlist: agent.authorAllowlist,
+        }),
+        recorded,
+      );
+    const label = isTemplate ? SOURCE_LABEL_TEMPLATE : SOURCE_LABEL_CUSTOM;
+    const cls = isTemplate ? "badge-template" : "badge-custom";
+    return ` <span class="badge ${cls}" data-policy-source="${label.toLowerCase()}" data-policy-field="${key}">${label}</span>`;
+  };
+
   const authorAllowlistReviewSection = `<div class="card">
-      <div class="card-title">Author allowlist (review)</div>
+      <div class="card-title">Author allowlist (review)${policySourceBadge("reviewAuthorAllowlist")}</div>
+      ${renderInlineHelp("review-author-allowlist", "font-size:12px;color:var(--vos-text-muted);margin:0 0 12px")}
       <form method="POST" action="/admin/agents/${escapeHtml(agent.id)}/review-author-allowlist/add" style="margin-bottom:16px">
         <div class="form-row">
           <div class="form-group" style="flex:1">
@@ -2203,7 +2691,8 @@ export function renderAgentDetailPage(
     </div>`;
 
   const authorAllowlistPatchSection = `<div class="card">
-      <div class="card-title">Author allowlist (patch)</div>
+      <div class="card-title">Author allowlist (patch)${policySourceBadge("patchAuthorAllowlist")}</div>
+      ${renderInlineHelp("patch-author-allowlist", "font-size:12px;color:var(--vos-text-muted);margin:0 0 12px")}
       <form method="POST" action="/admin/agents/${escapeHtml(agent.id)}/patch-author-allowlist/add" style="margin-bottom:16px">
         <div class="form-row">
           <div class="form-group" style="flex:1">
@@ -2244,10 +2733,12 @@ export function renderAgentDetailPage(
     </div>`;
 
   const canManage = opts?.canManage ?? isAdmin;
+  const canAdminister = opts?.canAdminister ?? isAdmin;
 
   const slackSection = canManage
     ? `<div class="card">
       <div class="card-title">Slack</div>
+      ${renderSettingLinks("slack", opts?.settingLinks?.slack)}
       ${slackConnectActionsHtml}
       <form method="POST" action="/admin/agents/${escapeHtml(agent.id)}/settings">
         <div class="form-group" style="display:flex;align-items:center;gap:6px">
@@ -2268,10 +2759,7 @@ export function renderAgentDetailPage(
           <input type="hidden" name="restrictSlackToMembers" value="false" />
           <label class="form-label" for="restrictSlackToMembers" style="margin-bottom:0">${TEMPLATE_SETTING_LABELS.restrictSlackToMembers}</label>${renderHelpTip("restrict-slack-to-members", TEMPLATE_SETTING_LABELS.restrictSlackToMembers)}
         </div>
-        <p style="font-size:12px;color:var(--vos-text-muted);margin:4px 0 12px">
-          When enabled, only AgentMember emails may message this agent over Slack. If the agent has no
-          members yet, enabling this will block all Slack senders.
-        </p>
+        ${renderInlineHelp("restrict-slack-to-members", "font-size:12px;color:var(--vos-text-muted);margin:4px 0 12px")}
         <button type="submit" class="btn btn-primary">Save</button>
       </form>
     </div>`
@@ -2360,8 +2848,59 @@ export function renderAgentDetailPage(
       </div>
     </div>`;
 
-  const toolsSection = `<div class="card">
+  const codexWarning = codexToolRuleWarning(envVars, tools);
+  const runtimeValue = AGENT_RUNTIMES.includes(envVars[RUNTIME_ENV_KEY] ?? "")
+    ? (envVars[RUNTIME_ENV_KEY] as string)
+    : "claude";
+  // The selector shows its runtime's group and tucks the others away.
+  const runtimeGroupToggle =
+    "var v=this.value;document.querySelectorAll('[data-runtime-group]').forEach(function(g){g.style.display=g.getAttribute('data-runtime-group')===v?'':'none'})";
+  const runtimeFieldForm = (view: RuntimeFieldView): string => `
+      <form method="POST" action="/admin/agents/${escapeHtml(agent.id)}/envs" style="margin-bottom:8px">
+        <input type="hidden" name="key" value="${escapeHtml(view.field.key)}" />
+        <input type="hidden" name="secret" value="${view.field.secret}" />
+        <div class="form-row">
+          <div class="form-group" style="flex:1">
+            <label class="form-label" for="${view.field.inputId}">${escapeHtml(view.field.label)}</label>
+            ${
+              view.field.secret
+                ? `<input id="${view.field.inputId}" name="value" type="password" class="form-input" autocomplete="off" placeholder="${escapeHtml(view.placeholder)}" required />`
+                : `<input id="${view.field.inputId}" name="value" type="text" class="form-input" value="${escapeHtml(view.value)}" placeholder="${escapeHtml(view.placeholder)}" required />`
+            }
+          </div>
+          <button type="submit" class="btn btn-primary">Save</button>
+        </div>
+      </form>`;
+  const runtimeGroups = RUNTIME_DEFINITIONS.map((def) => {
+    const views = runtimeFieldViews(def.id, envVars, {
+      anthropicFederationEnabled: opts?.anthropicFederationEnabled,
+    });
+    return `<div id="runtime-fields-${def.id}" data-runtime-group="${def.id}" style="display:${def.id === runtimeValue ? "" : "none"}">${views.map(runtimeFieldForm).join("")}
+      </div>`;
+  }).join("\n      ");
+  const runtimeSection = agent.selfHosted
+    ? ""
+    : `<div class="card" id="agent-runtime">
+      <div class="card-title">Runtime</div>
+      <form method="POST" action="/admin/agents/${escapeHtml(agent.id)}/envs" style="margin-bottom:8px">
+        <input type="hidden" name="key" value="${RUNTIME_ENV_KEY}" />
+        <input type="hidden" name="secret" value="false" />
+        <div class="form-row">
+          <div class="form-group">
+            <label class="form-label" for="agent-runtime-select">Runtime</label>
+            <select id="agent-runtime-select" name="value" class="form-input" onchange="${runtimeGroupToggle}">
+              ${AGENT_RUNTIMES.map((r) => `<option value="${r}"${r === runtimeValue ? " selected" : ""}>${r}</option>`).join("")}
+            </select>
+          </div>
+          <button type="submit" class="btn btn-primary">Save</button>
+        </div>
+      </form>
+      ${runtimeGroups}
+    </div>`;
+
+  const toolsSection = `${runtimeSection}<div class="card">
       <div class="card-title">Tools</div>
+      ${codexWarning ? `<div class="alert alert-warning" id="codex-tool-rule-warning">${escapeHtml(codexWarning)}</div>` : ""}
       <form method="POST" action="/admin/agents/${escapeHtml(agent.id)}/tools" style="margin-bottom:16px">
         <div class="form-row">
           <div class="form-group" style="flex:1">
@@ -2422,8 +2961,19 @@ export function renderAgentDetailPage(
       ...bakedMarketplaces,
     ]),
   ];
+  // Plugin rows are runtime-neutral: whichever runtime is active installs the
+  // same rows. A non-default runtime gets a caveat that its installs may differ.
+  const runtimeLabel =
+    RUNTIME_DEFINITIONS.find((r) => r.id === runtimeValue)?.label ??
+    runtimeValue;
+  const pluginRuntimeCaveat =
+    runtimeValue === "claude"
+      ? ""
+      : `<p data-plugin-runtime-caveat="${escapeHtml(runtimeValue)}" style="color:var(--vos-text-muted);font-size:12px;margin:0 0 8px">This agent runs on ${escapeHtml(runtimeLabel)}. These plugins are installed through the ${escapeHtml(runtimeLabel)} CLI and need a ${escapeHtml(runtimeLabel)} build in their marketplace; check /health for the installed versions.</p>
+      `;
   const pluginsSection = `<div class="card">
       <div class="card-title">Plugins${renderHelpTip("plugins", "plugins")}</div>
+      ${pluginRuntimeCaveat}
       <div class="data-table-wrapper">
         <table class="data-table" id="plugins-table">
           <thead>
@@ -2486,34 +3036,57 @@ export function renderAgentDetailPage(
   // are user data (owner email) or provider IDs, so every one is escaped.
   const identityPlaceholder =
     '<span style="color:var(--vos-text-faint)">—</span>';
+  // The Anthropic identity rows are platform plumbing: platform admins only.
   const identityRow = (
     label: string,
     value: string | null | undefined,
     mono: boolean,
   ): string =>
     `<tr><td style="color:var(--vos-text-muted);width:200px">${label}</td><td${mono ? ' class="mono"' : ""}>${value ? escapeHtml(value) : identityPlaceholder}</td></tr>`;
+  const adminIdentityRows = isAdmin
+    ? [
+        identityRow(
+          "Anthropic identity name",
+          agent.anthropicIdentityName,
+          true,
+        ),
+        identityRow(
+          "Service account ID",
+          agent.anthropicServiceAccountId,
+          true,
+        ),
+        identityRow(
+          "Federation rule ID",
+          agent.anthropicFederationRuleId,
+          true,
+        ),
+      ].join("\n        ")
+    : "";
   const identitySection = `<div class="card">
       <div class="card-title">Owner &amp; identities${renderHelpTip("owner-identities", "owner and identities")}</div>
       <table class="detail-table"><tbody>
         ${identityRow("Owner email", agent.ownerEmail, false)}
-        ${identityRow("Anthropic identity name", agent.anthropicIdentityName, true)}
-        ${identityRow("Service account ID", agent.anthropicServiceAccountId, true)}
-        ${identityRow("Federation rule ID", agent.anthropicFederationRuleId, true)}
+        ${adminIdentityRows}
         ${isAdmin ? renderGithubUsernameRow(agent.id, agent.githubUsername, usernameReason) : ""}
       </tbody></table>
     </div>`;
 
   // One GitHub card, always rendered for admins: connect actions, Sync (disabled
   // with its reason when the App is missing), the Apps list and add forms, and
-  // a link to the repo list on the Configuration tab.
-  const reposLinkHtml = `<div style="margin-top:16px"><a id="github-repos-link" href="${escapeHtml(agentSectionPath(agent.id, "configuration"))}#agent-repos">Manage this agent's repos on the Configuration tab</a></div>`;
+  // a link to the repo list on the Environment & repos tab.
+  const reposLinkHtml = `<div style="margin-top:16px"><a id="github-repos-link" href="${escapeHtml(agentSectionPath(agent.id, "environment"))}#agent-repos">Manage this agent's repos on the Environment &amp; repos tab</a></div>`;
   const githubCardBody = isAdmin
     ? `${githubConnectActionsHtml}${renderGithubSyncCard(agent.id, { hasAppId: hasGithubApp, githubUsername: agent.githubUsername, ...(appsState === "both" ? {} : { appsState }) })}${renderGithubAppsCard(agent.id, opts?.githubApps ?? [], opts?.githubInstallations ?? [], appsState)}${reposLinkHtml}`
     : githubConnectActionsHtml;
+  const githubLinkHtml = renderSettingLinks(
+    "githubEnterprise",
+    opts?.settingLinks?.githubEnterprise,
+  );
   const githubSection =
-    canManage && githubCardBody.trim() !== ""
+    canManage && (githubCardBody.trim() !== "" || githubLinkHtml !== "")
       ? `<div class="card">
       <div class="card-title">GitHub</div>
+      ${githubLinkHtml}
       ${githubCardBody}
     </div>`
       : "";
@@ -2533,9 +3106,7 @@ export function renderAgentDetailPage(
           <input type="hidden" name="signedCommits" value="false" />
           <label class="form-label" for="signedCommits" style="margin-bottom:0">Signed commits</label>
         </div>
-        <p style="font-size:12px;color:var(--vos-text-muted);margin:4px 0 12px">
-          Commits are made through the GitHub API so they show Verified. Executable bits and symlinks need the per-call bypass.
-        </p>`
+        ${renderInlineHelp("policy-signed-commits", "font-size:12px;color:var(--vos-text-muted);margin:4px 0 12px")}`
     : "";
 
   const agentPolicySection = `<div class="card">
@@ -2552,11 +3123,9 @@ export function renderAgentDetailPage(
           <!-- Hidden "false" fallback so an unchecked box still submits a
                value (see the Slack card's checkbox above for why). -->
           <input type="hidden" name="autoPostReviews" value="false" />
-          <label class="form-label" for="autoPostReviews" style="margin-bottom:0">Auto-post reviews</label>
+          <label class="form-label" for="autoPostReviews" style="margin-bottom:0">${TEMPLATE_SETTING_LABELS.autoPostReviews}</label>${policySourceBadge("autoPostReviews")}
         </div>
-        <p style="font-size:12px;color:var(--vos-text-muted);margin:4px 0 12px">
-          Off stages reviews to state/reviews/ + Slack notify instead of posting directly to GitHub.
-        </p>
+        ${renderInlineHelp("policy-auto-post-reviews", "font-size:12px;color:var(--vos-text-muted);margin:4px 0 12px")}
         <div class="form-group" style="display:flex;align-items:center;gap:6px">
           <input
             id="allowSelfReview"
@@ -2566,11 +3135,9 @@ export function renderAgentDetailPage(
             ${agent.allowSelfReview ? "checked" : ""}
           />
           <input type="hidden" name="allowSelfReview" value="false" />
-          <label class="form-label" for="allowSelfReview" style="margin-bottom:0">Allow self-review</label>
+          <label class="form-label" for="allowSelfReview" style="margin-bottom:0">${TEMPLATE_SETTING_LABELS.allowSelfReview}</label>${policySourceBadge("allowSelfReview")}
         </div>
-        <p style="font-size:12px;color:var(--vos-text-muted);margin:4px 0 12px">
-          Whether the agent may review its own open PRs.
-        </p>
+        ${renderInlineHelp("policy-allow-self-review", "font-size:12px;color:var(--vos-text-muted);margin:4px 0 12px")}
         <div class="form-group" style="display:flex;align-items:center;gap:6px">
           <input
             id="cleanupMergedWorktrees"
@@ -2580,32 +3147,47 @@ export function renderAgentDetailPage(
             ${agent.cleanupMergedWorktrees ? "checked" : ""}
           />
           <input type="hidden" name="cleanupMergedWorktrees" value="false" />
-          <label class="form-label" for="cleanupMergedWorktrees" style="margin-bottom:0">Cleanup merged worktrees</label>
+          <label class="form-label" for="cleanupMergedWorktrees" style="margin-bottom:0">${TEMPLATE_SETTING_LABELS.cleanupMergedWorktrees}</label>${policySourceBadge("cleanupMergedWorktrees")}
         </div>
-        <p style="font-size:12px;color:var(--vos-text-muted);margin:4px 0 12px">
-          Remove worktrees for merged PRs each cron cycle.
-        </p>
+        ${renderInlineHelp("policy-cleanup-merged-worktrees", "font-size:12px;color:var(--vos-text-muted);margin:4px 0 12px")}
+        <div class="form-group" style="display:flex;align-items:center;gap:6px">
+          <input
+            id="reviewOnRequest"
+            name="reviewOnRequest"
+            type="checkbox"
+            value="true"
+            ${agent.reviewOnRequest !== false ? "checked" : ""}
+          />
+          <input type="hidden" name="reviewOnRequest" value="false" />
+          <label class="form-label" for="reviewOnRequest" style="margin-bottom:0">${TEMPLATE_SETTING_LABELS.reviewOnRequest}</label>${policySourceBadge("reviewOnRequest")}
+        </div>
+        ${renderInlineHelp("policy-review-on-request", "font-size:12px;color:var(--vos-text-muted);margin:4px 0 12px")}
         <div class="form-group">
-          <label class="form-label" for="minConfidence">Min confidence (0-100)</label>
+          <label class="form-label" for="minConfidence">${TEMPLATE_SETTING_LABELS.minConfidence}${policySourceBadge("minConfidence")}</label>
           <input id="minConfidence" name="minConfidence" type="number" min="0" max="100" step="1" value="${agent.minConfidence}" class="form-input" />
-          <p style="font-size:12px;color:var(--vos-text-muted);margin-top:4px">Minimum finding confidence to surface in a review.</p>
+          ${renderInlineHelp("policy-min-confidence", "font-size:12px;color:var(--vos-text-muted);margin-top:4px")}
         </div>
         <div class="form-group">
-          <label class="form-label" for="maxFindings">Max findings</label>
+          <label class="form-label" for="maxFindings">${TEMPLATE_SETTING_LABELS.maxFindings}${policySourceBadge("maxFindings")}</label>
           <input id="maxFindings" name="maxFindings" type="number" min="1" step="1" value="${agent.maxFindings}" class="form-input" />
-          <p style="font-size:12px;color:var(--vos-text-muted);margin-top:4px">Max findings surfaced per review.</p>
+          ${renderInlineHelp("policy-max-findings", "font-size:12px;color:var(--vos-text-muted);margin-top:4px")}
         </div>
         <div class="form-group">
-          <label class="form-label" for="cleanupAfterDays">Cleanup after days</label>
+          <label class="form-label" for="cleanupAfterDays">${TEMPLATE_SETTING_LABELS.cleanupAfterDays}${policySourceBadge("cleanupAfterDays")}</label>
           <input id="cleanupAfterDays" name="cleanupAfterDays" type="number" value="${agent.cleanupAfterDays}" class="form-input" />
-          <p style="font-size:12px;color:var(--vos-text-muted);margin-top:4px">Remove worktrees older than N days even if the PR is still open.</p>
+          ${renderInlineHelp("policy-cleanup-after-days", "font-size:12px;color:var(--vos-text-muted);margin-top:4px")}
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="reviewRetentionDays">${TEMPLATE_SETTING_LABELS.reviewRetentionDays}${policySourceBadge("reviewRetentionDays")}</label>
+          <input id="reviewRetentionDays" name="reviewRetentionDays" type="number" min="0" max="3650" step="1" value="${agent.reviewRetentionDays ?? 30}" class="form-input" />
+          ${renderInlineHelp("policy-review-retention-days", "font-size:12px;color:var(--vos-text-muted);margin-top:4px")}
         </div>
         ${signedCommitsHtml}
         <button type="submit" class="btn btn-primary">Save</button>
       </form>
     </div>`;
 
-  const dangerZoneSection = canManage
+  const dangerZoneSection = canAdminister
     ? `<!-- Danger Zone -->
     <div class="settings-danger-zone">
       <div class="settings-section-title">Danger Zone</div>
@@ -2655,6 +3237,44 @@ export function renderAgentDetailPage(
     </div>
   </div>`;
 
+  // CFGUX-13.1: the Configured card, built only from data this page already has.
+  const configuredCardHtml = renderConfiguredCard(
+    buildConfiguredRows({
+      href: (s) => agentSectionPath(agent.id, s),
+      ...(tpl
+        ? {
+            template: {
+              detached: tpl.detached,
+              differingFields: drift.map(
+                (d) => TEMPLATE_SETTING_LABELS[d.key as TemplateSettingKey],
+              ),
+            },
+          }
+        : {}),
+      setupSteps: deriveAgentSetupSteps(
+        agent.id,
+        envVars,
+        opts?.githubApp,
+        opts?.runtimeCredentialNames,
+      ),
+      reposCount,
+      envCount: Object.keys(envVars).length,
+      missingRequiredEnv: agent.missingRequiredEnv,
+      imageId: agent.imageId ?? null,
+      servicesCount: agent.servicesCount ?? 0,
+      cronsActive: cronsActiveCount,
+      cronsTotal: topLevelCrons.length,
+      toolsCount: tools.length,
+      pluginsCount: plugins.length,
+      mcpServers: opts?.mcpServers ?? [],
+      mcpOAuthEnabled: !!opts?.mcpCard?.oauth,
+      membersCount,
+      reviewAllowlistSet: agent.authorAllowlist.length > 0,
+      patchAllowlistSet: (agent.patchAuthorAllowlist ?? []).length > 0,
+    }),
+    escapeHtml,
+  );
+
   const section = opts?.section ?? "general";
 
   const headerInfoHtml = `<div class="page-header">
@@ -2662,6 +3282,7 @@ export function renderAgentDetailPage(
         <a href="/admin/agents" style="font-size:13px;color:var(--vos-text-muted);text-decoration:none">← Agents</a>
         <div style="margin-top:4px">
           <span style="font-size:13px;color:var(--vos-text-muted)">Type: <span class="mono">${escapeHtml(agent.specialty)}</span></span>
+          <span data-agent-runtime style="font-size:13px;color:var(--vos-text-muted);margin-left:12px">Runtime: <span class="mono">${agent.selfHosted ? "self-hosted" : "in-cluster"}</span></span>
           ${agent.slackId ? `<span style="font-size:13px;color:var(--vos-text-muted)">Slack ID: <span class="mono">${escapeHtml(agent.slackId)}</span></span>` : ""}
           ${opts?.pageHelp ? `<span data-page-help="agent-detail" style="font-size:13px;color:var(--vos-text-muted);margin-left:12px">About this page ${renderPageHelpTip(opts.pageHelp, "agent-detail", "the agent page")}</span>` : ""}
         </div>
@@ -2691,17 +3312,28 @@ export function renderAgentDetailPage(
       }
     </div>`;
 
+  const sectionCards = (
+    key: "environment" | "integrations" | "access" | "policy",
+  ): string => (opts?.sectionCardsHtml?.[key] ?? []).join("");
+
   const rawSectionBodies: Record<AgentSection, string> = {
     general: `${headerInfoHtml}
     ${(opts?.extensionCardsHtml ?? []).join("\n    ")}
 
-    ${statStripHtml}
+    ${configuredCardHtml}${templateCard}${statStripHtml}
 
     ${dangerZoneSection}`,
     automation: cronJobsSection,
-    configuration: `${templateCard}${envVarsSection}${reposSection}${(opts?.configurationCardsHtml ?? []).join("")}${agentPolicySection}`,
-    access: `${identitySection}${canManage ? membersSection : ""}${authorAllowlistReviewSection}${authorAllowlistPatchSection}${slackSection}${githubSection}${tokensSection}`,
-    extensions: `${toolsSection}${pluginsSection}${marketplacesSection}${
+    environment: `${envVarsSection}${
+      opts?.credentialRoutes
+        ? renderCredentialRoutesCard(
+            opts.credentialRoutes,
+            isAdmin,
+            opts.credentialRoutesCard,
+          )
+        : ""
+    }${opts?.servicesCard ? renderAgentServicesCard(agent.id, opts.servicesCard) : ""}${reposSection}${sectionCards("environment")}${(opts?.configurationCardsHtml ?? []).join("")}`,
+    integrations: `${toolsSection}${pluginsSection}${marketplacesSection}${
       opts?.mcpServers
         ? renderMcpServersCard(
             agent.id,
@@ -2710,7 +3342,9 @@ export function renderAgentDetailPage(
             opts.mcpCard,
           )
         : ""
-    }`,
+    }${sectionCards("integrations")}`,
+    access: `${identitySection}${canManage ? membersSection : ""}${authorAllowlistReviewSection}${authorAllowlistPatchSection}${slackSection}${githubSection}${tokensSection}${sectionCards("access")}`,
+    policy: `${agentPolicySection}${sectionCards("policy")}`,
   };
 
   // Members use the agent but do not manage it: no POST form (add/remove/
@@ -3179,11 +3813,11 @@ const STALL_INDICATOR_CLASS = "chat-stall-indicator";
  * progressSeq has been unchanged for this long; ABSOLUTE_MAX_MS is the only
  * hard stop.
  */
-export const STALL_WARN_AFTER_MS = 120_000;
+export const STALL_WARN_AFTER_MS: number = 120_000;
 // 65min — mirrors DEFAULT_CLAIM_TTL_MS (Shipwright claim-ttl)
 // (DEFAULT_CLAUDE_TIMEOUT_MS 1hr + CLAIM_TTL_BUFFER_MS 5min). Inline JS can't
 // import the lib file, so the value is hardcoded here with this reference.
-export const ABSOLUTE_MAX_MS = 3_900_000;
+export const ABSOLUTE_MAX_MS: number = 3_900_000;
 
 /**
  * Module-level pure bubble renderer (hoisted out of renderChatThreadPage in

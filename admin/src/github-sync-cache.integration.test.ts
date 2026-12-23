@@ -28,10 +28,10 @@ const port: InstallationReposPort = {
   removeRepos: async () => {},
 };
 
-// A deployment-wide lookup App exists, so cached rows under the deployment key apply.
-const deploymentLookupApp = {
+// The agent's account has a lookup App, so its cached rows apply.
+const accountLookupApp = {
   get: async () =>
-    ({ accountId: null }) as unknown as GitHubEnterpriseAppMetadata,
+    ({ accountId: "acct-1" }) as unknown as GitHubEnterpriseAppMetadata,
   getPrivateKey: async () => null,
 };
 
@@ -39,7 +39,7 @@ function preview(cache: ReturnType<typeof freshCache>, now = new Date()) {
   const { prisma } = fakePrisma(REPOS, cache);
   const svc = createGithubSync({
     prisma,
-    appService: deploymentLookupApp,
+    appService: accountLookupApp,
     access: accessFor([]), // the live resolver must not be consulted
     installationRepos: port,
     now: () => now,
@@ -123,7 +123,7 @@ describe("installation list access detail", () => {
     const { prisma } = fakePrisma(REPOS, cache);
     const svc = createGithubInstallationRepos({
       prisma,
-      appService: deploymentLookupApp,
+      appService: accountLookupApp,
       access: accessFor([]),
       installationRepos: port,
     });
@@ -139,8 +139,8 @@ describe("installation list access detail", () => {
   });
 });
 
-// A null-account agent: the lookup App's crawl is filed under the deployment-wide key.
-describe("sync preview for a null-account agent over the real lookup read", () => {
+// The lookup App's crawl is filed under the agent's account key.
+describe("sync preview for an account agent over the real lookup read", () => {
   it("is not skipped and proposes the expected adds from a complete, fresh cache", async () => {
     const now = new Date();
     const pushable = ["acme/a", "acme/b"];
@@ -148,7 +148,7 @@ describe("sync preview for a null-account agent over the real lookup read", () =
     const { prisma, state } = fakePrisma(REPOS, cache);
     withLookupSnapshots(prisma, [
       {
-        accountId: "deployment",
+        accountId: "acct-1",
         appRef: "77",
         org: "acme",
         completedAt: new Date(now.getTime() - 1000),
@@ -160,7 +160,7 @@ describe("sync preview for a null-account agent over the real lookup read", () =
       appService: {
         get: async () =>
           ({
-            accountId: null,
+            accountId: "acct-1",
             appId: "77",
             updatedAt: now,
           }) as unknown as GitHubEnterpriseAppMetadata,
@@ -187,7 +187,7 @@ describe("sync preview for a null-account agent over the real lookup read", () =
       (q) => (q as { where: { appKind?: string } }).where.appKind === "lookup",
     );
     expect(lookupQueries).toMatchObject([
-      { where: { accountId: { in: ["deployment"] } } },
+      { where: { accountId: { in: ["acct-1"] } } },
     ]);
   });
 });
@@ -209,7 +209,7 @@ describe("sync preview with archived repos over the real lookup read", () => {
     const { prisma } = fakePrisma(["acme/a"], cache);
     withLookupSnapshots(prisma, [
       {
-        accountId: "deployment",
+        accountId: "acct-1",
         appRef: "77",
         org: "acme",
         completedAt: new Date(now.getTime() - 1000),
@@ -226,7 +226,7 @@ describe("sync preview with archived repos over the real lookup read", () => {
       appService: {
         get: async () =>
           ({
-            accountId: null,
+            accountId: "acct-1",
             appId: "77",
             updatedAt: now,
           }) as unknown as GitHubEnterpriseAppMetadata,

@@ -15,7 +15,7 @@ export interface paths {
         put?: never;
         /**
          * Reconcile all agents' K8s state
-         * @description Admin-only. Reconciles Kubernetes Deployment state against all managed (non-self-hosted) agents in the DB, returning the recreated/updated deployments plus any orphaned deployments or per-agent failures. In perAgent Anthropic identity mode it also creates the missing identity of each existing agent that has an owner and moves its Deployment off the shared ServiceAccount (`migrated`); agents with no owner are listed in `noOwner` and left alone. Pass `dryRun=true` to only report: nothing is created, saved or patched.
+         * @description Admin or `platform.ops` key (`platform.read` keys, agent tokens and non-admin sessions get 403). Fleet-wide: reconciles Kubernetes Deployment state against all managed (non-self-hosted) agents in the DB, returning the recreated/updated deployments plus any orphaned deployments or per-agent failures. In perAgent Anthropic identity mode it also creates the missing identity of each existing agent that has an owner and moves its Deployment off the shared ServiceAccount (`migrated`); agents with no owner are listed in `noOwner` and left alone. Pass `dryRun=true` to only report: nothing is created, saved or patched.
          */
         post: {
             parameters: {
@@ -183,7 +183,7 @@ export interface paths {
         };
         /**
          * Get an agent
-         * @description Admin-only. Returns the full agent record including `selfHosted`, `repos`, `reviewAuthorAllowlist`, `patchAuthorAllowlist`, `restrictSlackToMembers`, `specialty`, `accountId` (null for unassigned agents), and `missingRequiredEnv` — required env keys declared by the agent's type with no corresponding AgentEnv row yet (informational only).
+         * @description Admin or a `platform.read` / `platform.ops` key. Returns the full agent record including `selfHosted`, `repos`, `reviewAuthorAllowlist`, `patchAuthorAllowlist`, `restrictSlackToMembers`, `specialty`, `accountId`, and `missingRequiredEnv` — required env entries declared by the agent's type with no corresponding AgentEnv row yet (informational only); each entry is either an env key or an `A or B` any-of group (e.g. `CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY`) satisfied when any listed key is set.
          */
         get: {
             parameters: {
@@ -279,7 +279,7 @@ export interface paths {
         head?: never;
         /**
          * Update an agent
-         * @description Admin-only. Updates `selfHosted` (platform admin only to change — 403 otherwise; sending the current value is a no-op), `repos`, `reviewAuthorAllowlist`, `patchAuthorAllowlist`, `restrictSlackToMembers`, `slackId`, `trialExpiresAt`, `githubUsername` (platform admin only — 403 otherwise; `null` clears it; lower-cased on save; 422 for invalid GitHub login syntax; no GitHub call), `accountId` (platform admin only — 403 for session members; `null` clears it; reconciles the workload of in-cluster agents; does not move historical task-store rows), and/or `podServiceAccountName` (platform admin only — 403 otherwise; `null` clears it; 409 unless SHIPWRIGHT_K8S_AGENT_POD_SERVICE_ACCOUNT_ENABLED is on; 422 for agents with a per-agent federated identity; reconciles the workload so the pod is recreated under the new ServiceAccount). `specialty` (platform admin only — 403 otherwise; 422 when the type is unknown; a no-op when unchanged; otherwise persists the new type, reconciles the agent's system crons against it — system crons the new type does not declare are deleted, user crons survive — and reconciles the workload of in-cluster agents so the pod runs the image mapped to the new specialty). `trialExpiryWarnedAt` is not updatable via this route. `repos` here REPLACES the whole list; for incremental changes use `POST /agents/{id}/repos` (add) and `DELETE /agents/{id}/repos/{owner}/{name}` (remove). Returns the updated agent, including a `warning` field when `restrictSlackToMembers` is set true on an agent with zero members.
+         * @description Updates `services` (platform admins, agent members and the account owner — a `platform.ops` key gets 403; a compose-style YAML document, or `null` to clear; every image must be on the account allowlist and is stored pinned to its approved digest), `selfHosted` (platform admin only to change — 403 otherwise; sending the current value is a no-op), `repos`, `reviewAuthorAllowlist`, `patchAuthorAllowlist`, `restrictSlackToMembers`, `slackId`, `trialExpiresAt`, `githubUsername` (platform admin only — 403 otherwise; `null` clears it; lower-cased on save; 422 for invalid GitHub login syntax; no GitHub call), `accountId` (platform admin only — 403 for session members; reassigns the agent, it cannot be cleared; reconciles the workload of in-cluster agents; does not move historical task-store rows), `imageId` (platform admins, agent members and the account owner — a `platform.ops` key gets 403; an image of the agent's effective account or `null` to clear; 422 otherwise), and/or `podServiceAccountName` (platform admin only — 403 otherwise; `null` clears it; 409 unless SHIPWRIGHT_K8S_AGENT_POD_SERVICE_ACCOUNT_ENABLED is on; 422 for agents with a per-agent federated identity; reconciles the workload so the pod is recreated under the new ServiceAccount). `specialty` (platform admin only — 403 otherwise; 422 when the type is unknown; a no-op when unchanged; otherwise persists the new type, reconciles the agent's system crons against it — system crons the new type does not declare are deleted, user crons survive — and reconciles the workload of in-cluster agents so the pod runs the image mapped to the new specialty). `trialExpiryWarnedAt` is not updatable via this route. `repos` here REPLACES the whole list; for incremental changes use `POST /agents/{id}/repos` (add) and `DELETE /agents/{id}/repos/{owner}/{name}` (remove). Returns the updated agent, including a `warning` field when `restrictSlackToMembers` is set true on an agent with zero members.
          */
         patch: {
             parameters: {
@@ -341,8 +341,61 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description podServiceAccountName supplied for an agent with a per-agent federated identity, or `specialty` naming an unknown type */
+                /** @description podServiceAccountName supplied for an agent with a per-agent federated identity, `specialty` naming an unknown type, or a `services` block that is invalid or names an image not on the account allowlist (code image_not_allowlisted, with the image and an add_to_allowlist action) */
                 422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ServicesRejection"];
+                    };
+                };
+            };
+        };
+        trace?: never;
+    };
+    "/agents/{id}/images": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the images available to an agent
+         * @description Read-only. Lists the images registered for the agent's account (the ones `imageId` on PATCH /agents/{id} accepts). Follows the generic agent read rule: anyone with access to the agent. Never returns credentials.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Images of the agent's account */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AgentImageList"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Agent not found */
+                404: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -352,6 +405,81 @@ export interface paths {
                 };
             };
         };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agents/{id}/services/{service}/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reset one of the agent's services
+         * @description Platform admins, agent members and the account owner (same access as PATCH /agents/{id}). Restarts the service's pods (a rollout restart), discarding its ephemeral data, and returns the service's readiness as read right after the restart (typically not_ready until the new pod is up; poll GET /agents/{id} `serviceReadiness`). 404 when the agent or the service is not found; 503 when this deployment has no service pods.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                    service: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Service restarted */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ServiceReadiness"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Agent or service not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Service pods are not available */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/agents/{id}/repos": {
@@ -565,7 +693,7 @@ export interface paths {
         };
         /**
          * List all agents
-         * @description Admin-only. Returns every agent's `id`, `name`, `selfHosted`, and `specialty` — used for metrics name resolution. Optional `accountId` restricts the list to that account's agents; a non-admin caller naming an account other than its own gets 403.
+         * @description Admin or a `platform.read` / `platform.ops` key. Returns every agent's `id`, `name`, `selfHosted`, and `specialty` — used for metrics name resolution. Optional `accountId` restricts the list to that account's agents; a non-admin caller naming an account other than its own gets 403.
          */
         get: {
             parameters: {
@@ -687,7 +815,7 @@ export interface paths {
         put?: never;
         /**
          * Replace all env vars
-         * @description Bulk-replaces all env vars for the agent atomically. Values are stored encrypted (AES-256-GCM).
+         * @description Bulk-replaces all env vars for the agent atomically. Values are stored encrypted (AES-256-GCM). Runtime env keys: `SHIPWRIGHT_AGENT_RUNTIME` selects the runtime (`claude`, `codex`). Per runtime: `claude`: `ANTHROPIC_MODEL`, `ANTHROPIC_FALLBACK_MODEL`, `ANTHROPIC_EFFORT_LEVEL`, `ANTHROPIC_API_KEY` (secret), `CLAUDE_CODE_OAUTH_TOKEN` (secret); `codex`: `CODEX_MODEL`, `CODEX_API_KEY` (secret).
          */
         post: {
             parameters: {
@@ -729,7 +857,7 @@ export interface paths {
         head?: never;
         /**
          * Update specific env vars
-         * @description Updates only the specified keys, leaving other existing env vars untouched.
+         * @description Updates only the specified keys, leaving other existing env vars untouched. Runtime env keys: `SHIPWRIGHT_AGENT_RUNTIME` selects the runtime (`claude`, `codex`). Per runtime: `claude`: `ANTHROPIC_MODEL`, `ANTHROPIC_FALLBACK_MODEL`, `ANTHROPIC_EFFORT_LEVEL`, `ANTHROPIC_API_KEY` (secret), `CLAUDE_CODE_OAUTH_TOKEN` (secret); `codex`: `CODEX_MODEL`, `CODEX_API_KEY` (secret).
          */
         patch: {
             parameters: {
@@ -916,7 +1044,7 @@ export interface paths {
         put?: never;
         /**
          * Reconcile the agent against its template
-         * @description Applies the agent's merged template (specialty defaults, deployment/account layers) to its env, tools, plugins and crons in one transaction: adds missing items, updates template-sourced rows, removes orphans, and leaves custom rows and tombstones alone. A detached agent is left untouched (status `detached`). Called automatically on agent startup and when a template changes.
+         * @description Applies the agent's merged template (specialty defaults, deployment/account layers) to its env, tools, plugins, crons, MCP servers and custom credential routes in one transaction: adds missing items, updates template-sourced rows, removes orphans, and leaves custom rows and tombstones alone. A detached agent is left untouched (status `detached`). Called automatically on agent startup and when a template changes.
          */
         post: {
             parameters: {
@@ -2155,7 +2283,7 @@ export interface paths {
         put?: never;
         /**
          * Install a plugin
-         * @description Adds a Claude Code marketplace plugin for the agent.
+         * @description Adds a marketplace plugin for the agent. The same plugin rows are installed by whichever runtime (Claude Code or Codex) the agent runs.
          */
         post: {
             parameters: {
@@ -2831,6 +2959,87 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agents/{id}/mcp-servers/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Report MCP server backend status (runtime only)
+         * @description Runtime-only report from the agent's MCP proxy: each server's state (`connected`, `zero_tools`, `failed`, `needs_reconnect`) and, when connected, the tool names it advertises before the allowlist filter. Servers are matched by name; unknown names are ignored, and every other server of the agent loses its status. Read back as `backendStatus` on GET /agents/{id}/mcp-servers. Carries names only, never a setting or credential. Accepted only for the agent's own runtime-kind token: tools-kind tokens, other agents' tokens, admin keys and sessions get 403.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["PutMcpServerStatusBody"];
+                };
+            };
+            responses: {
+                /** @description Status stored */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["McpServerStatusReportResult"];
+                    };
+                };
+                /** @description Bad request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Not the agent's runtime-kind token */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Invalid state or server name */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description MCP server status not configured */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/agents/{id}/mcp-servers/{serverId}": {
         parameters: {
             query?: never;
@@ -2843,7 +3052,7 @@ export interface paths {
         post?: never;
         /**
          * Remove an MCP server
-         * @description Removes the server by id. 404 when the id does not exist or belongs to a different agent.
+         * @description Removes the server by id. A server added by the agent's template (`source` `template`) is kept as a disabled custom tombstone with its credentials cleared, so the template does not add it back. 404 when the id does not exist or belongs to a different agent.
          */
         delete: {
             parameters: {
@@ -2991,7 +3200,7 @@ export interface paths {
         };
         /**
          * List credential routes
-         * @description Returns the agent's credential routes by name. A literal credential is shown as `***`; its value is never returned.
+         * @description Returns the agent's credential routes by name. A literal credential is shown as `***`; its value is never returned. The platform route groups are on for every agent, with no operator step: the groups' routes (`api`: `task-store`, `admin`, `chat`; `git`: `git`, scoped to the agent's repos; `gh`: `gh`, on the GitHub API) are generated from code and listed with the id `platform:<name>`; they have no stored row (update and delete answer 404), and a stored route of the same name is left out.
          */
         get: {
             parameters: {
@@ -3115,7 +3324,7 @@ export interface paths {
         };
         /**
          * Resolve credential routes (runtime only)
-         * @description Returns the agent's enabled credential routes with decrypted credentials. Accepted only for the agent's own runtime-kind token: tools-kind tokens, other agents' tokens, admin keys and sessions get 403.
+         * @description Returns the agent's enabled credential routes with decrypted credentials, including the generated platform routes of its switched-on groups (same collision rule as the list). Accepted only for the agent's own runtime-kind token: tools-kind tokens, other agents' tokens, admin keys and sessions get 403.
          */
         get: {
             parameters: {
@@ -3177,7 +3386,7 @@ export interface paths {
         post?: never;
         /**
          * Remove a credential route
-         * @description Removes the route by id. 404 when the id does not exist or belongs to a different agent.
+         * @description Removes the route by id. A route added by the agent's template (`source` `template`) is kept as a disabled custom tombstone with its literal cleared, so the template does not add it back. 404 when the id does not exist or belongs to a different agent.
          */
         delete: {
             parameters: {
@@ -3231,7 +3440,7 @@ export interface paths {
         head?: never;
         /**
          * Update a credential route
-         * @description Partial update: omitted fields are unchanged. `credentialValue` rotates a stored literal and is never returned.
+         * @description Partial update: omitted fields are unchanged. `credentialValue` rotates a stored literal and is never returned. Editing a route added by the agent's template (`source` `template`) makes it `custom`, so the template no longer changes it.
          */
         patch: {
             parameters: {
@@ -3314,6 +3523,247 @@ export interface paths {
                 };
             };
         };
+        trace?: never;
+    };
+    "/agents/{id}/runtime-credentials": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List runtime credentials
+         * @description Returns the names of the agent's runtime-only credentials (the Slack bot and app tokens, the Groq and ElevenLabs API keys) with their update time. Values are never returned.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Stored runtime credential names */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AgentRuntimeCredentialsWrapper"];
+                    };
+                };
+                /** @description Runtime credentials not configured */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        /**
+         * Set runtime credentials
+         * @description Stores the given runtime-only credentials (other stored names are unchanged). Values are encrypted and never returned; the response lists names only. 422 on an unknown name or an empty value. Only a member of the agent, its account owner or an admin may call this (403 otherwise).
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["SetAgentRuntimeCredentialsBody"];
+                };
+            };
+            responses: {
+                /** @description Stored runtime credential names */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AgentRuntimeCredentialsWrapper"];
+                    };
+                };
+                /** @description Bad request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Only the agent owner or an admin */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Unknown name or empty value */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Runtime credentials not configured */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agents/{id}/runtime-credentials/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove a runtime credential
+         * @description Removes one runtime-only credential by name. 404 when it is not stored.
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                    name: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Runtime credential removed */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Only the agent owner or an admin */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Runtime credential not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Runtime credentials not configured */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agents/{id}/runtime-credentials/resolved": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Resolve runtime credentials (runtime only)
+         * @description Returns the agent's runtime-only credentials decrypted, by name. Accepted only for the agent's own runtime-kind token: tools-kind tokens, other agents' tokens, admin keys and sessions get 403.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Decrypted runtime credentials by name */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AgentRuntimeCredentialsResolvedWrapper"];
+                    };
+                };
+                /** @description Not a runtime-kind token */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Runtime credentials not configured */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/agents/{id}/mcp-oauth/probe": {
@@ -3721,7 +4171,7 @@ export interface paths {
         };
         /**
          * Get aggregated cron-run token stats
-         * @description Admin-only. Returns token usage and cost aggregated across all agents' cron runs, broken down by agent, cron, model, day, and pipeline phase. Optional `from`/`to` ISO datetime query params bound the range; optional `accountId` restricts the stats to that account's agents.
+         * @description Admin or a `platform.read` / `platform.ops` key. Returns token usage and cost aggregated across all agents' cron runs, broken down by agent, cron, model, day, and pipeline phase. Optional `from`/`to` ISO datetime query params bound the range; optional `accountId` restricts the stats to that account's agents.
          */
         get: {
             parameters: {
@@ -3782,7 +4232,7 @@ export interface paths {
         };
         /**
          * Get cron-run outcomes per phase and context fingerprint
-         * @description Admin-only. Returns, per (phase, contextFingerprint): run, completed, failed, and skipped counts, a skipReasons histogram, avg and p50 duration, avg turns, avg tool calls, and avg first-turn context tokens. Optional `from`/`to` ISO datetime query params bound the range on startedAt.
+         * @description Admin or a `platform.read` / `platform.ops` key. Returns, per (phase, contextFingerprint): run, completed, failed, and skipped counts, a skipReasons histogram, avg and p50 duration, avg turns, avg tool calls, and avg first-turn context tokens. Optional `from`/`to` ISO datetime query params bound the range on startedAt.
          */
         get: {
             parameters: {
@@ -3966,7 +4416,7 @@ export interface paths {
         };
         /**
          * Get aggregated chat token daily stats
-         * @description Admin-only. Returns Slack chat token usage aggregated across all agents, broken down by agent, model, and day. Optional `from`/`to` YYYY-MM-DD query params bound the range; optional `accountId` restricts the stats to that account's agents.
+         * @description Admin or a `platform.read` / `platform.ops` key. Returns Slack chat token usage aggregated across all agents, broken down by agent, model, and day. Optional `from`/`to` YYYY-MM-DD query params bound the range; optional `accountId` restricts the stats to that account's agents.
          */
         get: {
             parameters: {
@@ -4696,12 +5146,12 @@ export interface paths {
         };
         /**
          * GitHub Enterprise App status
-         * @description Admin-only. Metadata and key-set flag per role; never the key. Returns configured=false with null roles when nothing is set.
+         * @description Admin, or the owner of the account (browser session). Metadata and key-set flag per role; never the key. Returns configured=false with null roles when nothing is set.
          */
         get: {
             parameters: {
                 query?: {
-                    /** @description Account whose App pair to read/write. Omit for the deployment-wide pair. */
+                    /** @description Account whose App pair to read/write. Apps are per account with no deployment-wide pair: without it reads find nothing and writes are refused (422). */
                     accountId?: string;
                 };
                 header?: never;
@@ -4757,12 +5207,12 @@ export interface paths {
         get?: never;
         /**
          * Create or replace the App for a role
-         * @description Admin-only. Stores the App id, slug, enterprise slug (installer) and the encrypted private key, and resets validation state. 422 when SHIPWRIGHT_ENCRYPTION_KEY is not configured.
+         * @description Admin, or the owner of the account (browser session). Stores the App id, slug, enterprise slug (installer) and the encrypted private key, and resets validation state. 422 when SHIPWRIGHT_ENCRYPTION_KEY is not configured.
          */
         put: {
             parameters: {
                 query?: {
-                    /** @description Account whose App pair to read/write. Omit for the deployment-wide pair. */
+                    /** @description Account whose App pair to read/write. Apps are per account with no deployment-wide pair: without it reads find nothing and writes are refused (422). */
                     accountId?: string;
                 };
                 header?: never;
@@ -4827,12 +5277,12 @@ export interface paths {
         post?: never;
         /**
          * Remove the App for a role
-         * @description Admin-only. No-op when the role is not configured.
+         * @description Admin, or the owner of the account (browser session). No-op when the role is not configured.
          */
         delete: {
             parameters: {
                 query?: {
-                    /** @description Account whose App pair to read/write. Omit for the deployment-wide pair. */
+                    /** @description Account whose App pair to read/write. Apps are per account with no deployment-wide pair: without it reads find nothing and writes are refused (422). */
                     accountId?: string;
                 };
                 header?: never;
@@ -4886,7 +5336,7 @@ export interface paths {
         put?: never;
         /**
          * Request a refresh of the GitHub cache
-         * @description Admin-only. Marks the cached GitHub repo lists stale and clears retry waits so the background refresher works them next, then returns at once. It makes no GitHub call and does not wait for the refresher; reload the page to see progress. The refresher still honours its per-org lease and rate-limit window.
+         * @description Admin, or the owner of the account (browser session). Marks the cached GitHub repo lists stale and clears retry waits so the background refresher works them next, then returns at once. It makes no GitHub call and does not wait for the refresher; reload the page to see progress. The refresher still honours its per-org lease and rate-limit window.
          */
         post: {
             parameters: {
@@ -4957,12 +5407,12 @@ export interface paths {
         put?: never;
         /**
          * Validate the App for a role
-         * @description Admin-only. Authenticates as the App and checks the required permission (installer: enterprise_organization_installations write; lookup: metadata read). The outcome is persisted and returned; GitHub failures are reported as status=error with a generic message.
+         * @description Admin, or the owner of the account (browser session). Authenticates as the App and checks the required permission (installer: enterprise_organization_installations write; lookup: metadata read). The outcome is persisted and returned; GitHub failures are reported as status=error with a generic message.
          */
         post: {
             parameters: {
                 query?: {
-                    /** @description Account whose App pair to read/write. Omit for the deployment-wide pair. */
+                    /** @description Account whose App pair to read/write. Apps are per account with no deployment-wide pair: without it reads find nothing and writes are refused (422). */
                     accountId?: string;
                 };
                 header?: never;
@@ -5026,12 +5476,12 @@ export interface paths {
         };
         /**
          * List installable organizations
-         * @description Admin-only. Lists the enterprise's installable organizations, whether each has the lookup App installed, and (with agentId) whether each has that agent's App installed. Returns configured=false and no orgs when the installer App is not set.
+         * @description Admin, or the owner of the account (browser session). Lists the enterprise's installable organizations, whether each has the lookup App installed, and (with agentId) whether each has that agent's App installed. Returns configured=false and no orgs when the installer App is not set.
          */
         get: {
             parameters: {
                 query?: {
-                    /** @description Account whose App pair to read/write. Omit for the deployment-wide pair. */
+                    /** @description Account whose App pair to read/write. Apps are per account with no deployment-wide pair: without it reads find nothing and writes are refused (422). */
                     accountId?: string;
                     agentId?: string;
                     /** @description Which of the agent's GitHub Apps to report installed state for (App id or row id). Required with agentId when the agent has more than one App. */
@@ -5145,12 +5595,12 @@ export interface paths {
         put?: never;
         /**
          * Install an agent's App on an organization
-         * @description Admin-only. The App is chosen with `appId` (required, 422, when the agent has more than one App; 404 when the agent has no such App). Uses the App's stored client id when set; otherwise resolves the stored slug and looks the App up through the public GET /apps/{slug} to get its client id. Installs it on the org with the installer App. 422 for an agent with neither a stored client id nor a slug, and for a private App (not visible to the public lookup) with no stored client id; 409 when the installer App is not configured.
+         * @description Admin, or the owner of the account (browser session). The App is chosen with `appId` (required, 422, when the agent has more than one App; 404 when the agent has no such App). Uses the App's stored client id when set; otherwise resolves the stored slug and looks the App up through the public GET /apps/{slug} to get its client id. Installs it on the org with the installer App. 422 for an agent with neither a stored client id nor a slug, and for a private App (not visible to the public lookup) with no stored client id; 409 when the installer App is not configured.
          */
         post: {
             parameters: {
                 query?: {
-                    /** @description Account whose App pair to read/write. Omit for the deployment-wide pair. */
+                    /** @description Account whose App pair to read/write. Apps are per account with no deployment-wide pair: without it reads find nothing and writes are refused (422). */
                     accountId?: string;
                 };
                 header?: never;
@@ -5268,12 +5718,12 @@ export interface paths {
         };
         /**
          * Uninstall an agent's App from an organization
-         * @description Admin-only. Finds the named App's installation on the org (`appId` is required when the agent has several Apps; the agent's other Apps' installations are untouched; matched by client id, slug or app id) and deletes it with the installer App, removes that org's repos from the agent's repos, blocks the agent's open tasks and PRs on them (both skipped when another App of the agent is still installed on the org) through the open-work port (a port failure is a warning) and writes one audit row (uninstall:org). `preview=true` lists the repos and open work that would be affected and changes nothing. 404 when the App is not installed on the org; 422 when more than 10 repos would be removed without `confirmRemovals=true`; 502 (with a failed audit row) when GitHub refuses.
+         * @description Admin, or the owner of the account (browser session). Finds the named App's installation on the org (`appId` is required when the agent has several Apps; the agent's other Apps' installations are untouched; matched by client id, slug or app id) and deletes it with the installer App, removes that org's repos from the agent's repos, blocks the agent's open tasks and PRs on them (both skipped when another App of the agent is still installed on the org) through the open-work port (a port failure is a warning) and writes one audit row (uninstall:org). `preview=true` lists the repos and open work that would be affected and changes nothing. 404 when the App is not installed on the org; 422 when more than 10 repos would be removed without `confirmRemovals=true`; 502 (with a failed audit row) when GitHub refuses.
          */
         delete: {
             parameters: {
                 query: {
-                    /** @description Account whose App pair to read/write. Omit for the deployment-wide pair. */
+                    /** @description Account whose App pair to read/write. Apps are per account with no deployment-wide pair: without it reads find nothing and writes are refused (422). */
                     accountId?: string;
                     agentId: string;
                     /** @description Which of the agent's GitHub Apps to uninstall: the App's numeric id (or its AgentGitHubApp row id). Required when the agent has more than one App; defaults to the only App otherwise. */
@@ -5447,7 +5897,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description Forbidden (caller is not an account owner, or names another account / the deployment scope) */
+                /** @description Forbidden (caller is not an account owner, or names another account) */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -5469,7 +5919,7 @@ export interface paths {
         };
         /**
          * Create or replace an agent template
-         * @description Creates the template for the (accountId, specialty) scope, or replaces the items of the existing one (201 / 200). Account callers may only write their own account (403 otherwise); only platform admins write deployment-wide templates. 422 for an unknown specialty, a denylisted env key (per-agent credentials: Slack tokens, GH_TOKEN, Anthropic credentials, task-store URL/token), an invalid item payload, a cron item without a name key, a marketplace item with an invalid name, source or ref (same messages as POST /agents/:id/marketplaces), or a duplicate (kind, key). Env values are encrypted at rest; a secret env item sent as `"***"` keeps its stored value.
+         * @description Creates the template for the (accountId, specialty) scope, or replaces the items of the existing one (201 / 200). Account callers may only write their own account (403 otherwise); platform admins must name an account (templates are per account, there is no deployment-wide template). 422 for a missing or unknown account, an unknown specialty, a denylisted env key (per-agent credentials: Slack tokens, GH_TOKEN, Anthropic credentials, task-store URL/token), an invalid item payload, a cron item without a name key, a marketplace item with an invalid name, source or ref (same messages as POST /agents/:id/marketplaces), or a duplicate (kind, key). Env values are encrypted at rest; a secret env item sent as `"***"` keeps its stored value.
          */
         put: {
             parameters: {
@@ -5520,7 +5970,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description Forbidden (caller is not an account owner, or names another account / the deployment scope) */
+                /** @description Forbidden (caller is not an account owner, or names another account) */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -5596,7 +6046,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description Forbidden (caller is not an account owner, or names another account / the deployment scope) */
+                /** @description Forbidden (caller is not an account owner, or names another account) */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -5649,7 +6099,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description Forbidden (caller is not an account owner, or names another account / the deployment scope) */
+                /** @description Forbidden (caller is not an account owner, or names another account) */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -5728,7 +6178,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description Forbidden (caller is not an account owner, or names another account / the deployment scope) */
+                /** @description Forbidden (caller is not an account owner, or names another account) */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -5792,7 +6242,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description Forbidden (caller is not an account owner, or names another account / the deployment scope) */
+                /** @description Forbidden (caller is not an account owner, or names another account) */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -5973,7 +6423,7 @@ export interface paths {
         };
         /**
          * List admin audit events
-         * @description Platform-admin only (admin session or `*` key); platform readers, agent keys and tokens and member sessions get 403. Newest first, filtered by agentId, accountId, actorName, action, outcome and a createdAt range (from inclusive, to exclusive). Cursor pagination: pass the previous page's nextCursor as `cursor`; `limit` defaults to 50 and is capped at 200. An unknown query parameter or an invalid cursor is a 400. A read: it never writes an audit event.
+         * @description Platform admins (admin session or `*` key) and account owners (session). An owner only sees their own account: the account filter is forced to it and `accountId` is ignored. Platform readers, agent keys and tokens and member sessions get 403. Newest first, filtered by agentId, accountId, actorName, action, outcome and a createdAt range (from inclusive, to exclusive). Cursor pagination: pass the previous page's nextCursor as `cursor`; `limit` defaults to 50 and is capped at 200. An unknown query parameter or an invalid cursor is a 400. A read: it never writes an audit event.
          */
         get: {
             parameters: {
@@ -6025,7 +6475,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description Forbidden (not a platform admin) */
+                /** @description Forbidden (not a platform admin or account owner) */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -6039,6 +6489,972 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/accounts/{accountId}/registries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List an account's registries
+         * @description Admin, platform.read/platform.ops, or the account owner.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    accountId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Registries */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            registries: components["schemas"]["AccountRegistry"][];
+                        };
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Forbidden (not an admin, platform reader or owner of the account) */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        /**
+         * Add a registry to an account
+         * @description Admin or the account owner. The optional pull credential is encrypted at rest and never returned.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    accountId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["CreateAccountRegistryBody"];
+                };
+            };
+            responses: {
+                /** @description Registry created */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AccountRegistry"];
+                    };
+                };
+                /** @description Bad request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Forbidden (not an admin, platform reader or owner of the account) */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description A registry with that name exists */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/accounts/{accountId}/registries/{registryId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete a registry
+         * @description Admin or the account owner. Refused (409) while the registry has images.
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    accountId: string;
+                    registryId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Deleted */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Forbidden (not an admin, platform reader or owner of the account) */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Registry still has images */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/accounts/{accountId}/registries/{registryId}/credential": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Replace or clear a registry's pull credential
+         * @description Admin or the account owner. The credential is encrypted at rest and never returned; null clears it. Agents pick up the change on their next reconcile.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    accountId: string;
+                    registryId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["UpdateAccountRegistryCredentialBody"];
+                };
+            };
+            responses: {
+                /** @description Registry with its updated credential flag */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AccountRegistry"];
+                    };
+                };
+                /** @description Bad request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Forbidden (not an admin, platform reader or owner of the account) */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/accounts/{accountId}/images": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List an account's images
+         * @description Admin, platform.read/platform.ops, or the account owner.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    accountId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Images */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            images: components["schemas"]["AccountImage"][];
+                        };
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Forbidden (not an admin, platform reader or owner of the account) */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        /**
+         * Register an image
+         * @description Admin or the account owner. Resolves the tag to a digest through the registry client and stores the digest with the entered tag. The registry must be on the account's list (404 otherwise) and the repository under its prefix (422). Nothing is stored when resolution fails (422 for an unknown image or rejected credential, 502 when the registry is unreachable).
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    accountId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["RegisterAccountImageBody"];
+                };
+            };
+            responses: {
+                /** @description Image registered */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AccountImage"];
+                    };
+                };
+                /** @description Bad request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Forbidden (not an admin, platform reader or owner of the account) */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Image already registered */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Image could not be resolved */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Registry unavailable */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/accounts/{accountId}/images/{imageId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get an image
+         * @description Admin, platform.read/platform.ops, or the account owner.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    accountId: string;
+                    imageId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Image */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AccountImage"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Forbidden (not an admin, platform reader or owner of the account) */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        /**
+         * Delete an image
+         * @description Admin or the account owner. Refused (409) while an agent uses the image.
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    accountId: string;
+                    imageId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Deleted */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Forbidden (not an admin, platform reader or owner of the account) */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Image is assigned to an agent */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/accounts/{accountId}/images/{imageId}/re-resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Re-resolve an image's tag
+         * @description Admin, a platform.ops key or the account owner. Resolves the stored tag again and records the new digest, resolution time and platform base version (when readable). The stored image is unchanged when resolution fails.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    accountId: string;
+                    imageId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Image with the fresh digest */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AccountImage"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Forbidden (not an admin, platform reader or owner of the account) */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Image could not be resolved */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Registry unavailable */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/accounts/{accountId}/allowed-services": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the account's allowed service images
+         * @description Admin, platform.read/platform.ops or the account's owner (browser session). Each entry records the tag as entered and the digest it resolved to; services run at that digest.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    accountId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Allowlist entries */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AllowedServiceList"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        /**
+         * Add an allowed service image by reference
+         * @description Admin or the account's owner (browser session). Resolves the digest of registryId/repository:tag through the registry (the registry must already be on the account) and stores it with scanStatus not_scanned. 404 when the registry or image is not found, 409 for a duplicate (repository, digest), 422 for an unsupported registry, 502 when the registry fails.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    accountId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["AddAllowedServiceBody"];
+                };
+            };
+            responses: {
+                /** @description Entry added */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AllowedService"];
+                    };
+                };
+                /** @description Bad request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Registry or image not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Entry already on the allowlist */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Unsupported registry */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Registry request failed */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/accounts/{accountId}/allowed-services/suggestions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Suggest common service images
+         * @description Admin, platform.read/platform.ops or the account's owner (browser session). A static list of common images (Postgres, Redis, MySQL, MongoDB, RabbitMQ). Approves nothing and changes no state.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    accountId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Suggestions */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SuggestedServiceList"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/accounts/{accountId}/allowed-services/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove an allowed service image
+         * @description Admin or the account's owner (browser session). 409 when an agent's services still refer to the entry, naming the agents.
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    accountId: string;
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Entry removed */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Entry not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Entry in use by an agent */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
         options?: never;
         head?: never;
         patch?: never;
@@ -6164,7 +7580,7 @@ export interface components {
             restrictSlackToMembers: boolean;
             specialty: string;
             podServiceAccountName: string | null;
-            accountId: string | null;
+            accountId: string;
             /** Format: date-time */
             createdAt: string;
             /** Format: date-time */
@@ -6177,6 +7593,20 @@ export interface components {
             trialExpiryWarnedAt?: string | null;
             /** @example octocat */
             githubUsername?: string | null;
+            /** @example clx3ghi */
+            imageId?: string | null;
+            services?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * @example [
+             *       {
+             *         "service": "db",
+             *         "state": "ready"
+             *       }
+             *     ]
+             */
+            serviceReadiness?: components["schemas"]["ServiceReadiness"][];
             /**
              * @example [
              *       "example-marketplace",
@@ -6196,6 +7626,10 @@ export interface components {
             cleanupMergedWorktrees: boolean;
             /** @example 14 */
             cleanupAfterDays: number;
+            /** @example true */
+            reviewOnRequest: boolean;
+            /** @example 30 */
+            reviewRetentionDays: number;
             /** @example jane.doe@example.com */
             ownerEmail: string | null;
             /** @example shipwright-my-agent */
@@ -6204,6 +7638,50 @@ export interface components {
             anthropicServiceAccountId: string | null;
             /** @example fdrl_01XYZ */
             anthropicFederationRuleId: string | null;
+        };
+        ServiceReadiness: {
+            /** @example db */
+            service: string;
+            /** @enum {string} */
+            state: "ready" | "not_ready" | "missing";
+        };
+        AgentImageList: {
+            images: components["schemas"]["AgentImage"][];
+        };
+        AgentImage: {
+            id: string;
+            /** @example ghcr.io */
+            registryHost: string | null;
+            /** @example my-org/agent */
+            repository: string;
+            /** @example 1.2.3 */
+            tag: string;
+            digest: string | null;
+            /**
+             * @description `resolved` once the tag has been pinned to a digest.
+             * @enum {string}
+             */
+            digestState: "resolved" | "unresolved";
+            platformBaseVersion: string | null;
+        };
+        ServicesRejection: {
+            /** @example not found */
+            error: string;
+            /** @example image_not_allowlisted */
+            code?: string;
+            /** @example postgres:16 */
+            image?: string;
+            action?: {
+                /** @enum {string} */
+                type: "add_to_allowlist";
+                image: string;
+            };
+            errors?: {
+                code: string;
+                service?: string;
+                key?: string;
+                message: string;
+            }[];
         };
         PatchAgentBody: {
             /** @example U0AALR8M69X */
@@ -6232,8 +7710,19 @@ export interface components {
             patchAuthorAllowlist?: string[];
             /** @example false */
             restrictSlackToMembers?: boolean;
+            /**
+             * @example services:
+             *       db:
+             *         image: postgres:16
+             */
+            services?: string | null;
             /** @example acct_123 */
-            accountId?: string | null;
+            accountId?: string;
+            /**
+             * @description Account image to assign; null unassigns. Must belong to the agent's account.
+             * @example clx3ghi
+             */
+            imageId?: string | null;
             /** @example agent-pod-sa */
             podServiceAccountName?: string | null;
             /** @example octocat */
@@ -6255,6 +7744,10 @@ export interface components {
             cleanupMergedWorktrees?: boolean;
             /** @example 14 */
             cleanupAfterDays?: number;
+            /** @example true */
+            reviewOnRequest?: boolean;
+            /** @example 30 */
+            reviewRetentionDays?: number;
         };
         AddAgentReposBody: {
             /**
@@ -6323,6 +7816,13 @@ export interface components {
             restrictSlackToMembersRaw?: string;
             claudeCodeOauthToken?: string;
             anthropicApiKey?: string;
+            /**
+             * @example codex
+             * @enum {string}
+             */
+            agentRuntime?: "claude" | "codex";
+            codexApiKey?: string;
+            codexModel?: string;
             /** @example acct_123 */
             accountId?: string;
             /**
@@ -6335,6 +7835,10 @@ export interface components {
             };
             /** @example false */
             templateDetached?: boolean;
+            /** @example true */
+            reviewOnRequest?: boolean;
+            /** @example 30 */
+            reviewRetentionDays?: number;
         };
         Ok: {
             /** @enum {boolean} */
@@ -6473,6 +7977,26 @@ export interface components {
                     adopted: number;
                     deleted: number;
                 };
+                mcpServer?: {
+                    created: number;
+                    updated: number;
+                    adopted: number;
+                    deleted: number;
+                };
+                credentialRoute?: {
+                    created: number;
+                    updated: number;
+                    adopted: number;
+                    deleted: number;
+                };
+                phaseMethodology?: {
+                    created: number;
+                    updated: number;
+                    adopted: number;
+                    deleted: number;
+                    failed?: string;
+                    noop?: boolean;
+                };
             };
             systemCrons: {
                 created: number;
@@ -6481,19 +8005,25 @@ export interface components {
             };
             conflicts: {
                 /** @enum {string} */
-                kind: "env" | "tool" | "plugin" | "cron" | "marketplace" | "setting";
+                kind: "env" | "tool" | "plugin" | "cron" | "marketplace" | "setting" | "phaseMethodology" | "repo" | "member" | "mcpServer" | "credentialRoute";
                 key: string;
                 /** @enum {string} */
-                reason: "cron_name_conflict" | "invalid_cron_schedule" | "denylisted_env_key" | "marketplace_conflict";
+                reason: "cron_name_conflict" | "invalid_cron_schedule" | "denylisted_env_key" | "marketplace_conflict" | "phase_methodology_conflict" | "image_deleted" | "services_not_allowed" | "member_not_addable";
             }[];
             toolsEmptyGuarded: boolean;
+            /** @description Template items whose shared credential this run replaced on the agent (a rotation), by kind and key only; never a value. Absent when none. */
+            rotated?: {
+                /** @enum {string} */
+                kind: "env" | "tool" | "plugin" | "cron" | "marketplace" | "setting" | "phaseMethodology" | "repo" | "member" | "mcpServer" | "credentialRoute";
+                key: string;
+            }[];
         };
         TemplateDetachResult: {
             templateDetached: boolean;
         };
         ResetTemplateBody: {
             /** @enum {string} */
-            kind?: "env" | "tool" | "plugin" | "cron" | "marketplace" | "setting";
+            kind?: "env" | "tool" | "plugin" | "cron" | "marketplace" | "setting" | "phaseMethodology" | "repo" | "member" | "mcpServer" | "credentialRoute";
             key?: string;
         };
         ReconcileCronResult: {
@@ -6816,6 +8346,11 @@ export interface components {
              * @example 9103
              */
             invokeContextDelta?: number | null;
+            /**
+             * @description Model an Agent/Task dispatch requested via its `model` input. Null when no dispatch of this subagent type carried one, and for skill/root rows.
+             * @example haiku
+             */
+            model?: string | null;
         };
         ToolWrapper: {
             tool: components["schemas"]["AgentTool"];
@@ -7210,6 +8745,28 @@ export interface components {
                 rateLimitPerMin: number | null;
             } | null;
             /**
+             * @description `template`: written and tracked by the agent's template. `custom` (every other row, and a disabled tombstone of a deleted template row): never changed by the template. Editing a template row makes it custom.
+             * @enum {string}
+             */
+            source?: "template" | "custom";
+            /** @description The agent's MCP proxy's last report for this server (state and advertised tool names); null when there is none, including for a disabled server. Never carries a setting or credential. */
+            backendStatus?: {
+                state: components["schemas"]["McpServerBackendState"];
+                /**
+                 * @description Tool names the server advertises, before the allowlist filter. Empty unless `connected` or `zero_tools`.
+                 * @example [
+                 *       "read_file",
+                 *       "search"
+                 *     ]
+                 */
+                tools: string[];
+                /**
+                 * Format: date-time
+                 * @example 2026-01-01T00:00:00.000Z
+                 */
+                reportedAt: string;
+            } | null;
+            /**
              * Format: date-time
              * @example 2026-01-01T00:00:00.000Z
              */
@@ -7220,6 +8777,11 @@ export interface components {
              */
             updatedAt: string;
         };
+        /**
+         * @description `connected`: exposes at least one allowlisted tool. `zero_tools`: connected, but no advertised tool is allowlisted (a blank allowlist exposes none). `failed`: connecting or listing tools failed. `needs_reconnect`: the server answered 401 and re-resolving did not help.
+         * @enum {string}
+         */
+        McpServerBackendState: "connected" | "zero_tools" | "failed" | "needs_reconnect";
         AgentMcpServerWrapper: {
             server: components["schemas"]["AgentMcpServer"];
         };
@@ -7298,6 +8860,27 @@ export interface components {
             /** @description Max calls per minute (positive integer); null keeps the runtime default. */
             rateLimitPerMin: number | null;
         };
+        McpServerStatusReportResult: {
+            /**
+             * @description How many of the agent's servers the report matched.
+             * @example 1
+             */
+            updated: number;
+        };
+        PutMcpServerStatusBody: {
+            servers: {
+                /** @example files */
+                name: string;
+                state: components["schemas"]["McpServerBackendState"];
+                /**
+                 * @description Advertised tool names, before the allowlist filter. Malformed names are dropped, the list is capped at 500.
+                 * @example [
+                 *       "read_file"
+                 *     ]
+                 */
+                tools: string[];
+            }[];
+        };
         UpdateAgentMcpServerBody: {
             name?: string;
             /**
@@ -7341,8 +8924,8 @@ export interface components {
             /** @example https://api.example.com/ */
             upstream: string;
             /**
-             * @description `agent-env:KEY` (an agent env var), `github-app` (git and gh routes only) or `literal` (the value is sent in `credentialValue`).
-             * @example agent-env:WIDGETS_KEY
+             * @description `platform:slack-bot`, `platform:groq` or `platform:elevenlabs` (a platform-held runtime credential), `github-app` (git and gh routes only) or `literal` (the value is sent in `credentialValue`).
+             * @example literal
              */
             credentialSource: string;
             /**
@@ -7352,6 +8935,11 @@ export interface components {
             credentialValue: string | null;
             policy: components["schemas"]["CredentialRoutePolicy"];
             enabled: boolean;
+            /**
+             * @description Stored routes only. `template`: written and tracked by the agent's template. `custom` (every other stored route, and a disabled tombstone of a deleted template route): never changed by the template. Editing a template route makes it custom. Absent on generated platform routes.
+             * @enum {string}
+             */
+            source?: "template" | "custom";
             /**
              * Format: date-time
              * @example 2026-01-01T00:00:00.000Z
@@ -7378,9 +8966,16 @@ export interface components {
              *     ]
              */
             paths: string[];
+            /** @description Additive method/path pairs allowed on top of `methods x paths`. When given, `methods` and `paths` may be empty. */
+            rules?: {
+                method: string;
+                path: string;
+            }[];
         };
         AgentCredentialRouteWrapper: {
             route: components["schemas"]["AgentCredentialRoute"];
+            /** @description Present only when the write needs attention. */
+            warnings?: string[];
         };
         /** @description Unknown fields are rejected with 422. */
         CreateAgentCredentialRouteBody: {
@@ -7393,7 +8988,7 @@ export interface components {
             kind: "http" | "git" | "gh";
             /** @example https://api.example.com */
             upstream: string;
-            /** @description `agent-env:KEY` (an agent env var), `github-app` (git and gh routes only) or `literal` (the value is sent in `credentialValue`). */
+            /** @description `platform:slack-bot`, `platform:groq` or `platform:elevenlabs` (a platform-held runtime credential), `github-app` (git and gh routes only) or `literal` (the value is sent in `credentialValue`). */
             credentialSource: string;
             /** @description Required with (and only allowed for) a `literal` source. Write-only: encrypted at rest, shown as `***`. */
             credentialValue?: string;
@@ -7419,7 +9014,7 @@ export interface components {
         };
         AgentCredentialRouteResolvedCredential: {
             source: string;
-            /** @description Decrypted value. Never log. Null for `github-app` or an agent-env key that is not set. */
+            /** @description Decrypted value. Never log. Null for `github-app` or a platform credential that is not set. */
             value: string | null;
         };
         /** @description Partial update. Unknown fields are rejected with 422. */
@@ -7431,7 +9026,7 @@ export interface components {
              */
             kind?: "http" | "git" | "gh";
             upstream?: string;
-            /** @description `agent-env:KEY` (an agent env var), `github-app` (git and gh routes only) or `literal` (the value is sent in `credentialValue`). */
+            /** @description `platform:slack-bot`, `platform:groq` or `platform:elevenlabs` (a platform-held runtime credential), `github-app` (git and gh routes only) or `literal` (the value is sent in `credentialValue`). */
             credentialSource?: string;
             /** @description Rotates a stored literal. Write-only. Changing `credentialSource` away from `literal` clears the stored value. */
             credentialValue?: string;
@@ -7439,6 +9034,31 @@ export interface components {
             enabled?: boolean;
         } & {
             [key: string]: unknown;
+        };
+        AgentRuntimeCredentialsWrapper: {
+            credentials: components["schemas"]["AgentRuntimeCredential"][];
+        };
+        AgentRuntimeCredential: {
+            /** @example SLACK_BOT_TOKEN */
+            name: string;
+            updatedAt: string;
+        };
+        SetAgentRuntimeCredentialsBody: {
+            /**
+             * @description Values by name. Only `SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN`, `GROQ_API_KEY`, `ELEVENLABS_API_KEY`, `SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN` and `SHIPWRIGHT_AGENT_TOOLS_API_KEY` are accepted. Never returned.
+             * @example {
+             *       "SLACK_BOT_TOKEN": "xoxb-..."
+             *     }
+             */
+            values: {
+                [key: string]: string;
+            };
+        };
+        AgentRuntimeCredentialsResolvedWrapper: {
+            /** @description Decrypted values by name. Never log. */
+            credentials: {
+                [key: string]: string;
+            };
         };
         McpOAuthProbeResult: {
             /**
@@ -7947,6 +9567,10 @@ export interface components {
             cleanupMergedWorktrees: boolean;
             /** @example 14 */
             cleanupAfterDays: number;
+            /** @example true */
+            reviewOnRequest?: boolean;
+            /** @example 30 */
+            reviewRetentionDays?: number;
             /** @example false */
             restrictSlackToMembers: boolean;
             /**
@@ -8026,7 +9650,7 @@ export interface components {
             lookup: components["schemas"]["GithubEnterpriseApp"];
         };
         GithubEnterpriseApp: {
-            /** @description Null for the deployment-wide App. */
+            /** @description The owning account. Apps are per account. */
             accountId?: string | null;
             /** @example installer */
             role: string;
@@ -8157,7 +9781,7 @@ export interface components {
              * @example LINEAR_API_KEY
              */
             key: string;
-            /** @description Secret env values are returned masked as "***". */
+            /** @description Secret env values, MCP server credential values and credential route literals are returned masked as "***". */
             payload: {
                 [key: string]: unknown;
             };
@@ -8173,9 +9797,9 @@ export interface components {
             managedBy?: string;
         };
         /** @enum {string} */
-        TemplateItemKind: "env" | "tool" | "plugin" | "cron" | "marketplace" | "setting";
+        TemplateItemKind: "env" | "tool" | "plugin" | "cron" | "marketplace" | "setting" | "phaseMethodology" | "repo" | "member" | "mcpServer" | "credentialRoute";
         PutTemplateBody: {
-            /** @description Owning account; null or omitted = deployment-wide (platform admins only). Account callers may omit it or send their own account. */
+            /** @description Owning account. Templates are per account with no deployment-wide scope: platform admins must name one (422 when null or omitted). Account callers may omit it or send their own account. */
             accountId?: string | null;
             /** @description Specialty the template applies to; null = every specialty. */
             specialty?: string | null;
@@ -8189,7 +9813,7 @@ export interface components {
              */
             key: string;
             /**
-             * @description Kind-specific fields. env: {value, secret?}; tool: {enabled?}; plugin: {version?, enabled?}; cron: {schedule, prompt, channel?, user?, silent?, enabled?, preCheck?}; marketplace: {source, ref?} (key = marketplace name); setting: {value: boolean} (key = an allowlisted agent field, currently restrictSlackToMembers; applied only when an agent is created, never to existing agents).
+             * @description Kind-specific fields. env: {value, secret?}; tool: {enabled?}; plugin: {version?, enabled?}; cron: {schedule, prompt, channel?, user?, silent?, enabled?, preCheck?}; marketplace: {source, ref?} (key = marketplace name); setting: {value: boolean} (key = an allowlisted agent field, currently restrictSlackToMembers; applied only when an agent is created, never to existing agents); phaseMethodology: {subagentType: string} (key = phase name; validated by the coding extension when installed, 422 for an unknown phase or invalid value); mcpServer: {transport, command?, args?, url?, toolAllowlist?, authType?: none|header|oauth, enabled?, credentials?, settings?} (key = server name; same rules as POST /agents/:id/mcp-servers, 422 otherwise; credentials only with authType header and returned masked as "***", sending "***" back keeps the stored value; oauth is http only; builtin must be named slack with no command, url or credentials); credentialRoute: {kind: http|git|gh, upstream, policy: {methods, paths, rules?}, enabled?, credentialSource?: literal, credentialValue} (key = route name; same rules as POST /agents/:id/credential-routes, 422 otherwise; the source must be a literal (agent-env:, github-app and platform: sources are rejected), the name may not be a platform-generated route name (task-store, admin, chat, git, gh); credentialValue is returned masked as "***", sending "***" back keeps the stored value).
              * @example {
              *       "value": "lin_abc",
              *       "secret": true
@@ -8256,6 +9880,108 @@ export interface components {
             requestId: string;
             /** @description Typed detail: key names and ids only, never secret values */
             detail?: unknown;
+        };
+        AccountRegistry: {
+            id: string;
+            accountId: string;
+            /** @example main */
+            name: string;
+            /** @example ghcr.io */
+            host: string;
+            /** @example my-org */
+            repositoryPrefix: string | null;
+            /** @description True when a pull credential is stored. The credential is never returned. */
+            hasCredential: boolean;
+            createdAt: string;
+            updatedAt: string;
+        };
+        CreateAccountRegistryBody: {
+            /** @example main */
+            name: string;
+            /** @example ghcr.io */
+            host: string;
+            /**
+             * @description When set, images registered against this registry must live under this repository path.
+             * @example my-org
+             */
+            repositoryPrefix?: string | null;
+            /** @description Write-only read-only pull credential as "user:secret" (a bare secret uses a fixed user). Encrypted at rest, never returned. */
+            credential?: string | null;
+        };
+        UpdateAccountRegistryCredentialBody: {
+            /** @description The new read-only pull credential, or null to clear it. Write-only. */
+            credential: string | null;
+        };
+        AccountImage: {
+            id: string;
+            accountId: string;
+            registryId: string;
+            /** @example my-org/agent */
+            repository: string;
+            /** @example 1.2.3 */
+            tag: string;
+            /**
+             * @description Digest the tag resolved to at registration or re-resolve.
+             * @example sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+             */
+            digest: string | null;
+            resolvedAt: string | null;
+            /** @example not_scanned */
+            scanStatus: string;
+            /** @description Platform base version read from the image, when readable; lets the UI flag drift. */
+            platformBaseVersion: string | null;
+            createdAt: string;
+            updatedAt: string;
+        };
+        RegisterAccountImageBody: {
+            registryId: string;
+            /** @example my-org/agent */
+            repository: string;
+            /** @example 1.2.3 */
+            tag: string;
+        };
+        AllowedServiceList: {
+            entries: components["schemas"]["AllowedService"][];
+        };
+        AllowedService: {
+            id: string;
+            accountId: string;
+            registryId: string;
+            /** @example postgres */
+            repository: string;
+            /** @example 16 */
+            tag: string;
+            /** @example sha256:0123abcd */
+            digest: string;
+            /** @example not_scanned */
+            scanStatus: string;
+            /** Format: date-time */
+            approvedAt: string;
+            approvedBy: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        SuggestedServiceList: {
+            suggestions: components["schemas"]["SuggestedService"][];
+        };
+        SuggestedService: {
+            /** @example Postgres */
+            name: string;
+            /** @example docker.io */
+            registryHost: string;
+            /** @example postgres */
+            repository: string;
+            /** @example 16 */
+            tag: string;
+        };
+        AddAllowedServiceBody: {
+            registryId: string;
+            /** @example postgres */
+            repository: string;
+            /** @example 16 */
+            tag: string;
         };
         AccountRepoLookupResponse: {
             repos: {

@@ -31,9 +31,28 @@ The service listens on `http://localhost:3000` by default. Visit `/admin` for th
 | `GOOGLE_CLIENT_SECRET` | Yes | Google OAuth 2.0 client secret |
 | `SHIPWRIGHT_ADMIN_ALLOWED_EMAILS` | Yes | Comma-separated list of emails permitted to log in |
 | `SHIPWRIGHT_ADMIN_APP_BASE_URL` | Yes | Public base URL used for OAuth redirect (defaults to `http://localhost:3000`) |
+| `SHIPWRIGHT_ADMIN_CONSOLE_ORIGIN_CHECK` | No | `off` or `enforce` (default): same-origin check for console unsafe requests; a leftover `log` is treated as `enforce` with a startup warning |
 | `SHIPWRIGHT_ADMIN_API_KEYS` | No | Comma-separated `name:token:scope` tuples for bearer token auth. Scope is `*`, an agent id, `platform.read` or `platform.ops` (no colons in scopes) — see [docs/agent-api.md](../docs/agent-api.md) |
 | `SHIPWRIGHT_ENCRYPTION_KEY` | Recommended | 64-char hex key for AES-256-GCM encryption of stored secrets |
 | `PORT` | No | HTTP server port (defaults to `3000`) |
+
+## Package exports
+
+`@app-vitals/agent-admin` publishes an explicit `exports` map. There is no `./*` wildcard and no file-level
+subpath (`./admin-boot`, `./main`, `./openapi-schemas`, ... are gone); everything public goes through an entrypoint.
+
+| Subpath | Target |
+|---|---|
+| `.` | `./src/server.ts` |
+| `./boot`, `./ui`, `./auth`, `./services`, `./openapi`, `./testing` | `./src/entrypoints/<name>.ts` (curated; surface pinned by `expected-surface.ts`) |
+| `./prisma/client/*` | generated Prisma client (not committed) |
+| `./prisma/schema/*`, `./prisma/migrations/*` | Prisma schema and migrations |
+| `./openapi.json`, `./openapi.platform.json` | generated OpenAPI specs |
+| `./prisma.config` | Prisma CLI config |
+| `./package.json` | package manifest |
+| `./brand-tokens.json`, `./theme-tokens.json` | design tokens |
+
+`src/package-exports.unit.test.ts` fails when an export target does not exist.
 
 ## Database
 

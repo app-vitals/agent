@@ -20,7 +20,7 @@ export interface RedactResult {
 
 type Env = Readonly<Record<string, string | undefined>>;
 
-export const REDACTED = "[REDACTED]";
+export const REDACTED: string = "[REDACTED]";
 
 const SHAPES: readonly RegExp[] = [
   /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,

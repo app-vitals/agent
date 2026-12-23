@@ -6,7 +6,7 @@
  * Services are injected as in-memory test doubles.
  */
 
-import { beforeAll, describe, expect, it } from "bun:test";
+import { beforeAll, describe, expect, it, spyOn } from "bun:test";
 import { existsSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -15,14 +15,19 @@ import { withExtensionAgentTypes } from "./admin-extension.ts";
 import {
   AGENT_ID,
   CRON_ID,
+  GOOGLE_CLIENT_ID,
   MOCK_CRON,
   MOCK_TOOL,
+  makeFakeRuntimeCredentials,
   makeGoogleClient,
   makeMockDeps,
   makeOktaClient,
   makeSessionCookie,
+  makeTestIdToken,
+  OKTA_CLIENT_ID,
   OKTA_ISSUER,
   SESSION_SECRET,
+  TEST_OIDC_NONCE,
   TOKEN_ID,
   TOOL_ID,
 } from "./admin-ui.fixtures.ts";
@@ -44,6 +49,13 @@ const TYPE = resolveDefaultSpecialtyName();
 const TYPE_RECORD = new SpecialtyTypes()
   .listTypes()
   .find((t) => t.name === TYPE) as { name: string; displayName: string };
+
+// Verifier + OIDC nonce carried by the oauth_state cookie of a login started
+// after PKCE was introduced; cookies without them are rejected.
+const PKCE_COOKIE_FIELDS = {
+  codeVerifier: "test-code-verifier",
+  oidcNonce: TEST_OIDC_NONCE,
+};
 
 // ─── Auth redirect tests ──────────────────────────────────────────────────────
 
@@ -204,7 +216,9 @@ describe("admin UI — sliding 7-day session renewal (ASX-2.1)", () => {
   it("new Google login session has a 7-day exp and cookie Max-Age", async () => {
     const nonce = "n1";
     const app = createAdminUIApp(makeMockDeps());
-    const oauthState = encodeURIComponent(JSON.stringify({ nonce }));
+    const oauthState = encodeURIComponent(
+      JSON.stringify({ nonce, ...PKCE_COOKIE_FIELDS }),
+    );
     const res = await app.request(
       `https://example.com/admin/auth/callback?state=${nonce}&code=c`,
       { headers: { Cookie: `oauth_state=${oauthState}` } },
@@ -453,7 +467,9 @@ describe("admin UI — GET /admin/auth/callback", () => {
       code: "auth-code-123",
       ...queryOverrides,
     });
-    const oauthState = encodeURIComponent(JSON.stringify({ nonce, returnTo }));
+    const oauthState = encodeURIComponent(
+      JSON.stringify({ nonce, ...PKCE_COOKIE_FIELDS, returnTo }),
+    );
     return new Request(
       `https://example.com/admin/auth/callback?${params.toString()}`,
       {
@@ -488,7 +504,7 @@ describe("admin UI — GET /admin/auth/callback", () => {
   it("state mismatch → redirects to /admin/login?error=invalid_state", async () => {
     const app = createAdminUIApp(makeMockDeps());
     const oauthState = encodeURIComponent(
-      JSON.stringify({ nonce: "stored-nonce" }),
+      JSON.stringify({ nonce: "stored-nonce", ...PKCE_COOKIE_FIELDS }),
     );
     const res = await app.request(
       new Request(
@@ -524,7 +540,9 @@ describe("admin UI — GET /admin/auth/callback", () => {
   it("access_denied param → redirects to /admin/login?error=access_denied", async () => {
     const nonce = "test-nonce-abc";
     const app = createAdminUIApp(makeMockDeps());
-    const oauthState = encodeURIComponent(JSON.stringify({ nonce }));
+    const oauthState = encodeURIComponent(
+      JSON.stringify({ nonce, ...PKCE_COOKIE_FIELDS }),
+    );
     const res = await app.request(
       new Request(
         `https://example.com/admin/auth/callback?error=access_denied&state=${nonce}`,
@@ -593,7 +611,7 @@ describe("admin UI — Google callback self-serve signup (SSP-3.1)", () => {
       `https://example.com/admin/auth/callback?state=${n}&code=auth-code-123`,
       {
         headers: {
-          Cookie: `oauth_state=${encodeURIComponent(JSON.stringify({ nonce: n }))}`,
+          Cookie: `oauth_state=${encodeURIComponent(JSON.stringify({ nonce: n, ...PKCE_COOKIE_FIELDS }))}`,
         },
       },
     );
@@ -815,7 +833,9 @@ describe("admin UI — Google callback self-serve signup (SSP-3.1)", () => {
 
   it("flag on: Okta callback never auto-provisions (403 for unknown email)", async () => {
     let called = false;
-    const oauthState = encodeURIComponent(JSON.stringify({ nonce }));
+    const oauthState = encodeURIComponent(
+      JSON.stringify({ nonce, ...PKCE_COOKIE_FIELDS }),
+    );
     const app = createAdminUIApp(
       makeMockDeps({
         selfServe: enabled,
@@ -908,7 +928,9 @@ describe("admin UI — GET /admin/auth/okta/callback", () => {
       code: "auth-code-123",
       ...queryOverrides,
     });
-    const oauthState = encodeURIComponent(JSON.stringify({ nonce, returnTo }));
+    const oauthState = encodeURIComponent(
+      JSON.stringify({ nonce, ...PKCE_COOKIE_FIELDS, returnTo }),
+    );
     return new Request(
       `https://example.com/admin/auth/okta/callback?${params.toString()}`,
       {
@@ -952,7 +974,7 @@ describe("admin UI — GET /admin/auth/okta/callback", () => {
   it("state mismatch → redirects to /admin/login?error=invalid_state", async () => {
     const app = createAdminUIApp(makeMockDeps());
     const oauthState = encodeURIComponent(
-      JSON.stringify({ nonce: "stored-nonce" }),
+      JSON.stringify({ nonce: "stored-nonce", ...PKCE_COOKIE_FIELDS }),
     );
     const res = await app.request(
       new Request(
@@ -996,7 +1018,9 @@ describe("admin UI — GET /admin/auth/okta/callback", () => {
   it("access_denied param → redirects to /admin/login?error=access_denied", async () => {
     const nonce = "test-okta-nonce-abc";
     const app = createAdminUIApp(makeMockDeps());
-    const oauthState = encodeURIComponent(JSON.stringify({ nonce }));
+    const oauthState = encodeURIComponent(
+      JSON.stringify({ nonce, ...PKCE_COOKIE_FIELDS }),
+    );
     const res = await app.request(
       new Request(
         `https://example.com/admin/auth/okta/callback?error=access_denied&state=${nonce}`,
@@ -1110,13 +1134,13 @@ describe("admin UI — authenticated pages", () => {
     expect(general.status).toBe(200);
     expect(await general.text()).toContain("admin@example.com");
     expect(await (await get("/general")).text()).toContain("Danger Zone");
-    expect(await (await get("/configuration")).text()).toContain("Env Vars");
+    expect(await (await get("/environment")).text()).toContain("Env Vars");
     expect(await (await get("/automation")).text()).toContain("Cron Jobs");
     const access = await (await get("/access")).text();
     expect(access).toContain("Tokens");
-    const extensions = await (await get("/extensions")).text();
-    expect(extensions).toContain("Tools");
-    expect(extensions).toContain("Plugins");
+    const integrations = await (await get("/integrations")).text();
+    expect(integrations).toContain("Tools");
+    expect(integrations).toContain("Plugins");
   });
 
   it("section routes: sidebar active item follows the section; unknown section 404s", async () => {
@@ -1128,9 +1152,10 @@ describe("admin UI — authenticated pages", () => {
     for (const section of [
       "general",
       "automation",
-      "configuration",
+      "environment",
+      "integrations",
       "access",
-      "extensions",
+      "policy",
     ]) {
       const html = await (await get(`/${section}`)).text();
       const active = html.match(/href="([^"]*)" aria-current="page"/);
@@ -1203,7 +1228,36 @@ describe("admin UI — authenticated pages", () => {
       expect(html.indexOf("/connect-github", githubStart)).toBeGreaterThan(-1);
     });
 
-    it("SLACK_APP_TOKEN present: hides Connect Slack but still shows the GitHub actions", async () => {
+    it("SLACK_APP_TOKEN in the record: hides Connect Slack but still shows the GitHub actions", async () => {
+      const app = createAdminUIApp(
+        makeMockDeps({
+          agentRuntimeCredentialService: makeFakeRuntimeCredentials([
+            "SLACK_APP_TOKEN",
+          ]),
+          agentEnvService: {
+            getByAgentId: async () => ({
+              env: {},
+              secretKeys: [],
+            }),
+            upsert: async () => {},
+            patch: async () => {},
+            deleteKey: async () => {},
+            getConfigBundle: async () => null,
+          },
+        }),
+      );
+      const res = await app.request(`/admin/agents/${AGENT_ID}/access`, {
+        headers: { Cookie: `admin_session=${cookie}` },
+      });
+      expect(res.status).toBe(200);
+      const html = await res.text();
+
+      expect(html).not.toContain("Connect Slack");
+      expect(html).toContain("Set up GitHub App");
+      expect(html).toContain("Add GitHub PAT");
+    });
+
+    it("SLACK_APP_TOKEN only in the env bundle: Connect Slack still shows (the runtime ignores the bundle copy)", async () => {
       const app = createAdminUIApp(
         makeMockDeps({
           agentEnvService: {
@@ -1222,11 +1276,7 @@ describe("admin UI — authenticated pages", () => {
         headers: { Cookie: `admin_session=${cookie}` },
       });
       expect(res.status).toBe(200);
-      const html = await res.text();
-
-      expect(html).not.toContain("Connect Slack");
-      expect(html).toContain("Set up GitHub App");
-      expect(html).toContain("Add GitHub PAT");
+      expect(await res.text()).toContain("Connect Slack");
     });
 
     it("GitHub App row present: hides Set up GitHub App but still shows Connect Slack and Add GitHub PAT", async () => {
@@ -1492,7 +1542,7 @@ describe("admin UI — authenticated pages", () => {
       '<select id="type" name="type" class="form-input" required>',
     );
     expect(html).toContain(
-      `<option value="${TYPE}">${TYPE_RECORD.displayName}</option>`,
+      `<option value="${TYPE}" selected>${TYPE_RECORD.displayName}</option>`,
     );
   });
 
@@ -1665,16 +1715,13 @@ describe("admin UI — authenticated pages", () => {
     // Redirects back to the Configuration section that owns the env card
     expect(postRes.status).toBe(302);
     expect(postRes.headers.get("Location")).toBe(
-      `/admin/agents/${AGENT_ID}/configuration`,
+      `/admin/agents/${AGENT_ID}/environment`,
     );
 
     // Fetch the agent detail page — the mock getByAgentId returns the secret key
-    const getRes = await app.request(
-      `/admin/agents/${AGENT_ID}/configuration`,
-      {
-        headers: { Cookie: `admin_session=${cookie}` },
-      },
-    );
+    const getRes = await app.request(`/admin/agents/${AGENT_ID}/environment`, {
+      headers: { Cookie: `admin_session=${cookie}` },
+    });
     expect(getRes.status).toBe(200);
     const html = await getRes.text();
     // Lock icon should appear for secret keys
@@ -1717,7 +1764,7 @@ describe("admin UI — authenticated pages", () => {
 
     it("managed agent (selfHosted=false) shows Env Vars card", async () => {
       const app = createAdminUIApp(makeMockDeps());
-      const res = await app.request(`/admin/agents/${AGENT_ID}/configuration`, {
+      const res = await app.request(`/admin/agents/${AGENT_ID}/environment`, {
         headers: { Cookie: `admin_session=${cookie}` },
       });
       expect(res.status).toBe(200);
@@ -1765,7 +1812,7 @@ describe("admin UI — authenticated pages", () => {
 
     it("managed agent (selfHosted=false) shows Tools card", async () => {
       const app = createAdminUIApp(makeMockDeps());
-      const res = await app.request(`/admin/agents/${AGENT_ID}/extensions`, {
+      const res = await app.request(`/admin/agents/${AGENT_ID}/integrations`, {
         headers: { Cookie: `admin_session=${cookie}` },
       });
       expect(res.status).toBe(200);
@@ -1941,7 +1988,7 @@ describe("admin UI — authenticated pages", () => {
         }),
       );
       const res = await app.request(
-        `/admin/agents/${SELFHOSTED_AGENT_ID}/extensions`,
+        `/admin/agents/${SELFHOSTED_AGENT_ID}/integrations`,
         {
           headers: { Cookie: `admin_session=${cookie}` },
         },
@@ -2265,7 +2312,7 @@ describe("admin UI — tool mutation routes", () => {
     });
     expect(res.status).toBe(302);
     expect(res.headers.get("Location")).toBe(
-      `/admin/agents/${AGENT_ID}/extensions`,
+      `/admin/agents/${AGENT_ID}/integrations`,
     );
   });
 
@@ -2282,7 +2329,7 @@ describe("admin UI — tool mutation routes", () => {
     });
     expect(res.status).toBe(302);
     expect(res.headers.get("Location")).toBe(
-      `/admin/agents/${AGENT_ID}/extensions?error=missing_fields`,
+      `/admin/agents/${AGENT_ID}/integrations?error=missing_fields`,
     );
   });
 
@@ -2297,7 +2344,7 @@ describe("admin UI — tool mutation routes", () => {
     );
     expect(res.status).toBe(302);
     expect(res.headers.get("Location")).toBe(
-      `/admin/agents/${AGENT_ID}/extensions`,
+      `/admin/agents/${AGENT_ID}/integrations`,
     );
   });
 
@@ -2317,7 +2364,7 @@ describe("admin UI — tool mutation routes", () => {
     );
     expect(res.status).toBe(302);
     expect(res.headers.get("Location")).toBe(
-      `/admin/agents/${AGENT_ID}/extensions`,
+      `/admin/agents/${AGENT_ID}/integrations`,
     );
   });
 });
@@ -2389,6 +2436,49 @@ describe("admin UI — owner and Anthropic identity section (PAI-2.5)", () => {
     expect(html).toContain("fdrl_01XYZ");
   });
 
+  for (const role of ["owner", "member"] as const) {
+    it(`GET access hides the identity rows from a non-admin ${role}, keeps owner email`, async () => {
+      const deps = identityDeps({
+        ownerEmail: "jane.doe@example.com",
+        anthropicIdentityName: "shipwright-test-agent",
+        anthropicServiceAccountId: "svac_01ABC",
+        anthropicFederationRuleId: "fdrl_01XYZ",
+      });
+      const app = createAdminUIApp({
+        ...deps,
+        callerScopeResolver: async () => ({
+          kind: "scoped",
+          accountId: "acct-1",
+          agentIds: [AGENT_ID],
+          role,
+        }),
+      });
+      const nonAdminCookie = await makeSessionCookie(
+        undefined,
+        "sub",
+        "member@example.com",
+        false,
+      );
+      const res = await app.request(`/admin/agents/${AGENT_ID}/access`, {
+        headers: { Cookie: `admin_session=${nonAdminCookie}` },
+      });
+      expect(res.status).toBe(200);
+      const html = await res.text();
+      expect(html).toContain("Owner email");
+      expect(html).toContain("jane.doe@example.com");
+      for (const hidden of [
+        "Anthropic identity name",
+        "shipwright-test-agent",
+        "Service account ID",
+        "svac_01ABC",
+        "Federation rule ID",
+        "fdrl_01XYZ",
+      ]) {
+        expect(html).not.toContain(hidden);
+      }
+    });
+  }
+
   it("GET /admin/agents/:id HTML-escapes identity values", async () => {
     const app = createAdminUIApp(
       identityDeps({
@@ -2432,7 +2522,7 @@ describe("admin UI — agent policy fields", () => {
 
   it("GET /admin/agents/:id renders the Agent Policy card with default field values", async () => {
     const app = createAdminUIApp(makeMockDeps());
-    const res = await app.request(`/admin/agents/${AGENT_ID}/configuration`, {
+    const res = await app.request(`/admin/agents/${AGENT_ID}/policy`, {
       headers: { Cookie: `admin_session=${cookie}` },
     });
     expect(res.status).toBe(200);
@@ -2465,6 +2555,18 @@ describe("admin UI — agent policy fields", () => {
     expect(html).toContain(
       '<input id="cleanupAfterDays" name="cleanupAfterDays" type="number" value="14"',
     );
+
+    // Review settings default to on / 30 days and explain the bypass.
+    const reviewOnRequestInput = html.match(
+      /<input[^>]*id="reviewOnRequest"[^>]*type="checkbox"[^>]*>/,
+    )?.[0] as string;
+    expect(reviewOnRequestInput).toContain("checked");
+    expect(html).toContain("anyone with write access can trigger a review");
+    expect(html).toContain(
+      '<input id="reviewRetentionDays" name="reviewRetentionDays" type="number" min="0" max="3650" step="1" value="30"',
+    );
+    expect(html).toContain("0 keeps them forever");
+    expect(html).toContain("awaiting a human post are never deleted");
   });
 
   it("GET /admin/agents/:id renders non-default Agent Policy values from the DB", async () => {
@@ -2495,7 +2597,7 @@ describe("admin UI — agent policy fields", () => {
         },
       }),
     );
-    const res = await app.request(`/admin/agents/${AGENT_ID}/configuration`, {
+    const res = await app.request(`/admin/agents/${AGENT_ID}/policy`, {
       headers: { Cookie: `admin_session=${cookie}` },
     });
     expect(res.status).toBe(200);
@@ -2527,6 +2629,109 @@ describe("admin UI — agent policy fields", () => {
     );
   });
 
+  it("GET /admin/agents/:id renders stored review settings", async () => {
+    const base = makeMockDeps();
+    const app = createAdminUIApp(
+      makeMockDeps({
+        agentService: {
+          ...base.agentService,
+          getDetail: async (id: string) => {
+            const d = await base.agentService.getDetail(id);
+            return (
+              d && { ...d, reviewOnRequest: false, reviewRetentionDays: 0 }
+            );
+          },
+        },
+      }),
+    );
+    const res = await app.request(`/admin/agents/${AGENT_ID}/policy`, {
+      headers: { Cookie: `admin_session=${cookie}` },
+    });
+    const html = await res.text();
+    const input = html.match(
+      /<input[^>]*id="reviewOnRequest"[^>]*type="checkbox"[^>]*>/,
+    )?.[0] as string;
+    expect(input).not.toContain("checked");
+    expect(html).toContain(
+      '<input id="reviewRetentionDays" name="reviewRetentionDays" type="number" min="0" max="3650" step="1" value="0"',
+    );
+  });
+
+  it("POST /admin/agents/:id/settings saves reviewOnRequest and reviewRetentionDays", async () => {
+    let received: Record<string, unknown> | undefined;
+    const base = makeMockDeps();
+    const app = createAdminUIApp(
+      makeMockDeps({
+        agentService: {
+          ...base.agentService,
+          updateFields: async (_id: string, input: Record<string, unknown>) => {
+            received = input;
+            return (await base.agentService.getDetail(AGENT_ID)) as never;
+          },
+        },
+      }),
+    );
+    // Checkbox unchecked: only the hidden "false" is submitted.
+    const body = new URLSearchParams({
+      reviewOnRequest: "false",
+      reviewRetentionDays: "0",
+    });
+    const res = await app.request(`/admin/agents/${AGENT_ID}/settings`, {
+      method: "POST",
+      body: body.toString(),
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded",
+        Cookie: `admin_session=${cookie}`,
+      },
+    });
+    expect(res.status).toBe(302);
+    expect(received).toEqual({
+      reviewOnRequest: false,
+      reviewRetentionDays: 0,
+    });
+  });
+
+  it("POST /admin/agents/:id/settings with an invalid reviewRetentionDays shows the validation error and saves nothing", async () => {
+    const updates: unknown[] = [];
+    const base = makeMockDeps();
+    const app = createAdminUIApp(
+      makeMockDeps({
+        agentService: {
+          ...base.agentService,
+          // Mirrors the real service: validate first, write only if valid.
+          updateFields: async (_id: string, input: Record<string, unknown>) => {
+            const days = input.reviewRetentionDays as number | undefined;
+            if (
+              days !== undefined &&
+              (!Number.isInteger(days) || days < 0 || days > 3650)
+            ) {
+              throw new UnprocessableEntityError(
+                "reviewRetentionDays must be an integer between 0 and 3650",
+              );
+            }
+            updates.push(input);
+            return (await base.agentService.getDetail(AGENT_ID)) as never;
+          },
+        },
+      }),
+    );
+    for (const bad of ["-1", "3651", "1.5", "abc"]) {
+      const res = await app.request(`/admin/agents/${AGENT_ID}/settings`, {
+        method: "POST",
+        body: new URLSearchParams({ reviewRetentionDays: bad }).toString(),
+        headers: {
+          "Content-Type": "application/x-www-form-urlencoded",
+          Cookie: `admin_session=${cookie}`,
+        },
+      });
+      expect(res.status).toBe(302);
+      expect(decodeURIComponent(res.headers.get("location") ?? "")).toContain(
+        "reviewRetentionDays must be an integer between 0 and 3650",
+      );
+    }
+    expect(updates).toEqual([]);
+  });
+
   it("POST /admin/agents/:id/settings redirects back with the message when the service rejects a threshold", async () => {
     const app = createAdminUIApp(
       makeMockDeps({
@@ -2550,7 +2755,7 @@ describe("admin UI — agent policy fields", () => {
     });
     expect(res.status).toBe(302);
     const location = res.headers.get("location") ?? "";
-    expect(location).toContain(`/admin/agents/${AGENT_ID}/configuration`);
+    expect(location).toContain(`/admin/agents/${AGENT_ID}/policy`);
     expect(decodeURIComponent(location)).toContain(
       "error=minConfidence must be an integer between 0 and 100",
     );
@@ -2563,7 +2768,7 @@ describe("admin UI — agent policy fields", () => {
     // test below that exercises the actual two-entries-same-key submission
     // order a browser produces.
     const app = createAdminUIApp(makeMockDeps());
-    const res = await app.request(`/admin/agents/${AGENT_ID}/configuration`, {
+    const res = await app.request(`/admin/agents/${AGENT_ID}/policy`, {
       headers: { Cookie: `admin_session=${cookie}` },
     });
     const html = await res.text();
@@ -3302,7 +3507,9 @@ describe("admin UI — member access control", () => {
       state: nonce,
       code: "auth-code-member",
     });
-    const oauthState = encodeURIComponent(JSON.stringify({ nonce }));
+    const oauthState = encodeURIComponent(
+      JSON.stringify({ nonce, ...PKCE_COOKIE_FIELDS }),
+    );
     const deps = makeMockDeps({
       googleClient: makeGoogleClient({
         getUserInfo: () =>
@@ -3406,7 +3613,9 @@ describe("admin UI — member access control", () => {
       state: nonce,
       code: "auth-code-outsider",
     });
-    const oauthState = encodeURIComponent(JSON.stringify({ nonce }));
+    const oauthState = encodeURIComponent(
+      JSON.stringify({ nonce, ...PKCE_COOKIE_FIELDS }),
+    );
     const app = createAdminUIApp(
       makeMockDeps({
         googleClient: makeGoogleClient({
@@ -4220,7 +4429,7 @@ describe("admin UI — plugin add/remove (PUI-1.2)", () => {
     );
     expect(res.status).toBe(302);
     expect(res.headers.get("location")).toBe(
-      `/admin/agents/${AGENT_ID}/extensions`,
+      `/admin/agents/${AGENT_ID}/integrations`,
     );
     expect(calls).toEqual([[AGENT_ID, "foo@mkt"]]);
   });
@@ -4270,7 +4479,7 @@ describe("admin UI — plugin add/remove (PUI-1.2)", () => {
       form({ spec: "foo@bar" }, await makeSessionCookie()),
     );
     expect(res.headers.get("location")).toContain(
-      `/admin/agents/${AGENT_ID}/extensions?error=bad%20plugin%20spec`,
+      `/admin/agents/${AGENT_ID}/integrations?error=bad%20plugin%20spec`,
     );
   });
 
@@ -4285,7 +4494,7 @@ describe("admin UI — plugin add/remove (PUI-1.2)", () => {
     );
     expect(res.status).toBe(302);
     expect(res.headers.get("location")).toBe(
-      `/admin/agents/${AGENT_ID}/extensions`,
+      `/admin/agents/${AGENT_ID}/integrations`,
     );
     expect(removed).toEqual(["pl1"]);
   });
@@ -4736,19 +4945,9 @@ describe("admin UI — GET /admin/agents/:id/connect-slack/callback", () => {
   }
 
   it("valid state cookie + code param → stores SLACK_BOT_TOKEN and renders the xapp-token page (same outcome as /admin/provision/complete)", async () => {
-    const patchCalls: Array<{ env: Record<string, string> }> = [];
+    const record = makeFakeRuntimeCredentials();
     const app = createAdminUIApp(
-      makeMockDeps({
-        agentEnvService: {
-          getByAgentId: async () => ({ env: {}, secretKeys: [] }),
-          upsert: async () => {},
-          patch: async (_agentId: string, env: Record<string, string>) => {
-            patchCalls.push({ env });
-          },
-          deleteKey: async () => {},
-          getConfigBundle: async () => null,
-        },
-      }),
+      makeMockDeps({ agentRuntimeCredentialService: record }),
     );
 
     const provisionState = await makeProvisionStateCookie();
@@ -4764,7 +4963,7 @@ describe("admin UI — GET /admin/agents/:id/connect-slack/callback", () => {
     expect(res.status).toBe(200);
     const html = await res.text();
     expect(html.toLowerCase()).toContain("xapp");
-    expect(patchCalls.some((c) => "SLACK_BOT_TOKEN" in c.env)).toBe(true);
+    expect(record.setCalls.some((c) => "SLACK_BOT_TOKEN" in c)).toBe(true);
     // The rendered xapp-token form must submit to the per-agent connect-slack
     // route, not the removed /admin/provision/xapp-token alias (UAP-3.3).
     expect(html).toContain(
@@ -4911,19 +5110,11 @@ describe("admin UI — POST /admin/agents/:id/connect-slack/app-token", () => {
   });
 
   it("valid xapp- token → 200, SLACK_APP_TOKEN stored, crons reconciled (same outcome as /admin/provision/xapp-token)", async () => {
-    const patchCalls: Array<{ env: Record<string, string> }> = [];
+    const record = makeFakeRuntimeCredentials();
     const reconcileCalls: string[] = [];
     const app = createAdminUIApp(
       makeMockDeps({
-        agentEnvService: {
-          getByAgentId: async () => ({ env: {}, secretKeys: [] }),
-          upsert: async () => {},
-          patch: async (_agentId: string, env: Record<string, string>) => {
-            patchCalls.push({ env });
-          },
-          deleteKey: async () => {},
-          getConfigBundle: async () => null,
-        },
+        agentRuntimeCredentialService: record,
         agentCronJobService: {
           list: async () => [MOCK_CRON],
           listWithRunSummary: async () => [
@@ -4959,8 +5150,8 @@ describe("admin UI — POST /admin/agents/:id/connect-slack/app-token", () => {
 
     expect(res.status).toBe(200);
     expect(
-      patchCalls.some(
-        (c) => c.env.SLACK_APP_TOKEN === "xapp-1-TEST-fake-socket-token",
+      record.setCalls.some(
+        (c) => c.SLACK_APP_TOKEN === "xapp-1-TEST-fake-socket-token",
       ),
     ).toBe(true);
     expect(reconcileCalls).toContain(AGENT_ID);
@@ -6277,7 +6468,7 @@ describe("admin UI — create agent seeds type tools and extension plugins", () 
       headers: { Cookie: `admin_session=${cookie}` },
     });
     expect(await form.text()).toContain(
-      '<option value="fixture">fixture</option>',
+      '<option value="fixture" selected>fixture</option>',
     );
     const res = await app.request("/admin/agents", {
       method: "POST",
@@ -6430,7 +6621,7 @@ describe("admin UI — repos mutation routes", () => {
     });
     expect(res.status).toBe(302);
     expect(res.headers.get("Location")).toBe(
-      `/admin/agents/${AGENT_ID}/configuration?error=invalid_repo_format`,
+      `/admin/agents/${AGENT_ID}/environment?error=invalid_repo_format`,
     );
   });
 
@@ -6512,7 +6703,7 @@ describe("admin UI — repos mutation routes", () => {
     });
     expect(res.status).toBe(302);
     expect(res.headers.get("Location")).toBe(
-      `/admin/agents/${AGENT_ID}/configuration`,
+      `/admin/agents/${AGENT_ID}/environment`,
     );
   });
 
@@ -6584,7 +6775,7 @@ describe("admin UI — repos mutation routes", () => {
     });
     expect(res.status).toBe(302);
     expect(res.headers.get("Location")).toBe(
-      `/admin/agents/${AGENT_ID}/configuration`,
+      `/admin/agents/${AGENT_ID}/environment`,
     );
   });
 });
@@ -7296,7 +7487,7 @@ describe("admin UI — Slack access settings route (restrictSlackToMembers)", ()
     });
     expect(res.status).toBe(302);
     expect(res.headers.get("Location")).toBe(
-      `/admin/agents/${AGENT_ID}/configuration`,
+      `/admin/agents/${AGENT_ID}/policy`,
     );
   });
 
@@ -7351,7 +7542,9 @@ describe("admin UI — Okta-authenticated access control", () => {
     // exchangeCode() + getUserInfo() via the makeOktaClient mock, allowlist
     // check, then completeLogin() mints the session cookie.
     const nonce = "test-okta-nonce-real-callback";
-    const oauthState = encodeURIComponent(JSON.stringify({ nonce }));
+    const oauthState = encodeURIComponent(
+      JSON.stringify({ nonce, ...PKCE_COOKIE_FIELDS }),
+    );
     const params = new URLSearchParams({ state: nonce, code: "auth-code-123" });
     const callbackApp = createAdminUIApp(
       makeMockDeps({
@@ -8081,10 +8274,15 @@ describe("admin UI — agent management is limited to admins and account owners"
     contactEmail: "ops@example.com",
   };
   const scopeOf =
-    (accountId: string | null, role: "owner" | "member") => async () => ({
+    (
+      accountId: string | null,
+      role: "owner" | "member",
+      agentIds: string[] = [AGENT_ID],
+    ) =>
+    async () => ({
       kind: "scoped" as const,
       accountId,
-      agentIds: [AGENT_ID],
+      agentIds,
       role,
     });
   const form = (fields: Record<string, string>, cookie: string) => ({
@@ -8097,7 +8295,7 @@ describe("admin UI — agent management is limited to admins and account owners"
   });
   const makeApp = (
     scope: ReturnType<typeof scopeOf>,
-    agentAccountId: string | null = "acct-a",
+    agentAccountId = "acct-a",
   ) => {
     const base = makeMockDeps();
     return createAdminUIApp(
@@ -8160,8 +8358,10 @@ describe("admin UI — agent management is limited to admins and account owners"
   ];
 
   for (const [path, fields] of postRoutes) {
-    it(`member gets 403 on POST /admin/agents/:id/${path}`, async () => {
-      const res = await makeApp(scopeOf("acct-a", "member")).request(
+    it(`member of another agent gets 403 on POST /admin/agents/:id/${path}`, async () => {
+      const res = await makeApp(
+        scopeOf("acct-a", "member", ["other-agent"]),
+      ).request(
         `/admin/agents/${AGENT_ID}/${path}`,
         form(fields, await callerCookie()),
       );
@@ -8185,6 +8385,35 @@ describe("admin UI — agent management is limited to admins and account owners"
     });
   }
 
+  for (const [path, fields] of postRoutes) {
+    if (path === "delete") continue;
+    it(`member of the agent is not blocked on POST /admin/agents/:id/${path}`, async () => {
+      const res = await makeApp(scopeOf("acct-a", "member")).request(
+        `/admin/agents/${AGENT_ID}/${path}`,
+        form(fields, await callerCookie()),
+      );
+      expect(res.status).not.toBe(403);
+    });
+  }
+
+  for (const path of ["settings", "envs", "repos/add", "crons", "tokens"]) {
+    it(`member of the agent submits POST /admin/agents/:id/${path} successfully`, async () => {
+      const res = await makeApp(scopeOf("acct-a", "member")).request(
+        `/admin/agents/${AGENT_ID}/${path}`,
+        form(Object.fromEntries(postRoutes)[path] ?? {}, await callerCookie()),
+      );
+      expect(res.status).toBeLessThan(400);
+    });
+  }
+
+  it("member of the agent gets 403 on POST /admin/agents/:id/delete", async () => {
+    const res = await makeApp(scopeOf("acct-a", "member")).request(
+      `/admin/agents/${AGENT_ID}/delete`,
+      form({}, await callerCookie()),
+    );
+    expect(res.status).toBe(403);
+  });
+
   for (const path of ["settings", "members", "members/delete", "delete"]) {
     const fields = Object.fromEntries(postRoutes)[path] ?? {};
     it(`owner of the agent's account is not blocked on POST /admin/agents/:id/${path}`, async () => {
@@ -8204,13 +8433,13 @@ describe("admin UI — agent management is limited to admins and account owners"
     });
   }
 
-  it("member gets 403 on the setup page but keeps read access to the agent pages", async () => {
+  it("member of the agent can open the setup page and agent pages; member of another agent gets 403 on all", async () => {
     const headers = { Cookie: `admin_session=${await callerCookie()}` };
     const app = makeApp(scopeOf("acct-a", "member"));
     expect(
       (await app.request(`/admin/agents/${AGENT_ID}/setup`, { headers }))
         .status,
-    ).toBe(403);
+    ).not.toBe(403);
     expect(
       (await app.request(`/admin/agents/${AGENT_ID}`, { headers })).status,
     ).toBe(200);
@@ -8218,6 +8447,13 @@ describe("admin UI — agent management is limited to admins and account owners"
       (await app.request(`/admin/agents/${AGENT_ID}/access`, { headers }))
         .status,
     ).toBe(200);
+    const other = makeApp(scopeOf("acct-a", "member", ["other-agent"]));
+    for (const p of ["", "/access", "/setup"]) {
+      expect(
+        (await other.request(`/admin/agents/${AGENT_ID}${p}`, { headers }))
+          .status,
+      ).toBe(403);
+    }
   });
 
   it("member keeps chat access to the agent", async () => {
@@ -8229,13 +8465,19 @@ describe("admin UI — agent management is limited to admins and account owners"
     expect(res.status).not.toBe(403);
   });
 
-  for (const [label, scope, admin, shown] of [
-    ["member", scopeOf("acct-a", "member"), false, false],
-    ["other-account owner", scopeOf("acct-b", "owner"), false, false],
-    ["owner of the agent's account", scopeOf("acct-a", "owner"), false, true],
-    ["platform admin", scopeOf("acct-a", "member"), true, true],
+  for (const [label, scope, admin, shown, danger] of [
+    ["member", scopeOf("acct-a", "member"), false, true, false],
+    ["other-account owner", scopeOf("acct-b", "owner"), false, false, false],
+    [
+      "owner of the agent's account",
+      scopeOf("acct-a", "owner"),
+      false,
+      true,
+      true,
+    ],
+    ["platform admin", scopeOf("acct-a", "member"), true, true, true],
   ] as const) {
-    it(`agent detail for ${label} ${shown ? "renders" : "hides"} the management controls`, async () => {
+    it(`agent detail for ${label} ${shown ? "renders" : "hides"} the management controls${shown && !danger ? " but not the Danger Zone" : ""}`, async () => {
       const headers = {
         Cookie: `admin_session=${await callerCookie(admin)}`,
       };
@@ -8247,7 +8489,7 @@ describe("admin UI — agent management is limited to admins and account owners"
       expect(res.status).toBe(200);
       expect(accessRes.status).toBe(200);
       const html = `${await res.text()}${await accessRes.text()}`;
-      expect(html.includes("Danger Zone")).toBe(shown);
+      expect(html.includes("Danger Zone")).toBe(danger);
       expect(html.includes('<div class="card-title">Slack</div>')).toBe(shown);
       expect(html.includes(`/admin/agents/${AGENT_ID}/members`)).toBe(shown);
     });
@@ -8297,7 +8539,7 @@ describe("admin UI — Anthropic federation credential guards (WIF-2.1)", () => 
     expect(res.status).toBe(302);
     const location = res.headers.get("Location") ?? "";
     expect(location).toContain(
-      `/admin/agents/${FED_COOKIE_AGENT}/configuration?error=`,
+      `/admin/agents/${FED_COOKIE_AGENT}/environment?error=`,
     );
     expect(decodeURIComponent(location)).toContain(
       "anthropic_credentials_blocked_federation",
@@ -8316,6 +8558,18 @@ describe("admin UI — Anthropic federation credential guards (WIF-2.1)", () => 
     expect(res.status).toBe(200);
     const html = await res.text();
     expect(html).not.toContain('name="claudeCodeOauthToken"');
+    expect(html).toContain('name="codexApiKey"');
+  });
+
+  it("new-agent form renders the runtime selector with Claude and Codex fields", async () => {
+    const app = createAdminUIApp(makeMockDeps());
+    const res = await app.request("/admin/agents/new", {
+      headers: { Cookie: await cookieHeader() },
+    });
+    const html = await res.text();
+    expect(html).toContain('name="agentRuntime"');
+    expect(html).toContain('name="claudeCodeOauthToken"');
+    expect(html).toContain('name="codexApiKey"');
   });
 });
 
@@ -8378,14 +8632,18 @@ describe("admin UI — admin sign-in ensures an AccountMember", () => {
   >["ensureAccountMember"];
 
   function googleCb(nonce = "n1"): Request {
-    const oauthState = encodeURIComponent(JSON.stringify({ nonce }));
+    const oauthState = encodeURIComponent(
+      JSON.stringify({ nonce, ...PKCE_COOKIE_FIELDS }),
+    );
     return new Request(
       `https://example.com/admin/auth/callback?state=${nonce}&code=c`,
       { headers: { Cookie: `oauth_state=${oauthState}` } },
     );
   }
   function oktaCb(nonce = "n1"): Request {
-    const oauthState = encodeURIComponent(JSON.stringify({ nonce }));
+    const oauthState = encodeURIComponent(
+      JSON.stringify({ nonce, ...PKCE_COOKIE_FIELDS }),
+    );
     return new Request(
       `https://example.com/admin/auth/okta/callback?state=${nonce}&code=c`,
       { headers: { Cookie: `oauth_state=${oauthState}` } },
@@ -8512,7 +8770,7 @@ describe("admin UI — admin sign-in ensures an AccountMember", () => {
 
 // ─── Agents list account features do not depend on the self-serve flag ─────
 
-describe("admin UI — agents list account features, self-serve off and on", () => {
+describe("admin UI — agents list create button per viewer (config-ux-2.6)", () => {
   const OWNER = "owner@example.com";
   const agent = {
     id: AGENT_ID,
@@ -8524,7 +8782,12 @@ describe("admin UI — agents list account features, self-serve off and on", () 
     createdAt: new Date("2024-01-01"),
     updatedAt: new Date("2024-01-01"),
   };
-  const makeApp = (enabled: boolean) => {
+  const LIMIT = "This account has reached its agent limit.";
+  const makeApp = (
+    enabled: boolean,
+    role: "owner" | "member",
+    counts: { agentCount: number; maxAgents: number },
+  ) => {
     const base = makeMockDeps();
     return createAdminUIApp(
       makeMockDeps({
@@ -8533,7 +8796,7 @@ describe("admin UI — agents list account features, self-serve off and on", () 
           kind: "scoped" as const,
           accountId: "acct-a",
           agentIds: [AGENT_ID],
-          role: "owner" as const,
+          role,
         }),
         agentService: {
           ...base.agentService,
@@ -8542,10 +8805,12 @@ describe("admin UI — agents list account features, self-serve off and on", () 
         } as never,
         accountServices: {
           accounts: {
-            getByMemberEmail: async (email: string) =>
-              email === OWNER
-                ? { id: "acct-a", name: "Acme Co", maxAgents: 0 }
-                : null,
+            getByMemberEmail: async () => ({ id: "acct-a", name: "Acme Co" }),
+            getWithCounts: async () => ({
+              id: "acct-a",
+              name: "Acme Co",
+              ...counts,
+            }),
             listWithCounts: async () => [{ id: "acct-a", name: "Acme Co" }],
           },
           members: { getByEmail: async () => null },
@@ -8553,37 +8818,80 @@ describe("admin UI — agents list account features, self-serve off and on", () 
       }),
     );
   };
+  const get = async (app: ReturnType<typeof makeApp>, isAdmin: boolean) => {
+    const cookie = await makeSessionCookie(
+      SESSION_SECRET,
+      "google-sub-owner",
+      OWNER,
+      isAdmin,
+    );
+    const res = await app.request("/admin/agents", {
+      headers: { Cookie: `admin_session=${cookie}` },
+    });
+    expect(res.status).toBe(200);
+    return res.text();
+  };
 
   for (const enabled of [false, true]) {
     const label = enabled ? "on" : "off";
 
-    it(`self-serve ${label}: admins see the Account column`, async () => {
-      const res = await makeApp(enabled).request("/admin/agents", {
+    it(`self-serve ${label}: admins see the Account column and the button`, async () => {
+      const res = await makeApp(enabled, "owner", {
+        agentCount: 5,
+        maxAgents: 1,
+      }).request("/admin/agents", {
         headers: { Cookie: `admin_session=${await makeSessionCookie()}` },
       });
       expect(res.status).toBe(200);
       const body = await res.text();
       expect(body).toContain("<th>Account</th>");
       expect(body).toContain('href="/admin/accounts/acct-a"');
+      expect(body).toContain("+ New agent");
+      expect(body).not.toContain(LIMIT);
     });
 
-    it(`self-serve ${label}: an owner of a zero-limit account sees the limit notice`, async () => {
-      const cookie = await makeSessionCookie(
-        SESSION_SECRET,
-        "google-sub-owner",
-        OWNER,
+    it(`self-serve ${label}: an owner at a zero limit sees the notice and no button`, async () => {
+      const body = await get(
+        makeApp(enabled, "owner", { agentCount: 0, maxAgents: 0 }),
         false,
       );
-      const res = await makeApp(enabled).request("/admin/agents", {
-        headers: { Cookie: `admin_session=${cookie}` },
-      });
-      expect(res.status).toBe(200);
-      const body = await res.text();
-      expect(body).toContain("This account has reached its agent limit.");
+      expect(body).toContain(LIMIT);
+      expect(body).not.toContain("+ New agent");
       expect(body).not.toContain("request a trial");
       expect(body).not.toContain("quota@example.com");
     });
   }
+
+  it("an owner below the limit sees the button and no notice", async () => {
+    const body = await get(
+      makeApp(true, "owner", { agentCount: 1, maxAgents: 2 }),
+      false,
+    );
+    expect(body).toContain("+ New agent");
+    expect(body).not.toContain(LIMIT);
+  });
+
+  it("an owner at the limit (count >= max) sees the notice and no button", async () => {
+    for (const agentCount of [2, 3]) {
+      const body = await get(
+        makeApp(true, "owner", { agentCount, maxAgents: 2 }),
+        false,
+      );
+      expect(body).toContain(LIMIT);
+      expect(body).not.toContain("+ New agent");
+    }
+  });
+
+  it("a member never sees the button or the notice", async () => {
+    for (const counts of [
+      { agentCount: 0, maxAgents: 5 },
+      { agentCount: 5, maxAgents: 5 },
+    ]) {
+      const body = await get(makeApp(true, "member", counts), false);
+      expect(body).not.toContain("+ New agent");
+      expect(body).not.toContain(LIMIT);
+    }
+  });
 });
 
 // ─── Console token form: runtime tokens only for admins and self-hosted agents
@@ -8669,4 +8977,312 @@ describe("admin UI — token form mint kind", () => {
       kinds: ["runtime"],
     });
   });
+});
+
+// ─── PKCE + nonce at login start and code exchange ────────────────────────────
+
+describe("admin UI — OIDC PKCE and nonce", () => {
+  function storedCookie(res: Response): Record<string, string> {
+    const raw = res.headers.get("Set-Cookie") ?? "";
+    const m = raw.match(/oauth_state=([^;]+)/);
+    return JSON.parse(decodeURIComponent((m as RegExpMatchArray)[1] as string));
+  }
+
+  async function s256(v: string): Promise<string> {
+    const { createHash } = await import("node:crypto");
+    return createHash("sha256").update(v).digest("base64url");
+  }
+
+  it("Google start sends challenge + nonce and stores verifier + nonce in the cookie", async () => {
+    const app = createAdminUIApp(makeMockDeps());
+    const res = await app.request("/admin/auth/google?returnTo=/admin/agents");
+    const url = new URL(res.headers.get("Location") ?? "");
+    const cookie = storedCookie(res);
+    expect(url.searchParams.get("code_challenge_method")).toBe("S256");
+    expect(url.searchParams.get("code_challenge")).toBe(
+      await s256(cookie.codeVerifier as string),
+    );
+    expect(url.searchParams.get("nonce")).toBe(cookie.oidcNonce as string);
+    expect(url.searchParams.get("state")).toBe(cookie.nonce as string);
+    expect(cookie.oidcNonce).not.toBe(cookie.nonce);
+    expect(cookie.returnTo).toBe("/admin/agents");
+    const raw = res.headers.get("Set-Cookie") ?? "";
+    expect(raw).toContain("HttpOnly");
+    expect(raw).toContain("Max-Age=600");
+    expect(raw).toContain("Path=/admin/auth");
+    expect(raw).toContain("SameSite=Lax");
+  });
+
+  it("Okta start sends challenge + nonce and stores verifier + nonce in the cookie", async () => {
+    const app = createAdminUIApp(makeMockDeps());
+    const res = await app.request("/admin/auth/okta");
+    const url = new URL(res.headers.get("Location") ?? "");
+    const cookie = storedCookie(res);
+    expect(url.searchParams.get("code_challenge_method")).toBe("S256");
+    expect(url.searchParams.get("code_challenge")).toBe(
+      await s256(cookie.codeVerifier as string),
+    );
+    expect(url.searchParams.get("nonce")).toBe(cookie.oidcNonce as string);
+    expect(url.searchParams.get("state")).toBe(cookie.nonce as string);
+    const raw = res.headers.get("Set-Cookie") ?? "";
+    expect(raw).toContain("HttpOnly");
+    expect(raw).toContain("Max-Age=600");
+    expect(raw).toContain("Path=/admin/auth");
+  });
+
+  const cases = [
+    ["Google", "/admin/auth/callback"],
+    ["Okta", "/admin/auth/okta/callback"],
+  ] as const;
+
+  for (const [name, path] of cases) {
+    const clientKey = name === "Google" ? "googleClient" : "oktaClient";
+    const makeClient = name === "Google" ? makeGoogleClient : makeOktaClient;
+
+    it(`${name} callback sends the stored verifier on code exchange`, async () => {
+      const seen: unknown[] = [];
+      const app = createAdminUIApp(
+        makeMockDeps({
+          [clientKey]: makeClient({
+            exchangeCode: (p: unknown) => {
+              seen.push(p);
+              return makeClient().exchangeCode(p as never);
+            },
+          }),
+        }),
+      );
+      const oauthState = encodeURIComponent(
+        JSON.stringify({ nonce: "n1", ...PKCE_COOKIE_FIELDS }),
+      );
+      const res = await app.request(
+        `https://example.com${path}?state=n1&code=c`,
+        { headers: { Cookie: `oauth_state=${oauthState}` } },
+      );
+      expect(res.status).toBe(302);
+      expect(res.headers.get("Location")).toBe("/admin/agents");
+      expect(seen).toHaveLength(1);
+      expect((seen[0] as { codeVerifier?: string }).codeVerifier).toBe(
+        PKCE_COOKIE_FIELDS.codeVerifier,
+      );
+    });
+
+    for (const missing of ["codeVerifier", "oidcNonce"] as const) {
+      it(`${name} callback rejects an old-style cookie without ${missing}`, async () => {
+        const seen: unknown[] = [];
+        const app = createAdminUIApp(
+          makeMockDeps({
+            [clientKey]: makeClient({
+              exchangeCode: (p: unknown) => {
+                seen.push(p);
+                return Promise.resolve({ accessToken: "t", expiresIn: 3600 });
+              },
+            }),
+          }),
+        );
+        const fields: Record<string, string> = { ...PKCE_COOKIE_FIELDS };
+        delete fields[missing];
+        const oauthState = encodeURIComponent(
+          JSON.stringify({ nonce: "n1", ...fields }),
+        );
+        const res = await app.request(
+          `https://example.com${path}?state=n1&code=c`,
+          { headers: { Cookie: `oauth_state=${oauthState}` } },
+        );
+        expect(res.status).toBe(302);
+        expect(res.headers.get("Location")).toBe(
+          "/admin/login?error=invalid_state",
+        );
+        expect(seen).toHaveLength(0);
+      });
+    }
+  }
+});
+
+// ─── ID token validation on the login callbacks ───────────────────────────────
+
+describe("admin UI — login callbacks validate the ID token", () => {
+  const providers = [
+    {
+      name: "Google",
+      path: "/admin/auth/callback",
+      clientKey: "googleClient",
+      makeClient: makeGoogleClient,
+      iss: "https://accounts.google.com",
+      aud: GOOGLE_CLIENT_ID,
+      sub: "google-sub-123",
+    },
+    {
+      name: "Okta",
+      path: "/admin/auth/okta/callback",
+      clientKey: "oktaClient",
+      makeClient: makeOktaClient,
+      iss: OKTA_ISSUER,
+      aud: OKTA_CLIENT_ID,
+      sub: "okta-sub-123",
+    },
+  ] as const;
+
+  for (const p of providers) {
+    describe(p.name, () => {
+      async function run(opts: {
+        idToken?: (() => Promise<string>) | null;
+        userInfoSub?: string;
+      }) {
+        const idToken =
+          opts.idToken === null
+            ? undefined
+            : await (
+                opts.idToken ??
+                (() => makeTestIdToken({ sub: p.sub, iss: p.iss, aud: p.aud }))
+              )();
+        const client = p.makeClient({
+          exchangeCode: () =>
+            Promise.resolve({
+              accessToken: "t",
+              expiresIn: 3600,
+              ...(idToken ? { idToken } : {}),
+            }),
+          getUserInfo: () =>
+            Promise.resolve({
+              sub: opts.userInfoSub ?? p.sub,
+              email: "admin@example.com",
+              email_verified: true,
+              name: "Admin User",
+            }),
+        });
+        const app = createAdminUIApp(makeMockDeps({ [p.clientKey]: client }));
+        const oauthState = encodeURIComponent(
+          JSON.stringify({ nonce: "n1", ...PKCE_COOKIE_FIELDS }),
+        );
+        const warn = spyOn(console, "warn").mockImplementation(() => {});
+        try {
+          const res = await app.request(
+            `https://example.com${p.path}?state=n1&code=c`,
+            { headers: { Cookie: `oauth_state=${oauthState}` } },
+          );
+          return { res, idToken, logged: JSON.stringify(warn.mock.calls) };
+        } finally {
+          warn.mockRestore();
+        }
+      }
+
+      const hasSession = (res: Response) =>
+        res.headers.getSetCookie().some((c) => c.startsWith("admin_session="));
+
+      it("valid token and matching userinfo subject completes login", async () => {
+        const { res } = await run({});
+        expect(res.status).toBe(302);
+        expect(res.headers.get("Location")).toBe("/admin/agents");
+        expect(hasSession(res)).toBe(true);
+      });
+
+      const failures: Array<[string, Parameters<typeof run>[0]]> = [
+        ["missing ID token", { idToken: null }],
+        [
+          "wrong audience",
+          {
+            idToken: () =>
+              makeTestIdToken({ sub: p.sub, iss: p.iss, aud: "other-client" }),
+          },
+        ],
+        [
+          "wrong issuer",
+          {
+            idToken: () =>
+              makeTestIdToken({
+                sub: p.sub,
+                iss: "https://evil.example.com",
+                aud: p.aud,
+              }),
+          },
+        ],
+        [
+          "wrong nonce",
+          {
+            idToken: () =>
+              makeTestIdToken({
+                sub: p.sub,
+                iss: p.iss,
+                aud: p.aud,
+                nonce: "attacker-nonce",
+              }),
+          },
+        ],
+        [
+          "expired token",
+          {
+            idToken: () =>
+              makeTestIdToken({
+                sub: p.sub,
+                iss: p.iss,
+                aud: p.aud,
+                exp: Math.floor(Date.now() / 1000) - 3600,
+              }),
+          },
+        ],
+        [
+          "unknown signing key",
+          {
+            idToken: () =>
+              makeTestIdToken({
+                sub: p.sub,
+                iss: p.iss,
+                aud: p.aud,
+                kid: "unknown-kid",
+              }),
+          },
+        ],
+        ["malformed token", { idToken: async () => "not-a-jwt" }],
+        [
+          "tampered signature",
+          {
+            idToken: async () => {
+              const t = await makeTestIdToken({
+                sub: p.sub,
+                iss: p.iss,
+                aud: p.aud,
+              });
+              const [h, b, sig] = t.split(".");
+              const flipped = (sig?.[0] === "A" ? "B" : "A") + sig?.slice(1);
+              return `${h}.${b}.${flipped}`;
+            },
+          },
+        ],
+        ["userinfo subject mismatch", { userInfoSub: "someone-else" }],
+      ];
+
+      for (const [label, opts] of failures) {
+        it(`${label} → auth_failed, no session cookie`, async () => {
+          const { res } = await run(opts);
+          expect(res.status).toBe(302);
+          expect(res.headers.get("Location")).toBe(
+            "/admin/login?error=auth_failed",
+          );
+          expect(hasSession(res)).toBe(false);
+        });
+      }
+
+      it("logs the reason without the token or claim values", async () => {
+        const { res, idToken, logged } = await run({
+          idToken: () =>
+            makeTestIdToken({
+              sub: "secret-subject-value",
+              iss: p.iss,
+              aud: "secret-audience-value",
+            }),
+        });
+        expect(res.headers.get("Location")).toBe(
+          "/admin/login?error=auth_failed",
+        );
+        expect(logged).toContain("OIDC login rejected");
+        expect(logged).toContain(p.name.toLowerCase());
+        expect(logged).not.toContain(idToken as string);
+        for (const part of (idToken as string).split(".")) {
+          expect(logged).not.toContain(part);
+        }
+        expect(logged).not.toContain("secret-subject-value");
+        expect(logged).not.toContain("secret-audience-value");
+      });
+    });
+  }
 });

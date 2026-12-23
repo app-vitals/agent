@@ -1,0 +1,81 @@
+# Encryption at rest and migration
+
+The admin service encrypts the secrets it stores in its database with AES-256-GCM, keyed by `SHIPWRIGHT_ENCRYPTION_KEY`. This page covers what is encrypted, how a missing key and old plaintext rows are handled, and how to migrate. Variable reference: [`configuration-agent.md`](./configuration-agent.md). File map: [`agent-key-files.md`](./agent-key-files.md). Service overview: [`admin-service.md`](./admin-service.md).
+
+## Upgrade note
+
+Since the strict-decrypt change, with a key set a stored secret that is still plaintext makes that read fail (the agent config bundle returns 500). **Before upgrading a deployment that has plaintext rows**, run the report (below) against its database. If it exits 1, run `--apply`, or set `SHIPWRIGHT_ALLOW_LEGACY_PLAINTEXT_SECRETS=true` temporarily and unset it once the report is clean. Deployments that already ran with a key and only ever wrote through admin have nothing to migrate.
+
+## What is encrypted
+
+Eight groups of stores use the shared crypto and are covered by the report (`SECRET_STORE_INVENTORY`, `admin/src/secret-store-inventory.ts`):
+
+| Store | Column |
+|---|---|
+| Agent env values | `AgentEnv.value` |
+| Template env items | `AgentTemplateItem.payload` (the `value` property, env items only) |
+| Agent GitHub apps | `AgentGitHubApp` private key and `clientSecretEncrypted` |
+| MCP server credentials | `AgentMcpServer.credentialsEncrypted` |
+| Credential-route literals | `AgentCredentialRoute.literalEncrypted` |
+| Runtime-only credentials (Slack bot and app tokens, Groq and ElevenLabs API keys, the agent's tools token) | `AgentRuntimeCredential.valueEncrypted` (write-only on the API; decrypted only for the agent's runtime-kind token and the admin trial-warning senders) |
+| MCP OAuth tokens | `McpOAuthConnection` `clientSecretEncrypted`, `accessTokenEncrypted`, `refreshTokenEncrypted` |
+| Account registry credentials | `AccountRegistry.credentialEncrypted` (write-only on the API, which returns only a `hasCredential` flag; decrypted only by the image-registration path in `admin/src/account-image-registration.ts` to pull from the registry) |
+
+Not in the report, because they already use strict crypto and refuse plain text: the enterprise GitHub App private key, `SlackConfigToken` tokens and the in-flight `McpOAuthRequest` sign-in state. The legacy `Agent.slackBotToken` and `Agent.anthropicApiKey` columns have no reader or writer.
+
+## Runtime-only credential record
+
+The Slack tokens (`SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN`), voice keys (`GROQ_API_KEY`, `ELEVENLABS_API_KEY`), the task-store admin token (`SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN`) and the tools token (`SHIPWRIGHT_AGENT_TOOLS_API_KEY`) live in a per-agent runtime-only record (`AgentRuntimeCredential`, `admin/src/agent-runtime-credentials.ts`). Operators can write it (`PUT /agents/{id}/runtime-credentials`) and list names, never values; only the agent's own runtime-kind token reads the decrypted view (`GET /agents/{id}/runtime-credentials/resolved`).
+
+- The runtime reads the record only and ignores a bundle value under these names; it logs the names (never the values) of ignored bundle copies once per process.
+- Slack connect writes new tokens to the record only. Env writes of the voice keys and the task-store admin token are mirrored into the record (an upsert, or a delete on removal) so a stale record value never shadows them.
+- Admin mints and rotates the tools token into the record only (at agent creation, admin startup and `POST /agents/reconcile`). Env writes of that name are not mirrored, so a bulk env replace that omits it does not drop the minted value.
+- Templates cannot carry the voice keys (template env denylist: a template write returns 422 and reconcile reports `denylisted_env_key`).
+
+The one-shot migration scripts that copied bundle values into the record, and moved env-sourced credential routes to a literal, were removed. A deployment that is still on an older release uses the copy of those scripts shipped with that release, and must finish that migration before upgrading to this one.
+
+## Ciphertext format
+
+`iv:ciphertext:authTag`, three colon-separated hex parts: a 12-byte IV (24 hex characters), the ciphertext, and a 16-byte tag (32 hex characters). The key is 64 hex characters (32 bytes); generate one with `openssl rand -hex 32`. Any stored value not of this shape counts as plaintext, including values that merely contain colons.
+
+## Missing key and strict default
+
+- **No key, `NODE_ENV=production`:** admin refuses to start. `SHIPWRIGHT_ALLOW_PLAINTEXT_ENV=true` opts out; secrets are then stored in plain text and a warning is logged. Not for real deployments.
+- **No key, other environments:** secrets are stored in plain text, with a warning.
+- **Key set (strict by default):** reading a plaintext-shaped value, or any value that fails to decrypt, throws `SecretDecryptError` (failure class `plaintext` or `undecryptable`, never the value). The read becomes a 500 and the log line names the store and agent id.
+- **Opt-out:** `SHIPWRIGHT_ALLOW_LEGACY_PLAINTEXT_SECRETS=true` passes plaintext-shaped values through as-is, logs one warning per process and counts such reads. A ciphertext-shaped value that cannot be decrypted (for example a different key) is always an error. Without a key the variable has no effect.
+
+## Report and re-encrypt tool
+
+Run it in the admin image with `DATABASE_URL_SHIPWRIGHT_ADMIN` and `SHIPWRIGHT_ENCRYPTION_KEY` set:
+
+```bash
+bun admin/src/secret-crypto-report.ts            # dry run, writes nothing
+bun admin/src/secret-crypto-report.ts --apply    # re-encrypt plaintext rows
+```
+
+`--apply` works in batches of 100 (one transaction each), decrypts each row after writing to verify it, is idempotent, and never touches undecryptable rows. It refuses to run (exit 2, nothing written) without a valid 64-hex key.
+
+### Reading the output
+
+```
+DRY RUN (nothing written; add --apply to re-encrypt plaintext rows):
+AgentEnv.value: empty 0, decryptable 41, undecryptable 1, plaintext 3
+  undecryptable row <row id>, agent <agent id>
+...
+ATTENTION: plaintext or undecryptable rows remain, or a batch failed.
+```
+
+One line per store with counts by class (`empty`, `decryptable`, `undecryptable`, `plaintext`). Undecryptable rows are listed by row id and agent id only. After `--apply` the output adds `re-encrypted: N` and, for a failed batch (rolled back), `FAILED batch` with row labels. The last line is `OK: no plaintext or undecryptable rows.` when clean. No stored value or caught error message is ever printed.
+
+Exit codes: `0` clean, `1` plaintext or undecryptable rows remain or a batch failed, `2` usage error or refused, `3` unexpected error.
+
+### Undecryptable rows
+
+They are ciphertext-shaped but do not decrypt with the configured key: a different key, or corruption. The tool will not change them. First check that the deployed key is the one the rows were written with. If the original key is gone, the values are unrecoverable: re-enter each affected secret (for an agent env value, set it again for that agent) or delete the row.
+
+## Key loss and rotation
+
+- Never regenerate or replace `SHIPWRIGHT_ENCRYPTION_KEY` on a live database. Every existing row becomes undecryptable and nothing in admin re-keys them.
+- Back the key up with the database; one does not help without the other.
+- There is no key-rotation tool. Rotating means re-entering the secrets under the new key.

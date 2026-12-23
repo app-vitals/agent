@@ -90,7 +90,7 @@ export interface OrgAccessResult {
 }
 
 /** Shown when the lookup App is installed on selected repositories only. */
-export const SELECTED_REPOS_REASON =
+export const SELECTED_REPOS_REASON: string =
   "lookup app is installed on selected repositories only; install it on all repositories";
 
 export interface UserRepoAccessResult {
@@ -139,7 +139,7 @@ export interface UserRepoAccessResolverOptions {
   concurrency?: number;
 }
 
-export const DEFAULT_CONCURRENCY = 5;
+export const DEFAULT_CONCURRENCY: number = 5;
 
 const PUSH_ROLES: ReadonlySet<RepoRole> = new Set([
   "admin",

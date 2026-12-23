@@ -15,7 +15,10 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { RUNTIME_ONLY_ENV_VARS } from "@app-vitals/agent-lib/child-env";
+import {
+  RUNTIME_ONLY_ENV_VARS,
+  RUNTIME_SCOPED_ENV_VARS,
+} from "@app-vitals/agent-lib/child-env";
 import {
   defaultExec,
   discoverBakedMarketplaces,
@@ -24,6 +27,9 @@ import {
   resolveShipwrightRepoRoot,
   resolveTemplatesDir,
 } from "./setup.ts";
+import { createClaudePluginManager } from "./plugins/claude.ts";
+import { resolvePluginManager } from "./plugins/resolve.ts";
+import type { PluginManager } from "./plugins/types.ts";
 
 // Explicit empty extra-marketplace list — every call in this describe block
 // must pass this (or an intentional array) instead of omitting the arg.
@@ -168,6 +174,222 @@ describe("discoverBakedMarketplaces", () => {
   it("returns empty array when conventionRoot does not exist", () => {
     const result = discoverBakedMarketplaces("/opt/does-not-exist-xyz987");
     expect(result).toEqual([]);
+  });
+});
+
+describe("discoverBakedMarketplaces — manifest layout", () => {
+  let root: string;
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), "baked-layout-"));
+    mkdirSync(join(root, "claude-mkt", ".claude-plugin"), { recursive: true });
+    writeFileSync(
+      join(root, "claude-mkt", ".claude-plugin", "marketplace.json"),
+      "{}",
+    );
+    mkdirSync(join(root, "codex-mkt", ".agents", "plugins"), {
+      recursive: true,
+    });
+    writeFileSync(
+      join(root, "codex-mkt", ".agents", "plugins", "marketplace.json"),
+      "{}",
+    );
+  });
+  afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+  it("defaults to the Claude layout", () => {
+    expect(discoverBakedMarketplaces(root)).toEqual([join(root, "claude-mkt")]);
+  });
+
+  it("uses the given manifest path so a runtime sees only its own layout", () => {
+    expect(
+      discoverBakedMarketplaces(root, (dir) =>
+        join(dir, ".agents", "plugins", "marketplace.json"),
+      ),
+    ).toEqual([join(root, "codex-mkt")]);
+  });
+});
+
+describe("discoverBakedMarketplaces — dual-manifest dir under each runtime", () => {
+  let root: string;
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), "baked-dual-"));
+    mkdirSync(join(root, "dual", ".claude-plugin"), { recursive: true });
+    writeFileSync(
+      join(root, "dual", ".claude-plugin", "marketplace.json"),
+      "{}",
+    );
+    mkdirSync(join(root, "dual", ".agents", "plugins"), { recursive: true });
+    writeFileSync(
+      join(root, "dual", ".agents", "plugins", "marketplace.json"),
+      "{}",
+    );
+  });
+  afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+  const exec = async () => ({ stdout: "", exitCode: 0 });
+
+  it("installPlugins registers the dual dir with `claude` under the Claude runtime", async () => {
+    const { calls, exec: rec } = recordCalls();
+    await installPlugins(
+      rec,
+      "/tmp/cwd",
+      [],
+      "/tmp/no-such-repo-root",
+      join(root, "installed_plugins.json"),
+      undefined,
+      root,
+      { SHIPWRIGHT_AGENT_RUNTIME: "claude", HOME: root },
+    );
+    const adds = calls.filter((c) =>
+      c.args.join(" ").includes("marketplace add"),
+    );
+    expect(adds.map((c) => c.cmd)).toEqual(["claude"]);
+    expect(adds[0].args).toContain(join(root, "dual"));
+  });
+
+  it("installPlugins registers the dual dir with `codex` under the Codex runtime", async () => {
+    const { calls, exec: rec } = recordCalls();
+    await installPlugins(
+      rec,
+      "/tmp/cwd",
+      [],
+      "/tmp/no-such-repo-root",
+      join(root, "installed_plugins.json"),
+      undefined,
+      root,
+      { SHIPWRIGHT_AGENT_RUNTIME: "codex", HOME: root },
+    );
+    const adds = calls.filter((c) =>
+      c.args.join(" ").includes("marketplace add"),
+    );
+    expect(adds.map((c) => c.cmd)).toEqual(["codex"]);
+    expect(adds[0].args).toContain(join(root, "dual"));
+  });
+
+  it("each manager's manifest path finds the dual dir", () => {
+    for (const rt of ["claude", "codex"] as const) {
+      const m = resolvePluginManager({
+        execFn: exec,
+        cwd: "/tmp",
+        env: { SHIPWRIGHT_AGENT_RUNTIME: rt, HOME: root },
+      });
+      expect(
+        discoverBakedMarketplaces(root, (d) => m.marketplaceManifestPath(d)),
+      ).toEqual([join(root, "dual")]);
+    }
+  });
+});
+
+describe("installPlugins — manager prime and baked discovery", () => {
+  let dir: string;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "prime-"));
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  const baseManager = (
+    exec: ReturnType<typeof recordCalls>["exec"],
+  ): PluginManager =>
+    createClaudePluginManager({
+      execFn: exec,
+      cwd: "/tmp/cwd",
+      manifestPath: join(dir, "installed_plugins.json"),
+    });
+
+  const run = (
+    exec: ReturnType<typeof recordCalls>["exec"],
+    manager: PluginManager,
+    // Set to scan this root instead of passing an explicit (empty) dir list.
+    bakedRoot?: string,
+  ) =>
+    installPlugins(
+      exec,
+      "/tmp/cwd",
+      [{ plugin: "a", marketplace: "m" }],
+      "/tmp/no-such-repo-root",
+      join(dir, "installed_plugins.json"),
+      bakedRoot === undefined ? NO_EXTRA_MARKETPLACES : undefined,
+      bakedRoot,
+      {},
+      undefined,
+      manager,
+    );
+
+  it("primes installed state before the reconcile runs", async () => {
+    const { calls, exec } = recordCalls();
+    const manager = {
+      ...baseManager(exec),
+      primeInstalledState: async () => {
+        calls.push({ cmd: "prime", args: [] });
+      },
+    };
+    await run(exec, manager);
+    expect(calls[0].cmd).toBe("prime");
+    expect(calls.some((c) => c.args[1] === "install")).toBe(true);
+  });
+
+  it("continues to reconcile when the prime rejects (non-fatal)", async () => {
+    const { calls, exec } = recordCalls();
+    const manager = {
+      ...baseManager(exec),
+      primeInstalledState: async () => {
+        throw new Error("codex: command not found");
+      },
+    };
+    await expect(run(exec, manager)).resolves.toBeUndefined();
+    expect(calls.filter((c) => c.args[1] === "install")).toHaveLength(1);
+    expect(calls.find((c) => c.args[1] === "install")?.args[2]).toBe("a@m");
+  });
+
+  it("defaults to the Codex manager when SHIPWRIGHT_AGENT_RUNTIME=codex", async () => {
+    const { calls, exec } = recordCalls();
+    // No manager argument: the entrypoint relies on this default alone.
+    await installPlugins(
+      exec,
+      "/tmp/cwd",
+      [{ plugin: "a", marketplace: "m" }],
+      "/tmp/no-such-repo-root",
+      join(dir, "installed_plugins.json"),
+      NO_EXTRA_MARKETPLACES,
+      undefined,
+      { SHIPWRIGHT_AGENT_RUNTIME: "codex", CODEX_HOME: dir },
+    );
+    expect(calls.length).toBeGreaterThan(0);
+    expect(calls.every((c) => c.cmd === "codex")).toBe(true);
+    expect(
+      calls.some(
+        (c) =>
+          c.args[0] === "plugin" && c.args[1] === "add" && c.args[2] === "a@m",
+      ),
+    ).toBe(true);
+    expect(calls.some((c) => c.args[1] === "install")).toBe(false);
+  });
+
+  it("discovers baked marketplaces with the manager's manifest layout", async () => {
+    const baked = join(dir, "baked");
+    mkdirSync(join(baked, "claude-mkt", ".claude-plugin"), { recursive: true });
+    writeFileSync(
+      join(baked, "claude-mkt", ".claude-plugin", "marketplace.json"),
+      "{}",
+    );
+    mkdirSync(join(baked, "codex-mkt", ".agents", "plugins"), {
+      recursive: true,
+    });
+    writeFileSync(
+      join(baked, "codex-mkt", ".agents", "plugins", "marketplace.json"),
+      "{}",
+    );
+    const { calls, exec } = recordCalls();
+    const manager: PluginManager = {
+      ...baseManager(exec),
+      marketplaceManifestPath: (d) =>
+        join(d, ".agents", "plugins", "marketplace.json"),
+    };
+    await run(exec, manager, baked);
+    const adds = calls
+      .filter((c) => c.args[1] === "marketplace" && c.args[2] === "add")
+      .map((c) => c.args[3]);
+    expect(adds).toEqual([join(baked, "codex-mkt")]);
   });
 });
 
@@ -457,19 +679,20 @@ describe("installPlugins — ledger reconciliation (PUI-1.1)", () => {
   });
 });
 
-describe("installPlugins — remote marketplace owner hint (TMK-1.1)", () => {
+describe("installPlugins — remote marketplace env", () => {
   let dir: string;
   let manifest: string;
-  let savedOwner: string | undefined;
+  let ambientOwner: string | undefined;
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), "owner-hint-"));
     manifest = join(dir, "installed_plugins.json");
-    savedOwner = process.env.SHIPWRIGHT_GH_OWNER;
+    // Hermetic: an ambient value would hide a regression.
+    ambientOwner = process.env.SHIPWRIGHT_GH_OWNER;
     delete process.env.SHIPWRIGHT_GH_OWNER;
   });
   afterEach(() => {
-    if (savedOwner === undefined) delete process.env.SHIPWRIGHT_GH_OWNER;
-    else process.env.SHIPWRIGHT_GH_OWNER = savedOwner;
+    if (ambientOwner !== undefined)
+      process.env.SHIPWRIGHT_GH_OWNER = ambientOwner;
     rmSync(dir, { recursive: true, force: true });
   });
 
@@ -510,7 +733,7 @@ describe("installPlugins — remote marketplace owner hint (TMK-1.1)", () => {
   const sub = (calls: Call[], verb: string) =>
     calls.filter((c) => c.args[2] === verb);
 
-  it("passes SHIPWRIGHT_GH_OWNER for add and update of an owner/repo source", async () => {
+  it("passes no owner hint for add and update of an owner/repo source", async () => {
     const { calls, exec } = recordEnv();
     await run(exec, [
       { name: "priv", source: "example-org/private-plugins", ref: null },
@@ -519,11 +742,11 @@ describe("installPlugins — remote marketplace owner hint (TMK-1.1)", () => {
     const update = sub(calls, "update");
     expect(add).toHaveLength(1);
     expect(update).toHaveLength(1);
-    expect(add[0]?.env?.SHIPWRIGHT_GH_OWNER).toBe("example-org");
-    expect(update[0]?.env?.SHIPWRIGHT_GH_OWNER).toBe("example-org");
+    expect(add[0]?.env?.SHIPWRIGHT_GH_OWNER).toBeUndefined();
+    expect(update[0]?.env?.SHIPWRIGHT_GH_OWNER).toBeUndefined();
   });
 
-  it("derives the owner from a github https .git URL", async () => {
+  it("adds a github https .git URL source with no owner hint", async () => {
     const { calls, exec } = recordEnv();
     await run(exec, [
       {
@@ -532,7 +755,8 @@ describe("installPlugins — remote marketplace owner hint (TMK-1.1)", () => {
         ref: null,
       },
     ]);
-    expect(sub(calls, "add")[0]?.env?.SHIPWRIGHT_GH_OWNER).toBe("example-org");
+    expect(sub(calls, "add")).toHaveLength(1);
+    expect(sub(calls, "add")[0]?.env?.SHIPWRIGHT_GH_OWNER).toBeUndefined();
   });
 
   it("passes no owner hint for a non-GitHub source", async () => {
@@ -632,11 +856,12 @@ describe("claude plugin subprocess env", () => {
     ...RUNTIME_ONLY_ENV_VARS,
     "SHIPWRIGHT_AGENT_API_KEY",
     "SHIPWRIGHT_AGENT_TOOLS_API_KEY",
+    ...RUNTIME_SCOPED_ENV_VARS.codex,
   ];
   const KEEP = {
     PATH: "/usr/bin",
     HOME: "/home/x",
-    GH_TOKEN_FILE: "/tmp/gh-token",
+    GH_CONFIG_DIR: "/tmp/gh-config",
   };
   const saved: Record<string, string | undefined> = {};
   let dir: string;
@@ -644,6 +869,7 @@ describe("claude plugin subprocess env", () => {
     dir = mkdtempSync(join(tmpdir(), "plugin-env-"));
     for (const k of [...SECRETS, ...Object.keys(KEEP), "SHIPWRIGHT_GH_OWNER"])
       saved[k] = process.env[k];
+    delete process.env.SHIPWRIGHT_GH_OWNER;
     for (const k of SECRETS) process.env[k] = `secret-${k}`;
     for (const [k, v] of Object.entries(KEEP)) process.env[k] = v;
   });
@@ -656,12 +882,18 @@ describe("claude plugin subprocess env", () => {
   });
 
   it("pluginEnv strips secrets, keeps required vars, layers extra last", () => {
-    const env = pluginEnv({ SHIPWRIGHT_GH_OWNER: "acme" });
+    const env = pluginEnv({ EXTRA_FLAG: "acme" });
     for (const k of SECRETS) expect(env[k]).toBeUndefined();
     expect(env.PATH).toBe(KEEP.PATH);
     expect(env.HOME).toBe(KEEP.HOME);
-    expect(env.GH_TOKEN_FILE).toBe(KEEP.GH_TOKEN_FILE);
-    expect(env.SHIPWRIGHT_GH_OWNER).toBe("acme");
+    expect(env.GH_CONFIG_DIR).toBe(KEEP.GH_CONFIG_DIR);
+    expect(env.EXTRA_FLAG).toBe("acme");
+  });
+
+  it("pluginEnv strips the Codex key and home", () => {
+    const env = pluginEnv();
+    expect(env.CODEX_API_KEY).toBeUndefined();
+    expect(env.CODEX_HOME).toBeUndefined();
   });
 
   it("every claude plugin call gets the filtered env", async () => {
@@ -706,7 +938,7 @@ describe("claude plugin subprocess env", () => {
       for (const k of SECRETS) expect(c.env?.[k]).toBeUndefined();
       expect(c.env?.PATH).toBe(KEEP.PATH);
       expect(c.env?.HOME).toBe(KEEP.HOME);
-      expect(c.env?.GH_TOKEN_FILE).toBe(KEEP.GH_TOKEN_FILE);
+      expect(c.env?.GH_CONFIG_DIR).toBe(KEEP.GH_CONFIG_DIR);
     }
     const mkt = plugin.filter(
       (c) =>
@@ -714,7 +946,111 @@ describe("claude plugin subprocess env", () => {
         c.args[2] === "add" &&
         c.args[3] === "acme/private",
     );
-    expect(mkt[0]?.env?.SHIPWRIGHT_GH_OWNER).toBe("acme");
+    expect(mkt[0]?.env?.SHIPWRIGHT_GH_OWNER).toBeUndefined();
     rmSync(repoRoot, { recursive: true, force: true });
+  });
+});
+
+describe("installPlugins — post-update version readback", () => {
+  let dir: string;
+  let manifest: string;
+  let warnings: string[];
+  let origWarn: typeof console.warn;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "readback-"));
+    manifest = join(dir, "installed_plugins.json");
+    warnings = [];
+    origWarn = console.warn;
+    console.warn = (...a: unknown[]) => {
+      warnings.push(a.join(" "));
+    };
+  });
+  afterEach(() => {
+    console.warn = origWarn;
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  const setup = (installed: unknown, marketplaceVersion: string | null) => {
+    const mkt = join(dir, "mkt");
+    mkdirSync(join(mkt, ".claude-plugin"), { recursive: true });
+    writeFileSync(
+      join(mkt, ".claude-plugin", "marketplace.json"),
+      JSON.stringify({
+        plugins: [
+          {
+            name: "a",
+            source: "./a",
+            ...(marketplaceVersion ? { version: marketplaceVersion } : {}),
+          },
+        ],
+      }),
+    );
+    writeFileSync(
+      join(dir, "known_marketplaces.json"),
+      JSON.stringify({ m: { installLocation: mkt } }),
+    );
+    writeFileSync(manifest, JSON.stringify({ version: 2, plugins: installed }));
+  };
+  const run = (exec: ReturnType<typeof recordCalls>["exec"]) =>
+    installPlugins(
+      exec,
+      "/tmp/cwd",
+      [{ plugin: "a", marketplace: "m" }],
+      "/tmp/no-such-repo-root",
+      manifest,
+      NO_EXTRA_MARKETPLACES,
+      "/tmp/nonexistent-baked-root",
+      {},
+      [],
+    );
+  const verifyWarnings = () => warnings.filter((w) => w.includes("a@m"));
+
+  it("stays quiet when installed matches marketplace", async () => {
+    setup({ "a@m": [{ version: "1.2.0", installPath: "/x" }] }, "1.2.0");
+    await run(recordCalls().exec);
+    expect(verifyWarnings()).toEqual([]);
+  });
+
+  it("warns naming spec and both versions on mismatch", async () => {
+    setup({ "a@m": [{ version: "1.1.0", installPath: "/x" }] }, "1.2.0");
+    await run(recordCalls().exec);
+    const w = verifyWarnings().join("\n");
+    expect(w).toContain("1.1.0");
+    expect(w).toContain("1.2.0");
+  });
+
+  it("warns when the installed entry is missing", async () => {
+    setup({}, "1.2.0");
+    await run(recordCalls().exec);
+    expect(verifyWarnings().join("\n")).toContain("no installed entry");
+  });
+
+  it("falls back to the plugin's own plugin.json version", async () => {
+    setup({ "a@m": [{ version: "0.9.0" }] }, null);
+    mkdirSync(join(dir, "mkt", "a", ".claude-plugin"), { recursive: true });
+    writeFileSync(
+      join(dir, "mkt", "a", ".claude-plugin", "plugin.json"),
+      JSON.stringify({ version: "1.0.0" }),
+    );
+    await run(recordCalls().exec);
+    expect(verifyWarnings().join("\n")).toContain("1.0.0");
+  });
+
+  it("skips quietly when the marketplace version is unknown", async () => {
+    setup({}, null);
+    await run(recordCalls().exec);
+    expect(verifyWarnings()).toEqual([]);
+  });
+
+  it("keeps the update-failure warning and does not verify", async () => {
+    setup({ "a@m": [{ version: "1.1.0" }] }, "1.2.0");
+    const exec = async (_c: string, args: string[]) => ({
+      stdout: "boom",
+      exitCode: args[1] === "update" ? 1 : 0,
+    });
+    await run(exec);
+    const w = verifyWarnings().join("\n");
+    expect(w).toContain("claude plugin update a@m exited 1");
+    expect(w).not.toContain("differs");
   });
 });

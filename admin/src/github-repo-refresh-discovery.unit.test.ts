@@ -36,7 +36,7 @@ const agent = (
   over: Partial<InstallationAgentRecord> = {},
 ): InstallationAgentRecord => ({
   id: "a1",
-  accountId: null,
+  accountId: "acct",
   repos: [],
   githubUsername: null,
   ...over,
@@ -44,10 +44,10 @@ const agent = (
 
 function ports(over: Partial<DiscoveryPorts> = {}): DiscoveryPorts {
   return {
-    listAppScopes: async () => [],
+    listAppScopes: async () => ["acct"],
     listAgents: async () => [],
     lookupApp: async () => ({
-      accountId: null,
+      accountId: "acct",
       appId: "555",
       client: lookupClient(),
     }),
@@ -94,10 +94,10 @@ describe("createRefreshDiscovery", () => {
     );
     const targets = await d.listTargets();
     expect(keys(targets)).toEqual([
-      "deployment|lookup|555|acme",
-      "deployment|lookup|555|beta",
-      "deployment|agent|777|acme",
-      "deployment|agent|777|beta",
+      "acct|lookup|555|acme",
+      "acct|lookup|555|beta",
+      "acct|agent|777|acme",
+      "acct|agent|777|beta",
     ]);
     const acme = targets[0];
     expect(acme?.access?.users).toEqual([
@@ -122,12 +122,12 @@ describe("createRefreshDiscovery", () => {
     );
     const targets = await d.listTargets();
     expect(keys(targets)).toEqual([
-      "deployment|lookup|555|acme",
-      "deployment|lookup|555|beta",
-      "deployment|agent|777|acme",
-      "deployment|agent|888|acme",
-      "deployment|agent|777|beta",
-      "deployment|agent|888|beta",
+      "acct|lookup|555|acme",
+      "acct|lookup|555|beta",
+      "acct|agent|777|acme",
+      "acct|agent|888|acme",
+      "acct|agent|777|beta",
+      "acct|agent|888|beta",
     ]);
     expect(targets[0]?.access?.users).toEqual([
       { username: "octocat", configuredRepos: [] },
@@ -198,24 +198,25 @@ describe("createRefreshDiscovery", () => {
       ports({
         installerOrgs: async () => null,
         lookupApp: async () => ({
-          accountId: null,
+          accountId: "acct",
           appId: "555",
           client: lookupClient(["solo"]),
         }),
         listAgents: async () => [agent({ appId: 777 })],
       }),
     );
-    expect(keys(await d.listTargets())).toEqual(["deployment|lookup|555|solo"]);
+    expect(keys(await d.listTargets())).toEqual(["acct|lookup|555|solo"]);
   });
 
   it("gives an account with its own Apps its own scope and binds its agents there", async () => {
     const d = createRefreshDiscovery(
       ports({
         listAppScopes: async () => ["acc1"],
+        // Only acc1 owns a lookup App; acc2 has none of its own.
         lookupApp: async (scope) =>
           scope === "acc1"
             ? { accountId: "acc1", appId: "900", client: lookupClient() }
-            : { accountId: null, appId: "555", client: lookupClient() },
+            : null,
         installerOrgs: async (scope) =>
           scope === "acc1" ? ["corp"] : ["acme"],
         listAgents: async () => [
@@ -236,10 +237,9 @@ describe("createRefreshDiscovery", () => {
     );
     const targets = await d.listTargets();
     expect(keys(targets)).toEqual([
-      "deployment|lookup|555|acme",
       "acc1|lookup|900|corp",
       "acc1|agent|1|corp",
-      // acc2 has no Apps of its own: the deployment pair, its own cache key.
+      // acc2 has no lookup App, so no lookup target; its agent still crawls its own key.
       "acc2|agent|2|acme",
     ]);
     const byKey = Object.fromEntries(
@@ -247,39 +247,36 @@ describe("createRefreshDiscovery", () => {
         .filter((t) => t.key.appKind === "lookup")
         .map((t) => [`${t.key.accountId}|${t.key.org}`, t]),
     );
-    expect(byKey["deployment|acme"]?.access?.users).toEqual([
-      { username: "bob", configuredRepos: [] },
-    ]);
     expect(byKey["acc1|corp"]?.access?.users).toEqual([
       { username: "alice", configuredRepos: [] },
     ]);
   });
 
-  it("does not duplicate a scope that resolves to the deployment-wide Apps", async () => {
+  it("emits no lookup target for a scope without a lookup App of its own", async () => {
     const d = createRefreshDiscovery(
-      ports({ listAppScopes: async () => ["acc-installer-only"] }),
+      ports({
+        listAppScopes: async () => ["acc-installer-only"],
+        lookupApp: async () => null,
+      }),
     );
-    expect(keys(await d.listTargets())).toEqual([
-      "deployment|lookup|555|acme",
-      "deployment|lookup|555|beta",
-    ]);
+    expect(keys(await d.listTargets())).toEqual([]);
   });
 
   it("skips a scope whose discovery fails without blocking the others", async () => {
     const lines: string[] = [];
     const d = createRefreshDiscovery(
       ports({
-        listAppScopes: async () => ["broken"],
+        listAppScopes: async () => ["broken", "acct"],
         lookupApp: async (scope) => {
           if (scope === "broken") throw new Error("key decrypt failed");
-          return { accountId: null, appId: "555", client: lookupClient() };
+          return { accountId: "acct", appId: "555", client: lookupClient() };
         },
         log: (l) => lines.push(l),
       }),
     );
     expect(keys(await d.listTargets())).toEqual([
-      "deployment|lookup|555|acme",
-      "deployment|lookup|555|beta",
+      "acct|lookup|555|acme",
+      "acct|lookup|555|beta",
     ]);
     expect(lines.join("\n")).toContain("key decrypt failed");
   });

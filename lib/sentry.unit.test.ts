@@ -1,6 +1,11 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { SECRET_ENV_VARS } from "./secret-env-vars.ts";
-import { initSentry, scrubEvent, scrubLog } from "./sentry.ts";
+import {
+  initSentry,
+  liveSecretValues,
+  scrubEvent,
+  scrubLog,
+} from "./sentry.ts";
 
 function createFakeSentryClient() {
   const calls: unknown[] = [];
@@ -290,5 +295,14 @@ describe("scrubLog — secret redaction", () => {
     const scrubbed = scrubLog(log);
 
     expect(scrubbed.attributes?.token).toBe("[Filtered]");
+  });
+});
+
+describe("liveSecretValues — additional secret env vars", () => {
+  test("includes CODEX_API_KEY, which is not in SECRET_ENV_VARS", () => {
+    expect(SECRET_ENV_VARS).not.toContain("CODEX_API_KEY");
+    expect(
+      liveSecretValues({ CODEX_API_KEY: "sk-codex-live-secret" }),
+    ).toContain("sk-codex-live-secret");
   });
 });

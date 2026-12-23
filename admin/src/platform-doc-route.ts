@@ -11,7 +11,7 @@
 import type { Hono, MiddlewareHandler } from "hono";
 import { buildPlatformAdminSpec } from "./admin-spec.ts";
 
-export const DOC_ENABLED_ENV = "SHIPWRIGHT_ADMIN_DOC_ENABLED";
+export const DOC_ENABLED_ENV: string = "SHIPWRIGHT_ADMIN_DOC_ENABLED";
 
 export function isPlatformDocEnabled(
   env: Record<string, string | undefined>,
