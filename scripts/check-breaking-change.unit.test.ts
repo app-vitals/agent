@@ -18,6 +18,7 @@ import {
 } from "./check-breaking-change-diag.ts";
 import {
   changedFilesGitArgs,
+  classifyDockerfile,
   type ConsumersClient,
   createConsumersClient,
   createTaskStoreClient,
@@ -680,6 +681,97 @@ describe("exported TypeScript classification", () => {
       mk(["lib/http.ts", "runtime/Dockerfile"]).deps,
     );
     expect(mixed.code).toBe(1);
+  });
+  describe("runtime/Dockerfile digest-only classification", () => {
+    const D = "runtime/Dockerfile";
+    const H1 = "a".repeat(64);
+    const H2 = "b".repeat(64);
+    const df = (digest: string, tag = "1.4.5-slim", extra = "") =>
+      `ARG X=1${extra}\nFROM reg/bun:${tag}@sha256:${digest} AS base\nCOPY --from=reg/uv:0.9.0@sha256:${digest} /uv /bin/\nRUN true\n`;
+    const withDf = (before: string | null, after: string | null) => {
+      const m = mk([D]);
+      return {
+        ...m,
+        deps: {
+          ...m.deps,
+          readSpec: (rev: string) => (rev === "mb" ? before : after),
+        },
+      };
+    };
+    const ghEnv = { ...pairingEnv, PR_BASE_SHA: "base", PR_HEAD_SHA: "head" };
+
+    test("digest-only change passes with no linked task", async () => {
+      const { deps } = withDf(df(H1), df(H2));
+      const r = await run(ghEnv, deps);
+      expect(r.code).toBe(0);
+      expect(r.messages.join("\n")).toContain("only updates image digests");
+    });
+    test("a tag change needs pairing", async () => {
+      const { deps } = withDf(df(H1), df(H2, "1.5.0-slim"));
+      const r = await run(ghEnv, deps);
+      expect(r.code).toBe(1);
+      expect(r.messages.join()).toContain("no task is linked");
+    });
+    test("a mixed digest and ARG change needs pairing", async () => {
+      const { deps } = withDf(df(H1), df(H2).replace("ARG X=1", "ARG X=2"));
+      const r = await run(ghEnv, deps);
+      expect(r.code).toBe(1);
+      expect(r.messages.join()).toContain("no task is linked");
+    });
+    test("added/removed stage lines and a new or deleted file need pairing", () => {
+      const d = { mergeBase: () => "mb" };
+      const cls = (a: string | null, b: string | null) =>
+        classifyDockerfile("b", "h", {
+          ...d,
+          readSpec: (rev: string) => (rev === "mb" ? a : b),
+        });
+      expect(cls(df(H1), `${df(H2)}FROM base AS extra\n`)).toBe(
+        "needs-pairing",
+      );
+      expect(cls(null, df(H1))).toBe("needs-pairing");
+      expect(cls(df(H1), null)).toBe("needs-pairing");
+      expect(cls(df(H1), df(H1))).toBe("needs-pairing");
+      expect(cls(df(H1), df(H2))).toBe("digest-only");
+    });
+    test("a prefix or trailing-text change alongside a digest change needs pairing", () => {
+      const cls = (b: string) =>
+        classifyDockerfile("b", "h", {
+          mergeBase: () => "mb",
+          readSpec: (rev: string) => (rev === "mb" ? df(H1) : b),
+        });
+      expect(cls(df(H2).replace("AS base", "AS other"))).toBe("needs-pairing");
+      expect(cls(df(H2).replace("/uv /bin/", "/uv /usr/bin/"))).toBe(
+        "needs-pairing",
+      );
+      expect(
+        cls(df(H2).replace("FROM reg/", "FROM --platform=linux/arm64 reg/")),
+      ).toBe("needs-pairing");
+    });
+    test("a malformed digest, unreadable file or missing dep fails closed", async () => {
+      const bad = withDf(df(H1), df("zz"));
+      const r = await run(ghEnv, bad.deps);
+      expect(r.code).toBe(1);
+      expect(r.messages.join()).toContain("failing closed");
+      expect(r.messages.join()).not.toContain("no task is linked");
+      const thrown = withDf(df(H1), df(H2));
+      const t = await run(ghEnv, {
+        ...thrown.deps,
+        readSpec: () => {
+          throw new Error("git");
+        },
+      });
+      expect(t.code).toBe(1);
+      expect(t.messages.join()).toContain("failing closed");
+      expect(classifyDockerfile("b", "h", {})).toBe("failed");
+    });
+    test("digest-only Dockerfile alongside another unclassified file still needs pairing", async () => {
+      const m = mk([D, "lib/web/app.js"]);
+      const r = await run(ghEnv, {
+        ...m.deps,
+        readSpec: (rev: string) => (rev === "mb" ? df(H1) : df(H2)),
+      });
+      expect(r.code).toBe(1);
+    });
   });
   describe("workspace templates", () => {
     const T = "runtime/workspace/RUNTIME.md.template";
