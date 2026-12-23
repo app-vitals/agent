@@ -728,7 +728,7 @@ export function classifyTemplates(
 }
 
 /** The base-image contract file: unclassified unless a change is digest-only. */
-export const RUNTIME_DOCKERFILE = "runtime/Dockerfile";
+export const RUNTIME_DOCKERFILE: string = "runtime/Dockerfile";
 
 const DIGEST = /@sha256:[0-9a-f]{64}$/;
 const IMAGE_REF_LINE =
