@@ -1,6 +1,6 @@
 # Renovate sweep follow-ups
 
-Follow-ups from the 2026-12-23 sweep of open Renovate PRs across agent, shipwright and vitals-os.
+Follow-ups from the 2026-12-23 sweep of open Renovate PRs across agent, shipwright and one other consumer repo.
 
 ## Problem
 
