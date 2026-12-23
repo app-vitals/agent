@@ -1234,6 +1234,7 @@ export async function startAgent(
       client: chatClient,
       runner: chatRunner,
       intervalMs: config.chat.pollIntervalMs ?? 5_000,
+      maxConcurrentReplies: config.chat.maxConcurrentReplies,
       workspaceDir: config.paths.workspace,
       transcribeAudioFn: transcribeAudio,
       synthesizeSpeechFn: synthesizeSpeech,
@@ -1241,7 +1242,7 @@ export async function startAgent(
     });
     chatPoller.start();
     console.log(
-      `[agent] chat poll loop started (${config.chat.pollIntervalMs ?? 5_000}ms interval)`,
+      `[agent] chat poll loop started (${config.chat.pollIntervalMs ?? 5_000}ms interval, up to ${config.chat.maxConcurrentReplies} concurrent replies)`,
     );
   }
 

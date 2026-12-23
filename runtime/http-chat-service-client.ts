@@ -48,6 +48,38 @@ interface HeartbeatResult {
   cancelRequested: boolean;
 }
 
+/** The thread a cross-thread claim came from. */
+export interface ClaimedThread {
+  id: string;
+  /** Thread kind ("ask" for agent-to-agent asks), or null. */
+  kind: string | null;
+}
+
+/** claimNext() claimed a message. */
+export interface ClaimNextClaimed {
+  status: "claimed";
+  message: Message;
+  thread: ClaimedThread;
+}
+
+/** claimNext() found nothing queued (204). */
+export interface ClaimNextEmpty {
+  status: "empty";
+}
+
+/**
+ * The chat service has no POST /threads/claim-next (404): it predates the
+ * cross-thread claim, so the caller should use listThreads + claimMessage.
+ */
+export interface ClaimNextUnsupported {
+  status: "unsupported";
+}
+
+export type ClaimNextResult =
+  | ClaimNextClaimed
+  | ClaimNextEmpty
+  | ClaimNextUnsupported;
+
 interface ReplyResult {
   userMessage: Message;
   assistantMessage: Message;
@@ -102,14 +134,27 @@ export interface ChatServiceClient {
   /** Returns null when there are no unclaimed messages in the thread. */
   claimMessage(threadId: string): Promise<Message | null>;
   /**
+   * Claim the oldest queued user message across all of the agent's threads
+   * (POST /threads/claim-next). The service skips threads that already have a
+   * claimed, unanswered message, so a thread's queue is answered in order.
+   * Optional so older client implementations stay valid; a caller treats a
+   * missing method like `{ status: "unsupported" }`.
+   */
+  claimNext?(): Promise<ClaimNextResult>;
+  /**
    * Bump a claimed message's heartbeatAt — proof of life while a long-running
    * reply is in progress — and learn whether a cancel was requested. The tick
    * is bidirectional (see HeartbeatResult): the returned message carries
    * cancelRequestedAt, from which cancelRequested is derived. Best-effort:
    * callers should swallow failures rather than let a heartbeat blip abort the
-   * reply itself.
+   * reply itself. `phase`, when given, is recorded as the message's
+   * progressPhase (one of PROGRESS_PHASES).
    */
-  heartbeat(threadId: string, messageId: string): Promise<HeartbeatResult>;
+  heartbeat(
+    threadId: string,
+    messageId: string,
+    phase?: string,
+  ): Promise<HeartbeatResult>;
   replyToMessage(
     threadId: string,
     messageId: string,
@@ -203,15 +248,44 @@ export class HttpChatServiceClient implements ChatServiceClient {
     return res.json() as Promise<Message>;
   }
 
+  async claimNext(): Promise<ClaimNextResult> {
+    const url = `${this.baseUrl}/threads/claim-next`;
+
+    const res = await this.fetchFn(url, {
+      method: "POST",
+      headers: this.authHeaders(),
+    });
+
+    // 404 = the route does not exist (older chat service). "Nothing queued"
+    // is 204, so the two never collide.
+    if (res.status === 404) return { status: "unsupported" };
+    if (res.status === 204) return { status: "empty" };
+
+    if (!res.ok) {
+      throw new ChatServiceClientError(
+        res.status,
+        `POST /threads/claim-next failed: ${res.status}`,
+      );
+    }
+
+    const body = (await res.json()) as {
+      message: Message;
+      thread: ClaimedThread;
+    };
+    return { status: "claimed", message: body.message, thread: body.thread };
+  }
+
   async heartbeat(
     threadId: string,
     messageId: string,
+    phase?: string,
   ): Promise<HeartbeatResult> {
     const url = `${this.baseUrl}/threads/${threadId}/messages/${messageId}/heartbeat`;
 
     const res = await this.fetchFn(url, {
       method: "POST",
       headers: this.authHeaders(),
+      ...(phase !== undefined ? { body: JSON.stringify({ phase }) } : {}),
     });
 
     if (!res.ok) {

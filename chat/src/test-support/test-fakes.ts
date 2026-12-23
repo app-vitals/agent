@@ -167,8 +167,13 @@ export function fakeThreadService(
 
 // ─── Message fakes ────────────────────────────────────────────────────────────
 
+/**
+ * `threads` (optional) lets claimNext() resolve each message's owning agent
+ * and kind — pass a fakeThreadService's `_threads` array to share its store.
+ */
 export function fakeMessageService(
   messages: Message[] = [],
+  threads: Thread[] = [],
 ): MessageServiceLike & { _messages: Message[] } {
   const store: Message[] = [...messages];
   let counter = 1;
@@ -252,6 +257,31 @@ export function fakeMessageService(
       msg.claimedAt = new Date();
       msg.claimedBy = claimedBy;
       return msg;
+    },
+    async claimNext(agentId, claimedBy) {
+      const inFlight = (threadId: string) =>
+        store.some(
+          (m) =>
+            m.threadId === threadId &&
+            m.role === "user" &&
+            m.claimed &&
+            m.repliedAt === null,
+        );
+      for (const msg of store) {
+        const thread = threads.find((t) => t.id === msg.threadId);
+        if (
+          thread?.agentId !== agentId ||
+          msg.role !== "user" ||
+          msg.claimed ||
+          inFlight(msg.threadId)
+        )
+          continue;
+        msg.claimed = true;
+        msg.claimedAt = new Date();
+        msg.claimedBy = claimedBy;
+        return { message: msg, thread: { id: thread.id, kind: thread.kind } };
+      }
+      return null;
     },
     async heartbeat(id, claimedBy, phase) {
       if (phase !== undefined && !PROGRESS_PHASES.includes(phase as never)) {

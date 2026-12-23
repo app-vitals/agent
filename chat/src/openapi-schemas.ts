@@ -161,6 +161,23 @@ export const MessageSchema = z
 
 export type Message = z.infer<typeof MessageSchema>;
 
+// ─── Claim next ───────────────────────────────────────────────────────────────
+
+/** Response for POST /threads/claim-next: the claimed message and its thread. */
+export const ClaimNextResponseSchema = z
+  .object({
+    message: MessageSchema,
+    thread: z
+      .object({
+        id: z.string().openapi({ example: "clxthread123456" }),
+        kind: z.string().nullable().openapi({ example: null }),
+      })
+      .openapi("ClaimedThread"),
+  })
+  .openapi("ClaimNextResponse");
+
+export type ClaimNextResponse = z.infer<typeof ClaimNextResponseSchema>;
+
 // ─── Thread Stats ─────────────────────────────────────────────────────────────
 
 export const ThreadStatsSchema = z

@@ -20,6 +20,26 @@ export type JsonValue =
   | JsonValue[]
   | { [key: string]: JsonValue };
 
+/** The thread a claimNext() claim came from. */
+export interface ClaimedThread {
+  id: string;
+  /** Thread kind ("ask" for agent-to-agent asks), or null. */
+  kind: string | null;
+}
+
+/** Result of claimNext(): the claimed message and its thread. */
+export interface ClaimNextResult {
+  message: Message;
+  thread: ClaimedThread;
+}
+
+/**
+ * How many times claimNext() re-runs its pick when the chosen message was
+ * taken between the pick and the conditional update. Each retry starts a new
+ * statement snapshot, so a lost race is resolved within a handful of tries.
+ */
+const CLAIM_NEXT_MAX_ATTEMPTS = 5;
+
 export interface MessageServiceLike {
   create(
     threadId: string,
@@ -70,6 +90,20 @@ export interface MessageServiceLike {
    * Returns the claimed message, or null if no unclaimed messages exist.
    */
   claim(threadId: string, claimedBy: string): Promise<Message | null>;
+
+  /**
+   * Atomically claim the oldest queued user message across all of
+   * `agentId`'s threads. Threads that already have a claimed, unanswered user
+   * message are skipped, so one thread's queue is answered in order and never
+   * concurrently. Safe under concurrent callers (multiple replicas): the
+   * candidate thread row is locked (`FOR UPDATE SKIP LOCKED`) for the claim
+   * and the message is claimed with a conditional update, retried on a lost
+   * race. Returns null when nothing is queued.
+   */
+  claimNext(
+    agentId: string,
+    claimedBy: string,
+  ): Promise<ClaimNextResult | null>;
 
   /**
    * Bump a claimed message's heartbeatAt to now — proof of life for a
@@ -251,6 +285,82 @@ export class MessageService implements MessageServiceLike {
       if (isPrismaNotFound(err)) return null;
       throw err;
     }
+  }
+
+  async claimNext(
+    agentId: string,
+    claimedBy: string,
+  ): Promise<ClaimNextResult | null> {
+    for (let attempt = 0; attempt < CLAIM_NEXT_MAX_ATTEMPTS; attempt++) {
+      const outcome = await this.prisma.$transaction(async (tx) => {
+        // 1. Pick the thread holding the agent's oldest queued user message,
+        //    skipping threads with a reply in flight. Lock that thread row so
+        //    a concurrent claimNext (another replica) skips it instead of
+        //    claiming the thread's next message in parallel.
+        const picked = await tx.$queryRaw<
+          { id: string; kind: string | null }[]
+        >`
+          SELECT t."id", t."kind"
+          FROM "Message" m
+          JOIN "Thread" t ON t."id" = m."threadId"
+          WHERE t."agentId" = ${agentId}
+            AND m."role" = 'user'
+            AND m."claimed" = false
+            AND NOT EXISTS (
+              SELECT 1 FROM "Message" f
+              WHERE f."threadId" = m."threadId"
+                AND f."role" = 'user'
+                AND f."claimed" = true
+                AND f."repliedAt" IS NULL
+            )
+          ORDER BY m."createdAt" ASC, m."id" ASC
+          LIMIT 1
+          FOR UPDATE OF t SKIP LOCKED`;
+        const thread = picked[0];
+        if (!thread) return { kind: "empty" as const };
+
+        // 2. Re-check under the lock with a fresh statement snapshot: the
+        //    pick above may have read a snapshot older than a claim another
+        //    caller committed just before we took the lock.
+        const inFlight = await tx.message.findFirst({
+          where: {
+            threadId: thread.id,
+            role: "user",
+            claimed: true,
+            repliedAt: null,
+          },
+          select: { id: true },
+        });
+        if (inFlight) return { kind: "retry" as const };
+
+        const next = await tx.message.findFirst({
+          where: { threadId: thread.id, role: "user", claimed: false },
+          orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+          select: { id: true },
+        });
+        if (!next) return { kind: "retry" as const };
+
+        // 3. Conditional claim — loses cleanly to a per-thread claim() racing
+        //    on the same row.
+        const updated = await tx.message.updateMany({
+          where: { id: next.id, claimed: false },
+          data: { claimed: true, claimedAt: this.clock.now(), claimedBy },
+        });
+        if (updated.count === 0) return { kind: "retry" as const };
+
+        const message = await tx.message.findUniqueOrThrow({
+          where: { id: next.id },
+        });
+        return {
+          kind: "claimed" as const,
+          result: { message, thread: { id: thread.id, kind: thread.kind } },
+        };
+      });
+
+      if (outcome.kind === "empty") return null;
+      if (outcome.kind === "claimed") return outcome.result;
+    }
+    return null;
   }
 
   async heartbeat(
