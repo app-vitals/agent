@@ -211,6 +211,14 @@ describe("auditContextMiddleware", () => {
     expect(on.ip).toBe("1.2.3.4");
   });
 
+  it("reads the socket peer through @hono/bun's getConnInfo", async () => {
+    const server = {
+      requestIP: () => ({ address: "9.9.9.9", family: "IPv4", port: 1234 }),
+    };
+    const res = await app().request("/x", {}, { server });
+    expect((await res.json()).ip).toBe("9.9.9.9");
+  });
+
   it("reads the actor from auth variables per caller kind", async () => {
     const a = new Hono<AuditContextEnv>();
     a.use("*", auditContextMiddleware({ env: {} }));

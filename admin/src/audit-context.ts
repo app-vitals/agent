@@ -11,7 +11,7 @@
  */
 
 import type { Context, MiddlewareHandler } from "hono";
-import { getConnInfo } from "hono/bun";
+import { getConnInfo } from "@hono/bun";
 import type { AuditActorKind } from "./audit-recorder.ts";
 
 export const REQUEST_ID_HEADER: string = "X-Request-Id";
