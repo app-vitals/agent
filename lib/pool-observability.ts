@@ -126,12 +126,20 @@ interface HonoLikeContext {
  * pattern. The pattern is resolved lazily (at read time) so it reflects the
  * handler route rather than the wildcard this middleware is mounted on.
  */
-export function routeContextMiddleware() {
-  return async (c: HonoLikeContext, next: () => Promise<void>) => {
+export function routeContextMiddleware<C extends HonoLikeContext>(
+  /**
+   * Resolves the matched routes for a context. Hono 5 removed
+   * `c.req.matchedRoutes`; hono callers pass `matchedRoutes` from `hono/route`.
+   * Defaults to the legacy `c.req.matchedRoutes` property.
+   */
+  resolveMatched: (c: C) => { path: string }[] | undefined = (c) =>
+    c.req.matchedRoutes,
+) {
+  return async (c: C, next: () => Promise<void>) => {
     const ctx: RouteContext = {
       method: c.req.method,
       get route() {
-        const matched = c.req.matchedRoutes;
+        const matched = resolveMatched(c);
         return matched?.length
           ? (matched[matched.length - 1] as { path: string }).path
           : c.req.path;

@@ -43,6 +43,7 @@ import {
 import * as Sentry from "@sentry/bun";
 import { sentry } from "@sentry/hono/bun";
 import { Hono } from "hono";
+import { matchedRoutes } from "hono/route";
 import { AllowedServiceAdder } from "./account-allowed-services.ts";
 import { createAccountCreatedNotifier } from "./account-created-notifier.ts";
 import { AccountImageRegistration } from "./account-image-registration.ts";
@@ -598,7 +599,7 @@ export async function startAdmin(
 
   // Records method + route per request so held connections are attributable
   // (covers every sub-app, including admin UI and extension routes).
-  root.use("*", routeContextMiddleware());
+  root.use("*", routeContextMiddleware(matchedRoutes));
 
   // Request id, client ip and user agent for audit events (see audit-context.ts).
   root.use("*", auditContextMiddleware());

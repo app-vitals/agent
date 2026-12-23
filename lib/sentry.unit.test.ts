@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { SECRET_ENV_VARS } from "./secret-env-vars.ts";
 import {
   initSentry,
+  SENTRY_DATA_COLLECTION,
   liveSecretValues,
   scrubEvent,
   scrubLog,
@@ -69,7 +70,7 @@ describe("initSentry — NODE_ENV=test", () => {
 });
 
 describe("initSentry — SENTRY_DSN set", () => {
-  test("calls sentryClient.init with enableLogs, service tag, and scrub hooks wired", () => {
+  test("calls sentryClient.init with the data-collection baseline, service tag, and scrub hooks wired", () => {
     process.env.SENTRY_DSN = "https://example@o0.ingest.sentry.io/0";
     const fakeClient = createFakeSentryClient();
 
@@ -78,7 +79,8 @@ describe("initSentry — SENTRY_DSN set", () => {
     expect(fakeClient.calls.length).toBe(1);
     const options = fakeClient.calls[0] as {
       dsn: string;
-      enableLogs: boolean;
+      dataCollection: unknown;
+      traceLifecycle: string;
       initialScope: { tags: { service: string } };
       beforeSend: unknown;
       beforeSendLog: unknown;
@@ -86,10 +88,37 @@ describe("initSentry — SENTRY_DSN set", () => {
     };
 
     expect(options.dsn).toBe("https://example@o0.ingest.sentry.io/0");
-    expect(options.enableLogs).toBe(true);
+    expect(options.dataCollection).toBe(SENTRY_DATA_COLLECTION);
+    expect(options.traceLifecycle).toBe("static");
+    expect(SENTRY_DATA_COLLECTION.userInfo).toBe(false);
+    expect(SENTRY_DATA_COLLECTION.httpBodies).toEqual([]);
     expect(options.initialScope.tags.service).toBe("metrics");
     expect(options.beforeSend).toBe(scrubEvent);
     expect(options.beforeSendLog).toBe(scrubLog);
+  });
+
+  test("SENTRY_DATA_COLLECTION pins the privacy baseline (deny lists and disabled flags)", () => {
+    // Literal values on purpose: emptying the deny list or flipping a flag
+    // must fail this test, so v11 can't start sending client IPs, headers or
+    // query data unnoticed.
+    const deny = ["forwarded", "-ip", "remote-", "via", "-user"];
+    expect(SENTRY_DATA_COLLECTION).toEqual({
+      userInfo: false,
+      cookies: { deny },
+      urlQueryParams: { deny },
+      httpHeaders: {
+        request: { deny },
+        response: { deny },
+      },
+      httpBodies: [],
+      genAI: { inputs: false, outputs: false },
+      mcp: { inputs: false, outputs: false },
+      graphQL: { document: false, variables: false },
+      databaseQueryData: false,
+      queues: false,
+      stackFrameVariables: false,
+      frameContextLines: 7,
+    });
   });
 
   test("environment falls back to SENTRY_ENVIRONMENT, then NODE_ENV, then production", () => {

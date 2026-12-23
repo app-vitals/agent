@@ -75,8 +75,12 @@ describe("initChildSentry", () => {
     expect(o.environment).toBe("staging");
     expect(o.initialScope.tags.service).toBe("credential-broker");
     expect(o.defaultIntegrations).toBe(false);
-    expect(o.sendDefaultPii).toBe(false);
-    expect(o.enableLogs).toBe(false);
+    expect(o.sendDefaultPii).toBeUndefined();
+    expect(o.enableLogs).toBeUndefined();
+    expect(o.traceLifecycle).toBe("static");
+    expect(o.dataCollection.userInfo).toBe(false);
+    expect(o.dataCollection.cookies).toBe(false);
+    expect(o.dataCollection.httpBodies).toEqual([]);
   });
 
   it("beforeSend strips request, env-bearing contexts and extras", () => {

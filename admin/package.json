@@ -41,14 +41,15 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "0.137.0",
+    "@hono/bun": "^1.0.3",
     "@hono/zod-openapi": "^1.0.0",
     "@prisma/adapter-pg": "^7.10.0",
     "@prisma/client": "^7.10.0",
-    "@sentry/bun": "^10.63.0",
-    "@sentry/hono": "^10.63.0",
+    "@sentry/bun": "^11.18.0",
+    "@sentry/hono": "^11.18.0",
     "@app-vitals/agent-lib": "workspace:*",
     "@slack/web-api": "^8.1.0",
-    "hono": "^4.13.1",
+    "hono": "^5.0.0",
     "pg": "^8.16.3",
     "zod": "^4"
   },

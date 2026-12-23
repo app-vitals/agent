@@ -218,6 +218,18 @@ describe("routeContextMiddleware", () => {
     });
   });
 
+  test("uses an injected resolver for the matched routes (hono 5)", async () => {
+    let seen: Record<string, unknown> | undefined;
+    const c = { req: { method: "GET", path: "/tasks/42" } };
+    await routeContextMiddleware(() => [
+      { path: "/*" },
+      { path: "/tasks/:id" },
+    ])(c, async () => {
+      seen = poolErrorContext(makePool().pool);
+    });
+    expect(seen?.route).toBe("GET /tasks/:id");
+  });
+
   test("falls back to the request path without matchedRoutes", async () => {
     let seen: Record<string, unknown> | undefined;
     const c = { req: { method: "POST", path: "/x" } };
