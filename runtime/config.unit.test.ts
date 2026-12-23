@@ -354,3 +354,29 @@ describe("config.voice", () => {
     expect(cfg.voice.whisperServiceUrl).toBeUndefined();
   });
 });
+
+// ─── config.chat ──────────────────────────────────────────────────────────────
+
+describe("config.chat.maxConcurrentReplies", () => {
+  test("defaults to 3 when SHIPWRIGHT_CHAT_MAX_CONCURRENT_REPLIES is unset", () => {
+    delete process.env.SHIPWRIGHT_CHAT_MAX_CONCURRENT_REPLIES;
+    const { config: cfg } = createConfig(AGENT_HOME);
+    expect(cfg.chat.maxConcurrentReplies).toBe(3);
+  });
+
+  test("reads a positive integer override", () => {
+    process.env.SHIPWRIGHT_CHAT_MAX_CONCURRENT_REPLIES = "5";
+    const { config: cfg } = createConfig(AGENT_HOME);
+    expect(cfg.chat.maxConcurrentReplies).toBe(5);
+    delete process.env.SHIPWRIGHT_CHAT_MAX_CONCURRENT_REPLIES;
+  });
+
+  test("falls back to 3 for zero, negative or non-integer values", () => {
+    for (const bad of ["0", "-1", "2.5", "lots"]) {
+      process.env.SHIPWRIGHT_CHAT_MAX_CONCURRENT_REPLIES = bad;
+      const { config: cfg } = createConfig(AGENT_HOME);
+      expect(cfg.chat.maxConcurrentReplies).toBe(3);
+    }
+    delete process.env.SHIPWRIGHT_CHAT_MAX_CONCURRENT_REPLIES;
+  });
+});

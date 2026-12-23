@@ -10,7 +10,7 @@
  *   GET /health                     — unauthenticated liveness probe
  *   * /*                            — bearer auth middleware (everything else)
  *   * /tokens/*                     — token create/list/revoke/update (admin only)
- *   * /threads/*                    — thread CRUD
+ *   * /threads/*                    — thread CRUD + POST /threads/claim-next
  *   * /threads/:threadId/messages/* — message CRUD + queue API
  *
  * Thrown ApiError subclasses are mapped to HTTP responses by the onError hook.
@@ -74,7 +74,10 @@ export function createChatServiceApp(deps: ChatServiceDeps): Hono<ChatAuthEnv> {
   );
 
   app.route("/tokens", createTokensRoutes(deps.tokenService));
-  app.route("/threads", createThreadsRoutes(deps.threadService));
+  app.route(
+    "/threads",
+    createThreadsRoutes(deps.threadService, deps.messageService),
+  );
   app.route(
     "/threads/:threadId/messages",
     createMessagesRoutes(

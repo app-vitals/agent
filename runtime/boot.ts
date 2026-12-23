@@ -1234,6 +1234,7 @@ export async function startAgent(
       client: chatClient,
       runner: chatRunner,
       intervalMs: config.chat.pollIntervalMs ?? 5_000,
+      maxConcurrentReplies: config.chat.maxConcurrentReplies,
       workspaceDir: config.paths.workspace,
       transcribeAudioFn: transcribeAudio,
       synthesizeSpeechFn: synthesizeSpeech,

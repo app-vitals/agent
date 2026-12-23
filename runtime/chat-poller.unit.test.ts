@@ -443,7 +443,8 @@ describe("createChatPoller poll: heartbeat during a long-running reply", () => {
     await poller.pollOnce();
 
     expect(heartbeat).toHaveBeenCalledTimes(3);
-    expect(heartbeat).toHaveBeenCalledWith(threadId, messageId);
+    // No progress reported yet, so every beat carries the "starting" phase.
+    expect(heartbeat).toHaveBeenCalledWith(threadId, messageId, "starting");
   });
 
   it("stops beating once the run completes", async () => {
