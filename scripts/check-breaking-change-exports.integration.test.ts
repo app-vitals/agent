@@ -4,11 +4,21 @@
  * Needs network (npx fetches the pinned break-check unless cached) and Node
  * >= 22.13; skipped where Node is older.
  */
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  test,
+} from "bun:test";
 import { spawnSync } from "node:child_process";
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -68,6 +78,9 @@ let prismaBase = "";
 let prismaRequired = "";
 let generatedBase = "";
 let generatedRemoved = "";
+let lockV1 = "";
+let lockV2 = "";
+let lockV2Again = "";
 
 beforeAll(() => {
   repo = mkdtempSync(join(tmpdir(), "bc-int-"));
@@ -188,6 +201,17 @@ beforeAll(() => {
   write("lib/package.json", libManifest({ "./a": "./a.ts" }));
   write("runtime/r.ts", "export const runtimeValue = 1;\n");
   generatedRemoved = commit("generated subpath and its reader removed");
+
+  // bun.lock at two revisions, plus a third that keeps the second lockfile.
+  git("checkout", "-q", base);
+  const lockfile = (version: string) =>
+    `{\n  "lockfileVersion": 1,\n  "workspaces": {\n    "": {\n      "name": "fixture",\n      "dependencies": {\n        "left-pad": "${version}",\n      },\n    },\n  },\n}\n`;
+  write("bun.lock", lockfile("1.0.0"));
+  lockV1 = commit("lockfile v1");
+  write("bun.lock", lockfile("1.3.0"));
+  lockV2 = commit("lockfile v2");
+  write("runtime/r.ts", "export const runtimeValue = 2;\n");
+  lockV2Again = commit("source change, same lockfile");
 });
 
 afterAll(() => {
@@ -202,6 +226,136 @@ const classify = async (head: string) =>
       ANTHROPIC_API_KEY: "must-not-reach-the-child",
     })),
   });
+
+describe("base dependency detection with real git", () => {
+  test("a bun.lock that differs between revisions is detected", async () => {
+    const deps = await realExportsDeps(repo, { ...process.env });
+    expect(deps.lockfileChanged?.(lockV1, lockV2)).toBe(true);
+  });
+
+  test("an identical bun.lock at both revisions is not a change", async () => {
+    const deps = await realExportsDeps(repo, { ...process.env });
+    expect(deps.lockfileChanged?.(lockV2, lockV2Again)).toBe(false);
+    expect(deps.lockfileChanged?.(base, base)).toBe(false);
+  });
+
+  test("a bun.lock added since the base revision is a change", async () => {
+    const deps = await realExportsDeps(repo, { ...process.env });
+    expect(deps.lockfileChanged?.(base, lockV1)).toBe(true);
+  });
+
+  test("installing base dependencies without a bun.lock fails closed", async () => {
+    const deps = await realExportsDeps(repo, { ...process.env });
+    const dir = mkdtempSync(join(tmpdir(), "bc-nolock-"));
+    try {
+      const outcome = deps.installBaseDeps?.(dir);
+      expect(outcome?.error).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("base Prisma generate with its own dependencies", () => {
+  test("a base with its own install runs its own prisma binary, not the shared one", async () => {
+    const dest = mkdtempSync(join(tmpdir(), "bc-ownprisma-"));
+    try {
+      const marker = join(dest, "own-prisma-ran");
+      mkdirSync(join(dest, "admin/prisma/schema"), { recursive: true });
+      writeFileSync(
+        join(dest, "admin/prisma/schema/schema.prisma"),
+        "// stub schema\n",
+      );
+      mkdirSync(join(dest, "node_modules/.bin"), { recursive: true });
+      writeFileSync(
+        join(dest, "node_modules/.bin/prisma"),
+        `#!/bin/sh\necho "$PWD $*" > "${marker}"\n`,
+        { mode: 0o755 },
+      );
+      const deps = await realExportsDeps(repo, { ...process.env });
+      deps.linkIntoCheckout?.(dest, "base", { ownDependencies: true });
+      expect(existsSync(marker)).toBe(true);
+      expect(readFileSync(marker, "utf8")).toContain(
+        "generate --schema=prisma/schema",
+      );
+    } finally {
+      rmSync(dest, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("installing base dependencies with real bun", () => {
+  // A dead registry proves neither case needs network: workspace-only installs resolve locally.
+  const offlineEnv = {
+    ...process.env,
+    BUN_CONFIG_REGISTRY: "http://127.0.0.1:9/",
+    NPM_CONFIG_REGISTRY: "http://127.0.0.1:9/",
+  };
+  let scratch = "";
+  const writeScratch = (rel: string, content: string) => {
+    mkdirSync(dirname(join(scratch, rel)), { recursive: true });
+    writeFileSync(join(scratch, rel), content);
+  };
+  const repoStatus = () =>
+    spawnSync("git", ["status", "--porcelain", "--ignored"], {
+      cwd: repoRoot,
+      encoding: "utf8",
+    }).stdout;
+
+  beforeEach(() => {
+    scratch = mkdtempSync(join(tmpdir(), "bc-install-"));
+    writeScratch(
+      "package.json",
+      JSON.stringify({
+        name: "fixture-root",
+        private: true,
+        workspaces: ["pkgs/*"],
+      }),
+    );
+    writeScratch(
+      "pkgs/alpha/package.json",
+      JSON.stringify({ name: "fixture-alpha", version: "0.0.0" }),
+    );
+    // Let bun write a lockfile for its own version, then drop what that install created.
+    const r = spawnSync("bun", ["install"], {
+      cwd: scratch,
+      encoding: "utf8",
+      env: offlineEnv,
+    });
+    if (r.status !== 0) throw new Error(`${r.stdout}${r.stderr}`);
+    rmSync(join(scratch, "node_modules"), { recursive: true, force: true });
+  });
+
+  afterEach(() => {
+    if (scratch) rmSync(scratch, { recursive: true, force: true });
+    scratch = "";
+  });
+
+  test("a matching bun.lock installs into the base checkout, not the shared tree", async () => {
+    const deps = await realExportsDeps(repo, offlineEnv);
+    const before = repoStatus();
+    const outcome = deps.installBaseDeps?.(scratch);
+    expect(outcome?.status).toBe(0);
+    expect(outcome?.error).toBe(false);
+    expect(existsSync(join(scratch, "node_modules"))).toBe(true);
+    expect(existsSync(join(repo, "pkgs"))).toBe(false);
+    expect(repoStatus()).toBe(before);
+  });
+
+  test("a package missing from bun.lock fails instead of re-resolving", async () => {
+    // A plain `bun install` accepts this and rewrites bun.lock; only --frozen-lockfile refuses it.
+    writeScratch(
+      "pkgs/beta/package.json",
+      JSON.stringify({ name: "fixture-beta", version: "0.0.0" }),
+    );
+    const lockBefore = readFileSync(join(scratch, "bun.lock"), "utf8");
+    const deps = await realExportsDeps(repo, offlineEnv);
+    const outcome = deps.installBaseDeps?.(scratch);
+    expect(outcome?.status).not.toBe(0);
+    expect(outcome?.output).toContain("lockfile is frozen");
+    expect(readFileSync(join(scratch, "bun.lock"), "utf8")).toBe(lockBefore);
+  });
+});
 
 describe.skipIf(!nodeOk)(
   "exported TS classification with the real tools",
