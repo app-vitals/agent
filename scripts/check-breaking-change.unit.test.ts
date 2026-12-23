@@ -725,7 +725,9 @@ describe("exported TypeScript classification", () => {
           ...d,
           readSpec: (rev: string) => (rev === "mb" ? a : b),
         });
-      expect(cls(df(H1), `${df(H2)}FROM base AS extra\n`)).toBe("needs-pairing");
+      expect(cls(df(H1), `${df(H2)}FROM base AS extra\n`)).toBe(
+        "needs-pairing",
+      );
       expect(cls(null, df(H1))).toBe("needs-pairing");
       expect(cls(df(H1), null)).toBe("needs-pairing");
       expect(cls(df(H1), df(H1))).toBe("needs-pairing");
