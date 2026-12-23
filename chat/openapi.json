@@ -233,7 +233,7 @@
           "threads"
         ],
         "summary": "List threads (scoped to agentId for agent tokens)",
-        "description": "Agent tokens are forced to their own agentId regardless of the `agentId` query param; only admin tokens may filter by an arbitrary `agentId` or `memberId`. `limit` defaults to 50 (capped at 200), `offset` defaults to 0. Returns threads ordered by `updatedAt` descending.",
+        "description": "Agent tokens are forced to their own agentId regardless of the `agentId` query param; only admin tokens may filter by an arbitrary `agentId` or `memberId`. `limit` defaults to 50 (capped at 200), `offset` defaults to 0. Returns threads ordered by `updatedAt` descending. Optional `q` (case-insensitive title substring) and `activitySince` (ISO time; threads whose `lastActivityAt` is at or after it) filter the list. `order=activity` sorts by `lastActivityAt` descending (threads without one last, ties by id descending) and returns `nextCursor` (null on the last page); pass it back as `cursor` for a keyset page that does not shift when activity changes between pages (`offset` is ignored with a cursor; `cursor` without `order=activity` is a 400). A thread that gains activity mid-listing is returned at most once. Responses to calls using any of these parameters include `lastActivityAt` on each thread; without them the response is unchanged.",
         "security": [
           {
             "bearerAuth": []
@@ -274,6 +274,46 @@
             },
             "required": false,
             "name": "memberId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "updated",
+                "activity"
+              ],
+              "example": "activity"
+            },
+            "required": false,
+            "name": "order",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "example": "deploy"
+            },
+            "required": false,
+            "name": "q",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "example": "2026-01-01T00:00:00.000Z"
+            },
+            "required": false,
+            "name": "activitySince",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "example": "eyJ0IjpudWxsLCJpZCI6IngifQ"
+            },
+            "required": false,
+            "name": "cursor",
             "in": "query"
           }
         ],
@@ -595,7 +635,7 @@
           "messages"
         ],
         "summary": "List messages in a thread",
-        "description": "First resolves the parent thread and applies the same agent-scope check as the thread routes — 404 if the thread doesn't exist, 403 if an agent token doesn't own it. `limit` defaults to 50 (capped at 200), `offset` defaults to 0. Returns messages ordered by `createdAt` ascending.",
+        "description": "First resolves the parent thread and applies the same agent-scope check as the thread routes — 404 if the thread doesn't exist, 403 if an agent token doesn't own it. `limit` defaults to 50 (capped at 200), `offset` defaults to 0. Returns messages ordered by `createdAt` ascending. `order=desc` returns newest first; `before` / `after` take an opaque cursor (a message list `nextCursor`) and return only messages strictly older / newer than it, so a client can page backwards to the first message. When any of `order`, `before` or `after` is used the response gains `nextCursor` (the cursor of the last returned message, null when nothing more remains in that direction) and `offset` is ignored with a cursor. Without them the response is unchanged.",
         "parameters": [
           {
             "schema": {
@@ -613,6 +653,37 @@
             },
             "required": false,
             "name": "offset",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "example": "desc"
+            },
+            "required": false,
+            "name": "order",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "example": "eyJ0IjpudWxsLCJpZCI6IngifQ"
+            },
+            "required": false,
+            "name": "before",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "example": "eyJ0IjpudWxsLCJpZCI6IngifQ"
+            },
+            "required": false,
+            "name": "after",
             "in": "query"
           }
         ],
@@ -1196,6 +1267,13 @@
           "offset": {
             "type": "integer",
             "example": 0
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "eyJ0IjpudWxsLCJpZCI6IngifQ"
           }
         },
         "required": [
@@ -1259,6 +1337,15 @@
           "updatedAt": {
             "type": "string",
             "format": "date-time",
+            "example": "2026-01-06T12:00:00.000Z"
+          },
+          "lastActivityAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Time of the newest message; only present in `order=activity` list responses.",
             "example": "2026-01-06T12:00:00.000Z"
           }
         },
@@ -1367,6 +1454,13 @@
           "offset": {
             "type": "integer",
             "example": 0
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "eyJ0IjpudWxsLCJpZCI6IngifQ"
           }
         },
         "required": [

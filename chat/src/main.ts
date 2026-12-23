@@ -19,6 +19,7 @@ import { MessageService } from "./message-service.ts";
 import { createPrismaClient } from "./prisma-client.ts";
 import { createReplyNotifier } from "./reply-notifier.ts";
 import { StallReaper } from "./stall-reaper.ts";
+import { backfillThreadLastActivity } from "./thread-activity-backfill.ts";
 import { ThreadService } from "./thread-service.ts";
 import { ChatTokenService } from "./token-service.ts";
 
@@ -90,6 +91,15 @@ async function startServer(): Promise<void> {
   }
 
   const prisma = createPrismaClient(databaseUrl);
+
+  // Refine the migration's updatedAt copy to the newest message time. Guarded
+  // and idempotent; a failure must not stop the service from booting.
+  try {
+    const updated = await backfillThreadLastActivity(prisma);
+    console.log(`[chat] thread lastActivityAt backfill: ${updated} updated`);
+  } catch (err) {
+    console.error("[chat] thread lastActivityAt backfill failed:", err);
+  }
   const tokenService = new ChatTokenService(prisma);
   const threadService = new ThreadService(prisma);
   const messageService = new MessageService(prisma);

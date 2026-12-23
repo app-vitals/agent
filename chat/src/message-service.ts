@@ -6,6 +6,7 @@
 import { PROGRESS_PHASES } from "@app-vitals/agent-lib/progress-phases";
 import { Prisma } from "../prisma/client/client.ts";
 import { type Clock, SystemClock } from "./clock.ts";
+import { decodeCursor, encodeCursor } from "./cursor.ts";
 import { BadRequestError } from "./errors.ts";
 import type { Message, PrismaClient } from "./index.ts";
 
@@ -19,6 +20,27 @@ export type JsonValue =
   | null
   | JsonValue[]
   | { [key: string]: JsonValue };
+
+export interface MessageListFilter {
+  limit?: number;
+  offset?: number;
+  /** Sort direction on createdAt (default "asc"). */
+  order?: "asc" | "desc";
+  /** Opaque cursor: return only messages strictly older than this one. */
+  before?: string;
+  /** Opaque cursor: return only messages strictly newer than this one. */
+  after?: string;
+}
+
+export interface MessageListResult {
+  messages: Omit<Message, "attachmentBytes">[];
+  total: number;
+  /**
+   * Cursor of the last returned message when more remain in the requested
+   * direction, else null. Present only when order/before/after was used.
+   */
+  nextCursor?: string | null;
+}
 
 export interface MessageServiceLike {
   create(
@@ -43,8 +65,8 @@ export interface MessageServiceLike {
    */
   list(
     threadId: string,
-    filter?: { limit?: number; offset?: number },
-  ): Promise<{ messages: Omit<Message, "attachmentBytes">[]; total: number }>;
+    filter?: MessageListFilter,
+  ): Promise<MessageListResult>;
 
   update(
     id: string,
@@ -141,23 +163,43 @@ export class MessageService implements MessageServiceLike {
       attachmentBytes?: Uint8Array;
     },
   ): Promise<Message> {
-    return this.prisma.message.create({
-      data: {
-        threadId,
-        role: data.role,
-        body: data.body,
-        tokens:
-          data.tokens !== undefined
-            ? (data.tokens as Prisma.InputJsonValue)
-            : Prisma.DbNull,
-        costUsd: data.costUsd ?? null,
-        attachmentFilename: data.attachmentFilename ?? null,
-        attachmentSize: data.attachmentSize ?? null,
-        attachmentBytes: data.attachmentBytes
-          ? toBytes(data.attachmentBytes)
-          : null,
-      },
-    });
+    // One explicit instant for both the message and the thread bump: Prisma
+    // fills @default(now()) client-side, so it could not be matched in SQL.
+    const at = new Date();
+    const [message] = await this.prisma.$transaction([
+      this.prisma.message.create({
+        data: {
+          createdAt: at,
+          threadId,
+          role: data.role,
+          body: data.body,
+          tokens:
+            data.tokens !== undefined
+              ? (data.tokens as Prisma.InputJsonValue)
+              : Prisma.DbNull,
+          costUsd: data.costUsd ?? null,
+          attachmentFilename: data.attachmentFilename ?? null,
+          attachmentSize: data.attachmentSize ?? null,
+          attachmentBytes: data.attachmentBytes
+            ? toBytes(data.attachmentBytes)
+            : null,
+        },
+      }),
+      this.bumpThreadActivity(threadId, at),
+    ]);
+    return message;
+  }
+
+  /**
+   * Raw SQL (not thread.update) so Prisma's @updatedAt does not also move:
+   * the default `updatedAt` ordering and offset paging stay unchanged.
+   * Monotonic — never moves lastActivityAt backwards.
+   */
+  private bumpThreadActivity(threadId: string, at: Date) {
+    // ISO string cast to a UTC timestamp: Prisma stores timestamp(3) as UTC.
+    const iso = at.toISOString();
+    return this.prisma
+      .$executeRaw`UPDATE "Thread" SET "lastActivityAt" = GREATEST(COALESCE("lastActivityAt", (${iso}::timestamptz AT TIME ZONE 'UTC')), (${iso}::timestamptz AT TIME ZONE 'UTC')) WHERE "id" = ${threadId}`;
   }
 
   async findById(id: string): Promise<Message | null> {
@@ -166,23 +208,58 @@ export class MessageService implements MessageServiceLike {
 
   async list(
     threadId: string,
-    filter: { limit?: number; offset?: number } = {},
-  ): Promise<{ messages: Omit<Message, "attachmentBytes">[]; total: number }> {
+    filter: MessageListFilter = {},
+  ): Promise<MessageListResult> {
     const limit = Math.min(filter.limit ?? 50, 200);
     const offset = filter.offset ?? 0;
+    const keyset =
+      filter.order !== undefined ||
+      filter.before !== undefined ||
+      filter.after !== undefined;
 
-    const [messages, total] = await Promise.all([
+    if (!keyset) {
+      const [messages, total] = await Promise.all([
+        this.prisma.message.findMany({
+          where: { threadId },
+          orderBy: { createdAt: "asc" },
+          take: limit,
+          skip: offset,
+          omit: { attachmentBytes: true },
+        }),
+        this.prisma.message.count({ where: { threadId } }),
+      ]);
+      return { messages, total };
+    }
+
+    const dir = filter.order ?? "asc";
+    const and: Prisma.MessageWhereInput[] = [{ threadId }];
+    if (filter.before !== undefined) {
+      const c = decodeCursor(filter.before);
+      and.push(keysetWhere(c, "lt"));
+    }
+    if (filter.after !== undefined) {
+      const c = decodeCursor(filter.after);
+      and.push(keysetWhere(c, "gt"));
+    }
+    const cursored = filter.before !== undefined || filter.after !== undefined;
+
+    const [rows, total] = await Promise.all([
       this.prisma.message.findMany({
-        where: { threadId },
-        orderBy: { createdAt: "asc" },
-        take: limit,
-        skip: offset,
+        where: { AND: and },
+        orderBy: [{ createdAt: dir }, { id: dir }],
+        take: limit + 1,
+        skip: cursored ? 0 : offset,
         omit: { attachmentBytes: true },
       }),
       this.prisma.message.count({ where: { threadId } }),
     ]);
-
-    return { messages, total };
+    const messages = rows.slice(0, limit);
+    const last = messages[messages.length - 1];
+    const nextCursor =
+      rows.length > limit && last
+        ? encodeCursor(last.createdAt, last.id)
+        : null;
+    return { messages, total, nextCursor };
   }
 
   async update(
@@ -309,6 +386,9 @@ export class MessageService implements MessageServiceLike {
     if (userMessage.repliedAt !== null) return null;
 
     const now = this.clock.now();
+    // Real wall time for the assistant message and thread bump (not the
+    // injectable clock): same instant the DB default would have given.
+    const at = new Date();
     // A real transaction, not Promise.all: either both the repliedAt stamp and
     // the assistant message land, or neither does. A partial failure must never
     // leave repliedAt set with no reply to show.
@@ -319,6 +399,7 @@ export class MessageService implements MessageServiceLike {
       }),
       this.prisma.message.create({
         data: {
+          createdAt: at,
           threadId: userMessage.threadId,
           role: "assistant",
           body: data.body,
@@ -335,6 +416,7 @@ export class MessageService implements MessageServiceLike {
             : null,
         },
       }),
+      this.bumpThreadActivity(userMessage.threadId, at),
     ]);
 
     return { userMessage: updatedUser, assistantMessage: assistant };
@@ -351,6 +433,19 @@ export class MessageService implements MessageServiceLike {
       throw err;
     }
   }
+}
+
+function keysetWhere(
+  cursor: { at: Date | null; id: string },
+  op: "lt" | "gt",
+): Prisma.MessageWhereInput {
+  const at = cursor.at ?? new Date(0);
+  return {
+    OR: [
+      { createdAt: { [op]: at } },
+      { createdAt: at, id: { [op]: cursor.id } },
+    ],
+  };
 }
 
 function isPrismaNotFound(err: unknown): boolean {

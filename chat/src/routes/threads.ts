@@ -31,6 +31,19 @@ const ThreadListQuerySchema = z.object({
   offset: z.string().optional().openapi({ example: "0" }),
   agentId: z.string().optional().openapi({ example: "agent-id-123" }),
   memberId: z.string().optional().openapi({ example: "member-id-123" }),
+  order: z
+    .enum(["updated", "activity"])
+    .optional()
+    .openapi({ example: "activity" }),
+  q: z.string().optional().openapi({ example: "deploy" }),
+  activitySince: z
+    .string()
+    .optional()
+    .openapi({ example: "2026-01-01T00:00:00.000Z" }),
+  cursor: z
+    .string()
+    .optional()
+    .openapi({ example: "eyJ0IjpudWxsLCJpZCI6IngifQ" }),
 });
 
 const ThreadListResponseSchema = z
@@ -39,6 +52,11 @@ const ThreadListResponseSchema = z
     total: z.number().int().openapi({ example: 10 }),
     limit: z.number().int().openapi({ example: 50 }),
     offset: z.number().int().openapi({ example: 0 }),
+    nextCursor: z
+      .string()
+      .nullable()
+      .optional()
+      .openapi({ example: "eyJ0IjpudWxsLCJpZCI6IngifQ" }),
   })
   .openapi("ThreadListResponse");
 
@@ -79,7 +97,7 @@ const listThreadsRoute = createRoute({
   tags: ["threads"],
   summary: "List threads (scoped to agentId for agent tokens)",
   description:
-    "Agent tokens are forced to their own agentId regardless of the `agentId` query param; only admin tokens may filter by an arbitrary `agentId` or `memberId`. `limit` defaults to 50 (capped at 200), `offset` defaults to 0. Returns threads ordered by `updatedAt` descending.",
+    "Agent tokens are forced to their own agentId regardless of the `agentId` query param; only admin tokens may filter by an arbitrary `agentId` or `memberId`. `limit` defaults to 50 (capped at 200), `offset` defaults to 0. Returns threads ordered by `updatedAt` descending. Optional `q` (case-insensitive title substring) and `activitySince` (ISO time; threads whose `lastActivityAt` is at or after it) filter the list. `order=activity` sorts by `lastActivityAt` descending (threads without one last, ties by id descending) and returns `nextCursor` (null on the last page); pass it back as `cursor` for a keyset page that does not shift when activity changes between pages (`offset` is ignored with a cursor; `cursor` without `order=activity` is a 400). A thread that gains activity mid-listing is returned at most once. Responses to calls using any of these parameters include `lastActivityAt` on each thread; without them the response is unchanged.",
   security: [{ bearerAuth: [] }],
   request: {
     query: ThreadListQuerySchema,
@@ -259,13 +277,63 @@ export function createThreadsRoutes(
         : (c.req.query("agentId") ?? undefined);
     const memberId = c.req.query("memberId") ?? undefined;
 
-    const { threads, total } = await threadService.list({
+    const orderRaw = c.req.query("order");
+    if (
+      orderRaw !== undefined &&
+      orderRaw !== "updated" &&
+      orderRaw !== "activity"
+    ) {
+      throw new BadRequestError('order must be "updated" or "activity"');
+    }
+    const q = c.req.query("q") || undefined;
+    const sinceRaw = c.req.query("activitySince");
+    let activitySince: Date | undefined;
+    if (sinceRaw !== undefined) {
+      activitySince = new Date(sinceRaw);
+      if (Number.isNaN(activitySince.getTime())) {
+        throw new BadRequestError("activitySince must be an ISO timestamp");
+      }
+    }
+    const cursor = c.req.query("cursor") || undefined;
+    const extended =
+      orderRaw !== undefined ||
+      q !== undefined ||
+      activitySince !== undefined ||
+      cursor !== undefined;
+
+    const result = await threadService.list({
       agentId,
       memberId,
       limit,
       offset,
+      order: orderRaw,
+      q,
+      activitySince,
+      cursor,
     });
-    return c.json({ threads, total, limit, offset }, 200);
+    if (!extended) {
+      return c.json(
+        {
+          threads: result.threads.map(withoutActivity),
+          total: result.total,
+          limit,
+          offset,
+        },
+        200,
+      );
+    }
+    return c.json(
+      {
+        threads: result.threads,
+        total: result.total,
+        limit,
+        offset,
+        ...(result.nextCursor !== undefined
+          ? { nextCursor: result.nextCursor }
+          : {}),
+      },
+      200,
+    );
   });
 
   // ─── Create ────────────────────────────────────────────────────────────────
@@ -316,7 +384,7 @@ export function createThreadsRoutes(
       askFromAgentId,
       askDepth,
     });
-    return c.json(thread, 201);
+    return c.json(withoutActivity(thread), 201);
   });
 
   // ─── Stats ─────────────────────────────────────────────────────────────────
@@ -333,7 +401,7 @@ export function createThreadsRoutes(
     const thread = await threadService.findById(c.req.param("id"));
     if (!thread) throw new NotFoundError("thread not found");
     enforceAgentScope(c.get("agentId"), thread.agentId);
-    return c.json(thread, 200);
+    return c.json(withoutActivity(thread), 200);
   });
 
   // ─── Update ────────────────────────────────────────────────────────────────
@@ -364,7 +432,7 @@ export function createThreadsRoutes(
       memberId,
     });
     if (!updated) throw new NotFoundError("thread not found");
-    return c.json(updated, 200);
+    return c.json(withoutActivity(updated), 200);
   });
 
   // ─── Delete ────────────────────────────────────────────────────────────────
@@ -375,10 +443,24 @@ export function createThreadsRoutes(
 
     const deleted = await threadService.delete(c.req.param("id"));
     if (!deleted) throw new NotFoundError("thread not found");
-    return c.json(deleted, 200);
+    return c.json(withoutActivity(deleted), 200);
   });
 
   return app;
+}
+
+/**
+ * lastActivityAt is only part of the response when a caller opts in via the
+ * list's new parameters; every other body stays identical to the pre-column
+ * shape.
+ */
+function withoutActivity<T extends object>(
+  thread: T,
+): Omit<T, "lastActivityAt"> {
+  const { lastActivityAt: _a, ...rest } = thread as T & {
+    lastActivityAt?: unknown;
+  };
+  return rest;
 }
 
 function enforceAgentScope(
