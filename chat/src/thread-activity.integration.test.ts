@@ -192,6 +192,39 @@ describeOrSkip("thread activity (integration)", () => {
       expect(p2.nextCursor).toBeNull();
     });
 
+    it("pages 3 dated and 3 null-activity threads with limit 2, each id once", async () => {
+      const ids: string[] = [];
+      for (let i = 0; i < 3; i++) {
+        const t = await prisma.thread.create({
+          data: {
+            agentId: "a",
+            lastActivityAt: new Date(Date.UTC(2026, 0, 1) + i * 1000),
+          },
+        });
+        ids.push(t.id);
+      }
+      for (let i = 0; i < 3; i++) {
+        ids.push((await threads.create({ agentId: "a" })).id);
+      }
+      const seen: string[] = [];
+      let cursor: string | undefined;
+      let pages = 0;
+      do {
+        const res = await threads.list({
+          agentId: "a",
+          order: "activity",
+          limit: 2,
+          cursor,
+        });
+        seen.push(...res.threads.map((t) => t.id));
+        cursor = res.nextCursor ?? undefined;
+        pages++;
+      } while (cursor);
+      expect(pages).toBe(3);
+      expect(seen.length).toBe(6);
+      expect(new Set(seen)).toEqual(new Set(ids));
+    });
+
     it("q finds a thread outside the 50 newest, case-insensitively", async () => {
       await seed(120);
       const plain = await threads.list({ agentId: "a", limit: 50 });

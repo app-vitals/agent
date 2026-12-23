@@ -93,7 +93,9 @@ async function startServer(): Promise<void> {
   const prisma = createPrismaClient(databaseUrl);
 
   // Refine the migration's updatedAt copy to the newest message time. Guarded
-  // and idempotent; a failure must not stop the service from booting.
+  // and idempotent; a failure must not stop the service from booting. During a
+  // rolling deploy, old pods may still write messages without the bump after
+  // this runs; the next restart's backfill reconciles those threads.
   try {
     const updated = await backfillThreadLastActivity(prisma);
     console.log(`[chat] thread lastActivityAt backfill: ${updated} updated`);

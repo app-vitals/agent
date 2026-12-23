@@ -63,6 +63,31 @@ describe("GET /threads — activity params", () => {
     }
   });
 
+  it("POST/GET/PATCH/DELETE /threads/:id omit lastActivityAt without new params", async () => {
+    const app = appWith(fakeThreadService(seedThreads(1)));
+    const json = { "Content-Type": "application/json", ...H };
+    const created = await app.request("/threads", {
+      method: "POST",
+      headers: json,
+      body: JSON.stringify({ agentId: "a1" }),
+    });
+    expect(created.status).toBe(201);
+    expect("lastActivityAt" in ((await created.json()) as object)).toBe(false);
+    for (const [method, body] of [
+      ["GET", undefined],
+      ["PATCH", JSON.stringify({ title: "renamed" })],
+      ["DELETE", undefined],
+    ] as const) {
+      const res = await app.request("/threads/t000", {
+        method,
+        headers: json,
+        body,
+      });
+      expect(res.status).toBe(200);
+      expect("lastActivityAt" in ((await res.json()) as object)).toBe(false);
+    }
+  });
+
   it("order=activity sorts newest activity first and cursor pages without repeats", async () => {
     const app = appWith(fakeThreadService(seedThreads(120)));
     const seen: string[] = [];

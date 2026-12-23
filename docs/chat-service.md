@@ -71,7 +71,7 @@ Three Prisma models, defined in `chat/prisma/schema.prisma` and owned exclusivel
 | `askDepth` | `Int?` | When `kind: "ask"`, the ask depth (nesting level). Admin-only, create-time-only, immutable. |
 | `createdAt` | `DateTime` | |
 | `updatedAt` | `DateTime` | Bumped on `PATCH /threads/:id` |
-| `lastActivityAt` | `DateTime?` | Time of the newest message. Set in the same transaction as every message create and reply (never on heartbeat) by raw SQL, so `updatedAt` does not move. The migration only adds the column and copies `updatedAt`; `main.ts` runs an idempotent backfill at boot (`thread-activity-backfill.ts`) that sets it to the newest message time. Null for new threads with no messages. Returned only by list calls that use the activity parameters below. |
+| `lastActivityAt` | `DateTime?` | Time of the newest message. Set in the same transaction as every message create and reply (never on heartbeat) by raw SQL, so `updatedAt` does not move. The migration only adds the column and copies `updatedAt`; `main.ts` runs an idempotent backfill at boot (`thread-activity-backfill.ts`) that sets it to the newest message time; during a rolling deploy, old pods keep creating messages without the bump after this pod's backfill, so the next restart (or any later boot) reconciles those threads. Null for new threads with no messages. Returned only by list calls that use the activity parameters below. |
 
 `kind`, `askFromAgentId` and `askDepth` are set only by the admin service when it creates an ask thread (`POST /agents/{id}/ask`, flag-gated); they are read-only to chat clients, which cannot set or change them through the thread routes.
 

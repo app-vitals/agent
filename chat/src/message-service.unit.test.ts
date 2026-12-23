@@ -74,6 +74,19 @@ function makePrismaDouble() {
   return prisma;
 }
 
+describe("MessageService.create — atomicity", () => {
+  it("runs the message insert and the thread activity bump in one $transaction", async () => {
+    const prisma = makePrismaDouble();
+    const svc = new MessageService(prisma as unknown as PrismaClient);
+
+    const message = await svc.create("thread-1", { role: "user", body: "hi" });
+
+    expect(message).toBeDefined();
+    // Both writes are prepared before $transaction runs them together.
+    expect(prisma.calls).toEqual(["create", "bump", "$transaction"]);
+  });
+});
+
 describe("MessageService.reply — atomicity", () => {
   it("executes the user-update and assistant-create as a single $transaction", async () => {
     const prisma = makePrismaDouble();
