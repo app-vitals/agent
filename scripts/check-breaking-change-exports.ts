@@ -285,6 +285,11 @@ export const REPORT_FILE: string = "report.json";
 
 export type ToolOutcome = ChildOutcome;
 
+export interface LinkIntoCheckoutOptions {
+  /** The checkout has its own installed node_modules: do not link the shared ones. */
+  ownDependencies?: boolean;
+}
+
 export type ExportsDeps = {
   /** Writes the tree of `rev` into `dest` (e.g. `git archive`); throws on failure. */
   checkout: (rev: string, dest: string) => void;
@@ -299,7 +304,15 @@ export type ExportsDeps = {
   /** Parent env to scrub for the break-check child. */
   env: Record<string, string | undefined>;
   /** Existing directories to symlink into each checkout so third-party imports resolve (node_modules). */
-  linkIntoCheckout?: (dest: string, side: "base" | "head") => void;
+  linkIntoCheckout?: (
+    dest: string,
+    side: "base" | "head",
+    opts?: LinkIntoCheckoutOptions,
+  ) => void;
+  /** True when the lockfile differs between merge base and head; throws when it cannot tell. Without it (or `installBaseDeps`) both sides share the working tree's node_modules. */
+  lockfileChanged?: (mb: string, head: string) => boolean;
+  /** Installs the base checkout's own dependencies (`bun install --frozen-lockfile`) into `srcRoot`; only called when `lockfileChanged` is true. */
+  installBaseDeps?: (srcRoot: string) => ToolOutcome;
   /** Existing directories to symlink into each declaration root so ambient types (bun-types) resolve. */
   linkIntoDecl?: (declRoot: string) => void;
   /** Lists `file#name` of exported `*Schema` constants in emitted declarations; defaults to `schemaExportNames`. */
@@ -416,6 +429,7 @@ function emitSide(
   rev: string,
   scratch: string,
   deps: ExportsDeps,
+  ownDependencies = false,
 ): Side {
   const srcRoot = join(scratch, `${label}-src`);
   const declRoot = join(scratch, `${label}-decl`);
@@ -425,8 +439,20 @@ function emitSide(
   const timed = <T>(phase: string, fn: () => T): T =>
     diag ? diag.time(phase, fn) : fn();
   timed("checkout", () => deps.checkout(rev, srcRoot));
+  if (ownDependencies && deps.installBaseDeps) {
+    // The lockfile changed: base source must resolve against base's own dependencies.
+    const installed = timed("install base", () =>
+      (deps.installBaseDeps as NonNullable<ExportsDeps["installBaseDeps"]>)(
+        srcRoot,
+      ),
+    );
+    if (installed.error || installed.status !== 0) {
+      diag?.fail("install base", installed, "base dependency install failed");
+      throw new Error("base dependency install failed");
+    }
+  }
   // Prisma generate is timed on its own inside makeLinkIntoCheckout.
-  deps.linkIntoCheckout?.(srcRoot, label);
+  deps.linkIntoCheckout?.(srcRoot, label, { ownDependencies });
 
   const plans = EXPORT_PACKAGES.map((p) => {
     const m = readManifest(srcRoot, p.dir);
@@ -679,7 +705,16 @@ export function classifyExportedTs(
   let scratch: string | undefined;
   try {
     scratch = mkdtempSync(join(deps.tmpRoot ?? tmpdir(), "break-check-"));
-    const base = emitSide("base", mb, scratch, deps);
+    const lockChanged =
+      deps.installBaseDeps !== undefined && deps.lockfileChanged !== undefined
+        ? (deps.lockfileChanged as NonNullable<ExportsDeps["lockfileChanged"]>)
+        : undefined;
+    const baseOwnDeps = lockChanged
+      ? deps.diag
+        ? deps.diag.time("lockfile check", () => lockChanged(mb, head))
+        : lockChanged(mb, head)
+      : false;
+    const base = emitSide("base", mb, scratch, deps, baseOwnDeps);
     const cur = emitSide("head", head, scratch, deps);
     const surface = (s: Side): SideSurface => ({
       entries: Object.fromEntries(s.plans.map((p) => [p.dir, p.plan.entries])),
@@ -821,7 +856,7 @@ export type PrismaGenerate = (
 
 /**
  * Links dependencies into a checkout. Both sides share the working tree's
- * node_modules. Generated Prisma clients are gitignored: the head side links
+ * node_modules, except a base installed with its own (lockfile changed). Generated Prisma clients are gitignored: the head side links
  * the working tree's, while the base side generates its own from its own
  * schemas, because base source does not type-check against a head client
  * after a schema change (TS2322). A generate failure throws, so the gate
@@ -831,7 +866,11 @@ export function makeLinkIntoCheckout(
   repoRoot: string,
   generate: PrismaGenerate,
   diag?: Diagnostics,
-): (dest: string, side: "base" | "head") => void {
+): (
+  dest: string,
+  side: "base" | "head",
+  opts?: LinkIntoCheckoutOptions,
+) => void {
   const link = (dest: string, rel: string) => {
     const target = join(repoRoot, rel);
     if (!existsSync(target)) return;
@@ -839,13 +878,16 @@ export function makeLinkIntoCheckout(
     mkdirSync(dirname(path), { recursive: true });
     if (!existsSync(path)) symlinkSync(target, path);
   };
-  return (dest, side) => {
-    for (const rel of [
-      "node_modules",
-      ...EXPORT_PACKAGES.map((p) => `${p.dir}/node_modules`),
-      "chat/node_modules",
-    ]) {
-      link(dest, rel);
+  return (dest, side, opts) => {
+    // A base with its own installed dependencies links none of the shared ones.
+    if (!opts?.ownDependencies) {
+      for (const rel of [
+        "node_modules",
+        ...EXPORT_PACKAGES.map((p) => `${p.dir}/node_modules`),
+        "chat/node_modules",
+      ]) {
+        link(dest, rel);
+      }
     }
     for (const [dir, schema] of PRISMA_CLIENTS) {
       if (side === "head") link(dest, `${dir}/prisma/client`);
@@ -869,8 +911,10 @@ export async function realExportsDeps(
   const timeout = childTimeoutMs(env);
   const MAX_BUFFER = 64 * 1024 * 1024;
   const generatePrismaClient: PrismaGenerate = (checkout, pkgDir, schema) => {
+    // Prefer the checkout's own prisma (a base with its own install); a shared link resolves to the working tree's.
+    const own = join(checkout, "node_modules/.bin/prisma");
     const r = spawnSync(
-      join(repoRoot, "node_modules/.bin/prisma"),
+      existsSync(own) ? own : join(repoRoot, "node_modules/.bin/prisma"),
       ["generate", `--schema=${schema}`],
       {
         cwd: join(checkout, pkgDir),
@@ -910,6 +954,42 @@ export async function realExportsDeps(
         diag?.fail("checkout", describeSpawn(tar), "tar failed");
         throw new Error("tar failed");
       }
+    },
+    lockfileChanged: (mb, head) => {
+      const show = (rev: string) => {
+        const r = spawnSync("git", ["show", `${rev}:bun.lock`], {
+          cwd: repoRoot,
+          encoding: "utf8",
+          timeout,
+          killSignal: "SIGKILL",
+          maxBuffer: MAX_BUFFER,
+        });
+        if (r.error) throw new Error("git show bun.lock failed");
+        // Exit 128 is a lockfile absent at that revision; anything else is an error.
+        if (r.status === 128) return null;
+        if (r.status !== 0) throw new Error("git show bun.lock failed");
+        return r.stdout;
+      };
+      return show(mb) !== show(head);
+    },
+    installBaseDeps: (srcRoot) => {
+      if (!existsSync(join(srcRoot, "bun.lock"))) {
+        return {
+          status: null,
+          error: true,
+          errorMessage: "base revision has no bun.lock",
+        };
+      }
+      return describeSpawn(
+        spawnSync("bun", ["install", "--frozen-lockfile"], {
+          cwd: srcRoot,
+          encoding: "utf8",
+          timeout,
+          killSignal: "SIGKILL",
+          maxBuffer: MAX_BUFFER,
+          env: { ...env } as NodeJS.ProcessEnv,
+        }),
+      );
     },
     linkIntoCheckout: makeLinkIntoCheckout(
       repoRoot,

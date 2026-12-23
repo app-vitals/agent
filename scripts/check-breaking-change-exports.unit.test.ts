@@ -363,6 +363,132 @@ describe("classifyExportedTs with injected tools", () => {
     expect(snap?.args.indexOf("--output")).toBeGreaterThan(-1);
   });
 
+  describe("base dependencies when the lockfile changed", () => {
+    /** Base source only type-checks (emit status 0) against its own install, like hono/bun removed in a newer hono. */
+    const withBaseInstall = (o: {
+      changed: boolean;
+      install?: (srcRoot: string) => ChildOutcome;
+      baseTsError?: boolean;
+    }) => {
+      const { deps, calls } = fakeDeps({ bc: () => ({ status: 0 }) });
+      const seen = {
+        installs: [] as string[],
+        links: [] as string[],
+        baseInstalled: false,
+      };
+      const diag = new Diagnostics();
+      deps.diag = diag;
+      deps.lockfileChanged = () => o.changed;
+      deps.installBaseDeps = (srcRoot) => {
+        seen.installs.push(srcRoot);
+        const r = o.install?.(srcRoot) ?? { status: 0 };
+        if (r.status === 0 && !r.error) seen.baseInstalled = true;
+        return r;
+      };
+      deps.linkIntoCheckout = (_dest, side, opts) => {
+        seen.links.push(`${side}:${opts?.ownDependencies ? "own" : "shared"}`);
+      };
+      const emit = deps.emit;
+      deps.emit = (tsconfigPath) => {
+        const isBase = tsconfigPath.includes("base-");
+        if (isBase && (o.baseTsError || !(seen.baseInstalled || !o.changed))) {
+          // TS2307 against the shared (head) node_modules, or a genuine error
+          return { status: 2, output: "error TS2307: hono/bun" };
+        }
+        return emit(tsconfigPath);
+      };
+      return { deps, calls, seen, diag };
+    };
+
+    test("changed lockfile: base installs its own deps, links no shared ones, and classifies", () => {
+      const { deps, seen, diag } = withBaseInstall({ changed: true });
+      expect(classifyExportedTs("mb", "head", deps)).toBe("clean");
+      expect(seen.installs).toHaveLength(1);
+      expect(seen.installs[0]).toContain("base-src");
+      expect(seen.links).toEqual(["base:own", "head:shared"]);
+      expect(diag.timingLines().join("\n")).toContain("phase install base: ");
+    });
+
+    test("unchanged lockfile: shared node_modules, no install runs", () => {
+      const { deps, seen } = withBaseInstall({ changed: false });
+      expect(classifyExportedTs("mb", "head", deps)).toBe("clean");
+      expect(seen.installs).toEqual([]);
+      expect(seen.links).toEqual(["base:shared", "head:shared"]);
+    });
+
+    test("the TS2307 base failure is what the shared link yields (red case)", () => {
+      const { deps, diag } = withBaseInstall({ changed: false });
+      // simulate a dependency upgrade the lockfile check missed: shared link cannot resolve base imports
+      deps.lockfileChanged = () => false;
+      const emit = deps.emit;
+      deps.emit = (t) =>
+        t.includes("base-") ? { status: 2, output: "TS2307" } : emit(t);
+      expect(classifyExportedTs("mb", "head", deps)).toBe("failed");
+      expect(diag.failureLines().join("\n")).toContain(
+        "failing phase: emit base",
+      );
+    });
+
+    test("install failure fails closed naming the install base phase", () => {
+      const { deps, diag } = withBaseInstall({
+        changed: true,
+        install: () => ({ status: 1, output: "lockfile had changes" }),
+      });
+      expect(classifyExportedTs("mb", "head", deps)).toBe("failed");
+      expect(diag.failureLines().join("\n")).toContain(
+        "failing phase: install base",
+      );
+    });
+
+    test("install timeout fails closed naming the install base phase", () => {
+      const { deps, diag } = withBaseInstall({
+        changed: true,
+        install: () => ({ status: null, error: true, timedOut: true }),
+      });
+      expect(classifyExportedTs("mb", "head", deps)).toBe("failed");
+      const out = diag.failureLines().join("\n");
+      expect(out).toContain("failing phase: install base");
+      expect(out).toContain("timed out: yes");
+    });
+
+    test("a missing base lockfile fails closed naming the install base phase", () => {
+      const { deps, diag } = withBaseInstall({
+        changed: true,
+        install: () => ({
+          status: null,
+          error: true,
+          errorMessage: "base revision has no bun.lock",
+        }),
+      });
+      expect(classifyExportedTs("mb", "head", deps)).toBe("failed");
+      const out = diag.failureLines().join("\n");
+      expect(out).toContain("failing phase: install base");
+      expect(out).toContain("no bun.lock");
+    });
+
+    test("a genuine tsc error in base source still fails closed after a good install", () => {
+      const { deps, seen, diag } = withBaseInstall({
+        changed: true,
+        baseTsError: true,
+      });
+      expect(classifyExportedTs("mb", "head", deps)).toBe("failed");
+      expect(seen.installs).toHaveLength(1);
+      expect(diag.failureLines().join("\n")).toContain(
+        "failing phase: emit base",
+      );
+    });
+
+    test("a lockfile check that throws fails closed", () => {
+      const { deps, seen, diag } = withBaseInstall({ changed: true });
+      deps.lockfileChanged = () => {
+        throw new Error("git show bun.lock failed");
+      };
+      expect(classifyExportedTs("mb", "head", deps)).toBe("failed");
+      expect(seen.installs).toEqual([]);
+      expect(diag.failureLines().join("\n")).toContain("lockfile check");
+    });
+  });
+
   test("each side's emit resolves the generated subpath to its own checkout, outside the compared surface", () => {
     const { deps, calls } = fakeDeps({
       extraLibExport: "./admin-types",
@@ -1178,6 +1304,18 @@ describe("makeLinkIntoCheckout", () => {
     expect(() => link(dest, "base")).toThrow("prisma generate");
     expect(existsSync(join(dest, "admin/prisma/client"))).toBe(false);
   });
+});
+
+test("makeLinkIntoCheckout links no shared node_modules for a base with its own", () => {
+  const repoRoot = scratchRoot();
+  mkdirSync(join(repoRoot, "node_modules"), { recursive: true });
+  mkdirSync(join(repoRoot, "lib/node_modules"), { recursive: true });
+  const dest = scratchRoot();
+  makeLinkIntoCheckout(repoRoot, () => {})(dest, "base", {
+    ownDependencies: true,
+  });
+  expect(existsSync(join(dest, "node_modules"))).toBe(false);
+  expect(existsSync(join(dest, "lib/node_modules"))).toBe(false);
 });
 
 test("makeLinkIntoCheckout skips generation when the base has no schema", () => {
