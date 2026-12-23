@@ -47,6 +47,12 @@
  * placeholder, is breaking; any other edit (wording, additions, a new file) is
  * non-breaking. An unreadable template at either revision fails closed.
  *
+ * runtime/Dockerfile (the base-image contract) is classified by
+ * classifyDockerfile: a change is non-breaking only when every changed line is
+ * an image reference with the same name and tag and only the @sha256 digest
+ * differs. Any other edit needs pairing; a malformed digest or unreadable file
+ * fails closed.
+ *
  * Major marker: when any classifier verdict is "breaking" (not merely
  * unclassified, clean or failed), the PR must also carry a major marker: a
  * `!` after the type in the title (`feat!:`, `feat(x)!:`) or a
@@ -721,6 +727,59 @@ export function classifyTemplates(
   }
 }
 
+/** The base-image contract file: unclassified unless a change is digest-only. */
+export const RUNTIME_DOCKERFILE = "runtime/Dockerfile";
+
+const DIGEST = /@sha256:[0-9a-f]{64}$/;
+const IMAGE_REF_LINE =
+  /^(\s*(?:FROM\s+(?:--\S+\s+)*|COPY\s+(?:--\S+\s+)*--from=))(\S+?)(@sha256:[^\s@]*)((?:\s.*)?)$/i;
+
+/**
+ * "digest-only" when the file differs from the merge base and every changed
+ * line is an image reference (a `FROM` or `COPY --from=` line) whose name,
+ * tag and trailing text are unchanged and only the `@sha256:` digest differs.
+ * "needs-pairing" for any other change (new tag, ARG, stage, edits outside
+ * image references, a file added or deleted, identical content). "failed"
+ * when a changed line carries a malformed digest or the file cannot be read.
+ */
+export type DockerfileVerdict = "digest-only" | "needs-pairing" | "failed";
+
+export function classifyDockerfile(
+  base: string,
+  head: string,
+  deps: TemplateDeps,
+): DockerfileVerdict {
+  const { mergeBase, readSpec } = deps;
+  if (!mergeBase || !readSpec) return "failed";
+  try {
+    const before = readSpec(mergeBase(base, head), RUNTIME_DOCKERFILE);
+    const after = readSpec(head, RUNTIME_DOCKERFILE);
+    if (before === null || after === null) return "needs-pairing";
+    const a = before.split("\n");
+    const b = after.split("\n");
+    if (a.length !== b.length) return "needs-pairing";
+    let changed = 0;
+    for (let i = 0; i < a.length; i++) {
+      const x = a[i] as string;
+      const y = b[i] as string;
+      if (x === y) continue;
+      changed++;
+      const mx = IMAGE_REF_LINE.exec(x.replace(/\r$/, ""));
+      const my = IMAGE_REF_LINE.exec(y.replace(/\r$/, ""));
+      if (!mx || !my) return "needs-pairing";
+      if (mx[1] !== my[1] || mx[2] !== my[2] || mx[4] !== my[4]) {
+        return "needs-pairing";
+      }
+      if (!DIGEST.test(mx[3] as string) || !DIGEST.test(my[3] as string)) {
+        return "failed";
+      }
+    }
+    return changed > 0 ? "digest-only" : "needs-pairing";
+  } catch {
+    return "failed";
+  }
+}
+
 function classifyExportsTs(
   base: string,
   head: string,
@@ -940,8 +999,24 @@ async function runGate(
     }
   });
   const uncovered = uncoveredSchemaFiles(schemas, present);
+  // runtime/Dockerfile carries the base-image contract: only a digest-only
+  // change (Renovate pin or refresh) is classified, everything else pairs.
+  let dockerfileDigestOnly = false;
+  if (touched.includes(RUNTIME_DOCKERFILE)) {
+    const v = classifyDockerfile(base, head, deps);
+    if (v === "failed") {
+      return {
+        code: 1,
+        messages: [
+          "breaking-change gate: could not classify the runtime/Dockerfile change (unreadable file or malformed image digest); failing closed.",
+        ],
+      };
+    }
+    dockerfileDigestOnly = v === "digest-only";
+  }
   const unclassified = touched.filter(
     (f) =>
+      !(dockerfileDigestOnly && f === RUNTIME_DOCKERFILE) &&
       !specs.includes(f) &&
       !migrations.includes(f) &&
       !isExportedSurfaceInput(f) &&
@@ -1024,6 +1099,13 @@ async function runGate(
       verdicts.push(v);
       clean.push(
         "breaking-change gate: workspace template change is non-breaking; no pairing needed.",
+      );
+    }
+    if (dockerfileDigestOnly) {
+      lines.push(verdictLine("runtime/Dockerfile", "digest-only"));
+      verdicts.push("clean");
+      clean.push(
+        "breaking-change gate: runtime/Dockerfile change only updates image digests; no pairing needed.",
       );
     }
     if (touched.includes(HELP_CATALOGUE_PATH)) {
