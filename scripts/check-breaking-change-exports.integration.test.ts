@@ -4,11 +4,21 @@
  * Needs network (npx fetches the pinned break-check unless cached) and Node
  * >= 22.13; skipped where Node is older.
  */
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  test,
+} from "bun:test";
 import { spawnSync } from "node:child_process";
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -243,6 +253,79 @@ describe("base dependency detection with real git", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("installing base dependencies with real bun", () => {
+  // A dead registry proves neither case needs network: workspace-only installs resolve locally.
+  const offlineEnv = {
+    ...process.env,
+    BUN_CONFIG_REGISTRY: "http://127.0.0.1:9/",
+    NPM_CONFIG_REGISTRY: "http://127.0.0.1:9/",
+  };
+  let scratch = "";
+  const writeScratch = (rel: string, content: string) => {
+    mkdirSync(dirname(join(scratch, rel)), { recursive: true });
+    writeFileSync(join(scratch, rel), content);
+  };
+  const repoStatus = () =>
+    spawnSync("git", ["status", "--porcelain", "--ignored"], {
+      cwd: repoRoot,
+      encoding: "utf8",
+    }).stdout;
+
+  beforeEach(() => {
+    scratch = mkdtempSync(join(tmpdir(), "bc-install-"));
+    writeScratch(
+      "package.json",
+      JSON.stringify({
+        name: "fixture-root",
+        private: true,
+        workspaces: ["pkgs/*"],
+      }),
+    );
+    writeScratch(
+      "pkgs/alpha/package.json",
+      JSON.stringify({ name: "fixture-alpha", version: "0.0.0" }),
+    );
+    // Let bun write a lockfile for its own version, then drop what that install created.
+    const r = spawnSync("bun", ["install"], {
+      cwd: scratch,
+      encoding: "utf8",
+      env: offlineEnv,
+    });
+    if (r.status !== 0) throw new Error(`${r.stdout}${r.stderr}`);
+    rmSync(join(scratch, "node_modules"), { recursive: true, force: true });
+  });
+
+  afterEach(() => {
+    if (scratch) rmSync(scratch, { recursive: true, force: true });
+    scratch = "";
+  });
+
+  test("a matching bun.lock installs into the base checkout, not the shared tree", async () => {
+    const deps = await realExportsDeps(repo, offlineEnv);
+    const before = repoStatus();
+    const outcome = deps.installBaseDeps?.(scratch);
+    expect(outcome?.status).toBe(0);
+    expect(outcome?.error).toBe(false);
+    expect(existsSync(join(scratch, "node_modules"))).toBe(true);
+    expect(existsSync(join(repo, "pkgs"))).toBe(false);
+    expect(repoStatus()).toBe(before);
+  });
+
+  test("a package missing from bun.lock fails instead of re-resolving", async () => {
+    // A plain `bun install` accepts this and rewrites bun.lock; only --frozen-lockfile refuses it.
+    writeScratch(
+      "pkgs/beta/package.json",
+      JSON.stringify({ name: "fixture-beta", version: "0.0.0" }),
+    );
+    const lockBefore = readFileSync(join(scratch, "bun.lock"), "utf8");
+    const deps = await realExportsDeps(repo, offlineEnv);
+    const outcome = deps.installBaseDeps?.(scratch);
+    expect(outcome?.status).not.toBe(0);
+    expect(outcome?.output).toContain("lockfile is frozen");
+    expect(readFileSync(join(scratch, "bun.lock"), "utf8")).toBe(lockBefore);
   });
 });
 
