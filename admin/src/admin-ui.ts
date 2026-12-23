@@ -233,6 +233,7 @@ import {
   scopeIncludesAgent,
   type ViewerRole,
 } from "./caller-scope.ts";
+import { createChatAccess } from "./chat-access.ts";
 import { buildCronHelpLookup } from "./cron-help.ts";
 import { PLATFORM_CREDENTIAL_ROUTE_ID_PREFIX } from "./default-credential-routes.ts";
 import {
@@ -6848,52 +6849,40 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
 
   // ─── Chat routes ─────────────────────────────────────────────────────────
 
-  /**
-   * Chat access gate (admins: always; members: only agents they belong to).
-   * The chat service is reached with a single admin token, so for non-admins
-   * the thread must also be verified to belong to the URL's agent — otherwise a
-   * member could pass their own agentId with another agent's threadId.
-   */
-  async function canAccessChat(
+  // Chat access rules live in chat-access.ts (admins included in the
+  // thread-belongs-to-agent check; send block covers send, start and rename).
+  const chatAccess = createChatAccess({
+    callerScopeResolver,
+    ...(chatClient
+      ? {
+          getThreadAgentId: async (threadId: string) =>
+            (await chatClient.getThread(threadId)).agentId,
+        }
+      : {}),
+    ...(accountService
+      ? {
+          getAgentAccountId: async (agentId: string) =>
+            (await agentService.getDetail(agentId))?.accountId ?? null,
+          getAccountStatus: async (accountId: string) =>
+            (await accountService.getById(accountId))?.status ?? null,
+        }
+      : {}),
+  });
+
+  function canAccessChat(
     userEmail: string,
     isAdmin: boolean,
     agentId: string,
     threadId?: string,
   ): Promise<boolean> {
-    if (isAdmin) return true;
-    if (!agentId || !(await assertAgentAccess(agentId, userEmail, false))) {
-      return false;
-    }
-    if (!threadId) return true;
-    if (!chatClient) return true;
-    try {
-      const thread = await chatClient.getThread(threadId);
-      return thread.agentId === agentId;
-    } catch {
-      return false;
-    }
+    return chatAccess.maySee({ email: userEmail, isAdmin, agentId, threadId });
   }
 
-  /**
-   * SSP-8.4: message-send gate. A suspended / trial-expired account's agents
-   * stop accepting chat messages (read-only history stays available). Platform
-   * admins are exempt; agents with no account are unaffected.
-   */
-  async function chatSendBlockedMessage(
+  function chatSendBlockedMessage(
     agentId: string,
     isAdmin: boolean,
   ): Promise<string | null> {
-    if (isAdmin || !accountService) return null;
-    const agent = await agentService.getDetail(agentId);
-    if (!agent?.accountId) return null;
-    const account = await accountService.getById(agent.accountId);
-    if (account?.status === "suspended") {
-      return "This account is suspended — chat messages can't be sent. Contact support to reactivate it.";
-    }
-    if (account?.status === "trial_expired") {
-      return "This account's trial has expired — chat messages can't be sent. Upgrade to continue.";
-    }
-    return null;
+    return chatAccess.maySend({ isAdmin, agentId });
   }
 
   app.get("/admin/chat", requireAuth, async (c) => {
@@ -7029,6 +7018,12 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     ) {
       return new Response("Forbidden", { status: 403 });
     }
+
+    const startBlocked = await chatSendBlockedMessage(
+      c.req.param("agentId") ?? "",
+      c.var.isAdmin,
+    );
+    if (startBlocked) return new Response(startBlocked, { status: 403 });
 
     const agentId = c.req.param("agentId");
 
@@ -7332,6 +7327,12 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       ) {
         return new Response("Forbidden", { status: 403 });
       }
+
+      const renameBlocked = await chatSendBlockedMessage(
+        c.req.param("agentId") ?? "",
+        c.var.isAdmin,
+      );
+      if (renameBlocked) return new Response(renameBlocked, { status: 403 });
 
       const agentId = c.req.param("agentId");
       const threadId = c.req.param("threadId");
