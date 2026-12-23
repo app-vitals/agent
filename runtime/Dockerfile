@@ -27,7 +27,7 @@
 # setup script through bash — that endpoint intermittently 403s in CI,
 # blocking every build. node:26-trixie-slim matches oven/bun:1.4.5-slim's Debian
 # release (trixie) so the copied binary is glibc-compatible.
-FROM ghcr.io/app-vitals/mirror/library/node:26-trixie-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818 AS node-source
+FROM ghcr.io/app-vitals/mirror/library/node:26-trixie-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e AS node-source
 
 # ─── Base: system tooling installed as root ───────────────────────────────────
 
