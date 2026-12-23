@@ -80,3 +80,34 @@ renovate-sweep-followups-3.1 (no deps)
 
 - Added as pass 2 of this session rather than a new session: same origin (the Renovate sweep) and the plan lock, docs branch and plan PR are already in place.
 - Task id continues at milestone 3, per the existing id stem.
+
+## Pass 3 — 2026-12-23 — specs 3
+
+### Design
+
+**Approach.** In `scripts/check-breaking-change-exports.ts` the base and head checkouts both symlink the working tree's `node_modules` (see the dependency-linking helper near the checkout code). That is correct only while the lockfile is identical on both sides. When `bun.lock` differs between the merge base and head, install the base revision's dependencies into the scratch base checkout (frozen lockfile) and link that `node_modules` for the base side only; when the lockfile is unchanged, keep today's shared symlinks, so the common path costs nothing extra.
+
+**Why not tolerate unresolved modules.** Treating third-party TS2307 errors on the base as non-fatal would let the base emit succeed with `any` for the missing types, but it would silently hide real base breakage and change classification results; installing the base dependencies keeps the comparison exact. If installing base dependencies proves too slow or flaky in CI, the task falls back to the tolerant approach only for module-not-found errors on non-relative specifiers, and records that in the PR.
+
+**Guards.** Install failure, timeout or a missing lockfile fails closed with a phase name in the existing diagnostics; the emit-error path is otherwise unchanged. The new phase is timed like the others.
+
+### Tasks
+
+| ID | Repo | Title | Deps | Model |
+|---|---|---|---|---|
+| renovate-sweep-followups-4.1 | app-vitals/agent | fix: build the base side of the exports classifier with the base dependencies when the lockfile changed | — | sonnet |
+
+### Dependency Map
+
+```
+renovate-sweep-followups-4.1 (no deps)
+```
+
+### Breaking Change Safety
+
+`scripts/` is not a contract path, so the PR itself needs no pairing. It widens what the gate can classify and keeps fail-closed behaviour. Safe to deploy standalone: yes.
+
+### Decision Log
+
+- Added as pass 3: it comes from the hono v5 PR needing an admin merge because of this gap, and shares the session's plan and docs trail.
+- The lockfile-change condition is the default; the tolerant-resolution fallback is allowed only with a recorded reason.
