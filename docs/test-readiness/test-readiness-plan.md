@@ -11,7 +11,7 @@ The headline machine-checkable verdict — computed by `check-coverage-gate.ts`,
 | Field | Value |
 |---|---|
 | Feature coverage | 100% (target 90%) — source: docs/test-readiness/test-inventory.md |
-| Line coverage | 95.8126% (target 90%; repo `minLinePct` 94.9 met) — source: CI run https://github.com/app-vitals/agent/actions/runs/51022823332 @ 3caf787ad4efe5d3ed47cfb1933d0a552c886bc8 |
+| Line coverage | 95.8825% (target 90%; repo `minLinePct` 94.9 met) — source: CI run https://github.com/app-vitals/agent/actions/runs/51255835054 @ 11bfa60361698dd83a4be100cf71a2cad4ac487c |
 | Branch coverage | not measured (target 80%) — source: not measured |
 | **Verdict** | **READY** |
 
@@ -23,9 +23,9 @@ The READY verdict is against the 90% line-coverage target; merged line coverage 
 
 | Layer | Existing tests | Inventory items | Coverage gap |
 |---|---|---|---|
-| Unit | ~398 files (+16 other, incl. docs content tests) | ~15 logic families | a handful of modules without a direct test, including the new Codex and Claude runtime adapter helpers (see test-migration.md Promote / deepen) |
-| Integration | 197 files | ~18 boundary families | the shared hardened-child and credential-broker entry modules without a direct test (exercised through the supervisor tests) |
-| Smoke | 104 files | 2 apps (admin, chat) plus runtime container contract | composition-root boot for chat (runtime entrypoint boot and chat route 401/403/404 paths are already covered) |
+| Unit | ~410 files (+17 other, incl. docs content tests) | ~15 logic families | a handful of modules without a direct test, including the new Codex and Claude runtime adapter helpers (see test-migration.md Promote / deepen) |
+| Integration | 201 files | ~18 boundary families | the shared hardened-child and credential-broker entry modules without a direct test (exercised through the supervisor tests) |
+| Smoke | 106 files | 2 apps (admin, chat) plus runtime container contract | composition-root boot for chat (runtime entrypoint boot and chat route 401/403/404 paths are already covered) |
 | E2E | 24 Playwright files | 2 journey groups (mocked, real-stack) | none identified |
 
 ### Local-runnable status
@@ -45,7 +45,7 @@ The READY verdict is against the 90% line-coverage target; merged line coverage 
 
 | Aggregate wall-clock | Budget | Ratio |
 |---|---|---|
-| about 5.7 min | <15 min (Full PR pipeline) | 0.38 |
+| about 6.5 min | <15 min (Full PR pipeline) | 0.43 |
 
 **Tier 2 triggered:** no (yes/no — per speed-budgets' escalation formula)
 
@@ -77,7 +77,7 @@ The suite matches the blueprint: naming convention, per-layer runner configs, ca
 
 | Aggregate wall-clock | Budget | Ratio / time-to-close |
 |---|---|---|
-| about 5.7 min | <15 min (Full PR pipeline) | 0.38; about 9.3 min of headroom |
+| about 6.5 min | <15 min (Full PR pipeline) | 0.43; about 8.5 min of headroom |
 
 **Tier 2 triggered:** no (yes/no)
 
