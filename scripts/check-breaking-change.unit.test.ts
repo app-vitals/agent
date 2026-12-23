@@ -733,6 +733,20 @@ describe("exported TypeScript classification", () => {
       expect(cls(df(H1), df(H1))).toBe("needs-pairing");
       expect(cls(df(H1), df(H2))).toBe("digest-only");
     });
+    test("a prefix or trailing-text change alongside a digest change needs pairing", () => {
+      const cls = (b: string) =>
+        classifyDockerfile("b", "h", {
+          mergeBase: () => "mb",
+          readSpec: (rev: string) => (rev === "mb" ? df(H1) : b),
+        });
+      expect(cls(df(H2).replace("AS base", "AS other"))).toBe("needs-pairing");
+      expect(cls(df(H2).replace("/uv /bin/", "/uv /usr/bin/"))).toBe(
+        "needs-pairing",
+      );
+      expect(
+        cls(df(H2).replace("FROM reg/", "FROM --platform=linux/arm64 reg/")),
+      ).toBe("needs-pairing");
+    });
     test("a malformed digest, unreadable file or missing dep fails closed", async () => {
       const bad = withDf(df(H1), df("zz"));
       const r = await run(ghEnv, bad.deps);
