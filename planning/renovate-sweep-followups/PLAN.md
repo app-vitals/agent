@@ -42,3 +42,41 @@ The `@released` gate was verified: tasks in the agent repo reach `releasedAt` in
 
 - Node version in CI: left unchanged. Node 22 only runs the pinned break-check tool (needs 22.13 or later); tests and the app run on bun.
 - Task 1.3 is written generically; its target repo and bump branch come from the downstream lookup.
+
+## Pass 2 — 2026-12-23 — specs 2
+
+### Design
+
+**Approach.** Add a pull-request mode to `.github/workflows/mirror-images.yml` and `mirror/sync.ts` that copies each manifest entry **by digest only**, never retagging the live mirror tag, and runs only for PRs from the dependency bot. The `main` push and nightly runs stay exactly as they are and remain the only path that moves tags.
+
+**Why by digest.** `sync.ts` copies `source@digest` to `mirror/<path>:<tag>` and preserves the manifest-list digest. CI and consumers pin the digest, so a PR only needs the digest to exist in the mirror. In PR mode the copy goes to a digest reference (or a throwaway `pr-<n>` tag that is not used by any consumer), so the live tag (for example `postgres:18`) is untouched until the merged change reaches `main`. A manual dispatch on 2026-12-23 moved a live tag before merge; this removes the need for that.
+
+**Guards.**
+- Trigger: `pull_request` on `mirror/images.json` only, and the job runs only when the PR author is the dependency bot and the head branch is in the same repository (no fork PRs).
+- Sources: unchanged. `destinationFor` already rejects anything that is not `docker.io/...`, and the digest is verified after copy by the existing `Copy and verify` step.
+- Only entries whose digest differs from `origin/main`'s manifest are copied in PR mode, so a PR cannot republish unrelated images.
+- Permissions: the PR job keeps `packages: write` and `contents: read` and nothing else; the existing `concurrency` group serialises it with the `main` run.
+- Order: the image-pulling CI jobs must start after the mirror job finishes (a `needs:` edge or a shared required check), so CI never races the copy.
+
+**Open risk to check during the task.** GITHUB_TOKEN for a bot-authored same-repo PR must be allowed `packages: write`; if the repo or org setting blocks it, the task falls back to a `workflow_run`-style trigger and records that in the PR.
+
+### Tasks
+
+| ID | Repo | Title | Deps | Model |
+|---|---|---|---|---|
+| renovate-sweep-followups-3.1 | app-vitals/shipwright | ci: sync mirrored image digests for dependency-bot PRs without moving live tags | — | sonnet |
+
+### Dependency Map
+
+```
+renovate-sweep-followups-3.1 (no deps)
+```
+
+### Breaking Change Safety
+
+`mirror-images.yml` and `mirror/sync.ts` are not contract paths. The `main` and nightly behaviour is unchanged, so consumers are unaffected. Safe to deploy standalone: yes.
+
+### Decision Log
+
+- Added as pass 2 of this session rather than a new session: same origin (the Renovate sweep) and the plan lock, docs branch and plan PR are already in place.
+- Task id continues at milestone 3, per the existing id stem.
