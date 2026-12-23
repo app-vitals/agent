@@ -1242,7 +1242,7 @@ export async function startAgent(
     });
     chatPoller.start();
     console.log(
-      `[agent] chat poll loop started (${config.chat.pollIntervalMs ?? 5_000}ms interval, up to ${config.chat.maxConcurrentReplies} concurrent replies)`,
+      `[agent] chat poll loop started (${config.chat.pollIntervalMs ?? 5_000}ms interval)`,
     );
   }
 
