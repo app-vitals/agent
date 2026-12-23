@@ -89,6 +89,9 @@ const stubMessageService: MessageServiceLike = {
   async claim() {
     return null;
   },
+  async claimNext() {
+    return null;
+  },
   async heartbeat() {
     return null;
   },
@@ -120,7 +123,7 @@ function prefixPaths(
 /** Build the OpenAPI 3.1 spec document in memory. */
 export function buildChatSpec(): Record<string, unknown> {
   const tokensApp = createTokensRoutes(stubChatTokenService);
-  const threadsApp = createThreadsRoutes(stubThreadService);
+  const threadsApp = createThreadsRoutes(stubThreadService, stubMessageService);
   const messagesApp = createMessagesRoutes(
     stubThreadService,
     stubMessageService,

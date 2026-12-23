@@ -2146,3 +2146,88 @@ describe("account status gates chat message-send (SSP-8.4)", () => {
     expect(writes.n).toBe(1);
   });
 });
+
+// ─── Closed gaps: admin thread mismatch, send block on start/rename ───────────
+
+describe("chat access gaps closed", () => {
+  const ACCOUNT_ID = "acct-gap2";
+  function deps(status: string, onWrite: { n: number }) {
+    const base = makeBaseDeps();
+    return makeBaseDeps({
+      chatClient: makeMockChatClient({
+        createThread: async () => {
+          onWrite.n++;
+          return MOCK_THREAD;
+        },
+        updateThread: async () => {
+          onWrite.n++;
+          return MOCK_THREAD;
+        },
+      }),
+      callerScopeResolver: async () => ({
+        kind: "scoped",
+        accountId: ACCOUNT_ID,
+        agentIds: [AGENT_ID],
+      }),
+      accountService: {
+        getById: async () => ({ id: ACCOUNT_ID, status }) as never,
+        countAgents: async () => 0,
+        listAgentIds: async () => [AGENT_ID],
+      },
+      agentService: {
+        ...base.agentService,
+        getDetail: async () =>
+          ({ id: AGENT_ID, accountId: ACCOUNT_ID }) as never,
+      },
+    });
+  }
+
+  it("suspended owner reads but cannot start or rename a thread", async () => {
+    const cookie = await makeSessionCookie(
+      SESSION_SECRET,
+      "sub-gap",
+      "gap-owner@example.com",
+      false,
+    );
+    const writes = { n: 0 };
+    const app = createAdminUIApp(deps("suspended", writes));
+    const h = {
+      "Content-Type": "application/x-www-form-urlencoded",
+      Cookie: `admin_session=${cookie}`,
+    };
+    const read = await app.request(
+      `/admin/chat/${AGENT_ID}/threads/${THREAD_ID}`,
+      { headers: { Cookie: `admin_session=${cookie}` } },
+    );
+    expect(read.status).toBe(200);
+    for (const path of [
+      `/admin/chat/${AGENT_ID}/threads`,
+      `/admin/chat/${AGENT_ID}/threads/${THREAD_ID}/rename`,
+    ]) {
+      const res = await app.request(path, {
+        method: "POST",
+        headers: h,
+        body: "title=x",
+      });
+      expect(res.status).toBe(403);
+      expect(await res.text()).toContain("suspended");
+    }
+    expect(writes.n).toBe(0);
+  });
+
+  it("admin cannot read another agent's thread via a mismatched path", async () => {
+    const cookie = await makeSessionCookie();
+    const app = createAdminUIApp(
+      makeBaseDeps({
+        chatClient: makeMockChatClient({
+          getThread: async () => ({ ...MOCK_THREAD, agentId: "other-agent" }),
+        }),
+      }),
+    );
+    const res = await app.request(
+      `/admin/chat/${AGENT_ID}/threads/${THREAD_ID}`,
+      { headers: { Cookie: `admin_session=${cookie}` } },
+    );
+    expect(res.status).toBe(403);
+  });
+});

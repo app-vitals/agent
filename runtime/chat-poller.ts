@@ -4,11 +4,23 @@
  * Chat poll loop — polls the chat service for pending user messages, runs them
  * through Claude, and posts replies back.
  *
- * The poll loop:
- *  1. Lists threads for the agent (via ChatServiceClient.listThreads)
- *  2. For each thread, attempts to claim the next unclaimed user message
- *  3. For a claimed message: runs it through the Claude runner with
- *     `chat:<threadId>` as the session key, then posts the reply
+ * Each poll tick fills a pool of reply slots (`maxConcurrentReplies`,
+ * default 3):
+ *  1. Claim-next path: repeatedly calls ChatServiceClient.claimNext
+ *     (POST /threads/claim-next), which hands out the oldest queued user
+ *     message across ALL of the agent's threads and skips threads with a reply
+ *     already in flight — so a thread's queue is answered in order while other
+ *     threads keep moving. Stops when the pool is full or nothing is queued.
+ *  2. Fallback: against a chat service without that route (404, or a client
+ *     with no claimNext), lists threads (via listThreads) and claims per thread
+ *     (claimMessage), skipping threads with a local reply in flight, up to the
+ *     same cap.
+ *  3. Each claimed message runs through the runner in the background with
+ *     `chat:<threadId>` as the session key; the reply is always posted.
+ *
+ * A tick never waits for the replies it started, so a long reply in thread A
+ * does not hold up a message in thread B — the next tick claims it while a
+ * slot is free.
  *
  * Error isolation: failures on individual threads are caught and logged; other
  * threads continue processing.
@@ -16,13 +28,14 @@
 
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import type { ProgressPhase } from "@app-vitals/agent-lib/progress-phases";
 import { wrapUntrusted } from "@app-vitals/agent-lib/untrusted-text";
 import {
   type ProgressCallback,
   RunAbortedError,
   type RunResult,
 } from "./agent-run/types.ts";
-import type { ChatServiceClient } from "./http-chat-service-client.ts";
+import type { ChatServiceClient, Message } from "./http-chat-service-client.ts";
 import { parseMarkers } from "./markers.ts";
 import { safeFilename } from "./safe-filename.ts";
 import {
@@ -64,6 +77,9 @@ const AUDIO_EXTENSION_REGEX = /\.(webm|ogg|wav|m4a|mp3)$/i;
  */
 const HEARTBEAT_INTERVAL_MS = 3_000;
 
+/** Default cap on replies running at once, across all threads. */
+const DEFAULT_MAX_CONCURRENT_REPLIES = 3;
+
 interface ChatPollerOptions {
   client: ChatServiceClient;
   runner: ChatRunner;
@@ -71,6 +87,11 @@ interface ChatPollerOptions {
   intervalMs?: number;
   /** Heartbeat cadence in ms while a reply is in flight. Default: 3000 */
   heartbeatIntervalMs?: number;
+  /**
+   * Most replies running at once, across all threads. Each poll tick keeps
+   * claiming while a slot is free. Default: 3
+   */
+  maxConcurrentReplies?: number;
   /**
    * Agent workspace directory. When set, attachments on claimed messages are
    * pulled into `<workspaceDir>/uploads/` so Claude can Read them.
@@ -93,7 +114,10 @@ interface ChatPoller {
   start(): void;
   /** Stop the poll interval. */
   stop(): void;
-  /** Run a single poll iteration. Exposed for testing. */
+  /**
+   * Run a single poll iteration and wait for the replies it started.
+   * Exposed for testing; the start() timer does not wait for replies.
+   */
   pollOnce(): Promise<void>;
 }
 
@@ -105,6 +129,7 @@ export function createChatPoller(opts: ChatPollerOptions): ChatPoller {
     runner,
     intervalMs = 5_000,
     heartbeatIntervalMs = HEARTBEAT_INTERVAL_MS,
+    maxConcurrentReplies = DEFAULT_MAX_CONCURRENT_REPLIES,
     workspaceDir,
     setIntervalFn = setInterval,
     clearIntervalFn = clearInterval,
@@ -116,14 +141,41 @@ export function createChatPoller(opts: ChatPollerOptions): ChatPoller {
   let timer: ReturnType<typeof setInterval> | undefined;
   /** Guards against a slow poll overlapping the next interval tick. */
   let pollInFlight = false;
+  const maxSlots = Math.max(1, Math.floor(maxConcurrentReplies));
+  /** Replies currently running (the slot pool). */
+  const slots = new Set<Promise<void>>();
+  /** Running reply count per thread — the fallback path skips busy threads. */
+  const busyThreads = new Map<string, number>();
 
-  async function processThread(
+  /** Start a claimed message's reply in a slot; resolves when it settles. */
+  function startReply(
     threadId: string,
-    kind?: string | null,
+    kind: string | null | undefined,
+    message: Message,
   ): Promise<void> {
-    const message = await client.claimMessage(threadId);
-    if (!message) return; // no unclaimed messages — no-op
+    busyThreads.set(threadId, (busyThreads.get(threadId) ?? 0) + 1);
+    const run: Promise<void> = processClaimed(threadId, kind, message)
+      .catch((err) => {
+        console.error(
+          `[chat-poller] error processing thread ${threadId}:`,
+          err instanceof Error ? err.message : String(err),
+        );
+      })
+      .finally(() => {
+        slots.delete(run);
+        const left = (busyThreads.get(threadId) ?? 1) - 1;
+        if (left > 0) busyThreads.set(threadId, left);
+        else busyThreads.delete(threadId);
+      });
+    slots.add(run);
+    return run;
+  }
 
+  async function processClaimed(
+    threadId: string,
+    kind: string | null | undefined,
+    message: Message,
+  ): Promise<void> {
     const sessionKey = `chat:${threadId}`;
 
     // Pull an attachment into the workspace so Claude can Read it.
@@ -185,9 +237,16 @@ export function createChatPoller(opts: ChatPollerOptions): ChatPoller {
     // abort the reply itself.
     const abortController = new AbortController();
     let cancelRequested = false;
+    // Latest progress phase reported by the runner, sent with every beat so
+    // the chat UI can show what the run is doing. "starting" until the first
+    // progress event; a usage-only event keeps the previous phase.
+    let phase: ProgressPhase = "starting";
+    const onProgress: ProgressCallback = (_usage, next) => {
+      if (next) phase = next;
+    };
     const sendHeartbeat = () => {
       client
-        .heartbeat(threadId, message.id)
+        .heartbeat(threadId, message.id, phase)
         .then((result) => {
           if (result?.cancelRequested && !abortController.signal.aborted) {
             cancelRequested = true;
@@ -209,7 +268,7 @@ export function createChatPoller(opts: ChatPollerOptions): ChatPoller {
       runResult = await runner(
         runnerMessage,
         sessionKey,
-        undefined,
+        onProgress,
         abortController.signal,
       );
     } catch (err) {
@@ -312,7 +371,38 @@ export function createChatPoller(opts: ChatPollerOptions): ChatPoller {
     }
   }
 
-  async function pollOnce(): Promise<void> {
+  /**
+   * Claim-next path: claim across all threads until the pool is full or
+   * nothing is queued. Returns false when the chat service (or client) has no
+   * claimNext, so the caller falls back to the per-thread path.
+   */
+  async function claimNextRound(started: Promise<void>[]): Promise<boolean> {
+    if (!client.claimNext) return false;
+    while (slots.size < maxSlots) {
+      let result: Awaited<ReturnType<NonNullable<typeof client.claimNext>>>;
+      try {
+        result = await client.claimNext();
+      } catch (err) {
+        console.error(
+          "[chat-poller] claimNext failed:",
+          err instanceof Error ? err.message : String(err),
+        );
+        return true;
+      }
+      if (result.status === "unsupported") return false;
+      if (result.status === "empty") return true;
+      started.push(
+        startReply(result.thread.id, result.thread.kind, result.message),
+      );
+    }
+    return true;
+  }
+
+  /**
+   * Per-thread fallback for a chat service without POST /threads/claim-next:
+   * list threads and claim one message per idle thread, up to the free slots.
+   */
+  async function perThreadRound(started: Promise<void>[]): Promise<void> {
     let listResult: Awaited<ReturnType<typeof client.listThreads>>;
     try {
       listResult = await client.listThreads({});
@@ -324,33 +414,70 @@ export function createChatPoller(opts: ChatPollerOptions): ChatPoller {
       return;
     }
 
-    if (listResult.threads.length === 0) return;
+    // A thread with a reply still running here is skipped, so its queue is
+    // answered in order and never concurrently.
+    const candidates = listResult.threads.filter((t) => !busyThreads.has(t.id));
+    let next = 0;
+    while (next < candidates.length && slots.size < maxSlots) {
+      const batch = candidates.slice(next, next + (maxSlots - slots.size));
+      next += batch.length;
+      // Claim the batch concurrently — errors on one thread must not block
+      // the others.
+      const claims = await Promise.all(
+        batch.map((thread) =>
+          client.claimMessage(thread.id).then(
+            (message) => ({ thread, message }),
+            (err) => {
+              console.error(
+                `[chat-poller] error processing thread ${thread.id}:`,
+                err instanceof Error ? err.message : String(err),
+              );
+              return { thread, message: null };
+            },
+          ),
+        ),
+      );
+      for (const { thread, message } of claims) {
+        if (message) started.push(startReply(thread.id, thread.kind, message));
+      }
+    }
+  }
 
-    // Process each thread independently — errors on one must not block others
-    await Promise.all(
-      listResult.threads.map((thread) =>
-        processThread(thread.id, thread.kind).catch((err) => {
-          console.error(
-            `[chat-poller] error processing thread ${thread.id}:`,
-            err instanceof Error ? err.message : String(err),
-          );
-        }),
-      ),
-    );
+  /** One poll tick: fill free slots. Returns the replies it started. */
+  async function claimRound(): Promise<Promise<void>[]> {
+    const started: Promise<void>[] = [];
+    if (slots.size >= maxSlots) return started;
+    // Only await claimNext when the client has it, so a client without it
+    // reaches listThreads in the same tick (no extra microtask hop).
+    const handled = client.claimNext ? await claimNextRound(started) : false;
+    if (!handled) await perThreadRound(started);
+    return started;
+  }
+
+  async function pollOnce(): Promise<void> {
+    const started = await claimRound();
+    await Promise.all(started);
   }
 
   return {
     start() {
       if (timer) return; // already running
-      // Skip a tick when the previous iteration is still running. A poll that
-      // outlives its interval (a long claim + reply cycle always does) would
-      // otherwise stack concurrent iterations for as long as it runs.
+      // Skip a tick when the previous claim round is still running, so slow
+      // claims never stack. A tick does NOT wait for the replies it started —
+      // they run in the slot pool, and the next tick claims into free slots.
       timer = setIntervalFn(() => {
         if (pollInFlight) return;
         pollInFlight = true;
-        void pollOnce().finally(() => {
-          pollInFlight = false;
-        });
+        void claimRound()
+          .catch((err) => {
+            console.error(
+              "[chat-poller] poll failed:",
+              err instanceof Error ? err.message : String(err),
+            );
+          })
+          .finally(() => {
+            pollInFlight = false;
+          });
       }, intervalMs);
     },
     stop() {

@@ -62,6 +62,7 @@ function makeMessageServiceSpy(
     delete: async () => null,
     clearAttachmentBytes: async () => null,
     claim: async () => null,
+    claimNext: async () => null,
     heartbeat: async () => null,
     async reply(id, data) {
       replyCalls.push({ id, data });

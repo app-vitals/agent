@@ -12,16 +12,19 @@ import { DEFAULT_ANTHROPIC_MODEL } from "@app-vitals/agent-lib/default-agent-env
  */
 const DEFAULT_CLAUDE_IDLE_TIMEOUT_MS = 1_500_000;
 
+/** Default cap on chat replies the poll loop runs at once (across threads). */
+const DEFAULT_CHAT_MAX_CONCURRENT_REPLIES = 3;
+
 function optional(key: string): string | undefined {
   return process.env[key];
 }
 
 /**
- * Reads a positive-integer millisecond env var, falling back to `fallback`
+ * Reads a positive-integer env var (milliseconds, or a count), falling back to `fallback`
  * when the value is unset, non-numeric, non-integer, zero, or negative — so a
  * malformed override never silently disables or shortens the timeout.
  */
-function positiveIntMs(key: string, fallback: number): number {
+function positiveInt(key: string, fallback: number): number {
   const raw = optional(key);
   if (raw === undefined) return fallback;
   const parsed = Number(raw);
@@ -34,11 +37,11 @@ function buildConfig(agentHome: string) {
       model: optional("ANTHROPIC_MODEL") ?? DEFAULT_ANTHROPIC_MODEL,
       fallbackModel: optional("ANTHROPIC_FALLBACK_MODEL"),
       effortLevel: optional("ANTHROPIC_EFFORT_LEVEL"),
-      timeoutMs: positiveIntMs(
+      timeoutMs: positiveInt(
         "SHIPWRIGHT_CLAUDE_TIMEOUT_MS",
         DEFAULT_CLAUDE_TIMEOUT_MS,
       ),
-      idleTimeoutMs: positiveIntMs(
+      idleTimeoutMs: positiveInt(
         "SHIPWRIGHT_CLAUDE_IDLE_TIMEOUT_MS",
         DEFAULT_CLAUDE_IDLE_TIMEOUT_MS,
       ),
@@ -75,6 +78,10 @@ function buildConfig(agentHome: string) {
       pollIntervalMs: optional("SHIPWRIGHT_CHAT_POLL_INTERVAL_MS")
         ? Number(optional("SHIPWRIGHT_CHAT_POLL_INTERVAL_MS"))
         : undefined,
+      maxConcurrentReplies: positiveInt(
+        "SHIPWRIGHT_CHAT_MAX_CONCURRENT_REPLIES",
+        DEFAULT_CHAT_MAX_CONCURRENT_REPLIES,
+      ),
     },
     paths: {
       home: agentHome,

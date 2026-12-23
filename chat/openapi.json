@@ -227,6 +227,56 @@
         }
       }
     },
+    "/threads/claim-next": {
+      "post": {
+        "tags": [
+          "threads"
+        ],
+        "summary": "Claim the oldest queued user message across the agent's threads",
+        "description": "The agent chat poll loop's queue call. Atomically claims the oldest unclaimed `role: \"user\"` message across every thread the agent owns (not only its 50 most recently updated), skipping any thread that already has a claimed, unanswered user message — so one thread's queue is answered in order and never concurrently, while other threads keep moving. Agent tokens always claim for their own agentId (the `agentId` query param is ignored) and `claimedBy` is that agentId; admin tokens must pass `?agentId=` (400 otherwise) and claim as `\"admin\"`. Safe under concurrent callers: the candidate thread row is locked with `FOR UPDATE SKIP LOCKED` and the message is claimed with a conditional update (`WHERE claimed = false`), retried on a lost race, so two replicas never receive the same message. Returns 200 with `{ message, thread: { id, kind } }`, or 204 with no body when nothing is queued. A 404 means the chat service predates this route — callers fall back to `GET /threads` + `POST /threads/:threadId/messages/claim`.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "example": "agent-id-123"
+            },
+            "required": false,
+            "name": "agentId",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Claimed message and the thread it belongs to",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClaimNextResponse"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "No queued user message for the agent"
+          },
+          "400": {
+            "description": "Bad request — admin tokens must pass agentId",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/threads": {
       "get": {
         "tags": [
@@ -1247,6 +1297,173 @@
           }
         }
       },
+      "ClaimNextResponse": {
+        "type": "object",
+        "properties": {
+          "message": {
+            "$ref": "#/components/schemas/Message"
+          },
+          "thread": {
+            "$ref": "#/components/schemas/ClaimedThread"
+          }
+        },
+        "required": [
+          "message",
+          "thread"
+        ]
+      },
+      "Message": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "example": "clxmessage123456"
+          },
+          "threadId": {
+            "type": "string",
+            "example": "clxthread123456"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "user",
+              "assistant"
+            ],
+            "example": "user"
+          },
+          "body": {
+            "type": "string",
+            "example": "How do I deploy this?"
+          },
+          "tokens": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {},
+            "example": {
+              "input_tokens": 10,
+              "output_tokens": 20
+            }
+          },
+          "costUsd": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "example": 0.02
+          },
+          "attachmentFilename": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "screenshot.png"
+          },
+          "attachmentSize": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "example": 1024
+          },
+          "claimed": {
+            "type": "boolean",
+            "default": false,
+            "example": false
+          },
+          "claimedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "example": null
+          },
+          "claimedBy": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "agent-id-123"
+          },
+          "heartbeatAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "example": null
+          },
+          "progressPhase": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "reading"
+          },
+          "progressSeq": {
+            "type": "integer",
+            "default": 0,
+            "example": 3
+          },
+          "cancelRequestedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "example": null
+          },
+          "repliedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "example": null
+          },
+          "errorKind": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": null
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-01-01T00:00:00.000Z"
+          }
+        },
+        "required": [
+          "id",
+          "threadId",
+          "role",
+          "body",
+          "createdAt"
+        ]
+      },
+      "ClaimedThread": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "example": "clxthread123456"
+          },
+          "kind": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": null
+          }
+        },
+        "required": [
+          "id",
+          "kind"
+        ]
+      },
       "ThreadListResponse": {
         "type": "object",
         "properties": {
@@ -1468,138 +1685,6 @@
           "total",
           "limit",
           "offset"
-        ]
-      },
-      "Message": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "example": "clxmessage123456"
-          },
-          "threadId": {
-            "type": "string",
-            "example": "clxthread123456"
-          },
-          "role": {
-            "type": "string",
-            "enum": [
-              "user",
-              "assistant"
-            ],
-            "example": "user"
-          },
-          "body": {
-            "type": "string",
-            "example": "How do I deploy this?"
-          },
-          "tokens": {
-            "type": [
-              "object",
-              "null"
-            ],
-            "additionalProperties": {},
-            "example": {
-              "input_tokens": 10,
-              "output_tokens": 20
-            }
-          },
-          "costUsd": {
-            "type": [
-              "number",
-              "null"
-            ],
-            "example": 0.02
-          },
-          "attachmentFilename": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "example": "screenshot.png"
-          },
-          "attachmentSize": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "example": 1024
-          },
-          "claimed": {
-            "type": "boolean",
-            "default": false,
-            "example": false
-          },
-          "claimedAt": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "date-time",
-            "example": null
-          },
-          "claimedBy": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "example": "agent-id-123"
-          },
-          "heartbeatAt": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "date-time",
-            "example": null
-          },
-          "progressPhase": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "example": "reading"
-          },
-          "progressSeq": {
-            "type": "integer",
-            "default": 0,
-            "example": 3
-          },
-          "cancelRequestedAt": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "date-time",
-            "example": null
-          },
-          "repliedAt": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "date-time",
-            "example": null
-          },
-          "errorKind": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "example": null
-          },
-          "createdAt": {
-            "type": "string",
-            "format": "date-time",
-            "example": "2026-01-01T00:00:00.000Z"
-          }
-        },
-        "required": [
-          "id",
-          "threadId",
-          "role",
-          "body",
-          "createdAt"
         ]
       },
       "CreateMessageBody": {

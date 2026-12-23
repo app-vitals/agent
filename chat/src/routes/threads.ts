@@ -5,6 +5,7 @@
  * Routes:
  *   GET    /threads         list (scoped to agentId for agent tokens)
  *   POST   /threads         create
+ *   POST   /threads/claim-next  claim the oldest queued message across threads
  *   GET    /threads/:id     get
  *   PATCH  /threads/:id     update title / memberId
  *   DELETE /threads/:id     delete
@@ -16,13 +17,15 @@
 import { OpenAPIHono, createRoute, z } from "@hono/zod-openapi";
 import type { ChatAuthEnv } from "../auth.ts";
 import { BadRequestError, ForbiddenError, NotFoundError } from "../errors.ts";
+import type { MessageServiceLike } from "../message-service.ts";
 import {
+  ClaimNextResponseSchema,
   ErrorSchema,
   ThreadSchema,
   ThreadStatsSchema,
 } from "../openapi-schemas.ts";
 import type { ThreadServiceLike } from "../thread-service.ts";
-import { parseIntParam } from "./utils.ts";
+import { parseIntParam, toApiMessage } from "./utils.ts";
 
 // ─── Extra schemas for thread routes ──────────────────────────────────────────
 
@@ -136,6 +139,36 @@ const createThreadRoute = createRoute({
     403: {
       description:
         "Forbidden — agent token may only create threads for itself, and may not set kind/askFromAgentId/askDepth",
+      content: { "application/json": { schema: ErrorSchema } },
+    },
+  },
+});
+
+const ClaimNextQuerySchema = z.object({
+  agentId: z.string().optional().openapi({ example: "agent-id-123" }),
+});
+
+const claimNextRoute = createRoute({
+  method: "post",
+  path: "/claim-next",
+  tags: ["threads"],
+  summary: "Claim the oldest queued user message across the agent's threads",
+  description:
+    'The agent chat poll loop\'s queue call. Atomically claims the oldest unclaimed `role: "user"` message across every thread the agent owns (not only its 50 most recently updated), skipping any thread that already has a claimed, unanswered user message — so one thread\'s queue is answered in order and never concurrently, while other threads keep moving. Agent tokens always claim for their own agentId (the `agentId` query param is ignored) and `claimedBy` is that agentId; admin tokens must pass `?agentId=` (400 otherwise) and claim as `"admin"`. Safe under concurrent callers: the candidate thread row is locked with `FOR UPDATE SKIP LOCKED` and the message is claimed with a conditional update (`WHERE claimed = false`), retried on a lost race, so two replicas never receive the same message. Returns 200 with `{ message, thread: { id, kind } }`, or 204 with no body when nothing is queued. A 404 means the chat service predates this route — callers fall back to `GET /threads` + `POST /threads/:threadId/messages/claim`.',
+  security: [{ bearerAuth: [] }],
+  request: {
+    query: ClaimNextQuerySchema,
+  },
+  responses: {
+    200: {
+      description: "Claimed message and the thread it belongs to",
+      content: { "application/json": { schema: ClaimNextResponseSchema } },
+    },
+    204: {
+      description: "No queued user message for the agent",
+    },
+    400: {
+      description: "Bad request — admin tokens must pass agentId",
       content: { "application/json": { schema: ErrorSchema } },
     },
   },
@@ -261,8 +294,29 @@ const deleteThreadRoute = createRoute({
 
 export function createThreadsRoutes(
   threadService: ThreadServiceLike,
+  messageService?: MessageServiceLike,
 ): OpenAPIHono<ChatAuthEnv> {
   const app = new OpenAPIHono<ChatAuthEnv>();
+
+  // ─── Claim next (queue API) ────────────────────────────────────────────────
+  // Static path registered before every /:id route so "claim-next" is never
+  // read as a thread id.
+  if (messageService) {
+    // biome-ignore lint/suspicious/noExplicitAny: service returns Prisma types; JSON serialization handles Date→string correctly at runtime
+    app.openapi(claimNextRoute, async (c): Promise<any> => {
+      const callerAgentId = c.get("agentId");
+      const agentId = callerAgentId ?? c.req.query("agentId");
+      if (!agentId) throw new BadRequestError("agentId is required");
+      const claimedBy = callerAgentId ?? "admin";
+
+      const claimed = await messageService.claimNext(agentId, claimedBy);
+      if (!claimed) return c.body(null, 204);
+      return c.json(
+        { message: toApiMessage(claimed.message), thread: claimed.thread },
+        200,
+      );
+    });
+  }
 
   // ─── List ──────────────────────────────────────────────────────────────────
   app.openapi(listThreadsRoute, async (c) => {

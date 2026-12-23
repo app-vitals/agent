@@ -342,6 +342,92 @@ describe("HttpChatServiceClient.heartbeat", () => {
   });
 });
 
+describe("HttpChatServiceClient.heartbeat phase", () => {
+  it("sends the phase as a JSON body when given", async () => {
+    const { fn, calls } = capturingFetch(200, SAMPLE_MESSAGE);
+    const client = new HttpChatServiceClient({
+      baseUrl: BASE_URL,
+      token: TOKEN,
+      fetchFn: fn,
+    });
+
+    await client.heartbeat(THREAD_ID, MESSAGE_ID, "reading");
+
+    expect(calls[0].body).toEqual({ phase: "reading" });
+  });
+
+  it("sends no body when no phase is given", async () => {
+    const { fn, calls } = capturingFetch(200, SAMPLE_MESSAGE);
+    const client = new HttpChatServiceClient({
+      baseUrl: BASE_URL,
+      token: TOKEN,
+      fetchFn: fn,
+    });
+
+    await client.heartbeat(THREAD_ID, MESSAGE_ID);
+
+    expect(calls[0].body).toBeUndefined();
+  });
+});
+
+// ─── claimNext ─────────────────────────────────────────────────────────────────
+
+describe("HttpChatServiceClient.claimNext", () => {
+  it("calls POST /threads/claim-next and returns the claimed message with its thread", async () => {
+    const { fn, calls } = capturingFetch(200, {
+      message: SAMPLE_MESSAGE,
+      thread: { id: THREAD_ID, kind: "ask" },
+    });
+    const client = new HttpChatServiceClient({
+      baseUrl: BASE_URL,
+      token: TOKEN,
+      fetchFn: fn,
+    });
+
+    const result = await client.claimNext();
+
+    expect(calls[0].method).toBe("POST");
+    expect(new URL(calls[0].url).pathname).toBe("/threads/claim-next");
+    expect(calls[0].headers.authorization).toBe(`Bearer ${TOKEN}`);
+    expect(result.status).toBe("claimed");
+    if (result.status !== "claimed") throw new Error("unreachable");
+    expect(result.message.id).toBe(MESSAGE_ID);
+    expect(result.thread).toEqual({ id: THREAD_ID, kind: "ask" });
+  });
+
+  it("returns empty on 204 (nothing queued)", async () => {
+    const client = new HttpChatServiceClient({
+      baseUrl: BASE_URL,
+      token: TOKEN,
+      fetchFn: async () => new Response(null, { status: 204 }),
+    });
+
+    expect(await client.claimNext()).toEqual({ status: "empty" });
+  });
+
+  it("returns unsupported on 404 (a chat service without the route)", async () => {
+    const client = new HttpChatServiceClient({
+      baseUrl: BASE_URL,
+      token: TOKEN,
+      fetchFn: async () => new Response("404 Not Found", { status: 404 }),
+    });
+
+    expect(await client.claimNext()).toEqual({ status: "unsupported" });
+  });
+
+  it("throws ChatServiceClientError on other non-2xx", async () => {
+    const client = new HttpChatServiceClient({
+      baseUrl: BASE_URL,
+      token: TOKEN,
+      fetchFn: fakeFetch(500, { error: "boom" }),
+    });
+
+    const err = await client.claimNext().catch((e) => e);
+    expect(err).toBeInstanceOf(ChatServiceClientError);
+    expect(err.statusCode).toBe(500);
+  });
+});
+
 // ─── replyToMessage ────────────────────────────────────────────────────────────
 
 describe("HttpChatServiceClient.replyToMessage", () => {
