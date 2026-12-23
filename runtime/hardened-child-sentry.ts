@@ -9,6 +9,7 @@
  */
 
 import { buildSentryInitOptions } from "@app-vitals/agent-lib/sentry";
+import type { BunOptions } from "@sentry/bun";
 import * as Sentry from "@sentry/bun";
 
 export interface ChildSentryClient {
@@ -38,6 +39,25 @@ export function stripChildEvent<T extends Record<string, unknown>>(
 }
 
 /**
+ * Everything off: a hardened child sends only the error and its tags. v11 collects everything when
+ * `dataCollection` is unset, so the baseline is explicit (the pre-v11 `sendDefaultPii: false` set).
+ */
+const CHILD_DATA_COLLECTION: NonNullable<BunOptions["dataCollection"]> = {
+  userInfo: false,
+  cookies: false,
+  urlQueryParams: false,
+  httpHeaders: { request: false, response: false },
+  httpBodies: [],
+  genAI: { inputs: false, outputs: false },
+  mcp: { inputs: false, outputs: false },
+  graphQL: { document: false, variables: false },
+  databaseQueryData: false,
+  queues: false,
+  stackFrameVariables: false,
+  frameContextLines: 7,
+};
+
+/**
  * Initializes Sentry; returns false (and never calls init) when no DSN is set.
  * Console capture, logs, default integrations (HTTP server request capture)
  * and PII are all off.
@@ -54,8 +74,8 @@ export function initChildSentry(
     initialScope: base.initialScope,
     defaultIntegrations: false,
     integrations: [],
-    enableLogs: false,
-    sendDefaultPii: false,
+    traceLifecycle: "static",
+    dataCollection: CHILD_DATA_COLLECTION,
     maxBreadcrumbs: 0,
     beforeSend: (event: Record<string, unknown>) => stripChildEvent(event),
   });

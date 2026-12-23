@@ -154,10 +154,44 @@ export function scrubLog(log: SentryLog): SentryLog {
 }
 
 /**
+ * Explicit `dataCollection` baseline that reproduces the pre-v11 default (v10 with `sendDefaultPii`
+ * unset or false). In v11 an unset `dataCollection` collects everything, so every init site passes
+ * this instead of relying on the default. Keys for newer v11 collection targets (`graphQL`, `mcp`,
+ * `queues`, `stackFrameVariables`) are off because v10 collected none of them.
+ */
+type SentryDataCollection = NonNullable<BunOptions["dataCollection"]>;
+
+const SENSITIVE_NAME_PARTS: string[] = [
+  "forwarded",
+  "-ip",
+  "remote-",
+  "via",
+  "-user",
+];
+
+export const SENTRY_DATA_COLLECTION: SentryDataCollection = {
+  userInfo: false,
+  cookies: { deny: SENSITIVE_NAME_PARTS },
+  urlQueryParams: { deny: SENSITIVE_NAME_PARTS },
+  httpHeaders: {
+    request: { deny: SENSITIVE_NAME_PARTS },
+    response: { deny: SENSITIVE_NAME_PARTS },
+  },
+  httpBodies: [],
+  genAI: { inputs: false, outputs: false },
+  mcp: { inputs: false, outputs: false },
+  graphQL: { document: false, variables: false },
+  databaseQueryData: false,
+  queues: false,
+  stackFrameVariables: false,
+  frameContextLines: 7,
+};
+
+/**
  * Builds the init options `initSentry` passes to `sentryClient.init` — shared
  * with callers (like `@sentry/hono`'s `sentry()` middleware) that must
  * perform their own `Sentry.init` call, so every init site gets the same
- * enableLogs/environment/scrub-hook config instead of each duplicating it.
+ * dataCollection/environment/scrub-hook config instead of each duplicating it.
  * Returns `undefined` when SENTRY_DSN is unset (nothing to init), or when
  * NODE_ENV is "test" — Bun auto-sets this for `bun test`, and without this
  * guard any SENTRY_DSN present in the environment would leak intentional
@@ -178,7 +212,8 @@ export function buildSentryInitOptions(
 
   return {
     dsn,
-    enableLogs: true,
+    traceLifecycle: "static",
+    dataCollection: SENTRY_DATA_COLLECTION,
     integrations: [
       consoleLoggingIntegration({ levels: ["log", "warn", "error"] }),
     ],

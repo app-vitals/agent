@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { SECRET_ENV_VARS } from "./secret-env-vars.ts";
 import {
   initSentry,
+  SENTRY_DATA_COLLECTION,
   liveSecretValues,
   scrubEvent,
   scrubLog,
@@ -69,7 +70,7 @@ describe("initSentry — NODE_ENV=test", () => {
 });
 
 describe("initSentry — SENTRY_DSN set", () => {
-  test("calls sentryClient.init with enableLogs, service tag, and scrub hooks wired", () => {
+  test("calls sentryClient.init with the data-collection baseline, service tag, and scrub hooks wired", () => {
     process.env.SENTRY_DSN = "https://example@o0.ingest.sentry.io/0";
     const fakeClient = createFakeSentryClient();
 
@@ -78,7 +79,8 @@ describe("initSentry — SENTRY_DSN set", () => {
     expect(fakeClient.calls.length).toBe(1);
     const options = fakeClient.calls[0] as {
       dsn: string;
-      enableLogs: boolean;
+      dataCollection: unknown;
+      traceLifecycle: string;
       initialScope: { tags: { service: string } };
       beforeSend: unknown;
       beforeSendLog: unknown;
@@ -86,7 +88,10 @@ describe("initSentry — SENTRY_DSN set", () => {
     };
 
     expect(options.dsn).toBe("https://example@o0.ingest.sentry.io/0");
-    expect(options.enableLogs).toBe(true);
+    expect(options.dataCollection).toBe(SENTRY_DATA_COLLECTION);
+    expect(options.traceLifecycle).toBe("static");
+    expect(SENTRY_DATA_COLLECTION.userInfo).toBe(false);
+    expect(SENTRY_DATA_COLLECTION.httpBodies).toEqual([]);
     expect(options.initialScope.tags.service).toBe("metrics");
     expect(options.beforeSend).toBe(scrubEvent);
     expect(options.beforeSendLog).toBe(scrubLog);
