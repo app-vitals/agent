@@ -15,4 +15,13 @@ paths = [
     '''admin/src/push-crypto\.unit\.test\.ts''',
     '''admin/src/push-sender\.unit\.test\.ts''',
     '''admin/src/push-service\.unit\.test\.ts''',
+    # Obvious fakes: placeholder PEM stubs (MIIfakeKey*), web-push test
+    # keypairs, redaction-logic inputs (AKIA...EXAMPLE, jwt.io sample JWT),
+    # a literal sk-live-* sentinel, and a `permission_429` enum string.
+    # Flagged only by full-history scans; none are real credentials.
+    '''admin/src/agent-github-apps\.integration\.test\.ts''',
+    '''admin/src/audit-detail\.unit\.test\.ts''',
+    '''admin/src/github-access-backfill\.integration\.test\.ts''',
+    '''admin/src/push-service\.integration\.test\.ts''',
+    '''lib/redact\.unit\.test\.ts''',
 ]
