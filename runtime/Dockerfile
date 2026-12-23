@@ -215,7 +215,7 @@ RUN npm install -g pnpm@${PNPM_VERSION} yarn@${YARN_VERSION} \
     && test "$(yarn --version)" = "${YARN_VERSION}"
 
 # uv (Python package/tool manager), copied from the official image like node above.
-COPY --from=ghcr.io/astral-sh/uv:0.9.0 /uv /uvx /usr/local/bin/
+COPY --from=ghcr.io/astral-sh/uv:0.9.0@sha256:8f926a80debadba6f18442030df316c0e2b28d6af62d1292fb44b1c874173dc0 /uv /uvx /usr/local/bin/
 
 # Anthropic's container guidance for reproducible builds: pin the version above
 # and disable the in-container auto-updater. Self-update can't work here anyway
