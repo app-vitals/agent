@@ -97,6 +97,30 @@ describe("initSentry — SENTRY_DSN set", () => {
     expect(options.beforeSendLog).toBe(scrubLog);
   });
 
+  test("SENTRY_DATA_COLLECTION pins the privacy baseline (deny lists and disabled flags)", () => {
+    // Literal values on purpose: emptying the deny list or flipping a flag
+    // must fail this test, so v11 can't start sending client IPs, headers or
+    // query data unnoticed.
+    const deny = ["forwarded", "-ip", "remote-", "via", "-user"];
+    expect(SENTRY_DATA_COLLECTION).toEqual({
+      userInfo: false,
+      cookies: { deny },
+      urlQueryParams: { deny },
+      httpHeaders: {
+        request: { deny },
+        response: { deny },
+      },
+      httpBodies: [],
+      genAI: { inputs: false, outputs: false },
+      mcp: { inputs: false, outputs: false },
+      graphQL: { document: false, variables: false },
+      databaseQueryData: false,
+      queues: false,
+      stackFrameVariables: false,
+      frameContextLines: 7,
+    });
+  });
+
   test("environment falls back to SENTRY_ENVIRONMENT, then NODE_ENV, then production", () => {
     process.env.SENTRY_DSN = "https://example@o0.ingest.sentry.io/0";
 
