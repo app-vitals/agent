@@ -68,6 +68,9 @@ let prismaBase = "";
 let prismaRequired = "";
 let generatedBase = "";
 let generatedRemoved = "";
+let lockV1 = "";
+let lockV2 = "";
+let lockV2Again = "";
 
 beforeAll(() => {
   repo = mkdtempSync(join(tmpdir(), "bc-int-"));
@@ -188,6 +191,17 @@ beforeAll(() => {
   write("lib/package.json", libManifest({ "./a": "./a.ts" }));
   write("runtime/r.ts", "export const runtimeValue = 1;\n");
   generatedRemoved = commit("generated subpath and its reader removed");
+
+  // bun.lock at two revisions, plus a third that keeps the second lockfile.
+  git("checkout", "-q", base);
+  const lockfile = (version: string) =>
+    `{\n  "lockfileVersion": 1,\n  "workspaces": {\n    "": {\n      "name": "fixture",\n      "dependencies": {\n        "left-pad": "${version}",\n      },\n    },\n  },\n}\n`;
+  write("bun.lock", lockfile("1.0.0"));
+  lockV1 = commit("lockfile v1");
+  write("bun.lock", lockfile("1.3.0"));
+  lockV2 = commit("lockfile v2");
+  write("runtime/r.ts", "export const runtimeValue = 2;\n");
+  lockV2Again = commit("source change, same lockfile");
 });
 
 afterAll(() => {
@@ -202,6 +216,35 @@ const classify = async (head: string) =>
       ANTHROPIC_API_KEY: "must-not-reach-the-child",
     })),
   });
+
+describe("base dependency detection with real git", () => {
+  test("a bun.lock that differs between revisions is detected", async () => {
+    const deps = await realExportsDeps(repo, { ...process.env });
+    expect(deps.lockfileChanged?.(lockV1, lockV2)).toBe(true);
+  });
+
+  test("an identical bun.lock at both revisions is not a change", async () => {
+    const deps = await realExportsDeps(repo, { ...process.env });
+    expect(deps.lockfileChanged?.(lockV2, lockV2Again)).toBe(false);
+    expect(deps.lockfileChanged?.(base, base)).toBe(false);
+  });
+
+  test("a bun.lock added since the base revision is a change", async () => {
+    const deps = await realExportsDeps(repo, { ...process.env });
+    expect(deps.lockfileChanged?.(base, lockV1)).toBe(true);
+  });
+
+  test("installing base dependencies without a bun.lock fails closed", async () => {
+    const deps = await realExportsDeps(repo, { ...process.env });
+    const dir = mkdtempSync(join(tmpdir(), "bc-nolock-"));
+    try {
+      const outcome = deps.installBaseDeps?.(dir);
+      expect(outcome?.error).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
 
 describe.skipIf(!nodeOk)(
   "exported TS classification with the real tools",
