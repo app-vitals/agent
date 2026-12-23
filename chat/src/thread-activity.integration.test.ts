@@ -229,15 +229,17 @@ describeOrSkip("thread activity (integration)", () => {
         if (res.threads.length === 0 || offset >= res.total) break;
       }
       expect(new Set(all).size).toBe(120);
-      // A message bump must not reorder the default (updatedAt) listing.
-      const before = (
-        await threads.list({ agentId: "a", limit: 200 })
-      ).threads.map((t) => t.id);
-      await messages.create(before[119] as string, { role: "user", body: "x" });
-      const after = (
-        await threads.list({ agentId: "a", limit: 200 })
-      ).threads.map((t) => t.id);
-      expect(after).toEqual(before);
+      // A message bump must not move updatedAt (the default sort key). Rows
+      // seeded in the same millisecond tie, so compare keys, not row order.
+      const snapshot = async () =>
+        (await threads.list({ agentId: "a", limit: 200 })).threads
+          .map((t) => `${t.id}@${t.updatedAt.getTime()}`)
+          .sort();
+      const before = await snapshot();
+      const target = (await threads.list({ agentId: "a", limit: 1 }))
+        .threads[0] as { id: string };
+      await messages.create(target.id, { role: "user", body: "x" });
+      expect(await snapshot()).toEqual(before);
     });
   });
 
