@@ -78,6 +78,7 @@ function buildRoot(): Hono {
     accountRepoLookup: allDeps,
     templates: allDeps,
     githubEnterprise: allDeps,
+    chatApi: allDeps,
   } as unknown as PlatformApiDeps);
   root.route("/", createAdminUIApp(allDeps as unknown as AdminUIDeps));
   return root;
@@ -106,6 +107,7 @@ describe("audit route sweep (API and console apps)", () => {
     expect(keys).toContain("POST /agents/:id/tokens");
     expect(keys).toContain("POST /admin/agents/:id/tokens/:tokenId/revoke");
     expect(keys).toContain("PUT /github-enterprise/apps/:role");
+    expect(keys).toContain("POST /chat-api/agents/:agentId/threads");
   });
 
   it("the template sync route is audited as agent.template.sync; apply-settings is retired", () => {

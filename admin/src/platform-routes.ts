@@ -22,6 +22,7 @@ import { createAgentTemplatesApp } from "./agent-templates-api.ts";
 import { type AdminDeps, createAdminApp } from "./agents-api.ts";
 import { createAgentRuntimeApp } from "./api.ts";
 import { createAuditEventsApp } from "./audit-events-api.ts";
+import { type ChatApiDeps, createChatApiApp } from "./chat-api.ts";
 import { createGithubEnterpriseApp } from "./github-enterprise-api.ts";
 import { mountPlatformDoc } from "./platform-doc-route.ts";
 import { createPrincipalsApp } from "./principals-api.ts";
@@ -60,6 +61,11 @@ export interface PlatformApiDeps {
   auditEvents?: AuditEventsDeps;
   templates: TemplatesDeps;
   githubEnterprise: GithubEnterpriseDeps;
+  /**
+   * Admin chat API under /chat-api (chat-scoped key only). Optional so
+   * existing callers need not change (additive); unmounted when absent.
+   */
+  chatApi?: ChatApiDeps;
 }
 
 export interface MountedPlatformApp {
@@ -179,6 +185,15 @@ export function mountPlatformApis(
       name: "account-repo-lookup",
       prefix: "/",
       app: createAccountRepoLookupApp(deps.accountRepoLookup),
+      inSpec: true,
+    });
+  }
+  // Admin chat API — /chat-api/* (outside /agents/**), chat-scoped key only.
+  if (deps.chatApi) {
+    mount({
+      name: "chat-api",
+      prefix: "/",
+      app: createChatApiApp(deps.chatApi),
       inSpec: true,
     });
   }

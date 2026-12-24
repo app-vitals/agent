@@ -17,6 +17,7 @@ import {
 import { Hono } from "hono";
 import { type AdminDeps, createAdminApp } from "./agents-api.ts";
 import { createAgentRuntimeApp } from "./api.ts";
+import { type ChatApiDeps, createChatApiApp } from "./chat-api.ts";
 
 const sessionSecret = "s".repeat(32);
 
@@ -33,6 +34,7 @@ const agentTokenService = {
 // public; a stale entry fails the sweep.
 const RUNTIME_PUBLIC: PublicRoute[] = [];
 const ADMIN_PUBLIC: PublicRoute[] = [];
+const CHAT_API_PUBLIC: PublicRoute[] = [];
 
 function makeRuntime(): SweepApp {
   return createAgentRuntimeApp({
@@ -57,7 +59,30 @@ function makeAdmin(): SweepApp {
   } as unknown as AdminDeps);
 }
 
+function makeChatApi(): SweepApp {
+  return createChatApiApp({
+    agents: {
+      listOptions: async () => [],
+      getDetail: async () => null,
+    },
+    callerScopeResolver: async () => ({ kind: "all" }),
+    isAdminEmail: () => false,
+    agentTokenService,
+    sessionSecret,
+  } as ChatApiDeps);
+}
+
 describe("route authentication sweep", () => {
+  it("chat API app: no route answers unauthenticated requests", async () => {
+    const result = await sweepRouteAuth(makeChatApi(), {
+      publicRoutes: CHAT_API_PUBLIC,
+    });
+    await assertRoutesAuthenticated(makeChatApi(), {
+      publicRoutes: CHAT_API_PUBLIC,
+    });
+    expect(result.checked).toBeGreaterThan(0);
+  });
+
   it("runtime API app: no route answers unauthenticated requests", async () => {
     const result = await sweepRouteAuth(makeRuntime(), {
       publicRoutes: RUNTIME_PUBLIC,
