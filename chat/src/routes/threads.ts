@@ -25,7 +25,12 @@ import {
   ThreadStatsSchema,
 } from "../openapi-schemas.ts";
 import type { ThreadServiceLike } from "../thread-service.ts";
-import { parseIntParam, toApiMessage } from "./utils.ts";
+import {
+  parseIntParam,
+  readAuthorship,
+  THREAD_CREATOR_FIELDS,
+  toApiMessage,
+} from "./utils.ts";
 
 // ─── Extra schemas for thread routes ──────────────────────────────────────────
 
@@ -71,6 +76,14 @@ const CreateThreadBodySchema = z
     kind: z.string().optional().openapi({ example: "ask" }),
     askFromAgentId: z.string().optional().openapi({ example: "agent-id-456" }),
     askDepth: z.number().int().optional().openapi({ example: 1 }),
+    createdByEmail: z.string().optional().openapi({
+      description: "Admin-only: email of the person who started the thread.",
+      example: "sam@example.com",
+    }),
+    origin: z.enum(["console", "mcp"]).optional().openapi({
+      description: "Admin-only: the surface the thread was started through.",
+      example: "mcp",
+    }),
   })
   .openapi("CreateThreadBody");
 
@@ -119,7 +132,7 @@ const createThreadRoute = createRoute({
   tags: ["threads"],
   summary: "Create a thread",
   description:
-    'Body: `{ agentId: string, memberId?: string, title?: string, kind?: "ask", askFromAgentId?: string, askDepth?: number }`. `agentId` is required — returns 400 if missing. Agent tokens may only create threads for their own agentId; a mismatched agentId returns 403. `kind`, `askFromAgentId` and `askDepth` are admin-only — an agent token sending any of them returns 403. Returns 201 with the created thread.',
+    'Body: `{ agentId: string, memberId?: string, title?: string, kind?: "ask", askFromAgentId?: string, askDepth?: number }`. `agentId` is required — returns 400 if missing. Agent tokens may only create threads for their own agentId; a mismatched agentId returns 403. `kind`, `askFromAgentId` and `askDepth` are admin-only — an agent token sending any of them returns 403. `createdByEmail` and `origin` (`"console"` or `"mcp"`) are admin-only too — an agent token sending either returns 403 and no thread is created; an unknown `origin` returns 400. Returns 201 with the created thread.',
   security: [{ bearerAuth: [] }],
   request: {
     body: {
@@ -138,7 +151,7 @@ const createThreadRoute = createRoute({
     },
     403: {
       description:
-        "Forbidden — agent token may only create threads for itself, and may not set kind/askFromAgentId/askDepth",
+        "Forbidden — agent token may only create threads for itself, and may not set kind/askFromAgentId/askDepth/createdByEmail/origin",
       content: { "application/json": { schema: ErrorSchema } },
     },
   },
@@ -234,7 +247,7 @@ const updateThreadRoute = createRoute({
   tags: ["threads"],
   summary: "Update thread title and/or memberId",
   description:
-    "Body: `{ title?: string | null, memberId?: string | null }`. `kind`, `askFromAgentId` and `askDepth` are immutable — sending any of them returns 400. 403 if an agent token doesn't own the thread; 404 if not found. Returns the updated thread with 200.",
+    "Body: `{ title?: string | null, memberId?: string | null }`. `kind`, `askFromAgentId`, `askDepth`, `createdByEmail` and `origin` are immutable — sending any of them returns 400. 403 if an agent token doesn't own the thread; 404 if not found. Returns the updated thread with 200.",
   security: [{ bearerAuth: [] }],
   request: {
     params: ThreadIdParamSchema,
@@ -249,7 +262,8 @@ const updateThreadRoute = createRoute({
       content: { "application/json": { schema: ThreadSchema } },
     },
     400: {
-      description: "Bad request — kind/askFromAgentId/askDepth are immutable",
+      description:
+        "Bad request — kind/askFromAgentId/askDepth/createdByEmail/origin are immutable",
       content: { "application/json": { schema: ErrorSchema } },
     },
     403: {
@@ -419,6 +433,9 @@ export function createThreadsRoutes(
       throw new BadRequestError('kind must be "ask"');
     }
 
+    // Admin-only creator fields — an agent token setting any is refused.
+    const creator = readAuthorship(body, THREAD_CREATOR_FIELDS, callerAgentId);
+
     const memberId =
       typeof body.memberId === "string" ? body.memberId : undefined;
     const title = typeof body.title === "string" ? body.title : undefined;
@@ -437,6 +454,8 @@ export function createThreadsRoutes(
       kind,
       askFromAgentId,
       askDepth,
+      createdByEmail: creator.createdByEmail,
+      origin: creator.origin,
     });
     return c.json(withoutActivity(thread), 201);
   });
@@ -475,6 +494,9 @@ export function createThreadsRoutes(
       throw new BadRequestError(
         "kind, askFromAgentId and askDepth cannot be changed",
       );
+    }
+    if (THREAD_CREATOR_FIELDS.some((k) => k in body)) {
+      throw new BadRequestError("createdByEmail and origin cannot be changed");
     }
 
     const title = "title" in body ? (body.title as string | null) : undefined;

@@ -38,6 +38,8 @@ function seedThreads(n: number): Thread[] {
     createdAt: new Date(0),
     updatedAt: new Date(i * 1000),
     lastActivityAt: new Date(i * 1000),
+    createdByEmail: null,
+    origin: null,
   }));
 }
 

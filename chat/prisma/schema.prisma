@@ -48,6 +48,11 @@ model Thread {
   // and never touched by heartbeats. Null only for rows that predate the column
   // and have no backfill source (see backfillThreadLastActivity in main.ts).
   lastActivityAt DateTime?
+  // Admin-only, create-time-only authorship: the person who started the
+  // thread and the surface it came through ("console" | "mcp"). Null for
+  // threads created by an agent token or before these columns existed.
+  createdByEmail String?
+  origin         String?
   messages       Message[]
 
   @@index([agentId, updatedAt(sort: Desc)])
@@ -88,6 +93,15 @@ model Message {
   cancelRequestedAt  DateTime?
   repliedAt          DateTime?
   errorKind          String?
+  // Admin-only authorship of user messages: who wrote it and the surface it
+  // came through ("console" | "mcp"). Null for agent-token writes and for
+  // messages that predate these columns.
+  authorEmail        String?
+  authorName         String?
+  origin             String?
+  // On an assistant reply: the id of the user message it answers (set by
+  // reply()). Not a foreign key, so deleting the user message keeps the reply.
+  inReplyToMessageId String?
   createdAt          DateTime  @default(now())
   thread             Thread    @relation(fields: [threadId], references: [id], onDelete: Cascade)
 

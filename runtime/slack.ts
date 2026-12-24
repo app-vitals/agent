@@ -10,6 +10,10 @@ import { existsSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import {
+  formatSenderPrefix,
+  sanitizeSenderLabel,
+} from "@app-vitals/agent-lib/sender-prefix";
 import type { ErrorCapturingClient } from "@app-vitals/agent-lib/sentry";
 import { wrapUntrusted } from "@app-vitals/agent-lib/untrusted-text";
 import type { App } from "@slack/bolt";
@@ -384,21 +388,10 @@ export async function resolveSenderEmail(
   }
 }
 
-// A plain `local@domain` address with no whitespace or brackets. Anything
-// else (e.g. a value smuggling `>]: ` or a newline) is rejected outright.
-const SENDER_EMAIL_PATTERN = /^[^\s@<>[\]]+@[^\s@<>[\]]+$/;
-
-/**
- * Strips the characters an untrusted display name could use to break out of a
- * bracketed sender prefix: square/angle brackets and `@` are removed and
- * whitespace (including line breaks) collapses to single spaces.
- */
-export function sanitizeSenderLabel(name: string): string {
-  return name
-    .replace(/[[\]<>@]/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
-}
+// formatSenderPrefix/sanitizeSenderLabel moved to the shared
+// @app-vitals/agent-lib/sender-prefix module (the chat poll loop uses them
+// too); re-exported here so existing importers keep working.
+export { formatSenderPrefix, sanitizeSenderLabel };
 
 const MAX_REACTION_NAME_LENGTH = 64;
 
@@ -410,20 +403,6 @@ export function sanitizeReactionName(reaction: string): string {
   return String(reaction)
     .replace(/[^A-Za-z0-9_+\-:']/g, "")
     .slice(0, MAX_REACTION_NAME_LENGTH);
-}
-
-/**
- * Builds the prefix that marks who sent a prompt: `[Name]: ` or, when a
- * plain email is known, `[Name <email>]: ` (ACM-8.2). The display name is
- * untrusted, so square brackets, angle brackets, `@` and line breaks are
- * removed (line breaks collapse to spaces) — a name cannot close the prefix
- * early, pose as an email, or forge a second sender.
- */
-export function formatSenderPrefix(name: string, email?: string): string {
-  const safeName = sanitizeSenderLabel(name);
-  return email && SENDER_EMAIL_PATTERN.test(email)
-    ? `[${safeName} <${email}>]: `
-    : `[${safeName}]: `;
 }
 
 // Normalizes text for the speak-marker fallback's duplicate-content check:

@@ -34,6 +34,15 @@ export interface Message {
   tokens: unknown;
   costUsd: number | null;
   attachmentFilename: string | null;
+  /**
+   * Stored author of a user message (admin-set; see chat/src/routes/utils.ts
+   * readAuthorship). Optional: older chat services do not return them, and
+   * a message with no author is sent to the runner as its bare body.
+   */
+  authorEmail?: string | null;
+  authorName?: string | null;
+  /** Surface the message came through ("console" | "mcp"), or null. */
+  origin?: string | null;
   createdAt: Date | string;
   updatedAt: Date | string;
 }

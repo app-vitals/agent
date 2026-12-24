@@ -2944,6 +2944,122 @@ describe("renderChatPage", () => {
   });
 });
 
+// ─── Chat authorship rendering (Feature 3) ───────────────────────────────────
+
+describe("chat authorship rendering", () => {
+  const BASE: ChatMessage = {
+    id: "msg-a",
+    threadId: "thread-a",
+    role: "user",
+    body: "is the release blocked?",
+    createdAt: "2024-01-01T00:00:00.000Z",
+    claimedBy: null,
+    repliedAt: null,
+    tokens: null,
+    costUsd: null,
+    errorKind: null,
+    attachmentFilename: null,
+    attachmentSize: null,
+  };
+
+  test("an MCP message shows the author name and the via MCP marker", () => {
+    const html = renderChatMessageBubble({
+      ...BASE,
+      authorName: "Sam Lee",
+      authorEmail: "sam@example.com",
+      origin: "mcp",
+    });
+    expect(html).toContain("chat-bubble-author");
+    expect(html).toContain("Sam Lee");
+    expect(html).toContain("chat-origin-marker");
+    expect(html).toContain("via MCP");
+  });
+
+  test("HTML in an author name is escaped", () => {
+    const html = renderChatMessageBubble({
+      ...BASE,
+      authorName: '<img src=x onerror="alert(1)">',
+      origin: "mcp",
+    });
+    expect(html).not.toContain("<img src=x");
+    expect(html).toContain("&lt;img src=x onerror=&quot;alert(1)&quot;&gt;");
+  });
+
+  test("a console message shows the author email when no name is stored, without the MCP marker", () => {
+    const html = renderChatMessageBubble({
+      ...BASE,
+      authorEmail: "sam@example.com",
+      origin: "console",
+    });
+    expect(html).toContain("sam@example.com");
+    expect(html).not.toContain("via MCP");
+  });
+
+  test("an unauthored message renders no author or origin marker", () => {
+    const html = renderChatMessageBubble(BASE);
+    expect(html).not.toContain("chat-bubble-author");
+    expect(html).not.toContain("chat-origin-marker");
+  });
+
+  const THREAD: ChatThread = {
+    id: "thread-a",
+    agentId: "agent-1",
+    title: "Release",
+    memberId: null,
+    createdAt: "2024-01-01T00:00:00.000Z",
+    updatedAt: "2024-01-01T00:00:00.000Z",
+    lastActivityAt: "2024-01-02T03:04:05.000Z",
+    createdByEmail: "<b>sam</b>@example.com",
+    origin: "mcp",
+  };
+
+  test("the thread list shows creator, origin and last activity, escaped", () => {
+    const html = renderChatPage(
+      [{ id: "agent-1", name: "Agent One" }],
+      "agent-1",
+      [THREAD],
+      "alice",
+    );
+    expect(html).toContain("thread-pane-meta");
+    expect(html).toContain("by &lt;b&gt;sam&lt;/b&gt;@example.com");
+    expect(html).not.toContain("<b>sam</b>");
+    expect(html).toContain("via MCP");
+    expect(html).toContain(
+      escapeForTest(new Date("2024-01-02T03:04:05.000Z").toLocaleString()),
+    );
+  });
+
+  test("the thread-page sidebar shows the same creator and activity line", () => {
+    const html = renderChatThreadPage(
+      "agent-1",
+      THREAD,
+      [BASE],
+      [THREAD],
+      "alice",
+    );
+    expect(html).toContain("thread-pane-meta");
+    expect(html).toContain("by &lt;b&gt;sam&lt;/b&gt;@example.com");
+  });
+
+  test("a thread without creator or activity renders no meta line", () => {
+    const html = renderChatPage(
+      [{ id: "agent-1", name: "Agent One" }],
+      "agent-1",
+      [{ ...THREAD, createdByEmail: null, origin: null, lastActivityAt: null }],
+      "alice",
+    );
+    expect(html).not.toContain("thread-pane-meta");
+  });
+});
+
+function escapeForTest(s: string): string {
+  return s
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
 // ─── renderChatThreadPage ─────────────────────────────────────────────────────
 
 describe("renderChatThreadPage", () => {

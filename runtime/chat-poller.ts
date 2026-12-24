@@ -29,6 +29,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { ProgressPhase } from "@app-vitals/agent-lib/progress-phases";
+import { formatAuthorPrefix } from "@app-vitals/agent-lib/sender-prefix";
 import { wrapUntrusted } from "@app-vitals/agent-lib/untrusted-text";
 import {
   type ProgressCallback,
@@ -260,6 +261,17 @@ export function createChatPoller(opts: ChatPollerOptions): ChatPoller {
           );
         });
     };
+
+    // Tell the agent who is speaking, exactly as a Slack prompt does, from
+    // the stored author. No author (older messages, agent-token writes) means
+    // the bare body as before. Ask threads come from a peer agent, not a
+    // person: they keep the untrusted wrapping and get no person prefix. A
+    // body that begins with a plugin command keeps the command intact after
+    // the prefix, so each runtime still runs it (Codex rewrites the word-start
+    // `/plugin:skill` to `$plugin:skill`, Claude invokes the named skill).
+    if (!isAsk) {
+      runnerMessage = `${formatAuthorPrefix(message.authorName, message.authorEmail)}${runnerMessage}`;
+    }
 
     let runResult: Awaited<ReturnType<ChatRunner>> | undefined;
     let errorKind: string | undefined;

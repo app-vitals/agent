@@ -62,6 +62,9 @@ export interface ClaimNextResult {
  */
 const CLAIM_NEXT_MAX_ATTEMPTS = 5;
 
+/** Surfaces a message or thread can be recorded as coming through. */
+export const MESSAGE_ORIGINS: readonly string[] = ["console", "mcp"];
+
 export interface MessageServiceLike {
   create(
     threadId: string,
@@ -73,6 +76,10 @@ export interface MessageServiceLike {
       attachmentFilename?: string;
       attachmentSize?: number;
       attachmentBytes?: Uint8Array;
+      /** Admin-only authorship (see MessageAuthorship). */
+      authorEmail?: string;
+      authorName?: string;
+      origin?: string;
     },
   ): Promise<Message>;
 
@@ -147,6 +154,9 @@ export interface MessageServiceLike {
   /**
    * Post an agent reply to a claimed message.
    * Creates an assistant message and marks the user message with repliedAt.
+   * The assistant message's `inReplyToMessageId` is the answered message's
+   * id, so a client waiting on one of several queued messages finds its own
+   * reply.
    * Returns null if the user message is not found.
    *
    * When `errorKind` is set it is stamped on the assistant message (e.g.
@@ -195,6 +205,9 @@ export class MessageService implements MessageServiceLike {
       attachmentFilename?: string;
       attachmentSize?: number;
       attachmentBytes?: Uint8Array;
+      authorEmail?: string;
+      authorName?: string;
+      origin?: string;
     },
   ): Promise<Message> {
     // One explicit instant for both the message and the thread bump: Prisma
@@ -217,6 +230,9 @@ export class MessageService implements MessageServiceLike {
           attachmentBytes: data.attachmentBytes
             ? toBytes(data.attachmentBytes)
             : null,
+          authorEmail: data.authorEmail ?? null,
+          authorName: data.authorName ?? null,
+          origin: data.origin ?? null,
         },
       }),
       this.bumpThreadActivity(threadId, at),
@@ -519,6 +535,7 @@ export class MessageService implements MessageServiceLike {
               : Prisma.DbNull,
           costUsd: data.costUsd ?? null,
           errorKind: data.errorKind ?? null,
+          inReplyToMessageId: messageId,
           attachmentFilename: data.attachmentFilename ?? null,
           attachmentSize: data.attachmentSize ?? null,
           attachmentBytes: data.attachmentBytes

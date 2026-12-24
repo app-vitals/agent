@@ -85,6 +85,16 @@ export const ThreadSchema = z
         "Time of the newest message; only present in `order=activity` list responses.",
       example: "2026-01-06T12:00:00.000Z",
     }),
+    createdByEmail: z.string().nullable().optional().openapi({
+      description:
+        "Email of the person who started the thread (admin-set), or null.",
+      example: "sam@example.com",
+    }),
+    origin: z.string().nullable().optional().openapi({
+      description:
+        'Surface the thread was started through: "console", "mcp", or null.',
+      example: "mcp",
+    }),
   })
   .openapi("Thread");
 
@@ -157,6 +167,24 @@ export const MessageSchema = z
       .optional()
       .openapi({ example: null }),
     errorKind: z.string().nullable().optional().openapi({ example: null }),
+    authorEmail: z.string().nullable().optional().openapi({
+      description: "Email of the person who wrote the message (admin-set).",
+      example: "sam@example.com",
+    }),
+    authorName: z.string().nullable().optional().openapi({
+      description: "Display name of the person who wrote the message.",
+      example: "Sam Lee",
+    }),
+    origin: z.string().nullable().optional().openapi({
+      description:
+        'Surface the message came through: "console", "mcp", or null.',
+      example: "mcp",
+    }),
+    inReplyToMessageId: z.string().nullable().optional().openapi({
+      description:
+        "On an assistant reply: the id of the user message it answers.",
+      example: "clxmessage123456",
+    }),
     createdAt: z
       .string()
       .datetime()

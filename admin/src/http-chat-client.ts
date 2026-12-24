@@ -29,6 +29,12 @@ export interface ChatThread {
    * cursor), and older services never do.
    */
   lastActivityAt?: string | null;
+  /**
+   * Who started the thread and through which surface ("console" | "mcp").
+   * Optional: older chat services do not return them.
+   */
+  createdByEmail?: string | null;
+  origin?: string | null;
 }
 
 export interface MessageTokens {
@@ -65,6 +71,27 @@ export interface ChatMessage {
   progressPhase?: string | null;
   progressSeq?: number;
   cancelRequestedAt?: string | null;
+  /**
+   * Authorship (user messages) and the reply link (assistant messages).
+   * Optional so responses from a chat service that predates the columns
+   * deserialize cleanly.
+   */
+  authorEmail?: string | null;
+  authorName?: string | null;
+  /** Surface the message came through: "console", "mcp", or null. */
+  origin?: string | null;
+  /** On an assistant reply: id of the user message it answers. */
+  inReplyToMessageId?: string | null;
+}
+
+/** Surface a console or MCP write is recorded as coming through. */
+export type ChatOrigin = "console" | "mcp";
+
+/** Who wrote a message and the surface it came through (admin-set). */
+export interface ChatMessageAuthorship {
+  authorEmail?: string;
+  authorName?: string;
+  origin?: ChatOrigin;
 }
 
 export interface ThreadStats {
@@ -139,6 +166,10 @@ interface CreateThreadOptions {
   askFromAgentId?: string;
   /** Ask chain depth (ask threads only; admin always sends 1). */
   askDepth?: number;
+  /** Email of the person starting the thread. */
+  createdByEmail?: string;
+  /** Surface the thread is started through. */
+  origin?: ChatOrigin;
 }
 
 interface UpdateThreadOptions {
@@ -174,6 +205,7 @@ export interface ChatClient {
     role: string,
     body: string,
     attachment?: MessageAttachment,
+    authorship?: ChatMessageAuthorship,
   ): Promise<ChatMessage>;
 
   getThreadStats(threadId: string): Promise<ThreadStats>;
@@ -238,6 +270,10 @@ export function toPolledMessage<Extra extends Record<string, unknown>>(
     progressPhase: m.progressPhase,
     progressSeq: m.progressSeq,
     cancelRequestedAt: m.cancelRequestedAt,
+    authorEmail: m.authorEmail,
+    authorName: m.authorName,
+    origin: m.origin,
+    inReplyToMessageId: m.inReplyToMessageId,
     ...extra,
   };
 }
@@ -314,6 +350,10 @@ export class HttpChatClient implements ChatClient {
           ? { askFromAgentId: opts.askFromAgentId }
           : {}),
         ...(opts?.askDepth !== undefined ? { askDepth: opts.askDepth } : {}),
+        ...(opts?.createdByEmail
+          ? { createdByEmail: opts.createdByEmail }
+          : {}),
+        ...(opts?.origin ? { origin: opts.origin } : {}),
       }),
     });
     if (!res.ok) {
@@ -387,8 +427,12 @@ export class HttpChatClient implements ChatClient {
     role: string,
     body: string,
     attachment?: MessageAttachment,
+    authorship?: ChatMessageAuthorship,
   ): Promise<ChatMessage> {
     const payload: Record<string, unknown> = { role, body };
+    if (authorship?.authorEmail) payload.authorEmail = authorship.authorEmail;
+    if (authorship?.authorName) payload.authorName = authorship.authorName;
+    if (authorship?.origin) payload.origin = authorship.origin;
     if (attachment) {
       payload.attachmentBytes = Buffer.from(attachment.bytes).toString(
         "base64",
@@ -526,6 +570,7 @@ export class NoopChatClient implements ChatClient {
     role: string,
     body: string,
     attachment?: MessageAttachment,
+    authorship?: ChatMessageAuthorship,
   ): Promise<ChatMessage> {
     return {
       id: "",
@@ -543,6 +588,10 @@ export class NoopChatClient implements ChatClient {
       progressPhase: null,
       progressSeq: 0,
       cancelRequestedAt: null,
+      authorEmail: authorship?.authorEmail ?? null,
+      authorName: authorship?.authorName ?? null,
+      origin: authorship?.origin ?? null,
+      inReplyToMessageId: null,
     };
   }
 
