@@ -68,6 +68,12 @@ const stubThreadService: ThreadServiceLike = {
 };
 
 const stubMessageService: MessageServiceLike = {
+  createOnce: async () => {
+    throw new Error("not implemented");
+  },
+  startThreadAndSend: async () => {
+    throw new Error("not implemented");
+  },
   async create() {
     return {} as never;
   },

@@ -412,9 +412,9 @@ describe("OpenAPI route metadata", () => {
       (spec.paths ?? {}) as Record<string, Record<string, unknown>>,
     ).reduce((n, methods) => n + Object.keys(methods).length, 0);
     // Sanity check that this test is actually walking a non-trivial number of
-    // routes (chat has exactly 21 routes across tokens/threads/messages) —
+    // routes (chat has exactly 22 routes across tokens/threads/messages) —
     // guards against the assertion silently checking zero operations.
-    expect(totalOperations).toBe(21);
+    expect(totalOperations).toBe(22);
 
     expect(issues).toEqual([]);
   });

@@ -7,8 +7,12 @@
 import { PROGRESS_PHASES } from "@app-vitals/agent-lib/progress-phases";
 import type { Prisma } from "../../prisma/client/client.ts";
 import { decodeCursor, encodeCursor } from "../cursor.ts";
-import { BadRequestError } from "../errors.ts";
-import type { Message, MessageServiceLike } from "../message-service.ts";
+import { BadRequestError, ConflictError } from "../errors.ts";
+import type {
+  ClientRequestKey,
+  Message,
+  MessageServiceLike,
+} from "../message-service.ts";
 import type {
   Thread,
   ThreadServiceLike,
@@ -222,8 +226,63 @@ export function fakeMessageService(
   const store: Message[] = [...messages];
   let counter = 1;
 
-  return {
+  const requests = new Map<string, { threadId: string; messageId: string }>();
+  const requestKey = (k: ClientRequestKey) => `${k.author}\u0000${k.id}`;
+
+  const service: MessageServiceLike & { _messages: Message[] } = {
     _messages: store,
+    async createOnce(threadId, data, key) {
+      const prior = requests.get(requestKey(key));
+      if (prior) {
+        if (prior.threadId !== threadId) {
+          throw new ConflictError(
+            "clientRequestId was already used to send to another thread",
+          );
+        }
+        const message = store.find((m) => m.id === prior.messageId) as Message;
+        return { message, replayed: true };
+      }
+      const message = await service.create(threadId, data);
+      requests.set(requestKey(key), { threadId, messageId: message.id });
+      return { message, replayed: false };
+    },
+    async startThreadAndSend(input) {
+      const key = input.clientRequest;
+      const prior = key ? requests.get(requestKey(key)) : undefined;
+      if (prior) {
+        return {
+          thread: threads.find((t) => t.id === prior.threadId) as Thread,
+          message: store.find((m) => m.id === prior.messageId) as Message,
+          replayed: true,
+        };
+      }
+      const thread: Thread = {
+        id: `thread-start-${threads.length + 1}-${counter}`,
+        agentId: input.thread.agentId,
+        memberId: input.thread.memberId ?? null,
+        title: input.thread.title ?? null,
+        kind: null,
+        askFromAgentId: null,
+        askDepth: null,
+        createdByEmail: input.thread.createdByEmail ?? null,
+        origin: input.thread.origin ?? null,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+        lastActivityAt: null,
+      };
+      threads.push(thread);
+      const message = await service.create(thread.id, {
+        ...input.message,
+        role: "user",
+      });
+      if (key) {
+        requests.set(requestKey(key), {
+          threadId: thread.id,
+          messageId: message.id,
+        });
+      }
+      return { thread, message, replayed: false };
+    },
     async create(threadId, data) {
       const msg: Message = {
         id: `msg-${counter++}`,
@@ -418,4 +477,5 @@ export function fakeMessageService(
       return msg;
     },
   };
+  return service;
 }

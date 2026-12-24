@@ -9,6 +9,7 @@ import {
   type ChatMessage,
   filterSince,
   HttpChatClient,
+  MessageTooLongError,
   toPolledMessage,
 } from "./http-chat-client.ts";
 
@@ -240,5 +241,29 @@ describe("HttpChatClient list query parameters", () => {
     expect(url.searchParams.get("order")).toBe("desc");
     expect(url.searchParams.get("before")).toBe("b");
     expect(url.searchParams.get("after")).toBe("a");
+  });
+});
+
+describe("HttpChatClient createMessage 413", () => {
+  const clientFor = (res: () => Response) =>
+    new HttpChatClient("https://chat.example.com", "admin-token", {
+      fetchFn: (async () => res()) as unknown as typeof fetch,
+    });
+
+  test("throws MessageTooLongError carrying the service message", async () => {
+    const client = clientFor(
+      () =>
+        new Response(JSON.stringify({ error: "too long" }), { status: 413 }),
+    );
+    const err = await client.createMessage("t1", "user", "x").catch((e) => e);
+    expect(err).toBeInstanceOf(MessageTooLongError);
+    expect((err as Error).message).toBe("too long");
+  });
+
+  test("falls back to a default message on a non-JSON 413", async () => {
+    const client = clientFor(() => new Response("nope", { status: 413 }));
+    const err = await client.createMessage("t1", "user", "x").catch((e) => e);
+    expect(err).toBeInstanceOf(MessageTooLongError);
+    expect((err as Error).message).toBe("Message is too long to send.");
   });
 });

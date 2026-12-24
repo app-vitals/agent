@@ -40,9 +40,13 @@ import type { JsonValue, MessageServiceLike } from "../message-service.ts";
 import { ErrorSchema, MessageSchema } from "../openapi-schemas.ts";
 import type { ThreadServiceLike } from "../thread-service.ts";
 import {
+  assertBodyWithinCap,
+  DEFAULT_MAX_MESSAGE_CHARS,
   MESSAGE_AUTHOR_FIELDS,
   parseIntParam,
   readAuthorship,
+  readClientRequestId,
+  requestAuthor,
   toApiMessage,
 } from "./utils.ts";
 
@@ -157,6 +161,11 @@ const CreateMessageBodySchema = z
       description: "Admin-only: the surface the message came through.",
       example: "mcp",
     }),
+    clientRequestId: z.string().optional().openapi({
+      description:
+        "Idempotency key (1-200 characters), scoped to the sender. A repeat with the same sender and key returns the original message with 200 and creates nothing.",
+      example: "7f3c9a1e-5d2b-4c8a-9e61-0b4d2f7a8c13",
+    }),
   })
   .openapi("CreateMessageBody");
 
@@ -257,13 +266,17 @@ const createMessageRoute = createRoute({
   tags: ["messages"],
   summary: "Create a message",
   description:
-    '`role` and `body` are required — 400 if missing, or if `role` is not `"user"`/`"assistant"`. `attachmentBytes` (base64 or raw bytes) is capped at 10 MB (`MAX_ATTACHMENT_BYTES`) — oversized payloads return 413, because `attachmentBytes` maps to a Postgres `bytea` column loaded in full on every message read; the cap exists to prevent WAL bloat. `authorEmail`, `authorName` and `origin` (`"console"` or `"mcp"`) are admin-only — an agent token sending any of them returns 403 and nothing is stored; an unknown `origin` returns 400. Returns 201 with the created message.',
+    '`role` and `body` are required — 400 if missing, or if `role` is not `"user"`/`"assistant"`. `attachmentBytes` (base64 or raw bytes) is capped at 10 MB (`MAX_ATTACHMENT_BYTES`) — oversized payloads return 413, because `attachmentBytes` maps to a Postgres `bytea` column loaded in full on every message read; the cap exists to prevent WAL bloat. `authorEmail`, `authorName` and `origin` (`"console"` or `"mcp"`) are admin-only — an agent token sending any of them returns 403 and nothing is stored; an unknown `origin` returns 400. `body` is capped at `CHAT_MAX_MESSAGE_CHARS` characters (default 50000) — a longer body returns 413 and nothing is stored. An optional `clientRequestId` makes the send idempotent per sender (the `authorEmail` named by an admin token, or the agent behind an agent token): a repeat returns 200 with the original message and creates nothing, even when sent concurrently, and the same id from another sender is a separate message; a repeat naming a different thread returns 409. Returns 201 with the created message.',
   request: {
     body: {
       content: { "application/json": { schema: CreateMessageBodySchema } },
     },
   },
   responses: {
+    200: {
+      description: "Original message of a repeated clientRequestId",
+      content: { "application/json": { schema: MessageSchema } },
+    },
     201: {
       description: "Created message",
       content: { "application/json": { schema: MessageSchema } },
@@ -281,8 +294,12 @@ const createMessageRoute = createRoute({
       description: "Thread not found",
       content: { "application/json": { schema: ErrorSchema } },
     },
+    409: {
+      description: "clientRequestId was already used for another thread",
+      content: { "application/json": { schema: ErrorSchema } },
+    },
     413: {
-      description: "Attachment exceeds size limit",
+      description: "Body or attachment exceeds size limit",
       content: { "application/json": { schema: ErrorSchema } },
     },
   },
@@ -503,6 +520,7 @@ export function createMessagesRoutes(
   threadService: ThreadServiceLike,
   messageService: MessageServiceLike,
   replyNotifier?: (event: ReplyNotificationEvent) => Promise<void>,
+  maxMessageChars: number = DEFAULT_MAX_MESSAGE_CHARS,
 ): OpenAPIHono<ChatAuthEnv> {
   const app = new OpenAPIHono<ChatAuthEnv>();
 
@@ -554,6 +572,8 @@ export function createMessagesRoutes(
     const messageBody = typeof body.body === "string" ? body.body : undefined;
     if (messageBody === undefined)
       throw new BadRequestError("body is required");
+    assertBodyWithinCap(messageBody, maxMessageChars);
+    const clientRequestId = readClientRequestId(body);
 
     // Admin-only authorship — an agent token setting any of it is refused.
     const authorship = readAuthorship(
@@ -565,7 +585,7 @@ export function createMessagesRoutes(
     // Attachment size guard.
     const attachmentBytes = parseAttachmentBytes(body.attachmentBytes);
 
-    const message = await messageService.create(threadId, {
+    const data = {
       role,
       body: messageBody,
       tokens:
@@ -583,8 +603,20 @@ export function createMessagesRoutes(
       authorEmail: authorship.authorEmail,
       authorName: authorship.authorName,
       origin: authorship.origin,
-    });
-    return c.json(toApiMessage(message), 201);
+    };
+    if (clientRequestId === undefined) {
+      const message = await messageService.create(threadId, data);
+      return c.json(toApiMessage(message), 201);
+    }
+    const { message, replayed } = await messageService.createOnce(
+      threadId,
+      data,
+      {
+        author: requestAuthor(c.get("agentId"), authorship.authorEmail),
+        id: clientRequestId,
+      },
+    );
+    return c.json(toApiMessage(message), replayed ? 200 : 201);
   });
 
   // ─── Claim (queue API) ─────────────────────────────────────────────────────

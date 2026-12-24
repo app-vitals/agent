@@ -7,8 +7,8 @@ import { PROGRESS_PHASES } from "@app-vitals/agent-lib/progress-phases";
 import { Prisma } from "../prisma/client/client.ts";
 import { type Clock, SystemClock } from "./clock.ts";
 import { decodeCursor, encodeCursor } from "./cursor.ts";
-import { BadRequestError } from "./errors.ts";
-import type { Message, PrismaClient } from "./index.ts";
+import { BadRequestError, ConflictError } from "./errors.ts";
+import type { Message, PrismaClient, Thread } from "./index.ts";
 
 export type { Message };
 
@@ -65,7 +65,72 @@ const CLAIM_NEXT_MAX_ATTEMPTS = 5;
 /** Surfaces a message or thread can be recorded as coming through. */
 export const MESSAGE_ORIGINS: readonly string[] = ["console", "mcp"];
 
+/** Idempotency key of a send: who sent it and their request id. */
+export interface ClientRequestKey {
+  author: string;
+  id: string;
+}
+
+/** Body of a message written by createOnce / startThreadAndSend. */
+export interface NewMessageData {
+  role: string;
+  body: string;
+  tokens?: JsonValue;
+  costUsd?: number;
+  attachmentFilename?: string;
+  attachmentSize?: number;
+  attachmentBytes?: Uint8Array;
+  authorEmail?: string;
+  authorName?: string;
+  origin?: string;
+}
+
+/** Result of an idempotent send; `replayed` is true when nothing was created. */
+export interface SendResult {
+  message: Message;
+  replayed: boolean;
+}
+
+/** Thread fields of a start-and-send. */
+export interface NewThreadData {
+  agentId: string;
+  memberId?: string;
+  title?: string;
+  createdByEmail?: string;
+  origin?: string;
+}
+
+export interface StartThreadAndSendInput {
+  thread: NewThreadData;
+  /** First message; always a user message. */
+  message: Omit<NewMessageData, "role">;
+  clientRequest?: ClientRequestKey;
+}
+
+export interface StartThreadAndSendResult extends SendResult {
+  thread: Thread;
+}
+
 export interface MessageServiceLike {
+  /**
+   * Create a message once per (author, client request id): a repeat returns
+   * the original (`replayed: true`) and creates nothing. A repeat naming a
+   * different thread is a ConflictError.
+   */
+  createOnce(
+    threadId: string,
+    data: NewMessageData,
+    key: ClientRequestKey,
+  ): Promise<SendResult>;
+
+  /**
+   * Create a thread and its first user message in one transaction. With a
+   * key, a repeat returns the original thread and message.
+   */
+  startThreadAndSend(
+    input: StartThreadAndSendInput,
+  ): Promise<StartThreadAndSendResult>;
+
   create(
     threadId: string,
     data: {
@@ -195,49 +260,129 @@ export class MessageService implements MessageServiceLike {
     private clock: Clock = SystemClock(),
   ) {}
 
-  async create(
-    threadId: string,
-    data: {
-      role: string;
-      body: string;
-      tokens?: JsonValue;
-      costUsd?: number;
-      attachmentFilename?: string;
-      attachmentSize?: number;
-      attachmentBytes?: Uint8Array;
-      authorEmail?: string;
-      authorName?: string;
-      origin?: string;
-    },
-  ): Promise<Message> {
+  async create(threadId: string, data: NewMessageData): Promise<Message> {
     // One explicit instant for both the message and the thread bump: Prisma
     // fills @default(now()) client-side, so it could not be matched in SQL.
     const at = new Date();
     const [message] = await this.prisma.$transaction([
-      this.prisma.message.create({
-        data: {
-          createdAt: at,
-          threadId,
-          role: data.role,
-          body: data.body,
-          tokens:
-            data.tokens !== undefined
-              ? (data.tokens as Prisma.InputJsonValue)
-              : Prisma.DbNull,
-          costUsd: data.costUsd ?? null,
-          attachmentFilename: data.attachmentFilename ?? null,
-          attachmentSize: data.attachmentSize ?? null,
-          attachmentBytes: data.attachmentBytes
-            ? toBytes(data.attachmentBytes)
-            : null,
-          authorEmail: data.authorEmail ?? null,
-          authorName: data.authorName ?? null,
-          origin: data.origin ?? null,
-        },
-      }),
+      this.prisma.message.create({ data: messageRow(threadId, data, at) }),
       this.bumpThreadActivity(threadId, at),
     ]);
     return message;
+  }
+
+  async createOnce(
+    threadId: string,
+    data: NewMessageData,
+    key: ClientRequestKey,
+  ): Promise<SendResult> {
+    const existing = await this.findRequest(key);
+    if (existing) return this.replayMessage(existing, threadId);
+    const at = new Date();
+    try {
+      const message = await this.prisma.$transaction(async (tx) => {
+        const created = await tx.message.create({
+          data: messageRow(threadId, data, at),
+        });
+        await tx.clientRequest.create({
+          data: {
+            author: key.author,
+            clientRequestId: key.id,
+            threadId,
+            messageId: created.id,
+          },
+        });
+        await bumpActivity(tx, threadId, at);
+        return created;
+      });
+      return { message, replayed: false };
+    } catch (err) {
+      // A racing send with the same key won the unique constraint; this
+      // transaction rolled back, so return the winner's message.
+      if (!isUniqueViolation(err)) throw err;
+      const winner = await this.findRequest(key);
+      if (!winner) throw err;
+      return this.replayMessage(winner, threadId);
+    }
+  }
+
+  async startThreadAndSend(
+    input: StartThreadAndSendInput,
+  ): Promise<StartThreadAndSendResult> {
+    const key = input.clientRequest;
+    if (key) {
+      const existing = await this.findRequest(key);
+      if (existing) return this.replayStart(existing);
+    }
+    const at = new Date();
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        const thread = await tx.thread.create({
+          data: {
+            agentId: input.thread.agentId,
+            memberId: input.thread.memberId ?? null,
+            title: input.thread.title ?? null,
+            createdByEmail: input.thread.createdByEmail ?? null,
+            origin: input.thread.origin ?? null,
+          },
+        });
+        const message = await tx.message.create({
+          data: messageRow(thread.id, { ...input.message, role: "user" }, at),
+        });
+        if (key) {
+          await tx.clientRequest.create({
+            data: {
+              author: key.author,
+              clientRequestId: key.id,
+              threadId: thread.id,
+              messageId: message.id,
+            },
+          });
+        }
+        await bumpActivity(tx, thread.id, at);
+        return { thread, message, replayed: false };
+      });
+    } catch (err) {
+      if (!key || !isUniqueViolation(err)) throw err;
+      const winner = await this.findRequest(key);
+      if (!winner) throw err;
+      return this.replayStart(winner);
+    }
+  }
+
+  private findRequest(key: ClientRequestKey) {
+    return this.prisma.clientRequest.findUnique({
+      where: {
+        author_clientRequestId: {
+          author: key.author,
+          clientRequestId: key.id,
+        },
+      },
+      include: { message: true, thread: true },
+    });
+  }
+
+  private replayMessage(
+    existing: { threadId: string; message: Message },
+    threadId: string,
+  ): SendResult {
+    if (existing.threadId !== threadId) {
+      throw new ConflictError(
+        "clientRequestId was already used to send to another thread",
+      );
+    }
+    return { message: existing.message, replayed: true };
+  }
+
+  private replayStart(existing: {
+    thread: Thread;
+    message: Message;
+  }): StartThreadAndSendResult {
+    return {
+      thread: existing.thread,
+      message: existing.message,
+      replayed: true,
+    };
   }
 
   /**
@@ -246,10 +391,7 @@ export class MessageService implements MessageServiceLike {
    * Monotonic — never moves lastActivityAt backwards.
    */
   private bumpThreadActivity(threadId: string, at: Date) {
-    // ISO string cast to a UTC timestamp: Prisma stores timestamp(3) as UTC.
-    const iso = at.toISOString();
-    return this.prisma
-      .$executeRaw`UPDATE "Thread" SET "lastActivityAt" = GREATEST(COALESCE("lastActivityAt", (${iso}::timestamptz AT TIME ZONE 'UTC')), (${iso}::timestamptz AT TIME ZONE 'UTC')) WHERE "id" = ${threadId}`;
+    return bumpActivity(this.prisma, threadId, at);
   }
 
   async findById(id: string): Promise<Message | null> {
@@ -592,4 +734,54 @@ function toBytes(u: Uint8Array): Prisma.Bytes {
     u.byteOffset + u.byteLength,
   ) as ArrayBuffer;
   return new Uint8Array(ab);
+}
+
+/** Row for a new message (shared by create, createOnce and startThreadAndSend). */
+function messageRow(
+  threadId: string,
+  data: NewMessageData,
+  at: Date,
+): Prisma.MessageUncheckedCreateInput {
+  return {
+    createdAt: at,
+    threadId,
+    role: data.role,
+    body: data.body,
+    tokens:
+      data.tokens !== undefined
+        ? (data.tokens as Prisma.InputJsonValue)
+        : Prisma.DbNull,
+    costUsd: data.costUsd ?? null,
+    attachmentFilename: data.attachmentFilename ?? null,
+    attachmentSize: data.attachmentSize ?? null,
+    attachmentBytes: data.attachmentBytes
+      ? toBytes(data.attachmentBytes)
+      : null,
+    authorEmail: data.authorEmail ?? null,
+    authorName: data.authorName ?? null,
+    origin: data.origin ?? null,
+  };
+}
+
+/** Prisma's unique-constraint violation (P2002). */
+function isUniqueViolation(err: unknown): boolean {
+  return (
+    typeof err === "object" &&
+    err !== null &&
+    (err as { code?: unknown }).code === "P2002"
+  );
+}
+
+/**
+ * Raw SQL (not thread.update) so Prisma's @updatedAt does not also move.
+ * Monotonic: never moves lastActivityAt backwards. ISO string cast to a UTC
+ * timestamp: Prisma stores timestamp(3) as UTC.
+ */
+function bumpActivity(
+  db: Pick<PrismaClient, "$executeRaw">,
+  threadId: string,
+  at: Date,
+) {
+  const iso = at.toISOString();
+  return db.$executeRaw`UPDATE "Thread" SET "lastActivityAt" = GREATEST(COALESCE("lastActivityAt", (${iso}::timestamptz AT TIME ZONE 'UTC')), (${iso}::timestamptz AT TIME ZONE 'UTC')) WHERE "id" = ${threadId}`;
 }

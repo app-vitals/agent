@@ -3,7 +3,11 @@
  * Shared helpers for route handlers.
  */
 
-import { BadRequestError, ForbiddenError } from "../errors.ts";
+import {
+  BadRequestError,
+  ForbiddenError,
+  PayloadTooLargeError,
+} from "../errors.ts";
 import { MESSAGE_ORIGINS } from "../message-service.ts";
 
 /** Admin-only authorship fields on a message create. */
@@ -79,4 +83,65 @@ export function toApiMessage<T extends object>(
     attachmentBytes?: unknown;
   };
   return rest;
+}
+
+/** Default cap on a message body, in characters (CHAT_MAX_MESSAGE_CHARS). */
+export const DEFAULT_MAX_MESSAGE_CHARS: number = 50_000;
+
+/**
+ * Resolve the message body cap from a raw env value. Anything that is not a
+ * positive integer falls back to DEFAULT_MAX_MESSAGE_CHARS.
+ */
+export function resolveMaxMessageChars(raw: string | undefined): number {
+  if (raw === undefined || !/^\d+$/.test(raw.trim())) {
+    return DEFAULT_MAX_MESSAGE_CHARS;
+  }
+  const n = Number.parseInt(raw, 10);
+  return n > 0 ? n : DEFAULT_MAX_MESSAGE_CHARS;
+}
+
+/** Refuse a body over `max` characters with 413 (reuses PayloadTooLargeError). */
+export function assertBodyWithinCap(body: string, max: number): void {
+  if (body.length > max) {
+    throw new PayloadTooLargeError(
+      `body exceeds the ${max}-character limit (received ${body.length})`,
+    );
+  }
+}
+
+/** Longest accepted client request id. */
+export const MAX_CLIENT_REQUEST_ID_CHARS: number = 200;
+
+/**
+ * Read the optional idempotency key from a request body: a non-empty string of
+ * at most MAX_CLIENT_REQUEST_ID_CHARS characters, else 400.
+ */
+export function readClientRequestId(
+  body: Record<string, unknown>,
+): string | undefined {
+  const v = body.clientRequestId;
+  if (v === undefined) return undefined;
+  if (
+    typeof v !== "string" ||
+    v === "" ||
+    v.length > MAX_CLIENT_REQUEST_ID_CHARS
+  ) {
+    throw new BadRequestError(
+      `clientRequestId must be a non-empty string of at most ${MAX_CLIENT_REQUEST_ID_CHARS} characters`,
+    );
+  }
+  return v;
+}
+
+/**
+ * Who an idempotency key belongs to: the acting person's email when an admin
+ * token names one, `agent:<id>` for an agent token, else `admin`. Keys are
+ * scoped per author, so one author can never read another's message.
+ */
+export function requestAuthor(
+  callerAgentId: string | null,
+  authorEmail: string | undefined,
+): string {
+  if (callerAgentId !== null) return `agent:${callerAgentId}`;
+  return authorEmail ?? "admin";
 }

@@ -54,6 +54,7 @@ model Thread {
   createdByEmail String?
   origin         String?
   messages       Message[]
+  clientRequests ClientRequest[]
 
   @@index([agentId, updatedAt(sort: Desc)])
   @@index([agentId, lastActivityAt(sort: Desc)])
@@ -104,7 +105,29 @@ model Message {
   inReplyToMessageId String?
   createdAt          DateTime  @default(now())
   thread             Thread    @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  clientRequest      ClientRequest?
 
   @@index([threadId, createdAt])
   @@index([claimed, threadId])
+}
+
+// ─── ClientRequest ────────────────────────────────────────────────────────────
+// Idempotency record for sends: (author, clientRequestId) -> thread and
+// message. The unique constraint settles races between concurrent retries; a
+// repeat returns the recorded message and creates nothing. Deliberately a
+// separate table: Message carries no unique index. `author` is the sender's
+// email (admin token), "agent:<agentId>" (agent token) or "admin". Rows go
+// away with their thread or message, so a retry after a delete sends afresh.
+model ClientRequest {
+  id              String   @id @default(cuid())
+  author          String
+  clientRequestId String
+  threadId        String
+  messageId       String   @unique
+  createdAt       DateTime @default(now())
+  thread          Thread   @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  message         Message  @relation(fields: [messageId], references: [id], onDelete: Cascade)
+
+  @@unique([author, clientRequestId])
+  @@index([threadId])
 }

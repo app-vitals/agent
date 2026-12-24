@@ -18,6 +18,7 @@ import { createScopeResolver } from "./auth.ts";
 import { MessageService } from "./message-service.ts";
 import { createPrismaClient } from "./prisma-client.ts";
 import { createReplyNotifier } from "./reply-notifier.ts";
+import { resolveMaxMessageChars } from "./routes/utils.ts";
 import { StallReaper } from "./stall-reaper.ts";
 import { backfillThreadLastActivity } from "./thread-activity-backfill.ts";
 import { ThreadService } from "./thread-service.ts";
@@ -167,6 +168,7 @@ async function startServer(): Promise<void> {
     messageService,
     scopeResolver,
     replyNotifier,
+    maxMessageChars: resolveMaxMessageChars(process.env.CHAT_MAX_MESSAGE_CHARS),
   });
 
   const server = Bun.serve({ port, fetch: app.fetch });

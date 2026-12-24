@@ -263,6 +263,7 @@ import {
   type ChatMessageAuthorship,
   type ChatThread,
   filterSince,
+  MessageTooLongError,
   toPolledMessage,
 } from "./http-chat-client.ts";
 import { parseByteRange } from "./http-range.ts";
@@ -7164,7 +7165,10 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
           await pushService?.recordWatch(c.var.userEmail, agentId, threadId);
         }
         return c.json({ message }, 201);
-      } catch {
+      } catch (err) {
+        if (err instanceof MessageTooLongError) {
+          return c.json({ error: err.message }, 413);
+        }
         return c.json({ error: "failed to create message" }, 500);
       }
     },
@@ -7325,7 +7329,10 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
           // Only a person's message carries their authorship.
           role === "user" ? consoleAuthorship(c.var.userEmail) : undefined,
         );
-      } catch {
+      } catch (err) {
+        if (err instanceof MessageTooLongError) {
+          return c.json({ error: err.message }, 413);
+        }
         // swallow — redirect back regardless
       }
 
@@ -7556,7 +7563,10 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
           );
         }
         return c.json({ message });
-      } catch {
+      } catch (err) {
+        if (err instanceof MessageTooLongError) {
+          return c.json({ message: null, error: err.message }, 413);
+        }
         return c.json({ message: null }, 500);
       }
     },
