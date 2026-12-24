@@ -2044,7 +2044,7 @@ describe("chat routes — agent member access", () => {
     }
   });
 
-  it("member cannot send to, rename, or delete another agent's thread", async () => {
+  it("member cannot send to, rename, archive, unarchive, or delete another agent's thread", async () => {
     let writes = 0;
     const chatClient = makeMockChatClient({
       getThread: async () => ({ ...MOCK_THREAD, agentId: OTHER_AGENT_ID }),
@@ -2067,6 +2067,8 @@ describe("chat routes — agent member access", () => {
       `${base}/messages/upload`,
       `${base}/messages.json`,
       `${base}/rename`,
+      `${base}/archive`,
+      `${base}/unarchive`,
       `${base}/delete`,
     ]) {
       const res = await app.request(path, {
@@ -2231,6 +2233,18 @@ describe("chat routes — caller scope matrix (ACM-7.4)", () => {
       name: "delete",
       method: "POST",
       path: (a, t) => `/admin/chat/${a}/threads/${t}/delete`,
+      init: () => json({}),
+    },
+    {
+      name: "archive",
+      method: "POST",
+      path: (a, t) => `/admin/chat/${a}/threads/${t}/archive`,
+      init: () => json({}),
+    },
+    {
+      name: "unarchive",
+      method: "POST",
+      path: (a, t) => `/admin/chat/${a}/threads/${t}/unarchive`,
       init: () => json({}),
     },
     {

@@ -259,6 +259,69 @@ describeOrSkip("thread retention (integration)", () => {
       expect(back?.archivedAt).toBeNull();
       expect(await threads.unarchive("missing")).toBeNull();
     });
+
+    it("archiving an already archived thread keeps its original archive time", async () => {
+      const t = await idleThread(20);
+      await prisma.thread.update({
+        where: { id: t.id },
+        data: { archivedAt: daysAgo(10) },
+      });
+      const res = await threads.archive(t.id);
+      expect(res.status).toBe("archived");
+      // Resetting archivedAt to now would postpone the purge.
+      expect(res.thread?.archivedAt?.getTime()).toBe(daysAgo(10).getTime());
+      expect((await archivedAt(t.id))?.getTime()).toBe(daysAgo(10).getTime());
+    });
+
+    it("PATCH {archived} archives and unarchives through the real service", async () => {
+      const tokenService = new ChatTokenService(prisma);
+      const { rawToken } = await tokenService.create("retention-patch");
+      const app = createChatServiceApp({
+        tokenService,
+        threadService: threads,
+        messageService: messages,
+      });
+      const t = await idleThread(5);
+      const updatedAtOf = async () =>
+        (
+          await prisma.thread.findUnique({ where: { id: t.id } })
+        )?.updatedAt.getTime();
+      // update() stamps updatedAt with the service clock (NOW); an
+      // archived-only PATCH must not reach it. (archive()/unarchive() use
+      // updateMany, whose Prisma @updatedAt stamps wall-clock time instead.)
+      expect(await updatedAtOf()).not.toBe(NOW.getTime());
+      const patch = (archived: boolean) =>
+        app.request(`/threads/${t.id}`, {
+          method: "PATCH",
+          headers: {
+            Authorization: `Bearer ${rawToken}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ archived }),
+        });
+
+      const archivedRes = await patch(true);
+      expect(archivedRes.status).toBe(200);
+      expect(
+        ((await archivedRes.json()) as { archivedAt: string | null })
+          .archivedAt,
+      ).toBe(NOW.toISOString());
+      expect((await archivedAt(t.id))?.getTime()).toBe(NOW.getTime());
+      expect(await updatedAtOf()).not.toBe(NOW.getTime());
+
+      const unarchivedRes = await patch(false);
+      expect(unarchivedRes.status).toBe(200);
+      expect(
+        ((await unarchivedRes.json()) as { archivedAt: string | null })
+          .archivedAt,
+      ).toBeNull();
+      expect(await archivedAt(t.id)).toBeNull();
+      expect(await updatedAtOf()).not.toBe(NOW.getTime());
+      // Title untouched by an archived-only PATCH.
+      expect(
+        (await prisma.thread.findUnique({ where: { id: t.id } }))?.title,
+      ).toBe("idle 5");
+    });
   });
 
   describe("agent deletion", () => {
