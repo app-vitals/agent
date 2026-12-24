@@ -40,14 +40,16 @@ import {
 /**
  * What kind of credential authenticated the request.
  * admin → `*` key; agent → `<agentId>` key or DB agent token;
- * platform-read / platform-ops → `platform.read` / `platform.ops` keys.
+ * platform-read / platform-ops → `platform.read` / `platform.ops` keys;
+ * chat → `chat` key (usable only on the chat API routes, see chat-api.ts).
  * Not set for session cookies (they are described by isAdmin/callerEmail).
  */
 export type AdminScopeKind =
   | "admin"
   | "agent"
   | "platform-read"
-  | "platform-ops";
+  | "platform-ops"
+  | "chat";
 
 export interface AdminScope {
   kind: AdminScopeKind;
