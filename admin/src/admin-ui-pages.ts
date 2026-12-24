@@ -3929,7 +3929,11 @@ export function renderChatMessageBubble(
       ? isAssistant
         ? voiceControl
         : `<audio controls style="display:block;margin-top:8px;max-width:100%" src="${escapeHtml(attachmentUrl)}"></audio>`
-      : `<div style="display:inline-block;margin-top:8px;padding:3px 8px;background:var(--vos-border);color:var(--vos-text-body);border-radius:6px;font-size:12px">📎 ${escapeHtml(m.attachmentFilename)}</div>`
+      : isAssistant
+        ? // Assistant-attached workspace files: the same chip, as a download
+          // link through the attachment-proxy route.
+          `<a download href="${escapeHtml(attachmentUrl)}" style="display:inline-block;margin-top:8px;padding:3px 8px;background:var(--vos-border);color:var(--vos-text-body);border-radius:6px;font-size:12px;text-decoration:none">📎 ${escapeHtml(m.attachmentFilename)}</a>`
+        : `<div style="display:inline-block;margin-top:8px;padding:3px 8px;background:var(--vos-border);color:var(--vos-text-body);border-radius:6px;font-size:12px">📎 ${escapeHtml(m.attachmentFilename)}</div>`
     : "";
 
   let tokenBadge = "";

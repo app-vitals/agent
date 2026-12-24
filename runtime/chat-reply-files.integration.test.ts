@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createChatPoller } from "./chat-poller.ts";
+import { createChatPoller, type SynthesizeSpeechFn } from "./chat-poller.ts";
 import { loadReplyFile } from "./chat-reply-files.ts";
 import type { ChatServiceClient } from "./http-chat-service-client.ts";
 
@@ -25,7 +25,7 @@ beforeEach(async () => {
 });
 afterEach(() => rm(root, { recursive: true, force: true }));
 
-async function replyFor(text: string) {
+async function replyFor(text: string, synthesizeSpeechFn?: SynthesizeSpeechFn) {
   // biome-ignore lint/suspicious/noExplicitAny: captured reply payload
   let sent: any;
   const client = {
@@ -51,6 +51,7 @@ async function replyFor(text: string) {
     client,
     runner: async () => ({ result: text }) as never,
     workspaceDir: ws,
+    ...(synthesizeSpeechFn ? { synthesizeSpeechFn } : {}),
   });
   await poller.pollOnce();
   return sent;
@@ -64,6 +65,18 @@ describe("chat reply files", () => {
     expect(sent.attachmentFilename).toBe("report.txt");
     expect(Buffer.from(sent.attachmentBytes).toString()).toBe("hello");
     expect(sent.attachmentSize).toBe(5);
+    expect(sent.body).toContain("two.txt");
+  });
+
+  it("keeps speech audio in the attachment slot and lists upload files by name", async () => {
+    const audioPath = join(root, "speech.mp3");
+    await writeFile(audioPath, "audio");
+    const sent = await replyFor(
+      "Done [speak:Done] [upload:out/two.txt]",
+      async () => audioPath,
+    );
+    expect(sent.attachmentFilename).toBe("speech.mp3");
+    expect(Buffer.from(sent.attachmentBytes).toString()).toBe("audio");
     expect(sent.body).toContain("two.txt");
   });
 

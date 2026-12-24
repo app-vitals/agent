@@ -3829,6 +3829,18 @@ describe("renderChatMessageBubble (hoisted module-level renderer)", () => {
     expect(html).toContain('data-message-id="msg-cfb23-1"');
   });
 
+  test("an assistant non-audio attachment renders as a download link", () => {
+    const html = renderChatMessageBubble(
+      { ...BASE_MSG, attachmentFilename: "report.txt" },
+      null,
+      "agent-1",
+    );
+    expect(html).toContain(
+      '<a download href="/admin/chat/agent-1/threads/thread-abc/messages/msg-cfb23-1/attachment"',
+    );
+    expect(html).toContain("📎 report.txt</a>");
+  });
+
   test("assistant markdown is rendered (bold → <strong>, code → <code>)", () => {
     const html = renderChatMessageBubble(BASE_MSG);
     expect(html).toContain("<strong>bold</strong>");
