@@ -53,12 +53,18 @@ model Thread {
   // threads created by an agent token or before these columns existed.
   createdByEmail String?
   origin         String?
+  // Set when the thread is archived (by the retention sweep or a person).
+  // Archived threads leave default lists and claim-next but stay readable.
+  // Any new message clears it in the same statement that bumps
+  // lastActivityAt (see bumpActivity in message-service.ts).
+  archivedAt     DateTime?
   messages       Message[]
   clientRequests ClientRequest[]
 
   @@index([agentId, updatedAt(sort: Desc)])
   @@index([agentId, lastActivityAt(sort: Desc)])
   @@index([memberId])
+  @@index([archivedAt])
 }
 
 // ─── Message ──────────────────────────────────────────────────────────────────

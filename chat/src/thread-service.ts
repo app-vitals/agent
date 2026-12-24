@@ -34,6 +34,29 @@ export interface ThreadListFilter {
   activitySince?: Date;
   /** Opaque cursor from a previous order=activity page's nextCursor. */
   cursor?: string;
+  /**
+   * Archived threads: "exclude" (default) leaves them out, "include" lists
+   * them with the rest, "only" lists archived threads alone.
+   */
+  archived?: ThreadArchivedFilter;
+}
+
+export type ThreadArchivedFilter = "exclude" | "include" | "only";
+
+export const THREAD_ARCHIVED_FILTERS: readonly ThreadArchivedFilter[] = [
+  "exclude",
+  "include",
+  "only",
+];
+
+/**
+ * Outcome of archive(): "busy" means the thread has a queued or working user
+ * message and was left as it is (an archived thread is never claimed, so the
+ * message would be stranded).
+ */
+export interface ThreadArchiveResult {
+  status: "archived" | "busy" | "not_found";
+  thread: Thread | null;
 }
 
 export interface ThreadListResult {
@@ -69,6 +92,15 @@ export interface ThreadServiceLike {
   ): Promise<Thread | null>;
 
   delete(id: string): Promise<Thread | null>;
+
+  /**
+   * Archive a thread unless it has a queued or working user message.
+   * Archiving an archived thread keeps its original archivedAt.
+   */
+  archive(id: string): Promise<ThreadArchiveResult>;
+
+  /** Clear archivedAt. Returns null when the thread does not exist. */
+  unarchive(id: string): Promise<Thread | null>;
 
   getStats(thread: Thread): Promise<ThreadStats>;
 }
@@ -117,6 +149,9 @@ export class ThreadService implements ThreadServiceLike {
     if (filter.activitySince !== undefined) {
       where.lastActivityAt = { gte: filter.activitySince };
     }
+    const archived = filter.archived ?? "exclude";
+    if (archived === "exclude") where.archivedAt = null;
+    if (archived === "only") where.archivedAt = { not: null };
 
     const limit = Math.min(filter.limit ?? 50, 200);
     const offset = filter.offset ?? 0;
@@ -190,6 +225,36 @@ export class ThreadService implements ThreadServiceLike {
     }
   }
 
+  async archive(id: string): Promise<ThreadArchiveResult> {
+    const now = this.clock.now();
+    return this.prisma.$transaction(async (tx) => {
+      // Lock the row first so the conditional update below runs on a fresh
+      // snapshot that sees any send committed before the lock was granted; a
+      // send that starts later waits on the lock and then unarchives.
+      const locked = await tx.$queryRaw<{ id: string }[]>`
+        SELECT "id" FROM "Thread" WHERE "id" = ${id} FOR UPDATE`;
+      if (locked.length === 0) return { status: "not_found", thread: null };
+      const updated = await tx.thread.updateMany({
+        where: { id, archivedAt: null, messages: { none: BUSY_MESSAGE } },
+        data: { archivedAt: now },
+      });
+      const thread = await tx.thread.findUnique({ where: { id } });
+      if (updated.count === 0 && thread?.archivedAt === null) {
+        return { status: "busy", thread };
+      }
+      return { status: "archived", thread };
+    });
+  }
+
+  async unarchive(id: string): Promise<Thread | null> {
+    const updated = await this.prisma.thread.updateMany({
+      where: { id },
+      data: { archivedAt: null },
+    });
+    if (updated.count === 0) return null;
+    return this.prisma.thread.findUnique({ where: { id } });
+  }
+
   async getStats(thread: Thread): Promise<ThreadStats> {
     const threadId = thread.id;
 
@@ -230,6 +295,15 @@ export class ThreadService implements ThreadServiceLike {
     };
   }
 }
+
+/**
+ * A user message that is queued (unclaimed) or being worked (claimed, not yet
+ * answered). A thread holding one is never archived.
+ */
+export const BUSY_MESSAGE: Prisma.MessageWhereInput = {
+  role: "user",
+  OR: [{ claimed: false }, { claimed: true, repliedAt: null }],
+};
 
 /** Rows strictly after the cursor in (lastActivityAt desc nulls last, id desc). */
 function keysetWhere(cursor: {

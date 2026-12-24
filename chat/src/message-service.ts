@@ -558,6 +558,7 @@ export class MessageService implements MessageServiceLike {
           FROM "Message" m
           JOIN "Thread" t ON t."id" = m."threadId"
           WHERE t."agentId" = ${agentId}
+            AND t."archivedAt" IS NULL
             AND m."role" = 'user'
             AND m."claimed" = false
             AND NOT EXISTS (
@@ -793,7 +794,11 @@ function isUniqueViolation(err: unknown): boolean {
 
 /**
  * Raw SQL (not thread.update) so Prisma's @updatedAt does not also move.
- * Monotonic: never moves lastActivityAt backwards. ISO string cast to a UTC
+ * Monotonic: never moves lastActivityAt backwards. Also unarchives: every
+ * message write runs this in the transaction that stores the message, so a
+ * send into an archived thread brings it back and claim-next picks it up. The
+ * retention sweep's archive locks the row and re-checks for queued messages,
+ * so the two never interleave into an archived thread holding a new message. ISO string cast to a UTC
  * timestamp: Prisma stores timestamp(3) as UTC.
  */
 function bumpActivity(
@@ -802,5 +807,5 @@ function bumpActivity(
   at: Date,
 ) {
   const iso = at.toISOString();
-  return db.$executeRaw`UPDATE "Thread" SET "lastActivityAt" = GREATEST(COALESCE("lastActivityAt", (${iso}::timestamptz AT TIME ZONE 'UTC')), (${iso}::timestamptz AT TIME ZONE 'UTC')) WHERE "id" = ${threadId}`;
+  return db.$executeRaw`UPDATE "Thread" SET "lastActivityAt" = GREATEST(COALESCE("lastActivityAt", (${iso}::timestamptz AT TIME ZONE 'UTC')), (${iso}::timestamptz AT TIME ZONE 'UTC')), "archivedAt" = NULL WHERE "id" = ${threadId}`;
 }

@@ -40,6 +40,7 @@ function seedThreads(n: number): Thread[] {
     lastActivityAt: new Date(i * 1000),
     createdByEmail: null,
     origin: null,
+    archivedAt: null,
   }));
 }
 

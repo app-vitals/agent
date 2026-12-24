@@ -358,7 +358,7 @@
           "threads"
         ],
         "summary": "List threads (scoped to agentId for agent tokens)",
-        "description": "Agent tokens are forced to their own agentId regardless of the `agentId` query param; only admin tokens may filter by an arbitrary `agentId` or `memberId`. `limit` defaults to 50 (capped at 200), `offset` defaults to 0. Returns threads ordered by `updatedAt` descending. Optional `q` (case-insensitive title substring) and `activitySince` (ISO time; threads whose `lastActivityAt` is at or after it) filter the list. `order=activity` sorts by `lastActivityAt` descending (threads without one last, ties by id descending) and returns `nextCursor` (null on the last page); pass it back as `cursor` for a keyset page that does not shift when activity changes between pages (`offset` is ignored with a cursor; `cursor` without `order=activity` is a 400). A thread that gains activity mid-listing is returned at most once. Responses to calls using any of these parameters include `lastActivityAt` on each thread; without them the response is unchanged.",
+        "description": "Agent tokens are forced to their own agentId regardless of the `agentId` query param; only admin tokens may filter by an arbitrary `agentId` or `memberId`. `limit` defaults to 50 (capped at 200), `offset` defaults to 0. Returns threads ordered by `updatedAt` descending. Optional `q` (case-insensitive title substring) and `activitySince` (ISO time; threads whose `lastActivityAt` is at or after it) filter the list. `order=activity` sorts by `lastActivityAt` descending (threads without one last, ties by id descending) and returns `nextCursor` (null on the last page); pass it back as `cursor` for a keyset page that does not shift when activity changes between pages (`offset` is ignored with a cursor; `cursor` without `order=activity` is a 400). A thread that gains activity mid-listing is returned at most once. Archived threads are left out unless `archived=include` (all threads) or `archived=only` (archived threads alone); any other `archived` value is a 400. Responses to calls using any of these parameters include `lastActivityAt` on each thread; without them the response is unchanged.",
         "security": [
           {
             "bearerAuth": []
@@ -439,6 +439,22 @@
             },
             "required": false,
             "name": "cursor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "exclude",
+                "include",
+                "only"
+              ],
+              "description": "Archived threads: \"exclude\" (default) leaves them out, \"include\" lists them with the rest, \"only\" lists archived threads alone.",
+              "example": "include"
+            },
+            "required": false,
+            "description": "Archived threads: \"exclude\" (default) leaves them out, \"include\" lists them with the rest, \"only\" lists archived threads alone.",
+            "name": "archived",
             "in": "query"
           }
         ],
@@ -628,7 +644,7 @@
           "threads"
         ],
         "summary": "Update thread title and/or memberId",
-        "description": "Body: `{ title?: string | null, memberId?: string | null }`. `kind`, `askFromAgentId`, `askDepth`, `createdByEmail` and `origin` are immutable — sending any of them returns 400. 403 if an agent token doesn't own the thread; 404 if not found. Returns the updated thread with 200.",
+        "description": "Body: `{ title?: string | null, memberId?: string | null, archived?: boolean }`. `archived: true` archives the thread (it leaves default lists and claim-next, stays readable, and the next message sent into it unarchives it); it returns 409 and changes nothing while the thread has a queued or working user message. Archiving an archived thread keeps its original `archivedAt`. `archived: false` unarchives. `archived` alone does not bump `updatedAt`. `kind`, `askFromAgentId`, `askDepth`, `createdByEmail` and `origin` are immutable — sending any of them returns 400. 403 if an agent token doesn't own the thread; 404 if not found. Returns the updated thread with 200.",
         "security": [
           {
             "bearerAuth": []
@@ -667,7 +683,7 @@
             }
           },
           "400": {
-            "description": "Bad request — kind/askFromAgentId/askDepth/createdByEmail/origin are immutable",
+            "description": "Bad request — kind/askFromAgentId/askDepth/createdByEmail/origin are immutable, or archived is not a boolean",
             "content": {
               "application/json": {
                 "schema": {
@@ -688,6 +704,16 @@
           },
           "404": {
             "description": "Thread not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict — the thread has a queued or working user message and cannot be archived",
             "content": {
               "application/json": {
                 "schema": {
@@ -1497,6 +1523,15 @@
             ],
             "description": "Surface the thread was started through: \"console\", \"mcp\", or null.",
             "example": "mcp"
+          },
+          "archivedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the thread was archived, or null. Archived threads leave default lists and claim-next; the next message sent into one clears it.",
+            "example": null
           }
         },
         "required": [
@@ -1879,6 +1914,11 @@
               "null"
             ],
             "example": "member-id-123"
+          },
+          "archived": {
+            "type": "boolean",
+            "description": "true archives the thread (409 while it has a queued or working user message), false unarchives it.",
+            "example": true
           }
         }
       },

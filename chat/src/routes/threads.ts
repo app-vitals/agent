@@ -17,7 +17,12 @@
 import { readJson } from "@app-vitals/agent-lib/http";
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import type { ChatAuthEnv } from "../auth.ts";
-import { BadRequestError, ForbiddenError, NotFoundError } from "../errors.ts";
+import {
+  BadRequestError,
+  ConflictError,
+  ForbiddenError,
+  NotFoundError,
+} from "../errors.ts";
 import type { MessageServiceLike } from "../message-service.ts";
 import {
   ClaimNextResponseSchema,
@@ -26,7 +31,11 @@ import {
   ThreadSchema,
   ThreadStatsSchema,
 } from "../openapi-schemas.ts";
-import type { ThreadServiceLike } from "../thread-service.ts";
+import {
+  THREAD_ARCHIVED_FILTERS,
+  type ThreadArchivedFilter,
+  type ThreadServiceLike,
+} from "../thread-service.ts";
 import {
   assertBodyWithinCap,
   DEFAULT_MAX_MESSAGE_CHARS,
@@ -59,6 +68,11 @@ const ThreadListQuerySchema = z.object({
     .string()
     .optional()
     .openapi({ example: "eyJ0IjpudWxsLCJpZCI6IngifQ" }),
+  archived: z.enum(["exclude", "include", "only"]).optional().openapi({
+    description:
+      'Archived threads: "exclude" (default) leaves them out, "include" lists them with the rest, "only" lists archived threads alone.',
+    example: "include",
+  }),
 });
 
 const ThreadListResponseSchema = z
@@ -102,6 +116,11 @@ const UpdateThreadBodySchema = z
       .nullable()
       .optional()
       .openapi({ example: "member-id-123" }),
+    archived: z.boolean().optional().openapi({
+      description:
+        "true archives the thread (409 while it has a queued or working user message), false unarchives it.",
+      example: true,
+    }),
   })
   .openapi("UpdateThreadBody");
 
@@ -120,7 +139,7 @@ const listThreadsRoute = createRoute({
   tags: ["threads"],
   summary: "List threads (scoped to agentId for agent tokens)",
   description:
-    "Agent tokens are forced to their own agentId regardless of the `agentId` query param; only admin tokens may filter by an arbitrary `agentId` or `memberId`. `limit` defaults to 50 (capped at 200), `offset` defaults to 0. Returns threads ordered by `updatedAt` descending. Optional `q` (case-insensitive title substring) and `activitySince` (ISO time; threads whose `lastActivityAt` is at or after it) filter the list. `order=activity` sorts by `lastActivityAt` descending (threads without one last, ties by id descending) and returns `nextCursor` (null on the last page); pass it back as `cursor` for a keyset page that does not shift when activity changes between pages (`offset` is ignored with a cursor; `cursor` without `order=activity` is a 400). A thread that gains activity mid-listing is returned at most once. Responses to calls using any of these parameters include `lastActivityAt` on each thread; without them the response is unchanged.",
+    "Agent tokens are forced to their own agentId regardless of the `agentId` query param; only admin tokens may filter by an arbitrary `agentId` or `memberId`. `limit` defaults to 50 (capped at 200), `offset` defaults to 0. Returns threads ordered by `updatedAt` descending. Optional `q` (case-insensitive title substring) and `activitySince` (ISO time; threads whose `lastActivityAt` is at or after it) filter the list. `order=activity` sorts by `lastActivityAt` descending (threads without one last, ties by id descending) and returns `nextCursor` (null on the last page); pass it back as `cursor` for a keyset page that does not shift when activity changes between pages (`offset` is ignored with a cursor; `cursor` without `order=activity` is a 400). A thread that gains activity mid-listing is returned at most once. Archived threads are left out unless `archived=include` (all threads) or `archived=only` (archived threads alone); any other `archived` value is a 400. Responses to calls using any of these parameters include `lastActivityAt` on each thread; without them the response is unchanged.",
   security: [{ bearerAuth: [] }],
   request: {
     query: ThreadListQuerySchema,
@@ -328,7 +347,7 @@ const updateThreadRoute = createRoute({
   tags: ["threads"],
   summary: "Update thread title and/or memberId",
   description:
-    "Body: `{ title?: string | null, memberId?: string | null }`. `kind`, `askFromAgentId`, `askDepth`, `createdByEmail` and `origin` are immutable — sending any of them returns 400. 403 if an agent token doesn't own the thread; 404 if not found. Returns the updated thread with 200.",
+    "Body: `{ title?: string | null, memberId?: string | null, archived?: boolean }`. `archived: true` archives the thread (it leaves default lists and claim-next, stays readable, and the next message sent into it unarchives it); it returns 409 and changes nothing while the thread has a queued or working user message. Archiving an archived thread keeps its original `archivedAt`. `archived: false` unarchives. `archived` alone does not bump `updatedAt`. `kind`, `askFromAgentId`, `askDepth`, `createdByEmail` and `origin` are immutable — sending any of them returns 400. 403 if an agent token doesn't own the thread; 404 if not found. Returns the updated thread with 200.",
   security: [{ bearerAuth: [] }],
   request: {
     params: ThreadIdParamSchema,
@@ -344,7 +363,7 @@ const updateThreadRoute = createRoute({
     },
     400: {
       description:
-        "Bad request — kind/askFromAgentId/askDepth/createdByEmail/origin are immutable",
+        "Bad request — kind/askFromAgentId/askDepth/createdByEmail/origin are immutable, or archived is not a boolean",
       content: { "application/json": { schema: ErrorSchema } },
     },
     403: {
@@ -353,6 +372,11 @@ const updateThreadRoute = createRoute({
     },
     404: {
       description: "Thread not found",
+      content: { "application/json": { schema: ErrorSchema } },
+    },
+    409: {
+      description:
+        "Conflict — the thread has a queued or working user message and cannot be archived",
       content: { "application/json": { schema: ErrorSchema } },
     },
   },
@@ -505,6 +529,15 @@ export function createThreadsRoutes(
       }
     }
     const cursor = c.req.query("cursor") || undefined;
+    const archivedRaw = c.req.query("archived");
+    if (
+      archivedRaw !== undefined &&
+      !THREAD_ARCHIVED_FILTERS.includes(archivedRaw as ThreadArchivedFilter)
+    ) {
+      throw new BadRequestError(
+        'archived must be "exclude", "include" or "only"',
+      );
+    }
     const extended =
       orderRaw !== undefined ||
       q !== undefined ||
@@ -520,6 +553,7 @@ export function createThreadsRoutes(
       q,
       activitySince,
       cursor,
+      archived: archivedRaw as ThreadArchivedFilter | undefined,
     });
     if (!extended) {
       return c.json(
@@ -641,15 +675,40 @@ export function createThreadsRoutes(
       throw new BadRequestError("createdByEmail and origin cannot be changed");
     }
 
+    if ("archived" in body && typeof body.archived !== "boolean") {
+      throw new BadRequestError("archived must be a boolean");
+    }
+
     const title = "title" in body ? (body.title as string | null) : undefined;
     const memberId =
       "memberId" in body ? (body.memberId as string | null) : undefined;
 
-    const updated = await threadService.update(c.req.param("id"), {
-      title,
-      memberId,
-    });
-    if (!updated) throw new NotFoundError("thread not found");
+    const id = c.req.param("id");
+    let updated = thread;
+    if (body.archived === true) {
+      const res = await threadService.archive(id);
+      if (res.status === "busy") {
+        throw new ConflictError(
+          "thread has a queued or working message and cannot be archived",
+        );
+      }
+      if (!res.thread) throw new NotFoundError("thread not found");
+      updated = res.thread;
+    } else if (body.archived === false) {
+      const res = await threadService.unarchive(id);
+      if (!res) throw new NotFoundError("thread not found");
+      updated = res;
+    }
+
+    if (
+      title !== undefined ||
+      memberId !== undefined ||
+      !("archived" in body)
+    ) {
+      const res = await threadService.update(id, { title, memberId });
+      if (!res) throw new NotFoundError("thread not found");
+      updated = res;
+    }
     return c.json(withoutActivity(updated), 200);
   });
 

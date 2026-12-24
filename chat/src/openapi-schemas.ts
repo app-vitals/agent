@@ -95,6 +95,11 @@ export const ThreadSchema = z
         'Surface the thread was started through: "console", "mcp", or null.',
       example: "mcp",
     }),
+    archivedAt: z.string().datetime().nullable().optional().openapi({
+      description:
+        "When the thread was archived, or null. Archived threads leave default lists and claim-next; the next message sent into one clears it.",
+      example: null,
+    }),
   })
   .openapi("Thread");
 
