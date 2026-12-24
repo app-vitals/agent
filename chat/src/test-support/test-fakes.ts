@@ -476,6 +476,18 @@ export function fakeMessageService(
       msg.cancelRequestedAt = new Date();
       return msg;
     },
+    async listAuthorSendTimes(authorEmail, since, limit) {
+      return store
+        .filter(
+          (m) =>
+            m.authorEmail === authorEmail &&
+            m.role === "user" &&
+            m.createdAt.getTime() >= since.getTime(),
+        )
+        .map((m) => m.createdAt)
+        .sort((a, b) => b.getTime() - a.getTime())
+        .slice(0, limit);
+    },
   };
   return service;
 }

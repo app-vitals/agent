@@ -109,6 +109,8 @@ model Message {
 
   @@index([threadId, createdAt])
   @@index([claimed, threadId])
+  // Per-person send rate limit (GET /threads/author-sends).
+  @@index([authorEmail, createdAt])
 }
 
 // ─── ClientRequest ────────────────────────────────────────────────────────────

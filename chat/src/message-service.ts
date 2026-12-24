@@ -253,6 +253,17 @@ export interface MessageServiceLike {
    * Returns the updated message, or null if the message is not found.
    */
   requestCancel(id: string): Promise<Message | null>;
+
+  /**
+   * Creation times of the user messages one author wrote at or after `since`,
+   * newest first, at most `limit` of them. Backs the admin chat API's
+   * per-person send rate limit, so the count holds across admin replicas.
+   */
+  listAuthorSendTimes(
+    authorEmail: string,
+    since: Date,
+    limit: number,
+  ): Promise<Date[]>;
 }
 
 export class MessageService implements MessageServiceLike {
@@ -720,6 +731,20 @@ export class MessageService implements MessageServiceLike {
       if (isPrismaNotFound(err)) return null;
       throw err;
     }
+  }
+
+  async listAuthorSendTimes(
+    authorEmail: string,
+    since: Date,
+    limit: number,
+  ): Promise<Date[]> {
+    const rows = await this.prisma.message.findMany({
+      where: { authorEmail, role: "user", createdAt: { gte: since } },
+      orderBy: { createdAt: "desc" },
+      take: limit,
+      select: { createdAt: true },
+    });
+    return rows.map((r) => r.createdAt);
   }
 }
 
