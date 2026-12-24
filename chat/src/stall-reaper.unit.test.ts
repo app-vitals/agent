@@ -85,6 +85,7 @@ function makeMessageServiceSpy(
       };
     },
     requestCancel: async () => null,
+    listAuthorSendTimes: async () => [],
   };
   return { svc, replyCalls };
 }

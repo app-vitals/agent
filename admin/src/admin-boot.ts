@@ -131,6 +131,7 @@ import {
   callerScopeDepsFromServices,
   createCallerScopeResolver,
 } from "./caller-scope.ts";
+import { parseChatApiConfig } from "./chat-api.ts";
 import { parseChatCredentialConfig } from "./chat-credential-config.ts";
 import { HttpChatServiceProvisioningClient } from "./chat-service-provisioning-client.ts";
 import { SystemClock } from "./clock.ts";
@@ -891,6 +892,22 @@ export async function startAdmin(
       templates: {
         templateService,
         callerScopeResolver,
+        sessionSecret,
+        adminApiKeys,
+        isAdminSession: isAdminSessionFn,
+        agentTokenService,
+      },
+      // Admin chat API (/chat-api): chat-scoped key only; answers 503 per
+      // route while the chat service is not configured.
+      chatApi: {
+        ...(chatClient ? { chatClient } : {}),
+        agents: agentService,
+        callerScopeResolver,
+        isAdminEmail: (email) =>
+          isAdminSessionFn({ userId: "chat-api", email, isAdmin: false }),
+        getAccountStatus: async (accountId) =>
+          (await accountService.getById(accountId))?.status ?? null,
+        config: parseChatApiConfig(process.env),
         sessionSecret,
         adminApiKeys,
         isAdminSession: isAdminSessionFn,

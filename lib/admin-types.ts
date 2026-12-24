@@ -7530,6 +7530,919 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/chat-api/agents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Agents the person may chat with
+         * @description Chat key only. Lists every agent the person named in X-Chat-Person-Email may chat with (platform admin: all agents; account owner: their account's agents and memberships; member: their memberships), each with whether sending is allowed and, when not, why (suspended or trial-expired account).
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header: {
+                    /** @description Email of the person the call acts for. Their role is decided from the admin's own data on every request. */
+                    "x-chat-person-email": string;
+                    /** @description Display name stored as the author name of sent messages. */
+                    "x-chat-person-name"?: string;
+                };
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Agents */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatApiAgentList"];
+                    };
+                };
+                /** @description Bad request (the rule is stated) */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatApiError"];
+                    };
+                };
+                /** @description No credentials */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatApiError"];
+                    };
+                };
+                /** @description Not the chat key, or an unknown person, or sending is blocked for the agent's account */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatApiError"];
+                    };
+                };
+                /** @description No such agent, or no access to it (same answer); or no such thread/message on it */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatApiError"];
+                    };
+                };
+                /** @description Chat service not configured */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatApiError"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/chat-api/agents/{agentId}/threads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List an agent's threads
+         * @description Ordered by last activity, newest first. `q` matches titles (case-insensitive), `activitySince` keeps threads active at or after an ISO time, `cursor` is the previous page's nextCursor, `limit` defaults to 20 (max 50). Each thread carries its state (the state of its newest user message), creator, origin, kind (ask threads are flagged) and the console link when configured.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    q?: string;
+                    activitySince?: string;
+                    cursor?: string;
+                    limit?: string;
+                };
+                header: {
+                    /** @description Email of the person the call acts for. Their role is decided from the admin's own data on every request. */
+                    "x-chat-person-email": string;
+                    /** @description Display name stored as the author name of sent messages. */
+                    "x-chat-person-name"?: string;
+                };
+                path: {
+                    agentId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Threads */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatApiThreadList"];
+                    };
+                };
+                /** @description Bad request (the rule is stated) */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatApiError"];
+                    };
+                };
+                /** @description No credentials */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatApiError"];
+                    };
+                };
+                /** @description Not the chat key, or an unknown person, or sending is blocked for the agent's account */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatApiError"];
+                    };
+                };
+                /** @description No such agent, or no access to it (same answer); or no such thread/message on it */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatApiError"];
+                    };
+                };
+                /** @description Chat service not configured */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatApiError"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        /**
+         * Start a thread with its first message
+         * @description One atomic chat-service call: the thread and its first user message both exist or neither does. `title` is required (1 to 80 characters after trimming); `text` is required unless a `file` is sent. `kind` may only be "chat": ask threads cannot be started (400). `clientRequestId` makes the call idempotent for the person (a repeat returns 200 with the original thread and message). Refused with 403 when sending is blocked for the agent's account, 429 over the person's send rate limit.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header: {
+                    /** @description Email of the person the call acts for. Their role is decided from the admin's own data on every request. */
+                    "x-chat-person-email": string;
+                    /** @description Display name stored as the author name of sent messages. */
+                    "x-chat-person-name"?: string;
+                };
+                path: {
+                    agentId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["ChatApiStartBody"];
+                };
+            };
+            responses: {
+                /** @description Repeat of a clientRequestId: the original thread */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatApiStartResponse"];
+                    };
+                };
+                /** @description Started */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatApiStartResponse"];
+                    };
+                };
+                /** @description Bad request (the rule is stated) */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatApiError"];
+                    };
+                };
+                /** @description No credentials */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatApiError"];
+                    };
+                };
+                /** @description Not the chat key, or an unknown person, or sending is blocked for the agent's account */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatApiError"];
+                    };
+                };
+                /** @description No such agent, or no access to it (same answer); or no such thread/message on it */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatApiError"];
+                    };
+                };
+                /** @description clientRequestId already used for another thread */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatApiError"];
+                    };
+                };
+                /** @description Message or file too large (the chat service's answer) */
+                413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatApiError"];
+                    };
+                };
+                /** @description File type not allowed */
+                415: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatApiError"];
+                    };
+                };
+                /** @description Too many messages from this person; retry later */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatApiRateLimited"];
+                    };
+                };
+                /** @description Chat service not configured */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatApiError"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/chat-api/agents/{agentId}/threads/{threadId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read a thread with a page of messages
+         * @description Messages newest first, `limit` default 20 (max 50); pass nextCursor back as `cursor` for older ones. Assistant text has reply markers removed and lists uploaded file names; user messages carry their state. Ask threads are readable.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    cursor?: string;
+                    limit?: string;
+                };
+                header: {
+                    /** @description Email of the person the call acts for. Their role is decided from the admin's own data on every request. */
+                    "x-chat-person-email": string;
+                    /** @description Display name stored as the author name of sent messages. */
+                    "x-chat-person-name"?: string;
+                };
+                path: {
+                    agentId: string;
+                    threadId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Thread and messages */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatApiThreadPage"];
+                    };
+                };
+                /** @description Bad request (the rule is stated) */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatApiError"];
+                    };
+                };
+                /** @description No credentials */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatApiError"];
+                    };
+                };
+                /** @description Not the chat key, or an unknown person, or sending is blocked for the agent's account */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatApiError"];
+                    };
+                };
+                /** @description No such agent, or no access to it (same answer); or no such thread/message on it */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatApiError"];
+                    };
+                };
+                /** @description Chat service not configured */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatApiError"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Rename a thread
+         * @description `title`: 1 to 80 characters after trimming. Refused (403) for ask threads and when sending is blocked for the agent's account.
+         */
+        patch: {
+            parameters: {
+                query?: never;
+                header: {
+                    /** @description Email of the person the call acts for. Their role is decided from the admin's own data on every request. */
+                    "x-chat-person-email": string;
+                    /** @description Display name stored as the author name of sent messages. */
+                    "x-chat-person-name"?: string;
+                };
+                path: {
+                    agentId: string;
+                    threadId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["ChatApiRenameBody"];
+                };
+            };
+            responses: {
+                /** @description Renamed thread */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatApiThreadResponse"];
+                    };
+                };
+                /** @description Bad request (the rule is stated) */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatApiError"];
+                    };
+                };
+                /** @description No credentials */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatApiError"];
+                    };
+                };
+                /** @description Not the chat key, or an unknown person, or sending is blocked for the agent's account */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatApiError"];
+                    };
+                };
+                /** @description No such agent, or no access to it (same answer); or no such thread/message on it */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatApiError"];
+                    };
+                };
+                /** @description Chat service not configured */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatApiError"];
+                    };
+                };
+            };
+        };
+        trace?: never;
+    };
+    "/chat-api/agents/{agentId}/threads/{threadId}/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send a message into a thread
+         * @description `text` is required unless a `file` is sent (`name` plus `text` or `contentBase64`, optional `mimeType`). `clientRequestId` makes the send idempotent for the person (a repeat returns 200 with the original message). Refused with 403 for ask threads and when sending is blocked, 429 over the rate limit; the chat service's 413 (message or file too large) is passed through.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header: {
+                    /** @description Email of the person the call acts for. Their role is decided from the admin's own data on every request. */
+                    "x-chat-person-email": string;
+                    /** @description Display name stored as the author name of sent messages. */
+                    "x-chat-person-name"?: string;
+                };
+                path: {
+                    agentId: string;
+                    threadId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["ChatApiSendBody"];
+                };
+            };
+            responses: {
+                /** @description Repeat of a clientRequestId: the original message */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatApiMessageResponse"];
+                    };
+                };
+                /** @description Sent */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatApiMessageResponse"];
+                    };
+                };
+                /** @description Bad request (the rule is stated) */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatApiError"];
+                    };
+                };
+                /** @description No credentials */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatApiError"];
+                    };
+                };
+                /** @description Not the chat key, or an unknown person, or sending is blocked for the agent's account */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatApiError"];
+                    };
+                };
+                /** @description No such agent, or no access to it (same answer); or no such thread/message on it */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatApiError"];
+                    };
+                };
+                /** @description clientRequestId already used for another thread */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatApiError"];
+                    };
+                };
+                /** @description Message or file too large (the chat service's answer) */
+                413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatApiError"];
+                    };
+                };
+                /** @description File type not allowed */
+                415: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatApiError"];
+                    };
+                };
+                /** @description Too many messages from this person; retry later */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatApiRateLimited"];
+                    };
+                };
+                /** @description Chat service not configured */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatApiError"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/chat-api/agents/{agentId}/threads/{threadId}/messages/{messageId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read one message's state
+         * @description A user message carries its state (queued; working with phase and seconds since the last heartbeat; replied with the reply id; cancelled; stalled; incomplete) and `reply` once answered.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header: {
+                    /** @description Email of the person the call acts for. Their role is decided from the admin's own data on every request. */
+                    "x-chat-person-email": string;
+                    /** @description Display name stored as the author name of sent messages. */
+                    "x-chat-person-name"?: string;
+                };
+                path: {
+                    agentId: string;
+                    threadId: string;
+                    messageId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Message */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatApiMessageResponse"];
+                    };
+                };
+                /** @description Bad request (the rule is stated) */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatApiError"];
+                    };
+                };
+                /** @description No credentials */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatApiError"];
+                    };
+                };
+                /** @description Not the chat key, or an unknown person, or sending is blocked for the agent's account */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatApiError"];
+                    };
+                };
+                /** @description No such agent, or no access to it (same answer); or no such thread/message on it */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatApiError"];
+                    };
+                };
+                /** @description Chat service not configured */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatApiError"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/chat-api/agents/{agentId}/threads/{threadId}/messages/{messageId}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel a running reply
+         * @description Asks the agent to stop replying to a user message; it stops on its next heartbeat. 409 when the message is already answered, 400 for an assistant message, 403 for ask threads and when sending is blocked.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header: {
+                    /** @description Email of the person the call acts for. Their role is decided from the admin's own data on every request. */
+                    "x-chat-person-email": string;
+                    /** @description Display name stored as the author name of sent messages. */
+                    "x-chat-person-name"?: string;
+                };
+                path: {
+                    agentId: string;
+                    threadId: string;
+                    messageId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Cancel requested */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatApiMessageResponse"];
+                    };
+                };
+                /** @description Bad request (the rule is stated) */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatApiError"];
+                    };
+                };
+                /** @description No credentials */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatApiError"];
+                    };
+                };
+                /** @description Not the chat key, or an unknown person, or sending is blocked for the agent's account */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatApiError"];
+                    };
+                };
+                /** @description No such agent, or no access to it (same answer); or no such thread/message on it */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatApiError"];
+                    };
+                };
+                /** @description Already answered */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatApiError"];
+                    };
+                };
+                /** @description Chat service not configured */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatApiError"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/chat-api/agents/{agentId}/threads/{threadId}/messages/{messageId}/attachment": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Fetch an assistant attachment
+         * @description Assistant messages only: a user message's attachment is refused (403) without touching it, because the chat service deletes those bytes once read and the agent would lose the file. 404 when the message has no attachment.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header: {
+                    /** @description Email of the person the call acts for. Their role is decided from the admin's own data on every request. */
+                    "x-chat-person-email": string;
+                    /** @description Display name stored as the author name of sent messages. */
+                    "x-chat-person-name"?: string;
+                };
+                path: {
+                    agentId: string;
+                    threadId: string;
+                    messageId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Attachment bytes */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/octet-stream": string;
+                    };
+                };
+                /** @description Bad request (the rule is stated) */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatApiError"];
+                    };
+                };
+                /** @description No credentials */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatApiError"];
+                    };
+                };
+                /** @description Not the chat key, or an unknown person, or sending is blocked for the agent's account */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatApiError"];
+                    };
+                };
+                /** @description No such agent, or no access to it (same answer); or no such thread/message on it */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatApiError"];
+                    };
+                };
+                /** @description Chat service not configured */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatApiError"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -10000,6 +10913,181 @@ export interface components {
         };
         AccountRepoLookupBody: {
             repos: string[];
+        };
+        ChatApiAgentList: {
+            agents: components["schemas"]["ChatApiAgent"][];
+        };
+        ChatApiAgent: {
+            /** @example agent-1 */
+            id: string;
+            /** @example Coding agent */
+            name: string;
+            /** @example account-1 */
+            accountId: string | null;
+            /** @example true */
+            sendAllowed: boolean;
+            /** @example null */
+            sendBlockedReason: string | null;
+        };
+        ChatApiError: {
+            /** @example Agent not found */
+            error: string;
+        };
+        ChatApiThreadList: {
+            threads: components["schemas"]["ChatApiThread"][];
+            /** @example null */
+            nextCursor: string | null;
+        };
+        ChatApiThread: {
+            /** @example thread-1 */
+            id: string;
+            /** @example agent-1 */
+            agentId: string;
+            /** @example Release status */
+            title: string | null;
+            /**
+             * @description "ask" for agent-to-agent ask threads (read-only here).
+             * @example null
+             */
+            kind: string | null;
+            /** @example sam@example.com */
+            createdByEmail: string | null;
+            /** @example mcp */
+            origin: string | null;
+            /** @example 2026-01-01T00:00:00.000Z */
+            createdAt: string;
+            /** @example 2026-01-01T00:05:00.000Z */
+            lastActivityAt: string | null;
+            state: components["schemas"]["ChatApiMessageState"];
+            /**
+             * @description Console thread page; omitted when the admin public base URL is unset.
+             * @example https://admin.example.com/admin/chat/agent-1/threads/thread-1
+             */
+            link?: string;
+        };
+        /** @description State of the newest user message; null when none. */
+        ChatApiMessageState: {
+            /**
+             * @example working
+             * @enum {string}
+             */
+            state: "queued" | "working" | "replied" | "cancelled" | "stalled" | "incomplete";
+            /** @example reading */
+            phase?: string | null;
+            /** @example 4 */
+            secondsSinceHeartbeat?: number | null;
+            /** @example false */
+            cancelRequested?: boolean;
+            /** @example msg-2 */
+            replyId?: string | null;
+            /** @example timeout */
+            errorKind?: string;
+        } | null;
+        ChatApiStartResponse: {
+            thread: components["schemas"]["ChatApiThread"];
+            message: components["schemas"]["ChatApiMessage"];
+        };
+        ChatApiMessage: {
+            /** @example msg-1 */
+            id: string;
+            /** @example thread-1 */
+            threadId: string;
+            /** @example assistant */
+            role: string;
+            /** @example 2026-01-01T00:00:00.000Z */
+            createdAt: string;
+            /** @example sam@example.com */
+            authorEmail: string | null;
+            /** @example Sam Lee */
+            authorName: string | null;
+            /** @example mcp */
+            origin: string | null;
+            /** @example The release is not blocked. */
+            text: string;
+            /**
+             * @example [
+             *       "report.pdf"
+             *     ]
+             */
+            uploadedFiles: string[];
+            /** @example [] */
+            planUrls: string[];
+            attachment: components["schemas"]["ChatApiAttachment"];
+            /** @example msg-0 */
+            inReplyToMessageId: string | null;
+            /** @example null */
+            errorKind: string | null;
+            state?: components["schemas"]["ChatApiMessageState"];
+        };
+        ChatApiAttachment: {
+            /** @example report.pdf */
+            filename: string;
+            /** @example 1024 */
+            size: number | null;
+        } | null;
+        ChatApiRateLimited: {
+            /** @example Too many messages: at most 30 per minute */
+            error: string;
+            /** @example 12 */
+            retryAfterSeconds: number;
+            /** @example 2026-01-01T00:01:00.000Z */
+            retryAt: string;
+        };
+        ChatApiStartBody: {
+            /**
+             * @description Required: 1 to 80 characters after trimming.
+             * @example Release status
+             */
+            title?: string;
+            /** @example Is the release blocked? */
+            text?: string;
+            /** @example 7f3c9a1e-5d2b-4c8a-9e61-0b4d2f7a8c13 */
+            clientRequestId?: string;
+            file?: components["schemas"]["ChatApiFile"];
+            /**
+             * @description Only "chat" (or absent); ask threads cannot be started.
+             * @example chat
+             */
+            kind?: string;
+        };
+        ChatApiFile: {
+            /** @example spec.md */
+            name: string;
+            /** @example # Spec */
+            text?: string;
+            /** @example IyBTcGVj */
+            contentBase64?: string;
+            /** @example text/markdown */
+            mimeType?: string;
+        };
+        ChatApiThreadPage: {
+            thread: components["schemas"]["ChatApiThread"];
+            /** @description Newest first. */
+            messages: components["schemas"]["ChatApiMessage"][];
+            /** @example null */
+            nextCursor: string | null;
+        };
+        ChatApiThreadResponse: {
+            thread: components["schemas"]["ChatApiThread"];
+        };
+        ChatApiRenameBody: {
+            /** @example Release status */
+            title?: string;
+        };
+        ChatApiMessageResponse: {
+            message: components["schemas"]["ChatApiMessage"];
+            reply?: components["schemas"]["ChatApiMessage"] & (Record<string, never> | null);
+            link?: string;
+        };
+        ChatApiSendBody: {
+            /** @example Is the release blocked? */
+            text?: string;
+            /**
+             * @description Idempotency key (1-200 characters) per person: a repeat returns the original message with 200.
+             * @example 7f3c9a1e-5d2b-4c8a-9e61-0b4d2f7a8c13
+             */
+            clientRequestId?: string;
+            file?: components["schemas"]["ChatApiFile"];
         };
     };
     responses: never;

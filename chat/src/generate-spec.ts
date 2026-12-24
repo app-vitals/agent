@@ -107,6 +107,9 @@ const stubMessageService: MessageServiceLike = {
   async requestCancel() {
     return null;
   },
+  async listAuthorSendTimes() {
+    return [];
+  },
 };
 
 // ─── Spec assembly ────────────────────────────────────────────────────────────

@@ -183,6 +183,14 @@ export function buildPlatformAdminSpec(): AdminOpenApiDocument {
       adminApiKeys,
       agentTokenService: { validate: async () => null },
     },
+    chatApi: {
+      agents: {} as never,
+      callerScopeResolver: async () => ({ kind: "all" }),
+      isAdminEmail: () => false,
+      sessionSecret: SESSION_SECRET,
+      adminApiKeys,
+      agentTokenService: { validate: async () => null },
+    },
   });
 
   const docInfo = {

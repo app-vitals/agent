@@ -102,11 +102,7 @@ export interface ThreadStats {
 }
 
 /** Optional file attachment carried alongside a created message. */
-interface MessageAttachment {
-  filename: string;
-  size: number;
-  bytes: Uint8Array;
-}
+type MessageAttachment = ChatMessageAttachment;
 
 export interface ListThreadsResult {
   threads: ChatThread[];
@@ -176,6 +172,46 @@ interface UpdateThreadOptions {
   title?: string;
 }
 
+/** Input of {@link HttpChatClient.sendUserMessage}. */
+export interface SendUserMessageOptions {
+  threadId: string;
+  body: string;
+  authorship?: ChatMessageAuthorship;
+  /** Idempotency key (1-200 chars), scoped to the sender by the chat service. */
+  clientRequestId?: string;
+  attachment?: ChatMessageAttachment;
+}
+
+export interface SendUserMessageResult {
+  message: ChatMessage;
+  /** True when a repeated clientRequestId returned the original (200). */
+  replayed: boolean;
+}
+
+/** A file sent inline with a message. */
+export interface ChatMessageAttachment {
+  filename: string;
+  size: number;
+  bytes: Uint8Array;
+}
+
+/** Input of {@link HttpChatClient.startThreadAndSend}. */
+export interface StartThreadAndSendOptions {
+  agentId: string;
+  title?: string;
+  body: string;
+  authorship?: ChatMessageAuthorship;
+  clientRequestId?: string;
+  attachment?: ChatMessageAttachment;
+}
+
+export interface StartThreadAndSendResult {
+  thread: ChatThread;
+  message: ChatMessage;
+  /** True when a repeated clientRequestId returned the original (200). */
+  replayed: boolean;
+}
+
 // ─── Interface ────────────────────────────────────────────────────────────────
 
 export interface ChatClient {
@@ -222,6 +258,48 @@ export interface ChatClient {
     threadId: string,
     messageId: string,
   ): Promise<{ bytes: Uint8Array; filename: string } | null>;
+
+  /** One message of a thread, or null when it does not exist there. */
+  getMessage?(threadId: string, messageId: string): Promise<ChatMessage | null>;
+
+  /**
+   * Ask the agent working a message to stop (stamps cancelRequestedAt).
+   * Returns the updated message, or null when it does not exist there.
+   */
+  cancelMessage?(
+    threadId: string,
+    messageId: string,
+  ): Promise<ChatMessage | null>;
+
+  /** Send a user message, optionally idempotent by clientRequestId. */
+  sendUserMessage?(
+    opts: SendUserMessageOptions,
+  ): Promise<SendUserMessageResult>;
+
+  /** Create a thread and its first user message in one chat-service call. */
+  startThreadAndSend?(
+    opts: StartThreadAndSendOptions,
+  ): Promise<StartThreadAndSendResult>;
+
+  /**
+   * Creation times (ISO) of one author's user messages since `since`, newest
+   * first, at most `limit`. Null when the chat service predates the route.
+   */
+  listAuthorSendTimes?(
+    authorEmail: string,
+    since: Date,
+    limit: number,
+  ): Promise<string[] | null>;
+
+  /**
+   * Messages strictly newer than `after`, oldest first (one page of `limit`).
+   * Used to find the reply to a message that is not on the page in hand.
+   */
+  listMessagesAfter?(
+    threadId: string,
+    after: ChatMessage,
+    limit: number,
+  ): Promise<ChatMessage[]>;
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -331,6 +409,57 @@ export class MessageTooLongError extends Error {
     super(message);
     this.name = "MessageTooLongError";
   }
+}
+
+/** Thrown when the chat service answers 409 (a client request id reused on another thread). */
+export class ChatConflictError extends Error {
+  constructor(message = "Conflict") {
+    super(message);
+    this.name = "ChatConflictError";
+  }
+}
+
+async function errorDetail(res: Response, fallback: string): Promise<string> {
+  try {
+    const err = (await res.json()) as { error?: unknown };
+    if (typeof err.error === "string" && err.error) return err.error;
+  } catch {
+    // keep the fallback
+  }
+  return fallback;
+}
+
+/**
+ * The chat service's keyset cursor for a message: base64url JSON of its
+ * createdAt and id (chat/src/cursor.ts). Built here only to page strictly
+ * after a message the admin already holds.
+ */
+function messageCursor(m: ChatMessage): string {
+  return Buffer.from(
+    JSON.stringify({ t: new Date(m.createdAt).toISOString(), id: m.id }),
+    "utf-8",
+  ).toString("base64url");
+}
+
+function attachmentPayload(
+  attachment: ChatMessageAttachment | undefined,
+): Record<string, unknown> {
+  if (!attachment) return {};
+  return {
+    attachmentBytes: Buffer.from(attachment.bytes).toString("base64"),
+    attachmentFilename: attachment.filename,
+    attachmentSize: attachment.size,
+  };
+}
+
+function authorshipPayload(
+  authorship: ChatMessageAuthorship | undefined,
+): Record<string, unknown> {
+  const payload: Record<string, unknown> = {};
+  if (authorship?.authorEmail) payload.authorEmail = authorship.authorEmail;
+  if (authorship?.authorName) payload.authorName = authorship.authorName;
+  if (authorship?.origin) payload.origin = authorship.origin;
+  return payload;
 }
 
 export class HttpChatClient implements ChatClient {
@@ -485,17 +614,37 @@ export class HttpChatClient implements ChatClient {
     attachment?: MessageAttachment,
     authorship?: ChatMessageAuthorship,
   ): Promise<ChatMessage> {
-    const payload: Record<string, unknown> = { role, body };
-    if (authorship?.authorEmail) payload.authorEmail = authorship.authorEmail;
-    if (authorship?.authorName) payload.authorName = authorship.authorName;
-    if (authorship?.origin) payload.origin = authorship.origin;
-    if (attachment) {
-      payload.attachmentBytes = Buffer.from(attachment.bytes).toString(
-        "base64",
-      );
-      payload.attachmentFilename = attachment.filename;
-      payload.attachmentSize = attachment.size;
-    }
+    const res = await this.postMessage(threadId, {
+      role,
+      body,
+      ...authorshipPayload(authorship),
+      ...attachmentPayload(attachment),
+    });
+    return res.json() as Promise<ChatMessage>;
+  }
+
+  async sendUserMessage(
+    opts: SendUserMessageOptions,
+  ): Promise<SendUserMessageResult> {
+    const res = await this.postMessage(opts.threadId, {
+      role: "user",
+      body: opts.body,
+      ...authorshipPayload(opts.authorship),
+      ...attachmentPayload(opts.attachment),
+      ...(opts.clientRequestId
+        ? { clientRequestId: opts.clientRequestId }
+        : {}),
+    });
+    return {
+      message: (await res.json()) as ChatMessage,
+      replayed: res.status === 200,
+    };
+  }
+
+  private async postMessage(
+    threadId: string,
+    payload: Record<string, unknown>,
+  ): Promise<Response> {
     const res = await this.fetchFn(
       `${this.baseUrl}/threads/${threadId}/messages`,
       {
@@ -505,21 +654,124 @@ export class HttpChatClient implements ChatClient {
       },
     );
     if (res.status === 413) {
-      let detail = "Message is too long to send.";
-      try {
-        const err = (await res.json()) as { error?: unknown };
-        if (typeof err.error === "string" && err.error) detail = err.error;
-      } catch {
-        // keep the default message
-      }
-      throw new MessageTooLongError(detail);
+      throw new MessageTooLongError(
+        await errorDetail(res, "Message is too long to send."),
+      );
+    }
+    if (res.status === 409) {
+      throw new ChatConflictError(await errorDetail(res, "Conflict"));
     }
     if (!res.ok) {
       throw new Error(
         `chat-service POST /threads/${threadId}/messages failed: ${res.status} ${res.statusText}`,
       );
     }
+    return res;
+  }
+
+  async startThreadAndSend(
+    opts: StartThreadAndSendOptions,
+  ): Promise<StartThreadAndSendResult> {
+    const res = await this.fetchFn(`${this.baseUrl}/threads/start-and-send`, {
+      method: "POST",
+      headers: this.authHeaders(),
+      body: JSON.stringify({
+        agentId: opts.agentId,
+        body: opts.body,
+        ...(opts.title ? { title: opts.title } : {}),
+        ...(opts.clientRequestId
+          ? { clientRequestId: opts.clientRequestId }
+          : {}),
+        ...authorshipPayload(opts.authorship),
+        ...attachmentPayload(opts.attachment),
+      }),
+    });
+    if (res.status === 413) {
+      throw new MessageTooLongError(
+        await errorDetail(res, "Message is too long to send."),
+      );
+    }
+    if (!res.ok) {
+      throw new Error(
+        `chat-service POST /threads/start-and-send failed: ${res.status} ${res.statusText}`,
+      );
+    }
+    const out = (await res.json()) as Omit<
+      StartThreadAndSendResult,
+      "replayed"
+    >;
+    return { ...out, replayed: res.status === 200 };
+  }
+
+  async getMessage(
+    threadId: string,
+    messageId: string,
+  ): Promise<ChatMessage | null> {
+    const res = await this.fetchFn(
+      `${this.baseUrl}/threads/${threadId}/messages/${messageId}`,
+      { headers: this.authHeaders() },
+    );
+    if (res.status === 404) return null;
+    if (!res.ok) {
+      throw new Error(
+        `chat-service GET /threads/${threadId}/messages/${messageId} failed: ${res.status} ${res.statusText}`,
+      );
+    }
     return res.json() as Promise<ChatMessage>;
+  }
+
+  async cancelMessage(
+    threadId: string,
+    messageId: string,
+  ): Promise<ChatMessage | null> {
+    const res = await this.fetchFn(
+      `${this.baseUrl}/threads/${threadId}/messages/${messageId}/cancel`,
+      { method: "POST", headers: this.authHeaders() },
+    );
+    if (res.status === 404) return null;
+    if (!res.ok) {
+      throw new Error(
+        `chat-service POST /threads/${threadId}/messages/${messageId}/cancel failed: ${res.status} ${res.statusText}`,
+      );
+    }
+    return res.json() as Promise<ChatMessage>;
+  }
+
+  async listAuthorSendTimes(
+    authorEmail: string,
+    since: Date,
+    limit: number,
+  ): Promise<string[] | null> {
+    const params = new URLSearchParams({
+      authorEmail,
+      since: since.toISOString(),
+      limit: String(limit),
+    });
+    const res = await this.fetchFn(
+      `${this.baseUrl}/threads/author-sends?${params}`,
+      { headers: this.authHeaders() },
+    );
+    // An older chat service has no such route: /threads/:id answers 404.
+    if (res.status === 404) return null;
+    if (!res.ok) {
+      throw new Error(
+        `chat-service GET /threads/author-sends failed: ${res.status} ${res.statusText}`,
+      );
+    }
+    return ((await res.json()) as { sentAt: string[] }).sentAt;
+  }
+
+  async listMessagesAfter(
+    threadId: string,
+    after: ChatMessage,
+    limit: number,
+  ): Promise<ChatMessage[]> {
+    const result = await this.listMessages(threadId, {
+      order: "asc",
+      after: messageCursor(after),
+      limit,
+    });
+    return result.messages;
   }
 
   async getThreadStats(threadId: string): Promise<ThreadStats> {
