@@ -23,6 +23,12 @@ export interface ChatThread {
   askDepth?: number | null;
   createdAt: string;
   updatedAt: string;
+  /**
+   * Time of the newest message. Optional: the chat service only returns it
+   * for list calls that use the activity parameters (order/q/activitySince/
+   * cursor), and older services never do.
+   */
+  lastActivityAt?: string | null;
 }
 
 export interface MessageTokens {
@@ -80,6 +86,8 @@ export interface ListThreadsResult {
   total: number;
   limit: number;
   offset: number;
+  /** Present only when the call used order=activity; null on the last page. */
+  nextCursor?: string | null;
 }
 
 interface ListMessagesResult {
@@ -87,16 +95,32 @@ interface ListMessagesResult {
   total: number;
   limit: number;
   offset: number;
+  /** Present only when order/before/after was used; null when exhausted. */
+  nextCursor?: string | null;
 }
 
 export interface ListThreadsOptions {
   limit?: number;
   offset?: number;
+  /** "activity" sorts by lastActivityAt desc and enables `cursor` paging. */
+  order?: "updated" | "activity";
+  /** Case-insensitive title substring, matched in the chat service. */
+  q?: string;
+  /** ISO time; only threads with lastActivityAt at or after it. */
+  activitySince?: string;
+  /** nextCursor from a previous order=activity page. */
+  cursor?: string;
 }
 
 interface ListMessagesOptions {
   limit?: number;
   offset?: number;
+  /** Sort direction on createdAt (service default "asc"). */
+  order?: "asc" | "desc";
+  /** Cursor: only messages strictly older than it. */
+  before?: string;
+  /** Cursor: only messages strictly newer than it. */
+  after?: string;
   /**
    * Return only messages ordered *after* the message with this id. Applied as
    * a read-side filter over the full ordered result (the chat service itself
@@ -246,6 +270,10 @@ export class HttpChatClient implements ChatClient {
     if (agentId) params.set("agentId", agentId);
     if (opts?.limit !== undefined) params.set("limit", String(opts.limit));
     if (opts?.offset !== undefined) params.set("offset", String(opts.offset));
+    if (opts?.order) params.set("order", opts.order);
+    if (opts?.q) params.set("q", opts.q);
+    if (opts?.activitySince) params.set("activitySince", opts.activitySince);
+    if (opts?.cursor) params.set("cursor", opts.cursor);
     const qs = params.size > 0 ? `?${params}` : "";
     const res = await this.fetchFn(`${this.baseUrl}/threads${qs}`, {
       headers: this.authHeaders(),
@@ -332,6 +360,9 @@ export class HttpChatClient implements ChatClient {
     const params = new URLSearchParams();
     if (opts?.limit !== undefined) params.set("limit", String(opts.limit));
     if (opts?.offset !== undefined) params.set("offset", String(opts.offset));
+    if (opts?.order) params.set("order", opts.order);
+    if (opts?.before) params.set("before", opts.before);
+    if (opts?.after) params.set("after", opts.after);
     const qs = params.size > 0 ? `?${params}` : "";
     const res = await this.fetchFn(
       `${this.baseUrl}/threads/${threadId}/messages${qs}`,

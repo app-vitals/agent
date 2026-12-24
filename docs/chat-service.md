@@ -71,10 +71,24 @@ Three Prisma models, defined in `chat/prisma/schema.prisma` and owned exclusivel
 | `askDepth` | `Int?` | When `kind: "ask"`, the ask depth (nesting level). Admin-only, create-time-only, immutable. |
 | `createdAt` | `DateTime` | |
 | `updatedAt` | `DateTime` | Bumped on `PATCH /threads/:id` |
+| `lastActivityAt` | `DateTime?` | Time of the newest message. Set in the same transaction as every message create and reply (never on heartbeat) by raw SQL, so `updatedAt` does not move. The migration only adds the column and copies `updatedAt`; `main.ts` runs an idempotent backfill at boot (`thread-activity-backfill.ts`) that sets it to the newest message time; during a rolling deploy, old pods keep creating messages without the bump after this pod's backfill, so the next restart (or any later boot) reconciles those threads. Null for new threads with no messages. Returned only by list calls that use the activity parameters below. |
 
 `kind`, `askFromAgentId` and `askDepth` are set only by the admin service when it creates an ask thread (`POST /agents/{id}/ask`, flag-gated); they are read-only to chat clients, which cannot set or change them through the thread routes.
 
-Indexes: `[agentId, updatedAt desc]` (list-by-agent ordering), `[memberId]`.
+Indexes: `[agentId, updatedAt desc]` (list-by-agent ordering), `[agentId, lastActivityAt desc]` (activity ordering), `[memberId]`.
+
+#### Listing by activity
+
+`GET /threads` accepts, in addition to `limit`/`offset`/`agentId`/`memberId`:
+
+- `order=activity`: sort by `lastActivityAt` desc (threads without one last), ties by id desc. The default order is unchanged (`updatedAt` desc, offset paging).
+- `q`: case-insensitive title substring, matched in the database (so it finds threads outside the newest page).
+- `activitySince`: ISO time; only threads with `lastActivityAt` at or after it.
+- `cursor`: the `nextCursor` of the previous `order=activity` page. It is opaque base64url of the last row's `(lastActivityAt, id)`, a keyset position, so paging is not shifted by activity landing between pages: a thread that is bumped after it was returned is not returned again, and one bumped before it is reached is returned at most once. `offset` is ignored with a cursor; a cursor without `order=activity`, or a malformed one, is a 400.
+
+A response gains `nextCursor` (null on the last page) only for `order=activity`, and each thread gains `lastActivityAt` only on calls using these parameters; calls without them return the same body as before.
+
+`GET /threads/:id/messages` likewise accepts `order=desc` (newest first), and `before` / `after` cursors (the `nextCursor` of a previous page) selecting messages strictly older / newer than the cursor, keyed on `(createdAt, id)`. `nextCursor` appears only when one of these is used. Paging backwards: `order=desc`, then `before=<nextCursor>` until `nextCursor` is null.
 
 ### Message
 

@@ -6,6 +6,7 @@
 
 import { PROGRESS_PHASES } from "@app-vitals/agent-lib/progress-phases";
 import type { Prisma } from "../../prisma/client/client.ts";
+import { decodeCursor, encodeCursor } from "../cursor.ts";
 import { BadRequestError } from "../errors.ts";
 import type { Message, MessageServiceLike } from "../message-service.ts";
 import type {
@@ -113,6 +114,7 @@ export function fakeThreadService(
         askDepth: data.askDepth ?? null,
         createdAt: new Date(),
         updatedAt: new Date(),
+        lastActivityAt: null,
       };
       store.push(thread);
       return thread;
@@ -126,11 +128,51 @@ export function fakeThreadService(
         results = results.filter((t) => t.agentId === filter.agentId);
       if (filter.memberId !== undefined)
         results = results.filter((t) => t.memberId === filter.memberId);
-      const offset = filter.offset ?? 0;
-      const limit = filter.limit ?? 50;
+      if (filter.q)
+        results = results.filter((t) =>
+          (t.title ?? "")
+            .toLowerCase()
+            .includes((filter.q ?? "").toLowerCase()),
+        );
+      const since = filter.activitySince;
+      if (since !== undefined)
+        results = results.filter(
+          (t) => t.lastActivityAt !== null && t.lastActivityAt >= since,
+        );
+      const limit = Math.min(filter.limit ?? 50, 200);
+      if (filter.order !== "activity") {
+        if (filter.cursor !== undefined)
+          throw new BadRequestError("cursor requires order=activity");
+        const offset = filter.offset ?? 0;
+        return {
+          threads: results.slice(offset, offset + limit),
+          total: results.length,
+        };
+      }
+      // lastActivityAt desc (nulls last), id desc — mirrors ThreadService.
+      const key = (t: Thread) => t.lastActivityAt?.getTime() ?? -Infinity;
+      const sorted = [...results].sort(
+        (a, b) => key(b) - key(a) || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0),
+      );
+      let page = sorted;
+      if (filter.cursor !== undefined) {
+        const c = decodeCursor(filter.cursor);
+        const ck = c.at?.getTime() ?? -Infinity;
+        page = sorted.filter(
+          (t) => key(t) < ck || (key(t) === ck && t.id < c.id),
+        );
+      } else {
+        page = sorted.slice(filter.offset ?? 0);
+      }
+      const threads = page.slice(0, limit);
+      const last = threads[threads.length - 1];
       return {
-        threads: results.slice(offset, offset + limit),
+        threads,
         total: results.length,
+        nextCursor:
+          page.length > limit && last
+            ? encodeCursor(last.lastActivityAt, last.id)
+            : null,
       };
     },
     async update(id, data) {
@@ -210,11 +252,40 @@ export function fakeMessageService(
     },
     async list(threadId, filter = {}) {
       const results = store.filter((m) => m.threadId === threadId);
-      const offset = filter.offset ?? 0;
-      const limit = filter.limit ?? 50;
+      const limit = Math.min(filter.limit ?? 50, 200);
+      const keyset =
+        filter.order !== undefined ||
+        filter.before !== undefined ||
+        filter.after !== undefined;
+      if (!keyset) {
+        const offset = filter.offset ?? 0;
+        return {
+          messages: results.slice(offset, offset + limit),
+          total: results.length,
+        };
+      }
+      // Fake ids are insertion-ordered, so insertion order is (createdAt, id).
+      const pos = (id: string) => results.findIndex((m) => m.id === id);
+      let lo = 0;
+      let hi = results.length;
+      if (filter.before !== undefined)
+        hi = Math.min(hi, pos(decodeCursor(filter.before).id));
+      if (filter.after !== undefined)
+        lo = Math.max(lo, pos(decodeCursor(filter.after).id) + 1);
+      const window = results.slice(lo, Math.max(lo, hi));
+      const ordered = filter.order === "desc" ? [...window].reverse() : window;
+      const cursored =
+        filter.before !== undefined || filter.after !== undefined;
+      const page = cursored ? ordered : ordered.slice(filter.offset ?? 0);
+      const messages = page.slice(0, limit);
+      const last = messages[messages.length - 1];
       return {
-        messages: results.slice(offset, offset + limit),
+        messages,
         total: results.length,
+        nextCursor:
+          page.length > limit && last
+            ? encodeCursor(last.createdAt, last.id)
+            : null,
       };
     },
     async update(id, data) {

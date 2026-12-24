@@ -80,6 +80,11 @@ export const ThreadSchema = z
       .string()
       .datetime()
       .openapi({ example: "2026-01-06T12:00:00.000Z" }),
+    lastActivityAt: z.string().datetime().nullable().optional().openapi({
+      description:
+        "Time of the newest message; only present in `order=activity` list responses.",
+      example: "2026-01-06T12:00:00.000Z",
+    }),
   })
   .openapi("Thread");
 

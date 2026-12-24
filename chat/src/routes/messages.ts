@@ -92,6 +92,15 @@ const MessageIdParamSchema = z.object({
 const MessageListQuerySchema = z.object({
   limit: z.string().optional().openapi({ example: "50" }),
   offset: z.string().optional().openapi({ example: "0" }),
+  order: z.enum(["asc", "desc"]).optional().openapi({ example: "desc" }),
+  before: z
+    .string()
+    .optional()
+    .openapi({ example: "eyJ0IjpudWxsLCJpZCI6IngifQ" }),
+  after: z
+    .string()
+    .optional()
+    .openapi({ example: "eyJ0IjpudWxsLCJpZCI6IngifQ" }),
 });
 
 /** Response for GET / (list) */
@@ -101,6 +110,11 @@ const MessageListResponseSchema = z
     total: z.number().int().openapi({ example: 10 }),
     limit: z.number().int().openapi({ example: 50 }),
     offset: z.number().int().openapi({ example: 0 }),
+    nextCursor: z
+      .string()
+      .nullable()
+      .optional()
+      .openapi({ example: "eyJ0IjpudWxsLCJpZCI6IngifQ" }),
   })
   .openapi("MessageListResponse");
 
@@ -204,7 +218,7 @@ const listRoute = createRoute({
   tags: ["messages"],
   summary: "List messages in a thread",
   description:
-    "First resolves the parent thread and applies the same agent-scope check as the thread routes — 404 if the thread doesn't exist, 403 if an agent token doesn't own it. `limit` defaults to 50 (capped at 200), `offset` defaults to 0. Returns messages ordered by `createdAt` ascending.",
+    "First resolves the parent thread and applies the same agent-scope check as the thread routes — 404 if the thread doesn't exist, 403 if an agent token doesn't own it. `limit` defaults to 50 (capped at 200), `offset` defaults to 0. Returns messages ordered by `createdAt` ascending. `order=desc` returns newest first; `before` / `after` take an opaque cursor (a message list `nextCursor`) and return only messages strictly older / newer than it, so a client can page backwards to the first message. When any of `order`, `before` or `after` is used the response gains `nextCursor` (the cursor of the last returned message, null when nothing more remains in that direction) and `offset` is ignored with a cursor. Without them the response is unchanged.",
   request: {
     query: MessageListQuerySchema,
   },
@@ -480,14 +494,25 @@ export function createMessagesRoutes(
     const limit = parseIntParam(c.req.query("limit"), 50);
     const offset = parseIntParam(c.req.query("offset"), 0);
 
-    const { messages, total } = await messageService.list(threadId, {
+    const orderRaw = c.req.query("order");
+    if (orderRaw !== undefined && orderRaw !== "asc" && orderRaw !== "desc") {
+      throw new BadRequestError('order must be "asc" or "desc"');
+    }
+    const before = c.req.query("before") || undefined;
+    const after = c.req.query("after") || undefined;
+
+    const { messages, total, nextCursor } = await messageService.list(
+      threadId,
+      { limit, offset, order: orderRaw, before, after },
+    );
+    const body: Record<string, unknown> = {
+      messages: messages.map(toApiMessage),
+      total,
       limit,
       offset,
-    });
-    return c.json(
-      { messages: messages.map(toApiMessage), total, limit, offset },
-      200,
-    );
+    };
+    if (nextCursor !== undefined) body.nextCursor = nextCursor;
+    return c.json(body, 200);
   });
 
   // ─── Create ────────────────────────────────────────────────────────────────

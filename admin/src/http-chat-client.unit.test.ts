@@ -117,3 +117,54 @@ describe("HttpChatClient.createThread ask fields (COS-31.1)", () => {
     expect(bodies).toEqual([{ agentId: "agent-123", title: "t" }]);
   });
 });
+
+describe("HttpChatClient list query parameters", () => {
+  function urlCapturingClient() {
+    const urls: string[] = [];
+    const fetchFn = (async (input: RequestInfo | URL) => {
+      urls.push(String(input));
+      return new Response(
+        JSON.stringify({ threads: [], messages: [], total: 0 }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }) as typeof fetch;
+    return {
+      urls,
+      client: new HttpChatClient("https://chat.example.com", "admin-token", {
+        fetchFn,
+      }),
+    };
+  }
+
+  test("listThreads forwards order, q, activitySince and cursor", async () => {
+    const { client, urls } = urlCapturingClient();
+    await client.listThreads("a1", {
+      order: "activity",
+      q: "deploy",
+      activitySince: "2026-01-01T00:00:00.000Z",
+      cursor: "abc",
+    });
+    const url = new URL(urls[0] as string);
+    expect(url.searchParams.get("order")).toBe("activity");
+    expect(url.searchParams.get("q")).toBe("deploy");
+    expect(url.searchParams.get("activitySince")).toBe(
+      "2026-01-01T00:00:00.000Z",
+    );
+    expect(url.searchParams.get("cursor")).toBe("abc");
+  });
+
+  test("listThreads with no options sends no new parameters", async () => {
+    const { client, urls } = urlCapturingClient();
+    await client.listThreads();
+    expect(urls[0]).toBe("https://chat.example.com/threads");
+  });
+
+  test("listMessages forwards order, before and after", async () => {
+    const { client, urls } = urlCapturingClient();
+    await client.listMessages("t1", { order: "desc", before: "b", after: "a" });
+    const url = new URL(urls[0] as string);
+    expect(url.searchParams.get("order")).toBe("desc");
+    expect(url.searchParams.get("before")).toBe("b");
+    expect(url.searchParams.get("after")).toBe("a");
+  });
+});

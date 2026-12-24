@@ -46,11 +46,17 @@ function makePrismaDouble() {
         return { __op: "create", args } as unknown;
       },
     },
+    // Tagged-template raw query: prepared (not run) like the other ops.
+    $executeRaw: () => {
+      calls.push("bump");
+      return { __op: "bump" } as unknown;
+    },
     $transaction: async (ops: unknown[]) => {
       calls.push("$transaction");
       // Resolve each prepared op to a representative row.
       return ops.map((op) => {
         const tagged = op as { __op: string };
+        if (tagged.__op === "bump") return 1;
         if (tagged.__op === "update") {
           return { ...userMessage, repliedAt: new Date() };
         }
@@ -68,6 +74,19 @@ function makePrismaDouble() {
   return prisma;
 }
 
+describe("MessageService.create — atomicity", () => {
+  it("runs the message insert and the thread activity bump in one $transaction", async () => {
+    const prisma = makePrismaDouble();
+    const svc = new MessageService(prisma as unknown as PrismaClient);
+
+    const message = await svc.create("thread-1", { role: "user", body: "hi" });
+
+    expect(message).toBeDefined();
+    // Both writes are prepared before $transaction runs them together.
+    expect(prisma.calls).toEqual(["create", "bump", "$transaction"]);
+  });
+});
+
 describe("MessageService.reply — atomicity", () => {
   it("executes the user-update and assistant-create as a single $transaction", async () => {
     const prisma = makePrismaDouble();
@@ -84,7 +103,8 @@ describe("MessageService.reply — atomicity", () => {
     expect(prisma.calls).toContain("$transaction");
     // Both writes were prepared before the transaction ran (batched), not run
     // eagerly as separate awaited promises.
-    expect(prisma.calls).toEqual(["update", "create", "$transaction"]);
+    // The thread lastActivityAt bump rides in the same transaction.
+    expect(prisma.calls).toEqual(["update", "create", "bump", "$transaction"]);
   });
 
   it("passes an errorKind through to the created assistant message", async () => {
@@ -105,9 +125,11 @@ describe("MessageService.reply — atomicity", () => {
           return { __op: "create", args };
         },
       },
+      $executeRaw: () => ({ __op: "bump" }),
       $transaction: async (ops: unknown[]) =>
         ops.map((op) => {
           const tagged = op as { __op: string; args?: unknown };
+          if (tagged.__op === "bump") return 1;
           if (tagged.__op === "update")
             return { ...userMessage, repliedAt: new Date() };
           return {
