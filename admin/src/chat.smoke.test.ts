@@ -2613,3 +2613,149 @@ describe("message-too-long (413) surfaced on admin send routes", () => {
     });
   });
 });
+
+describe("chat thread archiving — archived filter and archive/unarchive actions", () => {
+  let sessionCookie: string;
+
+  beforeAll(async () => {
+    sessionCookie = await makeSessionCookie();
+  });
+
+  function recordingClient(calls: unknown[], thread = MOCK_THREAD): ChatClient {
+    return makeMockChatClient({
+      getThread: async () => thread,
+      listThreads: async (_agentId, opts) => {
+        calls.push(opts);
+        return {
+          threads: [thread],
+          total: 60,
+          limit: 50,
+          offset: 0,
+          nextCursor: "cur-2",
+        };
+      },
+      updateThread: async (_id, data) => {
+        calls.push(data);
+        return thread;
+      },
+    });
+  }
+
+  it("the list page shows active threads by default and links the archived filter", async () => {
+    const calls: unknown[] = [];
+    const app = createAdminUIApp(
+      makeBaseDeps({ chatClient: recordingClient(calls) }),
+    );
+    const res = await app.request(`/admin/chat?agentId=${AGENT_ID}`, {
+      headers: { Cookie: `admin_session=${sessionCookie}` },
+    });
+    expect(res.status).toBe(200);
+    expect(calls).toEqual([{ order: "activity", limit: 50 }]);
+    const html = await res.text();
+    expect(html).toContain(
+      `href="/admin/chat?agentId=${AGENT_ID}&amp;archived=1"`,
+    );
+  });
+
+  it("archived=1 lists archived threads only and keeps the filter while paging", async () => {
+    const calls: unknown[] = [];
+    const app = createAdminUIApp(
+      makeBaseDeps({ chatClient: recordingClient(calls) }),
+    );
+    const res = await app.request(
+      `/admin/chat?agentId=${AGENT_ID}&archived=1&q=deploy`,
+      { headers: { Cookie: `admin_session=${sessionCookie}` } },
+    );
+    expect(res.status).toBe(200);
+    expect(calls).toEqual([
+      { order: "activity", limit: 50, q: "deploy", archived: "only" },
+    ]);
+    const html = await res.text();
+    expect(html).toContain(
+      `href="/admin/chat?agentId=${AGENT_ID}&amp;archived=1&amp;q=deploy&amp;cursor=cur-2"`,
+    );
+    expect(html).toContain('name="archived" value="1"');
+    expect(html).toContain(`href="/admin/chat?agentId=${AGENT_ID}"`);
+  });
+
+  it("the thread page offers Archive for an active thread", async () => {
+    const app = createAdminUIApp(
+      makeBaseDeps({ chatClient: recordingClient([]) }),
+    );
+    const res = await app.request(
+      `/admin/chat/${AGENT_ID}/threads/${THREAD_ID}`,
+      { headers: { Cookie: `admin_session=${sessionCookie}` } },
+    );
+    const html = await res.text();
+    expect(html).toContain(
+      `action="/admin/chat/${AGENT_ID}/threads/${THREAD_ID}/archive"`,
+    );
+    expect(html).not.toContain("/unarchive");
+  });
+
+  it("the thread page marks an archived thread and offers Unarchive", async () => {
+    const archived = { ...MOCK_THREAD, archivedAt: "2027-01-01T00:00:00.000Z" };
+    const app = createAdminUIApp(
+      makeBaseDeps({ chatClient: recordingClient([], archived) }),
+    );
+    const res = await app.request(
+      `/admin/chat/${AGENT_ID}/threads/${THREAD_ID}`,
+      { headers: { Cookie: `admin_session=${sessionCookie}` } },
+    );
+    const html = await res.text();
+    expect(html).toContain("chat-thread-archived");
+    expect(html).toContain(
+      `action="/admin/chat/${AGENT_ID}/threads/${THREAD_ID}/unarchive"`,
+    );
+  });
+
+  for (const [action, archived] of [
+    ["archive", true],
+    ["unarchive", false],
+  ] as const) {
+    it(`POST .../${action} sets archived=${archived} and returns to the thread`, async () => {
+      const calls: unknown[] = [];
+      const app = createAdminUIApp(
+        makeBaseDeps({ chatClient: recordingClient(calls) }),
+      );
+      const res = await app.request(
+        `/admin/chat/${AGENT_ID}/threads/${THREAD_ID}/${action}`,
+        {
+          method: "POST",
+          headers: { Cookie: `admin_session=${sessionCookie}` },
+        },
+      );
+      expect(res.status).toBe(302);
+      expect(res.headers.get("location")).toBe(
+        `/admin/chat/${AGENT_ID}/threads/${THREAD_ID}`,
+      );
+      expect(calls).toEqual([{ archived }]);
+    });
+  }
+
+  it("a refused archive (busy thread) still redirects back", async () => {
+    const chatClient = makeMockChatClient({
+      updateThread: async () => {
+        throw new Error("chat-service PATCH failed: 409");
+      },
+    });
+    const app = createAdminUIApp(makeBaseDeps({ chatClient }));
+    const res = await app.request(
+      `/admin/chat/${AGENT_ID}/threads/${THREAD_ID}/archive`,
+      { method: "POST", headers: { Cookie: `admin_session=${sessionCookie}` } },
+    );
+    expect(res.status).toBe(302);
+  });
+
+  it("POST .../archive requires a session", async () => {
+    const app = createAdminUIApp(
+      makeBaseDeps({ chatClient: makeMockChatClient() }),
+    );
+    const res = await app.request(
+      `/admin/chat/${AGENT_ID}/threads/${THREAD_ID}/archive`,
+      { method: "POST" },
+    );
+    expect(res.status).not.toBe(200);
+    expect(res.headers.get("location") ?? "").not.toContain(THREAD_ID);
+  });
+});

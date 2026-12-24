@@ -79,6 +79,18 @@ export const AUDIT_EXEMPT_ROUTES: readonly AuditExemptRoute[] = [
   },
   {
     method: "POST",
+    path: "/admin/chat/:agentId/threads/:threadId/archive",
+    reason:
+      "chat thread archive; user conversation content, not admin configuration",
+  },
+  {
+    method: "POST",
+    path: "/admin/chat/:agentId/threads/:threadId/unarchive",
+    reason:
+      "chat thread unarchive; user conversation content, not admin configuration",
+  },
+  {
+    method: "POST",
     path: "/admin/chat/:agentId/threads/:threadId/messages.json",
     reason:
       "chat message send (JSON); user conversation content, not admin configuration",
