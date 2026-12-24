@@ -22,6 +22,7 @@ import { resolveMaxMessageChars } from "./routes/utils.ts";
 import { StallReaper } from "./stall-reaper.ts";
 import { backfillThreadLastActivity } from "./thread-activity-backfill.ts";
 import { ThreadService } from "./thread-service.ts";
+import { backfillThreadTitles } from "./thread-title-backfill.ts";
 import { ChatTokenService } from "./token-service.ts";
 
 const DEFAULT_PORT = 3000;
@@ -102,6 +103,12 @@ async function startServer(): Promise<void> {
     console.log(`[chat] thread lastActivityAt backfill: ${updated} updated`);
   } catch (err) {
     console.error("[chat] thread lastActivityAt backfill failed:", err);
+  }
+  try {
+    const titled = await backfillThreadTitles(prisma);
+    console.log(`[chat] thread title backfill: ${titled} updated`);
+  } catch (err) {
+    console.error("[chat] thread title backfill failed:", err);
   }
   const tokenService = new ChatTokenService(prisma);
   const threadService = new ThreadService(prisma);
