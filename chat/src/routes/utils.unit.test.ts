@@ -4,7 +4,12 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import { parseIntParam, toApiMessage } from "./utils.ts";
+import {
+  DEFAULT_MAX_MESSAGE_CHARS,
+  parseIntParam,
+  resolveMaxMessageChars,
+  toApiMessage,
+} from "./utils.ts";
 
 describe("parseIntParam", () => {
   it("returns the default when undefined", () => {
@@ -54,5 +59,16 @@ describe("toApiMessage", () => {
     const msg = { id: "m3", attachmentBytes: new Uint8Array([9]) };
     toApiMessage(msg);
     expect(msg.attachmentBytes).toBeDefined();
+  });
+});
+
+describe("resolveMaxMessageChars", () => {
+  it("defaults when unset or not a positive integer", () => {
+    for (const raw of [undefined, "", "abc", "0", "-5", "1.5"]) {
+      expect(resolveMaxMessageChars(raw)).toBe(DEFAULT_MAX_MESSAGE_CHARS);
+    }
+  });
+  it("uses a positive integer", () => {
+    expect(resolveMaxMessageChars("1200")).toBe(1200);
   });
 });

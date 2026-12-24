@@ -14,20 +14,27 @@
  * Admin token: full access; can filter by ?agentId or ?memberId.
  */
 
-import { OpenAPIHono, createRoute, z } from "@hono/zod-openapi";
+import { readJson } from "@app-vitals/agent-lib/http";
+import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import type { ChatAuthEnv } from "../auth.ts";
 import { BadRequestError, ForbiddenError, NotFoundError } from "../errors.ts";
 import type { MessageServiceLike } from "../message-service.ts";
 import {
   ClaimNextResponseSchema,
   ErrorSchema,
+  MessageSchema,
   ThreadSchema,
   ThreadStatsSchema,
 } from "../openapi-schemas.ts";
 import type { ThreadServiceLike } from "../thread-service.ts";
 import {
+  assertBodyWithinCap,
+  DEFAULT_MAX_MESSAGE_CHARS,
+  MESSAGE_AUTHOR_FIELDS,
   parseIntParam,
   readAuthorship,
+  readClientRequestId,
+  requestAuthor,
   THREAD_CREATOR_FIELDS,
   toApiMessage,
 } from "./utils.ts";
@@ -152,6 +159,80 @@ const createThreadRoute = createRoute({
     403: {
       description:
         "Forbidden — agent token may only create threads for itself, and may not set kind/askFromAgentId/askDepth/createdByEmail/origin",
+      content: { "application/json": { schema: ErrorSchema } },
+    },
+  },
+});
+
+const StartAndSendBodySchema = z
+  .object({
+    agentId: z.string().openapi({ example: "agent-id-123" }),
+    body: z.string().openapi({ example: "How do I deploy this?" }),
+    memberId: z.string().optional().openapi({ example: "member-id-123" }),
+    title: z.string().optional().openapi({ example: "Deployment question" }),
+    clientRequestId: z.string().optional().openapi({
+      description:
+        "Idempotency key (1-200 characters), scoped to the sender. A repeat returns the original thread and message with 200 and creates nothing.",
+      example: "7f3c9a1e-5d2b-4c8a-9e61-0b4d2f7a8c13",
+    }),
+    authorEmail: z.string().optional().openapi({
+      description:
+        "Admin-only: email of the person sending; also recorded as the thread creator.",
+      example: "sam@example.com",
+    }),
+    authorName: z.string().optional().openapi({
+      description: "Admin-only: display name of the person sending.",
+      example: "Sam Lee",
+    }),
+    origin: z.enum(["console", "mcp"]).optional().openapi({
+      description:
+        "Admin-only: the surface the thread and message came through.",
+      example: "mcp",
+    }),
+  })
+  .openapi("StartAndSendBody");
+
+const StartAndSendResponseSchema = z
+  .object({ thread: ThreadSchema, message: MessageSchema })
+  .openapi("StartAndSendResponse");
+
+const startAndSendRoute = createRoute({
+  method: "post",
+  path: "/start-and-send",
+  tags: ["threads"],
+  summary: "Start a thread and send its first message",
+  description:
+    "Creates the thread and its first user message in one transaction: either both exist or neither does. `agentId` and `body` are required (400). Agent tokens may only use their own agentId (403) and may not set `authorEmail`, `authorName` or `origin` (403); an admin token's `authorEmail` is also recorded as the thread's `createdByEmail`. `body` over `CHAT_MAX_MESSAGE_CHARS` characters (default 50000) returns 413 and creates nothing. An optional `clientRequestId` makes the call idempotent per sender: a repeat returns 200 with the original thread and message and creates no second thread, even when sent concurrently; the same id from another sender is a separate send. Returns 201 with `{ thread, message }`.",
+  security: [{ bearerAuth: [] }],
+  request: {
+    body: {
+      content: { "application/json": { schema: StartAndSendBodySchema } },
+    },
+  },
+  responses: {
+    200: {
+      description: "Original thread and message of a repeated clientRequestId",
+      content: {
+        "application/json": { schema: StartAndSendResponseSchema },
+      },
+    },
+    201: {
+      description: "Created thread and first message",
+      content: {
+        "application/json": { schema: StartAndSendResponseSchema },
+      },
+    },
+    400: {
+      description: "Bad request — agentId and body are required",
+      content: { "application/json": { schema: ErrorSchema } },
+    },
+    403: {
+      description:
+        "Forbidden — agent token may only use its own agentId and may not set authorship fields",
+      content: { "application/json": { schema: ErrorSchema } },
+    },
+    413: {
+      description: "Body exceeds the message size limit",
       content: { "application/json": { schema: ErrorSchema } },
     },
   },
@@ -309,8 +390,69 @@ const deleteThreadRoute = createRoute({
 export function createThreadsRoutes(
   threadService: ThreadServiceLike,
   messageService?: MessageServiceLike,
+  maxMessageChars: number = DEFAULT_MAX_MESSAGE_CHARS,
 ): OpenAPIHono<ChatAuthEnv> {
   const app = new OpenAPIHono<ChatAuthEnv>();
+
+  // ─── Start and send ────────────────────────────────────────────────────────
+  // Static path, registered before the /:id routes.
+  if (messageService) {
+    // biome-ignore lint/suspicious/noExplicitAny: service returns Prisma types; JSON serialization handles Date→string correctly at runtime
+    app.openapi(startAndSendRoute, async (c): Promise<any> => {
+      const callerAgentId = c.get("agentId");
+      const body = await readJson(c);
+
+      const agentId =
+        typeof body.agentId === "string" ? body.agentId : undefined;
+      if (!agentId) throw new BadRequestError("agentId is required");
+      if (callerAgentId !== null && callerAgentId !== agentId) {
+        throw new ForbiddenError(
+          "agent token may only create threads for its own agentId",
+        );
+      }
+      const messageBody = typeof body.body === "string" ? body.body : undefined;
+      if (messageBody === undefined)
+        throw new BadRequestError("body is required");
+      assertBodyWithinCap(messageBody, maxMessageChars);
+      const clientRequestId = readClientRequestId(body);
+      const authorship = readAuthorship(
+        body,
+        MESSAGE_AUTHOR_FIELDS,
+        callerAgentId,
+      );
+
+      const result = await messageService.startThreadAndSend({
+        thread: {
+          agentId,
+          memberId:
+            typeof body.memberId === "string" ? body.memberId : undefined,
+          title: typeof body.title === "string" ? body.title : undefined,
+          createdByEmail: authorship.authorEmail,
+          origin: authorship.origin,
+        },
+        message: {
+          body: messageBody,
+          authorEmail: authorship.authorEmail,
+          authorName: authorship.authorName,
+          origin: authorship.origin,
+        },
+        clientRequest:
+          clientRequestId === undefined
+            ? undefined
+            : {
+                author: requestAuthor(callerAgentId, authorship.authorEmail),
+                id: clientRequestId,
+              },
+      });
+      return c.json(
+        {
+          thread: withoutActivity(result.thread),
+          message: toApiMessage(result.message),
+        },
+        result.replayed ? 200 : 201,
+      );
+    });
+  }
 
   // ─── Claim next (queue API) ────────────────────────────────────────────────
   // Static path registered before every /:id route so "claim-next" is never

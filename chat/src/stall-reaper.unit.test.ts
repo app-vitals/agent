@@ -53,6 +53,12 @@ function makeMessageServiceSpy(
 ) {
   const replyCalls: ReplyCall[] = [];
   const svc: MessageServiceLike = {
+    createOnce: async () => {
+      throw new Error("not implemented");
+    },
+    startThreadAndSend: async () => {
+      throw new Error("not implemented");
+    },
     create: async () => {
       throw new Error("not implemented");
     },

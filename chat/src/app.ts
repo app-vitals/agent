@@ -25,6 +25,7 @@ import type { MessageServiceLike } from "./message-service.ts";
 import { createMessagesRoutes } from "./routes/messages.ts";
 import { createThreadsRoutes } from "./routes/threads.ts";
 import { createTokensRoutes } from "./routes/tokens.ts";
+import { DEFAULT_MAX_MESSAGE_CHARS } from "./routes/utils.ts";
 import type { ThreadServiceLike } from "./thread-service.ts";
 import type { ChatTokenServiceLike } from "./token-service.ts";
 
@@ -40,10 +41,16 @@ interface ChatServiceDeps {
    * chat/src/reply-notifier.ts.
    */
   replyNotifier?: (event: ReplyNotificationEvent) => Promise<void>;
+  /**
+   * Cap on a message body in characters (CHAT_MAX_MESSAGE_CHARS); a longer
+   * body is refused 413. Defaults to DEFAULT_MAX_MESSAGE_CHARS.
+   */
+  maxMessageChars?: number;
 }
 
 export function createChatServiceApp(deps: ChatServiceDeps): Hono<ChatAuthEnv> {
   const app = new Hono<ChatAuthEnv>();
+  const maxMessageChars = deps.maxMessageChars ?? DEFAULT_MAX_MESSAGE_CHARS;
 
   // Map typed errors to responses; everything else is a 500.
   app.onError((err, c) => {
@@ -76,7 +83,11 @@ export function createChatServiceApp(deps: ChatServiceDeps): Hono<ChatAuthEnv> {
   app.route("/tokens", createTokensRoutes(deps.tokenService));
   app.route(
     "/threads",
-    createThreadsRoutes(deps.threadService, deps.messageService),
+    createThreadsRoutes(
+      deps.threadService,
+      deps.messageService,
+      maxMessageChars,
+    ),
   );
   app.route(
     "/threads/:threadId/messages",
@@ -84,6 +95,7 @@ export function createChatServiceApp(deps: ChatServiceDeps): Hono<ChatAuthEnv> {
       deps.threadService,
       deps.messageService,
       deps.replyNotifier,
+      maxMessageChars,
     ),
   );
 
