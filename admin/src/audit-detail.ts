@@ -83,6 +83,11 @@ export interface AuditDetail {
   kind?: string;
   /** Member the event concerns: an email address or a membership id. */
   member?: string;
+  /**
+   * Surface a chat write came through (`mcp` for the admin chat API, where
+   * `member` names the acting person).
+   */
+  origin?: string;
   /** Token label (free text; dropped when it looks secret-bearing). */
   label?: string;
   /** Allowlisted non-secret settings and their new scalar values. */
@@ -183,6 +188,9 @@ export function sanitizeAuditDetail(input: unknown): AuditDetail {
       else dropped.push(key);
     } else if (key === "member") {
       if (typeof value === "string" && isSafeMember(value)) out.member = value;
+      else dropped.push(key);
+    } else if (key === "origin") {
+      if (typeof value === "string" && isSafeIdent(value)) out.origin = value;
       else dropped.push(key);
     } else if (key === "label") {
       if (typeof value === "string" && isSafeChangedText(value))

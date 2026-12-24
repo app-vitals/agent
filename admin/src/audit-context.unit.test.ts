@@ -122,6 +122,12 @@ describe("resolveAuditActor", () => {
     ).toBe("platform-ops");
     expect(
       resolveAuditActor({
+        caller: { name: "mcp", scope: "chat" },
+        scope: { kind: "chat" },
+      }),
+    ).toEqual({ kind: "chat", name: "mcp", email: null, scope: "chat" });
+    expect(
+      resolveAuditActor({
         caller: { name: "ag1", scope: "ag1" },
         scope: { kind: "agent" },
       }),
