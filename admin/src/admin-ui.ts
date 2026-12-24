@@ -125,6 +125,7 @@ import {
   type AgentOption,
   type AgentSection,
   agentSectionPath,
+  chatRetryBodies,
   deriveAgentSetupSteps,
   isAgentSection,
   type NewAgentTemplateItem,
@@ -263,6 +264,7 @@ import {
   type ChatMessageAuthorship,
   type ChatThread,
   filterSince,
+  listMessagePage,
   MessageTooLongError,
   toPolledMessage,
 } from "./http-chat-client.ts";
@@ -339,6 +341,9 @@ import {
 } from "./timezone-resolver.ts";
 import { resolveMintKind } from "./tools-token-policy.ts";
 import type { UserPrefsService } from "./user-prefs.ts";
+
+/** Threads per page in the console chat lists (list page and sidebar). */
+const CHAT_THREAD_PAGE_SIZE = 50;
 
 export interface AdminUIEnvVariables {
   userEmail: string;
@@ -6937,28 +6942,36 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       );
     }
 
+    const cursor = c.req.query("cursor") || undefined;
     let threads: ChatThread[] = [];
+    let nextCursor: string | null = null;
     if (selectedAgentId) {
       try {
-        // Activity order so each thread carries lastActivityAt for the list.
+        // Activity order (lastActivityAt for the list), server-side search
+        // over all of the agent's threads and cursor paging beyond a page.
         const result = await chatClient.listThreads(selectedAgentId, {
           order: "activity",
+          limit: CHAT_THREAD_PAGE_SIZE,
+          ...(q ? { q } : {}),
+          ...(cursor ? { cursor } : {}),
         });
         threads = result.threads;
-        // Server-side filter by search query
-        if (q) {
-          const lowerQ = q.toLowerCase();
-          threads = threads.filter((t) =>
-            (t.title ?? "").toLowerCase().includes(lowerQ),
-          );
-        }
+        nextCursor = result.nextCursor ?? null;
       } catch {
         threads = [];
       }
     }
 
     return html(
-      renderChatPage(agents, selectedAgentId, threads, c.var.userEmail, q),
+      renderChatPage(
+        agents,
+        selectedAgentId,
+        threads,
+        c.var.userEmail,
+        q,
+        undefined,
+        { cursor, nextCursor },
+      ),
     );
   });
 
@@ -6994,13 +7007,23 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       );
     }
 
+    // Sidebar list: same server-side search and paging as /admin/chat.
+    const threadsQuery = c.req.query("q") || undefined;
+    const threadsCursor = c.req.query("cursor") || undefined;
+
     try {
-      const [thread, messagesResult, threadListResult, statsResult] =
+      const [thread, messagePage, threadListResult, statsResult] =
         await Promise.all([
           chatClient.getThread(threadId),
-          chatClient.listMessages(threadId),
+          // Newest page first; older pages load on demand via messages.json.
+          listMessagePage(chatClient, threadId),
           chatClient
-            .listThreads(agentId, { order: "activity" })
+            .listThreads(agentId, {
+              order: "activity",
+              limit: CHAT_THREAD_PAGE_SIZE,
+              ...(threadsQuery ? { q: threadsQuery } : {}),
+              ...(threadsCursor ? { cursor: threadsCursor } : {}),
+            })
             .catch(() => null),
           chatClient.getThreadStats(threadId).catch(() => null),
         ]);
@@ -7009,11 +7032,21 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         renderChatThreadPage(
           agentId,
           thread,
-          messagesResult.messages,
+          messagePage.messages,
           threadList,
           c.var.userEmail,
           statsResult,
-          { stallWarnAfterMs, pushEnabled, vapidPublicKey },
+          {
+            stallWarnAfterMs,
+            pushEnabled,
+            vapidPublicKey,
+            olderMessagesCursor: messagePage.olderCursor,
+            threadsQuery,
+            threadsPaging: {
+              cursor: threadsCursor,
+              nextCursor: threadListResult?.nextCursor ?? null,
+            },
+          },
         ),
       );
     } catch {
@@ -7458,28 +7491,28 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       const threadId = c.req.param("threadId");
       // ?since=<messageId> → incremental poll: only messages after that id.
       const since = c.req.query("since") || undefined;
+      // ?before=<cursor> → "load older": the page before the oldest loaded.
+      const before = c.req.query("before") || undefined;
 
       if (!chatClient) {
         return c.json({ messages: [] });
       }
 
       try {
-        const result = await chatClient.listMessages(threadId);
-        // Track retryBody (CFB-2.4) over the FULL ordered list — not the
+        // The newest page (or the page before `before`), oldest first. The
+        // poll reads this window, so a thread over one page still sees new
+        // messages and every unanswered message's status.
+        const page = await listMessagePage(chatClient, threadId, { before });
+        // Track retryBody (CFB-2.4) over the whole page — not the
         // ?since-filtered slice — so a retry button on a polled-in error
         // reply still resolves to its originating user message even when
         // that user message was delivered in an earlier poll response.
-        const retryBodyByMessageId = new Map<string, string | null>();
-        let lastUserBody: string | null = null;
-        for (const m of result.messages) {
-          retryBodyByMessageId.set(m.id, lastUserBody);
-          if (m.role === "user") lastUserBody = m.body;
-        }
-        // ?since filtering is applied here at the admin (server) layer over the
-        // full ordered list, so it works regardless of the chat client impl.
+        const retryBodyByMessageId = chatRetryBodies(page.messages);
+        // ?since filtering is applied here at the admin (server) layer over
+        // the chronological page; an id outside the page re-syncs the page.
         const ordered = since
-          ? filterSince(result.messages, since)
-          : result.messages;
+          ? filterSince(page.messages, since)
+          : page.messages;
         // Emit an explicit field set rather than spreading the upstream
         // message: the chat service once leaked its raw `attachmentBytes`
         // column here, which JSON-expanded a few MB of audio into ~36 MB per
@@ -7496,7 +7529,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
             ),
           }),
         );
-        return c.json({ messages });
+        return c.json({ messages, nextCursor: page.olderCursor });
       } catch {
         return c.json({ messages: [] });
       }

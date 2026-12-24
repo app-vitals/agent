@@ -6,10 +6,14 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import {
+  CHAT_MESSAGE_PAGE_SIZE,
+  type ChatClient,
   type ChatMessage,
   filterSince,
   HttpChatClient,
+  listMessagePage,
   MessageTooLongError,
+  NoopChatClient,
   toPolledMessage,
 } from "./http-chat-client.ts";
 
@@ -84,6 +88,82 @@ describe("filterSince (CFB-2.3 incremental ?since polling)", () => {
       "c",
       "d",
     ]);
+  });
+});
+
+describe("filterSince over a newest-first list", () => {
+  const newestFirst = [msg("d"), msg("c"), msg("b"), msg("a")];
+
+  test("returns only the messages newer than the given id", () => {
+    expect(filterSince(newestFirst, "b", "desc").map((m) => m.id)).toEqual([
+      "d",
+      "c",
+    ]);
+  });
+
+  test("returns the full list when the since id is not loaded (re-sync)", () => {
+    expect(filterSince(newestFirst, "zzz", "desc")).toHaveLength(4);
+  });
+});
+
+describe("listMessagePage", () => {
+  function clientReturning(
+    result: Awaited<ReturnType<ChatClient["listMessages"]>>,
+    calls: unknown[],
+  ): ChatClient {
+    const base = new NoopChatClient();
+    base.listMessages = async (_threadId, opts) => {
+      calls.push(opts);
+      return result;
+    };
+    return base;
+  }
+
+  test("asks for the newest page and returns it oldest first with the older cursor", async () => {
+    const calls: unknown[] = [];
+    const client = clientReturning(
+      {
+        messages: [msg("c"), msg("b")],
+        total: 3,
+        limit: 2,
+        offset: 0,
+        nextCursor: "cur-b",
+      },
+      calls,
+    );
+    const page = await listMessagePage(client, "t", { limit: 2 });
+    expect(calls).toEqual([{ order: "desc", limit: 2 }]);
+    expect(page.messages.map((m) => m.id)).toEqual(["b", "c"]);
+    expect(page.olderCursor).toBe("cur-b");
+  });
+
+  test("passes the before cursor and reports the first page as exhausted", async () => {
+    const calls: unknown[] = [];
+    const client = clientReturning(
+      {
+        messages: [msg("a")],
+        total: 3,
+        limit: 50,
+        offset: 0,
+        nextCursor: null,
+      },
+      calls,
+    );
+    const page = await listMessagePage(client, "t", { before: "cur-b" });
+    expect(calls).toEqual([
+      { order: "desc", limit: CHAT_MESSAGE_PAGE_SIZE, before: "cur-b" },
+    ]);
+    expect(page.olderCursor).toBeNull();
+  });
+
+  test("a service without keyset paging keeps its oldest-first list as-is", async () => {
+    const client = clientReturning(
+      { messages: [msg("a"), msg("b")], total: 2, limit: 50, offset: 0 },
+      [],
+    );
+    const page = await listMessagePage(client, "t");
+    expect(page.messages.map((m) => m.id)).toEqual(["a", "b"]);
+    expect(page.olderCursor).toBeNull();
   });
 });
 
