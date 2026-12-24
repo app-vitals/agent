@@ -75,6 +75,11 @@ interface World {
   threads: ChatThread[];
   messages: ChatMessage[];
   sendTimes: string[];
+  /** Whose send times `sendTimes` are; other people have none. */
+  sendTimesEmail: string;
+  sendTimeQueries: { authorEmail: string; since: string; limit: number }[];
+  threadListOpts: unknown[];
+  messageListOpts: { threadId: string; opts: unknown }[];
   calls: string[];
   sendError?: Error;
 }
@@ -140,6 +145,10 @@ function freshWorld(): World {
       msg({ id: "a1", threadId: "ask-1" }),
     ],
     sendTimes: [],
+    sendTimesEmail: OWNER,
+    sendTimeQueries: [],
+    threadListOpts: [],
+    messageListOpts: [],
     calls: [],
   };
 }
@@ -178,8 +187,9 @@ function fakeChat(): ChatClient {
   };
   const replays = new Map<string, ChatMessage>();
   return {
-    listThreads: async (agentId) => {
+    listThreads: async (agentId, opts) => {
       world.calls.push("listThreads");
+      world.threadListOpts.push(opts);
       const threads = world.threads.filter((t) => t.agentId === agentId);
       return {
         threads,
@@ -207,6 +217,7 @@ function fakeChat(): ChatClient {
       throw new Error("no delete through the chat API");
     },
     listMessages: async (threadId, opts) => {
+      world.messageListOpts.push({ threadId, opts });
       const all = world.messages
         .filter((m) => m.threadId === threadId)
         .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
@@ -284,7 +295,14 @@ function fakeChat(): ChatClient {
       );
       return { thread, message, replayed: false };
     },
-    listAuthorSendTimes: async () => world.sendTimes,
+    listAuthorSendTimes: async (authorEmail, since, limit) => {
+      world.sendTimeQueries.push({
+        authorEmail,
+        since: since.toISOString(),
+        limit,
+      });
+      return authorEmail === world.sendTimesEmail ? world.sendTimes : [];
+    },
     listMessagesAfter: async (threadId, after, limit) =>
       world.messages
         .filter(
@@ -841,6 +859,28 @@ describe("sending", () => {
     expect(world.messages.filter((m) => m.id.startsWith("new-"))).toEqual([]);
   });
 
+  it("queries the acting person's sends in the last minute, up to the limit", async () => {
+    expect((await call("POST", SEND, { body: { text: "hi" } })).status).toBe(
+      201,
+    );
+    expect(world.sendTimeQueries).toEqual([
+      { authorEmail: OWNER, since: "2026-01-01T00:02:00.000Z", limit: 3 },
+    ]);
+  });
+
+  it("another person's sends do not count against the acting person", async () => {
+    world.sendTimesEmail = OTHER_OWNER;
+    world.sendTimes = [
+      "2026-01-01T00:02:50.000Z",
+      "2026-01-01T00:02:30.000Z",
+      "2026-01-01T00:02:10.000Z",
+    ];
+    expect((await call("POST", SEND, { body: { text: "hi" } })).status).toBe(
+      201,
+    );
+    expect(world.sendTimeQueries.map((q) => q.authorEmail)).toEqual([OWNER]);
+  });
+
   it("sends below the limit", async () => {
     world.sendTimes = ["2026-01-01T00:02:50.000Z", "2026-01-01T00:02:30.000Z"];
     expect((await call("POST", SEND, { body: { text: "hi" } })).status).toBe(
@@ -888,6 +928,44 @@ describe("reading", () => {
     expect(out.threads.find((t) => t.id === "thread-1")?.state?.state).toBe(
       "working",
     );
+  });
+
+  it("thread list passes q, activitySince and cursor through", async () => {
+    const res = await call(
+      "GET",
+      "/chat-api/agents/agent-1/threads?q=rel&activitySince=2026-01-01T00:00:00Z&cursor=c1",
+    );
+    expect(res.status).toBe(200);
+    expect(world.threadListOpts).toEqual([
+      {
+        order: "activity",
+        limit: 20,
+        q: "rel",
+        activitySince: "2026-01-01T00:00:00Z",
+        cursor: "c1",
+      },
+    ]);
+  });
+
+  it("thread list refuses an unparseable activitySince with 400", async () => {
+    const res = await call(
+      "GET",
+      "/chat-api/agents/agent-1/threads?activitySince=nope",
+    );
+    expect(res.status).toBe(400);
+    expect(world.threadListOpts).toEqual([]);
+  });
+
+  it("thread page sends the cursor as before", async () => {
+    const res = await call(
+      "GET",
+      "/chat-api/agents/agent-1/threads/thread-1?cursor=c2",
+    );
+    expect(res.status).toBe(200);
+    expect(world.messageListOpts[0]).toEqual({
+      threadId: "thread-1",
+      opts: { order: "desc", limit: 20, before: "c2" },
+    });
   });
 
   it("omits the console link when the base URL is unset", async () => {
