@@ -86,6 +86,22 @@ describe("chat reply files", () => {
     expect(sent.body).toBe("Here");
   });
 
+  it("posts the original text for an upload-only reply that attaches nothing", async () => {
+    const text = `[upload:${outside}]`;
+    const sent = await replyFor(text);
+    expect(sent.attachmentBytes).toBeUndefined();
+    expect(sent.body).toBe(text);
+  });
+
+  it("attaches the first qualifying file when an earlier named file is rejected", async () => {
+    const sent = await replyFor(
+      `Here [upload:${outside}] [upload:out/two.txt]`,
+    );
+    expect(sent.attachmentFilename).toBe("two.txt");
+    expect(Buffer.from(sent.attachmentBytes).toString()).toBe("two");
+    expect(sent.body).toBe("Here");
+  });
+
   it("refuses a symlink that escapes the workspace", async () => {
     await symlink(outside, join(ws, "link.txt"));
     expect(await loadReplyFile(ws, "link.txt")).toBeNull();
