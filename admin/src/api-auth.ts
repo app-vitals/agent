@@ -119,6 +119,28 @@ export function extractAgentId(path: string): string | null {
 export const PLATFORM_READ_SCOPE: string = "platform.read";
 export const PLATFORM_OPS_SCOPE: string = "platform.ops";
 
+// ─── Chat scope ───────────────────────────────────────────────────────────────
+
+/**
+ * Admin API key scope usable only on the chat API (chat-api.ts): a
+ * `name:token:chat` key. No colon, like the platform scopes. It is checked
+ * before the unknown-scope-as-agent-id branch, so it never names an agent.
+ */
+export const CHAT_SCOPE: string = "chat";
+
+/** Mount prefix of the chat API; outside /agents/** so no agent check applies. */
+export const CHAT_API_PREFIX: string = "/chat-api";
+
+/** True for the chat API prefix and anything below it. */
+export function isChatApiPath(path: string): boolean {
+  return path === CHAT_API_PREFIX || path.startsWith(`${CHAT_API_PREFIX}/`);
+}
+
+/** True for a `chat`-scoped bearer key caller. */
+export function isChatCaller(c: ScopeReader): boolean {
+  return (c.get("scope") as AdminScope | undefined)?.kind === "chat";
+}
+
 export interface PlatformOpsRoute {
   method: string;
   /** Path template; `{name}` matches exactly one segment. */
@@ -292,6 +314,7 @@ export function requireScope(c: RequireScopeOptions, need: "ops"): void {
  * scope === "*" → admin (bypasses all per-agent scope checks)
  * scope === "<agentId>" → scoped to a single agent
  * scope === "platform.read" | "platform.ops" → platform reader / operator
+ * scope === "chat" → chat API only (see CHAT_SCOPE)
  */
 export interface AdminApiKey {
   name: string;
@@ -381,6 +404,7 @@ export interface CreateAdminAuthMiddlewareOptions {
  * (a) a valid session cookie (JWT in admin_session cookie), OR
  * (b) a valid bearer token — checked in this order:
  *     1. Matches a SHIPWRIGHT_ADMIN_API_KEYS env key with scope=* → isAdmin, bypass
+ *        (scope=chat → chat API routes only; platform.read/ops → platform rules)
  *     2. Matches a SHIPWRIGHT_ADMIN_API_KEYS env key with scope=<agentId> → enforce agentId
  *     3. Validates via agentTokenService.validate() (DB token path)
  *
@@ -455,6 +479,17 @@ export function createAdminAuthMiddleware(
             c.set("isAdmin", true);
             c.set("caller", { name: envKey.name, scope: "*" });
             c.set("scope", { kind: "admin" });
+            return next();
+          }
+          if (envKey.scope === CHAT_SCOPE) {
+            // Chat key: the chat API only. Identity is set before the deny so
+            // a 403 is attributable (audit).
+            c.set("isAdmin", false);
+            c.set("caller", { name: envKey.name, scope: envKey.scope });
+            c.set("scope", { kind: "chat" });
+            if (!isChatApiPath(c.req.path)) {
+              return c.json({ error: "Forbidden" }, 403);
+            }
             return next();
           }
           if (
