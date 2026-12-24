@@ -280,6 +280,14 @@ export function toPolledMessage<Extra extends Record<string, unknown>>(
 
 // ─── Http implementation ──────────────────────────────────────────────────────
 
+/** Thrown when the chat service refuses a message body over its length cap (413). */
+export class MessageTooLongError extends Error {
+  constructor(message = "Message is too long to send.") {
+    super(message);
+    this.name = "MessageTooLongError";
+  }
+}
+
 export class HttpChatClient implements ChatClient {
   private readonly fetchFn: typeof fetch;
 
@@ -448,6 +456,16 @@ export class HttpChatClient implements ChatClient {
         body: JSON.stringify(payload),
       },
     );
+    if (res.status === 413) {
+      let detail = "Message is too long to send.";
+      try {
+        const err = (await res.json()) as { error?: unknown };
+        if (typeof err.error === "string" && err.error) detail = err.error;
+      } catch {
+        // keep the default message
+      }
+      throw new MessageTooLongError(detail);
+    }
     if (!res.ok) {
       throw new Error(
         `chat-service POST /threads/${threadId}/messages failed: ${res.status} ${res.statusText}`,

@@ -25,6 +25,7 @@ import type {
   ChatThread,
   ThreadStats,
 } from "./http-chat-client.ts";
+import { MessageTooLongError } from "./http-chat-client.ts";
 import type { PushService } from "./push-service.ts";
 
 // ─── Constants ────────────────────────────────────────────────────────────────
@@ -2331,5 +2332,73 @@ describe("chat access gaps closed", () => {
       { headers: { Cookie: `admin_session=${cookie}` } },
     );
     expect(res.status).toBe(403);
+  });
+});
+
+describe("message-too-long (413) surfaced on admin send routes", () => {
+  let sessionCookie: string;
+  beforeAll(async () => {
+    sessionCookie = await makeSessionCookie();
+  });
+  const tooLong = () =>
+    makeMockChatClient({
+      createMessage: async () => {
+        throw new MessageTooLongError("body exceeds 50000 characters");
+      },
+    });
+
+  it("upload route returns 413 with the error", async () => {
+    const app = createAdminUIApp(makeBaseDeps({ chatClient: tooLong() }));
+    const res = await app.request(
+      `/admin/chat/${AGENT_ID}/threads/${THREAD_ID}/messages/upload`,
+      {
+        method: "POST",
+        headers: {
+          Cookie: `admin_session=${sessionCookie}`,
+          "Content-Type": "application/x-www-form-urlencoded",
+        },
+        body: "body=hello",
+      },
+    );
+    expect(res.status).toBe(413);
+    expect(await res.json()).toEqual({
+      error: "body exceeds 50000 characters",
+    });
+  });
+
+  it("form route returns 413 instead of silently redirecting", async () => {
+    const app = createAdminUIApp(makeBaseDeps({ chatClient: tooLong() }));
+    const res = await app.request(
+      `/admin/chat/${AGENT_ID}/threads/${THREAD_ID}/messages`,
+      {
+        method: "POST",
+        headers: {
+          Cookie: `admin_session=${sessionCookie}`,
+          "Content-Type": "application/x-www-form-urlencoded",
+        },
+        body: "body=hello",
+      },
+    );
+    expect(res.status).toBe(413);
+  });
+
+  it("messages.json route returns 413 with the error", async () => {
+    const app = createAdminUIApp(makeBaseDeps({ chatClient: tooLong() }));
+    const res = await app.request(
+      `/admin/chat/${AGENT_ID}/threads/${THREAD_ID}/messages.json`,
+      {
+        method: "POST",
+        headers: {
+          Cookie: `admin_session=${sessionCookie}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ body: "hello" }),
+      },
+    );
+    expect(res.status).toBe(413);
+    expect(await res.json()).toEqual({
+      message: null,
+      error: "body exceeds 50000 characters",
+    });
   });
 });
