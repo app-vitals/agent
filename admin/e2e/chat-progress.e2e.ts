@@ -204,3 +204,61 @@ test.describe("GET /admin/chat/:agentId/threads/:threadId — CFB-2.3 live progr
     await expect(live).toHaveClass(/chat-stall-indicator/, { timeout: 5000 });
   });
 });
+
+// ─── Feature 7 — per-message status ──────────────────────────────────────────
+
+test.describe("per-message status for several unanswered messages", () => {
+  const TWO_PENDING = "thread-e2e-two-pending";
+
+  async function reply(messageId: string, body: string): Promise<void> {
+    const res = await fetch(`${BASE_URL}/__e2e/chat/reply`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ messageId, body }),
+    });
+    expect(res.ok).toBe(true);
+  }
+
+  test("two unanswered messages show two statuses and each clears on its own reply", async ({
+    page,
+    context,
+  }) => {
+    await fetch(`${BASE_URL}/__e2e/chat/reset`, { method: "POST" });
+    const token = await mintSession();
+    await context.addCookies([
+      {
+        name: SESSION_COOKIE,
+        value: token,
+        domain: "localhost",
+        path: "/",
+        httpOnly: true,
+        sameSite: "Lax",
+      },
+    ]);
+    await page.goto(
+      `${BASE_URL}/admin/chat/${AGENT_ID}/threads/${TWO_PENDING}`,
+    );
+
+    const statuses = page.locator(".chat-message-status");
+    const statusA = page.locator('[data-status-for="msg-pending-a"]');
+    const statusB = page.locator('[data-status-for="msg-pending-b"]');
+    await expect(statuses).toHaveCount(2);
+    await expect(statusA).toHaveText("Reading files…");
+    await expect(statusB).toHaveText("Waiting for reply…");
+    await expect(page.locator("#live-status-bubble")).toBeVisible();
+
+    // Answer the OLDER message first: its reply lands below the newer one.
+    await reply("msg-pending-a", "Answer to the first question");
+    await expect(statusA).toHaveCount(0, { timeout: 8000 });
+    await expect(statusB).toBeVisible();
+    await expect(page.locator("#messages-container")).toContainText(
+      "Answer to the first question",
+    );
+    // The newer message is still pending, so the live status stays.
+    await expect(page.locator("#live-status-bubble")).toBeVisible();
+
+    await reply("msg-pending-b", "Answer to the second question");
+    await expect(statuses).toHaveCount(0, { timeout: 8000 });
+    await expect(page.locator("#live-status-bubble")).toHaveCount(0);
+  });
+});

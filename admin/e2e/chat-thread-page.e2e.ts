@@ -442,3 +442,146 @@ test.describe("GET /admin/chat/:agentId/threads/:threadId — CFB-3.2 mobile dra
     expect(composerBottom).toBeLessThanOrEqual(viewportHeight + 1);
   });
 });
+
+// ─── Feature 7 — newest-first messages, load older, retry, sidebar ───────────
+
+async function openThread(
+  page: Page,
+  context: BrowserContext,
+  path: string,
+): Promise<void> {
+  const token = await mintSession();
+  await context.addCookies([
+    {
+      name: SESSION_COOKIE,
+      value: token,
+      domain: "localhost",
+      path: "/",
+      httpOnly: true,
+      sameSite: "Lax",
+    },
+  ]);
+  await page.goto(`${BASE_URL}${path}`);
+}
+
+test.describe("GET /admin/chat/:agentId/threads/:threadId — newest first and paging", () => {
+  test("a 120-message thread opens on the newest and 'load older' reaches the first", async ({
+    page,
+    context,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await openThread(
+      page,
+      context,
+      `/admin/chat/${AGENT_ID}/threads/thread-e2e-long`,
+    );
+    const bubbles = page.locator("#messages-container [data-message-id]");
+    await expect(bubbles).toHaveCount(50);
+    await expect(bubbles.last()).toHaveAttribute(
+      "data-message-id",
+      "msg-long-119",
+    );
+    await expect(
+      page.getByText("Long thread question 1", { exact: true }),
+    ).toHaveCount(0);
+
+    const loadOlder = page.locator("#load-older-btn");
+    await loadOlder.click();
+    await expect(bubbles).toHaveCount(100);
+    await loadOlder.click();
+    await expect(bubbles).toHaveCount(120);
+    await expect(loadOlder).toHaveCount(0);
+    await expect(bubbles.first()).toHaveAttribute(
+      "data-message-id",
+      "msg-long-0",
+    );
+    await expect(bubbles.last()).toHaveAttribute(
+      "data-message-id",
+      "msg-long-119",
+    );
+    // Chronological order is kept across the inserted pages.
+    const ids = await bubbles.evaluateAll((els) =>
+      els.map((el) =>
+        Number(el.getAttribute("data-message-id")?.split("-")[2]),
+      ),
+    );
+    expect(ids).toEqual(Array.from({ length: 120 }, (_, i) => i));
+  });
+
+  test("retry in a thread over 50 messages resends the text its reply answered", async ({
+    page,
+    context,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await openThread(
+      page,
+      context,
+      `/admin/chat/${AGENT_ID}/threads/thread-e2e-long`,
+    );
+    const retry = page.locator(
+      '[data-message-id="msg-long-119"] .chat-retry-btn',
+    );
+    await expect(retry).toHaveAttribute(
+      "data-retry-body",
+      "Retry me: question A",
+    );
+    const upload = page.waitForRequest(
+      (r) => r.url().includes("/messages/upload") && r.method() === "POST",
+    );
+    await retry.click();
+    const body = (await upload).postData() ?? "";
+    expect(body).toContain("Retry me: question A");
+    expect(body).not.toContain("Question B");
+  });
+
+  test("an MCP-started thread opens with every message and reply, author and origin", async ({
+    page,
+    context,
+  }) => {
+    await openThread(
+      page,
+      context,
+      `/admin/chat/${AGENT_ID}/threads/thread-e2e-mcp`,
+    );
+    await expect(page.locator(".page-title")).toContainText(
+      "Release check started over MCP",
+    );
+    const bubbles = page.locator("#messages-container [data-message-id]");
+    await expect(bubbles).toHaveCount(2);
+    await expect(bubbles.nth(0)).toContainText("Is the release blocked?");
+    await expect(bubbles.nth(0).locator(".chat-bubble-author")).toContainText(
+      "Sam Example",
+    );
+    await expect(bubbles.nth(0).locator(".chat-origin-marker")).toHaveText(
+      "via MCP",
+    );
+    await expect(bubbles.nth(1)).toContainText(
+      "No, the release is not blocked.",
+    );
+    await expect(page.locator("#load-older-btn")).toHaveCount(0);
+  });
+
+  test("the sidebar pages beyond 50 threads and searches on the server", async ({
+    page,
+    context,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    const path = "/admin/chat/agent-e2e-bulk/threads/thread-bulk-01";
+    await openThread(page, context, path);
+    const links = page.locator(".chat-thread-sidebar .thread-pane-link");
+    await expect(links).toHaveCount(50);
+    await page.locator(".chat-thread-sidebar .chat-thread-pager-older").click();
+    await expect(page).toHaveURL(/\/threads\/thread-bulk-01\?cursor=/);
+    await expect(links.last()).toContainText("Bulk thread 60");
+
+    await openThread(page, context, path);
+    await page
+      .locator('.chat-sidebar-search input[name="q"]')
+      .fill("thread 60");
+    await page.locator(".chat-sidebar-search button").click();
+    await expect(links).toHaveCount(1);
+    await expect(links.first()).toContainText("Bulk thread 60");
+    // The open conversation stays the same thread.
+    await expect(page).toHaveURL(/\/threads\/thread-bulk-01\?q=thread\+60$/);
+  });
+});

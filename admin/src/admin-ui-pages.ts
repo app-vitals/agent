@@ -3950,8 +3950,84 @@ export function renderChatMessageBubble(
         ${errorBadge}
         ${tokenBadge}
         <div style="font-size:11px;color:var(--vos-text-faint);margin-top:6px">${escapeHtml(new Date(m.createdAt).toLocaleString())}</div>
+        ${isUser && !m.repliedAt ? renderChatMessageStatus(m) : ""}
       </div>
     </div>`;
+}
+
+/**
+ * Labels of the per-message status shown under each unanswered user message.
+ * Serialized into the inline JS so the poll's copy cannot drift.
+ */
+const CHAT_MESSAGE_STATUS_LABELS = {
+  waiting: "Waiting for reply…",
+  working: "Working…",
+  cancelling: "Cancelling…",
+};
+const CHAT_MESSAGE_STATUS_CLASS = "chat-message-status";
+
+/**
+ * Status of one unanswered user message: cancelling once a cancel was
+ * requested, the agent's current milestone (or "Working…") once claimed,
+ * otherwise waiting. The inline JS mirrors this in pendingStatusLabel().
+ */
+function chatMessageStatusLabel(m: ChatMessage): string {
+  if (m.cancelRequestedAt) return CHAT_MESSAGE_STATUS_LABELS.cancelling;
+  if (m.claimedBy || m.claimed) {
+    const phase = m.progressPhase as keyof typeof PROGRESS_LABELS | null;
+    return (
+      (phase && PROGRESS_LABELS[phase]) || CHAT_MESSAGE_STATUS_LABELS.working
+    );
+  }
+  return CHAT_MESSAGE_STATUS_LABELS.waiting;
+}
+
+function renderChatMessageStatus(m: ChatMessage): string {
+  return `<div class="${CHAT_MESSAGE_STATUS_CLASS}" data-status-for="${escapeHtml(m.id)}" role="status" style="font-size:11px;color:var(--vos-text-muted);font-style:italic;margin-top:4px">${escapeHtml(chatMessageStatusLabel(m))}</div>`;
+}
+
+/**
+ * Retry text for every message in a loaded page (CFB-2.4), keyed by message
+ * id: the body of the user message a reply answers. A reply that records
+ * `inReplyToMessageId` resolves to exactly that message, so with several
+ * unanswered messages each Retry resends its own text; when the answered
+ * message is outside the loaded page the entry is null (no Retry button)
+ * rather than a neighbour's text. Replies without the link (older chat
+ * services) fall back to the most recent preceding user message.
+ */
+export function chatRetryBodies(
+  messages: ChatMessage[],
+): Map<string, string | null> {
+  const userBodies = new Map<string, string>();
+  for (const m of messages) {
+    if (m.role === "user") userBodies.set(m.id, m.body);
+  }
+  const out = new Map<string, string | null>();
+  let lastUserBody: string | null = null;
+  for (const m of messages) {
+    out.set(
+      m.id,
+      m.inReplyToMessageId
+        ? (userBodies.get(m.inReplyToMessageId) ?? null)
+        : lastUserBody,
+    );
+    if (m.role === "user") lastUserBody = m.body;
+  }
+  return out;
+}
+
+/**
+ * The newest unanswered user message in a loaded page — the one the live
+ * status bubble (elapsed ticker, stall state) tracks. Not only the last
+ * message: with two unanswered messages, the newer one may still be pending
+ * after a reply to the older one landed below it.
+ */
+function newestPendingUserMessage(messages: ChatMessage[]): ChatMessage | null {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (m.role === "user" && !m.repliedAt) return m;
+  }
+  return null;
 }
 
 /**
@@ -3985,6 +4061,44 @@ function renderThreadLinkMeta(t: ChatThread): string {
   }
   if (parts.length === 0) return "";
   return `<span class="${THREAD_LINK_META_CLASS}" style="display:block;font-size:11px;color:var(--vos-text-faint);margin-top:2px">${escapeHtml(parts.join(" · "))}</span>`;
+}
+
+/**
+ * Paging state of a chat thread list (list page and thread-page sidebar):
+ * `cursor` is the page being shown (absent on the newest page), `nextCursor`
+ * the chat service's cursor for the next older page (null/absent on the last).
+ */
+export interface ChatThreadListPaging {
+  cursor?: string;
+  nextCursor?: string | null;
+}
+
+/**
+ * "Newest threads" / "Older threads" links under a thread list. `baseHref` is
+ * the page URL with its fixed query (e.g. `/admin/chat?agentId=a`); the search
+ * term is carried along so paging stays inside the server-side search.
+ */
+function renderThreadListPager(
+  baseHref: string,
+  q: string | undefined,
+  paging: ChatThreadListPaging | undefined,
+): string {
+  if (!paging || (!paging.cursor && !paging.nextCursor)) return "";
+  const sep = baseHref.includes("?") ? "&" : "?";
+  const qPart = q ? `${sep}q=${encodeURIComponent(q)}` : "";
+  const href = (cursor?: string) => {
+    const base = `${baseHref}${qPart}`;
+    if (!cursor) return base;
+    const join = base.includes("?") ? "&" : "?";
+    return `${base}${join}cursor=${encodeURIComponent(cursor)}`;
+  };
+  const newest = paging.cursor
+    ? `<a href="${escapeHtml(href())}" class="btn btn-secondary chat-thread-pager-newest">Newest threads</a>`
+    : "";
+  const older = paging.nextCursor
+    ? `<a href="${escapeHtml(href(paging.nextCursor))}" class="btn btn-secondary chat-thread-pager-older">Older threads</a>`
+    : "";
+  return `<div class="chat-thread-pager" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">${newest}${older}</div>`;
 }
 
 const CHAT_AUTHOR_CLASS = "chat-bubble-author";
@@ -4107,6 +4221,7 @@ export function renderChatPage(
   userName: string,
   q?: string,
   accountFilter?: RenderChatPageOptions,
+  paging?: ChatThreadListPaging,
 ): string {
   const activePath = "/admin/chat";
   const accountId = accountFilter?.accountId;
@@ -4194,6 +4309,11 @@ export function renderChatPage(
           <div class="thread-pane-list">
             ${threadLinks}
           </div>
+          ${renderThreadListPager(
+            `/admin/chat?agentId=${encodeURIComponent(selectedAgentId)}${accountId ? `&accountId=${encodeURIComponent(accountId)}` : ""}`,
+            q,
+            paging,
+          )}
         </div>
         <div style="flex:1">
           <div class="empty-state">Select a thread from the list to view messages.</div>
@@ -4232,6 +4352,15 @@ export interface RenderChatThreadPageOptions {
   // CFB-3.2 page (acceptance criterion 6).
   pushEnabled?: boolean;
   vapidPublicKey?: string;
+  /**
+   * Cursor for the page of messages older than the loaded (newest) page; a
+   * "Load older messages" control is shown when it is set.
+   */
+  olderMessagesCursor?: string | null;
+  /** Server-side search term of the sidebar thread list. */
+  threadsQuery?: string;
+  /** Paging state of the sidebar thread list. */
+  threadsPaging?: ChatThreadListPaging;
 }
 
 /**
@@ -4294,22 +4423,24 @@ export function renderChatThreadPage(
   // it. renderChatMessageBubble is the module-level renderer (hoisted in
   // CFB-2.3) so the same retryBody-aware logic is shared with the
   // messages.json poll route.
-  let lastUserBody: string | null = null;
+  const retryBodies = chatRetryBodies(messages);
   const messageBubbles = messages
-    .map((m) => {
-      const html = renderChatMessageBubble(m, lastUserBody, agentId);
-      if (m.role === "user") lastUserBody = m.body;
-      return html;
-    })
+    .map((m) =>
+      renderChatMessageBubble(m, retryBodies.get(m.id) ?? null, agentId),
+    )
     .join("\n");
 
-  // Server-render the live status bubble when the last user message has no
-  // reply yet — so a full-page reload mid-run shows the elapsed/milestone
+  // Server-render the live status bubble when a user message has no reply
+  // yet — so a full-page reload mid-run shows the elapsed/milestone
   // immediately instead of a 3s-later blank until the first poll ticks in.
-  const lastMsg = messages.length > 0 ? messages[messages.length - 1] : null;
-  const pendingMsg =
-    lastMsg && lastMsg.role === "user" && !lastMsg.repliedAt ? lastMsg : null;
+  const pendingMsg = newestPendingUserMessage(messages);
   const liveStatusBubble = pendingMsg ? renderLiveStatusBubble(pendingMsg) : "";
+
+  // The page opens on the newest messages; older ones load on demand until
+  // the first message is reached (the control is then removed).
+  const loadOlder = opts?.olderMessagesCursor
+    ? `<div id="load-older" class="chat-load-older" style="text-align:center;margin-bottom:12px"><button type="button" id="load-older-btn" class="btn btn-secondary" data-before="${escapeHtml(opts.olderMessagesCursor)}">Load older messages</button></div>`
+    : "";
 
   const emptyState =
     messages.length === 0
@@ -4402,6 +4533,11 @@ export function renderChatThreadPage(
   // Milestone labels, likewise serialized from lib/progress-phases.ts.
   var PROGRESS_LABELS = ${JSON.stringify(PROGRESS_LABELS)};
 
+  // Per-message status of each unanswered user message, mirroring the
+  // server's chatMessageStatusLabel() / renderChatMessageStatus().
+  var STATUS_LABELS = ${JSON.stringify(CHAT_MESSAGE_STATUS_LABELS)};
+  var STATUS_CLASS = ${JSON.stringify(CHAT_MESSAGE_STATUS_CLASS)};
+
   // Stall-warning threshold — 120s in prod; e2e overrides to a tiny value.
   var STALL_WARN_AFTER_MS = ${stallWarnAfterMs};
   // Hard ceiling: 65min, mirrors Shipwright's DEFAULT_CLAIM_TTL_MS
@@ -4489,6 +4625,46 @@ export function renderChatThreadPage(
     var node = tpl.content.firstChild;
     if (node) insertBeforeLiveStatus(node);
     return true;
+  }
+
+  function pendingStatusLabel(m) {
+    if (m.cancelRequestedAt) return STATUS_LABELS.cancelling;
+    if (m.claimedBy || m.claimed) {
+      return (m.progressPhase && PROGRESS_LABELS[m.progressPhase]) || STATUS_LABELS.working;
+    }
+    return STATUS_LABELS.waiting;
+  }
+
+  function findBubble(id) {
+    var bubbles = container.querySelectorAll('[data-message-id]');
+    for (var i = 0; i < bubbles.length; i++) {
+      if (bubbles[i].getAttribute('data-message-id') === id) return bubbles[i];
+    }
+    return null;
+  }
+
+  // Keep one user message's own status in sync with the poll: shown (and
+  // relabelled) while it is unanswered, removed once its reply landed.
+  function syncMessageStatus(m) {
+    if (!m || m.role !== 'user' || !m.id) return;
+    var bubble = findBubble(m.id);
+    if (!bubble) return;
+    var status = bubble.querySelector('.' + STATUS_CLASS);
+    if (m.repliedAt) {
+      if (status && status.parentNode) status.parentNode.removeChild(status);
+      return;
+    }
+    if (!status) {
+      var inner = bubble.querySelector('.${CHAT_BUBBLE_INNER_CLASS}');
+      if (!inner) return;
+      status = document.createElement('div');
+      status.className = STATUS_CLASS;
+      status.setAttribute('data-status-for', m.id);
+      status.setAttribute('role', 'status');
+      status.style.cssText = 'font-size:11px;color:var(--vos-text-muted);font-style:italic;margin-top:4px';
+      inner.appendChild(status);
+    }
+    status.textContent = pendingStatusLabel(m);
   }
 
   // True when the user is within ~80px of the bottom, i.e. hasn't scrolled up
@@ -4711,15 +4887,18 @@ export function renderChatThreadPage(
     pollTimer = setTimeout(poll, delay);
   }
 
+  // messages.json response → parsed body, or null after a 401 (signed out).
+  function jsonOrSignedOut(r) {
+    if (r.status === 401) {
+      showSignedOut();
+      return null;
+    }
+    return r.json();
+  }
+
   function poll() {
     fetch(messagesJsonUrl, { headers: { 'Accept': 'application/json' } })
-      .then(function(r) {
-        if (r.status === 401) {
-          showSignedOut();
-          return null;
-        }
-        return r.json();
-      })
+      .then(jsonOrSignedOut)
       .then(function(data) {
         if (!data || signedOut) return;
         var msgs = data.messages || [];
@@ -4735,13 +4914,17 @@ export function renderChatThreadPage(
         // after insertion (see wireRetryButtons below).
         for (var i = 0; i < msgs.length; i++) {
           renderServerBubble(msgs[i]);
+          syncMessageStatus(msgs[i]);
         }
         wireRetryButtons();
 
-        // Determine whether a reply is still pending (last message is an
-        // unreplied user message).
-        var last = msgs.length > 0 ? msgs[msgs.length - 1] : null;
-        var pending = last && last.role === 'user' && !last.repliedAt ? last : null;
+        // A reply is still pending while any user message is unanswered; the
+        // live status bubble follows the newest one (not just the last
+        // message — a reply to an older message can land below a newer one).
+        var pending = null;
+        for (var j = msgs.length - 1; j >= 0; j--) {
+          if (msgs[j].role === 'user' && !msgs[j].repliedAt) { pending = msgs[j]; break; }
+        }
 
         if (pending) {
           // Keep the live status bubble present and in sync.
@@ -4934,6 +5117,8 @@ export function renderChatThreadPage(
         return r.json().then(function(data) {
           if (data && data.message && data.message.id) {
             renderedIds[data.message.id] = true;
+            // Lets the poll attach and clear this message's own status.
+            if (pendingUserBubble) pendingUserBubble.setAttribute('data-message-id', data.message.id);
           }
           pendingUserBubble = null;
           clearDraft();
@@ -5005,6 +5190,45 @@ export function renderChatThreadPage(
     });
   }
   wireRetryButtons();
+
+  // Load older messages (newest page first): fetch the page before the
+  // oldest loaded message and insert it above, keeping the reader's place.
+  // The control disappears once the first message is loaded.
+  var loadOlderWrap = document.getElementById('load-older');
+  var loadOlderBtn = document.getElementById('load-older-btn');
+  function loadOlder() {
+    var before = loadOlderBtn.getAttribute('data-before');
+    if (!before || loadOlderBtn.disabled) return;
+    loadOlderBtn.disabled = true;
+    fetch(messagesJsonUrl + '?before=' + encodeURIComponent(before), { headers: { 'Accept': 'application/json' } })
+      .then(jsonOrSignedOut)
+      .then(function(data) {
+        if (!data) return;
+        var msgs = data.messages || [];
+        var anchor = loadOlderWrap.nextSibling;
+        var prevHeight = container.scrollHeight;
+        var prevTop = container.scrollTop;
+        for (var i = 0; i < msgs.length; i++) {
+          var m = msgs[i];
+          if (!m || !m.id || renderedIds[m.id] || !m.bubbleHtml) continue;
+          renderedIds[m.id] = true;
+          var tpl = document.createElement('template');
+          tpl.innerHTML = m.bubbleHtml.trim();
+          var node = tpl.content.firstChild;
+          if (node) container.insertBefore(node, anchor);
+        }
+        wireRetryButtons();
+        container.scrollTop = prevTop + (container.scrollHeight - prevHeight);
+        if (data.nextCursor) {
+          loadOlderBtn.setAttribute('data-before', data.nextCursor);
+          loadOlderBtn.disabled = false;
+        } else if (loadOlderWrap.parentNode) {
+          loadOlderWrap.parentNode.removeChild(loadOlderWrap);
+        }
+      })
+      .catch(function() { loadOlderBtn.disabled = false; });
+  }
+  if (loadOlderWrap && loadOlderBtn) loadOlderBtn.addEventListener('click', loadOlder);
 
   // On load: if the server rendered a live status bubble (mid-run reload),
   // start the ticker immediately and begin polling on the pending cadence.
@@ -5142,6 +5366,17 @@ export function renderChatThreadPage(
       </div>
     </form>`;
 
+  // Server-side search over all of the agent's threads; submits back to this
+  // thread page so the conversation stays open while the list narrows.
+  const threadPageHref = `/admin/chat/${encodeURIComponent(agentId)}/threads/${encodeURIComponent(threadId)}`;
+  const sidebarSearchForm = `
+    <form method="GET" action="${escapeHtml(threadPageHref)}" class="chat-sidebar-search" style="margin-bottom:12px">
+      <div class="form-row" style="gap:6px">
+        <input type="text" name="q" class="form-input chat-sidebar-new-thread-input" placeholder="Search threads…" value="${escapeHtml(opts?.threadsQuery ?? "")}">
+        <button type="submit" class="btn btn-secondary" style="white-space:nowrap;padding:6px 10px">Search</button>
+      </div>
+    </form>`;
+
   const threadLinks = threads
     ? threads.length === 0
       ? `<div class="empty-state" style="padding:12px">No threads.</div>`
@@ -5159,9 +5394,11 @@ export function renderChatThreadPage(
       ? `<div id="chat-thread-sidebar-panel" class="card chat-thread-sidebar" style="min-width:220px;max-width:280px;flex-shrink:0">
           <div class="card-title">Threads</div>
           ${newThreadForm}
+          ${sidebarSearchForm}
           <div class="thread-pane-list">
             ${threadLinks}
           </div>
+          ${renderThreadListPager(threadPageHref, opts?.threadsQuery, opts?.threadsPaging)}
         </div>`
       : "";
 
@@ -5230,6 +5467,7 @@ export function renderChatThreadPage(
         ${heldUploadPrompt}
         <!-- Messages area (scrollable) -->
         <div id="messages-container" class="chat-messages-container">
+          ${loadOlder}
           ${messageBubbles}
           ${liveStatusBubble}
           ${emptyState}

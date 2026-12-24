@@ -900,13 +900,19 @@ describe("GET /admin/chat?agentId=X&q=foo — search/filter threads", () => {
       createdAt: "2024-01-02T00:00:00.000Z",
       updatedAt: "2024-01-02T00:00:00.000Z",
     };
+    // The search runs in the chat service (over all of the agent's threads),
+    // so the double applies the title filter for the q it is sent.
+    const seenQ: (string | undefined)[] = [];
     const chatClient = makeMockChatClient({
-      listThreads: async () => ({
-        threads: [MOCK_THREAD, SECOND_THREAD],
-        total: 2,
-        limit: 50,
-        offset: 0,
-      }),
+      listThreads: async (_agentId, opts) => {
+        seenQ.push(opts?.q);
+        const threads = [MOCK_THREAD, SECOND_THREAD].filter(
+          (t) =>
+            !opts?.q ||
+            (t.title ?? "").toLowerCase().includes(opts.q.toLowerCase()),
+        );
+        return { threads, total: threads.length, limit: 50, offset: 0 };
+      },
     });
     const app = createAdminUIApp(makeBaseDeps({ chatClient }));
     const res = await app.request(`/admin/chat?agentId=${AGENT_ID}&q=Test`, {
@@ -918,6 +924,7 @@ describe("GET /admin/chat?agentId=X&q=foo — search/filter threads", () => {
     expect(html).toContain("Test Thread");
     // Should not show non-matching thread
     expect(html).not.toContain("Unrelated topic");
+    expect(seenQ).toEqual(["Test"]);
   });
 
   it("shows search input on the chat page", async () => {
@@ -957,6 +964,210 @@ describe("GET /admin/chat?agentId=X&q=foo — search/filter threads", () => {
     const html = await res.text();
     expect(html).toContain("Test Thread");
     expect(html).toContain("Unrelated topic");
+  });
+});
+
+describe("chat thread lists — activity order, server search and paging", () => {
+  let sessionCookie: string;
+
+  beforeAll(async () => {
+    sessionCookie = await makeSessionCookie();
+  });
+
+  function recordingClient(calls: unknown[]): ChatClient {
+    return makeMockChatClient({
+      listThreads: async (_agentId, opts) => {
+        calls.push(opts);
+        return {
+          threads: [MOCK_THREAD],
+          total: 60,
+          limit: 50,
+          offset: 0,
+          nextCursor: "cur/next+1",
+        };
+      },
+    });
+  }
+
+  it("the list page asks for one activity-ordered page with q and cursor and links the next page", async () => {
+    const calls: unknown[] = [];
+    const app = createAdminUIApp(
+      makeBaseDeps({ chatClient: recordingClient(calls) }),
+    );
+    const res = await app.request(
+      `/admin/chat?agentId=${AGENT_ID}&q=deploy&cursor=cur-1`,
+      { headers: { Cookie: `admin_session=${sessionCookie}` } },
+    );
+    expect(res.status).toBe(200);
+    expect(calls).toEqual([
+      { order: "activity", limit: 50, q: "deploy", cursor: "cur-1" },
+    ]);
+    const html = await res.text();
+    expect(html).toContain("chat-thread-pager-older");
+    expect(html).toContain(
+      `href="/admin/chat?agentId=${AGENT_ID}&amp;q=deploy&amp;cursor=cur%2Fnext%2B1"`,
+    );
+    expect(html).toContain("chat-thread-pager-newest");
+  });
+
+  it("the thread-page sidebar uses the same search and paging", async () => {
+    const calls: unknown[] = [];
+    const app = createAdminUIApp(
+      makeBaseDeps({ chatClient: recordingClient(calls) }),
+    );
+    const res = await app.request(
+      `/admin/chat/${AGENT_ID}/threads/${THREAD_ID}?q=deploy`,
+      { headers: { Cookie: `admin_session=${sessionCookie}` } },
+    );
+    expect(res.status).toBe(200);
+    expect(calls).toEqual([{ order: "activity", limit: 50, q: "deploy" }]);
+    const html = await res.text();
+    expect(html).toContain("chat-sidebar-search");
+    expect(html).toContain(
+      `href="/admin/chat/${AGENT_ID}/threads/${THREAD_ID}?q=deploy&amp;cursor=cur%2Fnext%2B1"`,
+    );
+  });
+});
+
+describe("chat thread page — newest page first", () => {
+  let sessionCookie: string;
+
+  beforeAll(async () => {
+    sessionCookie = await makeSessionCookie();
+  });
+
+  function at(i: number): string {
+    return new Date(Date.UTC(2024, 0, 1, 0, i)).toISOString();
+  }
+  const USER_A: ChatMessage = {
+    ...MOCK_MESSAGE,
+    id: "m-a",
+    body: "first question",
+    createdAt: at(1),
+    repliedAt: at(3),
+  };
+  const USER_B: ChatMessage = {
+    ...MOCK_MESSAGE,
+    id: "m-b",
+    body: "second question",
+    createdAt: at(2),
+    repliedAt: at(4),
+  };
+  const REPLY_B: ChatMessage = {
+    ...MOCK_ASSISTANT_MESSAGE,
+    id: "m-rb",
+    createdAt: at(3),
+    inReplyToMessageId: "m-b",
+  };
+  const CANCELLED_A: ChatMessage = {
+    ...MOCK_ERROR_MESSAGE,
+    id: "m-ra",
+    createdAt: at(4),
+    errorKind: "cancelled",
+    inReplyToMessageId: "m-a",
+  };
+
+  function pagedClient(calls: unknown[]): ChatClient {
+    return makeMockChatClient({
+      // Newest first, as order=desc returns it.
+      listMessages: async (_threadId, opts) => {
+        calls.push(opts);
+        if (opts?.before) {
+          return {
+            messages: [MOCK_MESSAGE],
+            total: 5,
+            limit: 50,
+            offset: 0,
+            nextCursor: null,
+          };
+        }
+        return {
+          messages: [CANCELLED_A, REPLY_B, USER_B, USER_A],
+          total: 5,
+          limit: 50,
+          offset: 0,
+          nextCursor: "older-cur",
+        };
+      },
+    });
+  }
+
+  it("renders the newest page oldest-first with a load-older control", async () => {
+    const calls: unknown[] = [];
+    const app = createAdminUIApp(
+      makeBaseDeps({ chatClient: pagedClient(calls) }),
+    );
+    const res = await app.request(
+      `/admin/chat/${AGENT_ID}/threads/${THREAD_ID}`,
+      { headers: { Cookie: `admin_session=${sessionCookie}` } },
+    );
+    const html = await res.text();
+    expect(calls).toEqual([{ order: "desc", limit: 50 }]);
+    expect(html.indexOf('data-message-id="m-a"')).toBeLessThan(
+      html.indexOf('data-message-id="m-ra"'),
+    );
+    expect(html).toContain('id="load-older-btn"');
+    expect(html).toContain('data-before="older-cur"');
+    // The cancelled reply to A retries A's text, not the later B.
+    expect(html).toContain('data-retry-body="first question"');
+  });
+
+  it("messages.json polls the newest page and resolves retry text by reply link", async () => {
+    const calls: unknown[] = [];
+    const app = createAdminUIApp(
+      makeBaseDeps({ chatClient: pagedClient(calls) }),
+    );
+    const res = await app.request(
+      `/admin/chat/${AGENT_ID}/threads/${THREAD_ID}/messages.json`,
+      { headers: { Cookie: `admin_session=${sessionCookie}` } },
+    );
+    const body = (await res.json()) as {
+      messages: (ChatMessage & { bubbleHtml: string })[];
+      nextCursor: string | null;
+    };
+    expect(calls).toEqual([{ order: "desc", limit: 50 }]);
+    expect(body.messages.map((m) => m.id)).toEqual([
+      "m-a",
+      "m-b",
+      "m-rb",
+      "m-ra",
+    ]);
+    expect(body.nextCursor).toBe("older-cur");
+    const cancelled = body.messages.find((m) => m.id === "m-ra");
+    expect(cancelled?.bubbleHtml).toContain('data-retry-body="first question"');
+  });
+
+  it("messages.json?before= returns the older page and its cursor", async () => {
+    const calls: unknown[] = [];
+    const app = createAdminUIApp(
+      makeBaseDeps({ chatClient: pagedClient(calls) }),
+    );
+    const res = await app.request(
+      `/admin/chat/${AGENT_ID}/threads/${THREAD_ID}/messages.json?before=older-cur`,
+      { headers: { Cookie: `admin_session=${sessionCookie}` } },
+    );
+    const body = (await res.json()) as {
+      messages: ChatMessage[];
+      nextCursor: string | null;
+    };
+    expect(calls).toEqual([{ order: "desc", limit: 50, before: "older-cur" }]);
+    expect(body.messages.map((m) => m.id)).toEqual([MOCK_MESSAGE.id]);
+    expect(body.nextCursor).toBeNull();
+  });
+
+  it("messages.json?since= keeps only newer messages of the page, and re-syncs on an unknown id", async () => {
+    const app = createAdminUIApp(makeBaseDeps({ chatClient: pagedClient([]) }));
+    const get = async (since: string) =>
+      (
+        (await (
+          await app.request(
+            `/admin/chat/${AGENT_ID}/threads/${THREAD_ID}/messages.json?since=${since}`,
+            { headers: { Cookie: `admin_session=${sessionCookie}` } },
+          )
+        ).json()) as { messages: ChatMessage[] }
+      ).messages.map((m) => m.id);
+    expect(await get("m-b")).toEqual(["m-rb", "m-ra"]);
+    expect(await get("not-loaded")).toEqual(["m-a", "m-b", "m-rb", "m-ra"]);
   });
 });
 

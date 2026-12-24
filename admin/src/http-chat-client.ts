@@ -227,17 +227,62 @@ export interface ChatClient {
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
 /**
- * Return only the messages ordered *after* the message whose id is `since`,
- * assuming `messages` is in chronological order. If `since` isn't found (e.g.
- * the client's last-seen id was trimmed away), returns the full list so the
- * caller re-syncs rather than silently dropping everything.
+ * Return only the messages newer than the message whose id is `since`.
+ * `order` is the order `messages` is in: "asc" (oldest first, the default) or
+ * "desc" (newest first, as a `order: "desc"` list returns them). If `since`
+ * isn't found (e.g. it is older than the loaded window), returns the full list
+ * so the caller re-syncs rather than silently dropping everything.
  */
 export function filterSince(
   messages: ChatMessage[],
   since: string,
+  order: "asc" | "desc" = "asc",
 ): ChatMessage[] {
   const idx = messages.findIndex((m) => m.id === since);
-  return idx === -1 ? messages : messages.slice(idx + 1);
+  if (idx === -1) return messages;
+  return order === "desc" ? messages.slice(0, idx) : messages.slice(idx + 1);
+}
+
+/** Default number of messages in one page of a thread (newest window). */
+export const CHAT_MESSAGE_PAGE_SIZE: number = 50;
+
+export interface ListMessagePageOptions {
+  /** Page size; defaults to CHAT_MESSAGE_PAGE_SIZE. */
+  limit?: number;
+  /** olderCursor from a previous page: only messages older than it. */
+  before?: string;
+}
+
+export interface MessagePage {
+  /** The page in chronological order (oldest first). */
+  messages: ChatMessage[];
+  /** Cursor for the next older page, or null when the first message is loaded. */
+  olderCursor: string | null;
+}
+
+/**
+ * Load the newest page of a thread's messages (or the page before `before`),
+ * returned oldest first so it renders top to bottom. A chat service without
+ * keyset paging returns no `nextCursor`; its list is already oldest first and
+ * is returned as-is with no older cursor.
+ */
+export async function listMessagePage(
+  client: ChatClient,
+  threadId: string,
+  opts: ListMessagePageOptions = {},
+): Promise<MessagePage> {
+  const result = await client.listMessages(threadId, {
+    order: "desc",
+    limit: opts.limit ?? CHAT_MESSAGE_PAGE_SIZE,
+    ...(opts.before ? { before: opts.before } : {}),
+  });
+  if (result.nextCursor === undefined) {
+    return { messages: result.messages, olderCursor: null };
+  }
+  return {
+    messages: [...result.messages].reverse(),
+    olderCursor: result.nextCursor,
+  };
 }
 
 /**
@@ -425,7 +470,10 @@ export class HttpChatClient implements ChatClient {
     }
     const result = (await res.json()) as ListMessagesResult;
     if (opts?.since) {
-      return { ...result, messages: filterSince(result.messages, opts.since) };
+      return {
+        ...result,
+        messages: filterSince(result.messages, opts.since, opts.order),
+      };
     }
     return result;
   }
