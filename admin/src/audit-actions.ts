@@ -8,6 +8,7 @@
  */
 
 import { AUDIT_ACTIONS_AGENT_LIFECYCLE } from "./audit-actions-agent-lifecycle.ts";
+import { AUDIT_ACTIONS_CHAT } from "./audit-actions-chat.ts";
 import { AUDIT_ACTIONS_CONFIG } from "./audit-actions-config.ts";
 import { AUDIT_ACTIONS_CREDENTIAL_ROUTES } from "./audit-actions-credential-routes.ts";
 import { AUDIT_ACTIONS_ENVS } from "./audit-actions-envs.ts";
@@ -26,4 +27,5 @@ export const AUDIT_ACTIONS: readonly AuditActionEntry[] = [
   ...AUDIT_ACTIONS_CONFIG,
   ...AUDIT_ACTIONS_CREDENTIAL_ROUTES,
   ...AUDIT_ACTIONS_OTHER,
+  ...AUDIT_ACTIONS_CHAT,
 ];

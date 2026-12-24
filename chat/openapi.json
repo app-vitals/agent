@@ -233,7 +233,7 @@
           "threads"
         ],
         "summary": "Start a thread and send its first message",
-        "description": "Creates the thread and its first user message in one transaction: either both exist or neither does. `agentId` and `body` are required (400). Agent tokens may only use their own agentId (403) and may not set `authorEmail`, `authorName` or `origin` (403); an admin token's `authorEmail` is also recorded as the thread's `createdByEmail`. `body` over `CHAT_MAX_MESSAGE_CHARS` characters (default 50000) returns 413 and creates nothing. An optional `clientRequestId` makes the call idempotent per sender: a repeat returns 200 with the original thread and message and creates no second thread, even when sent concurrently; the same id from another sender is a separate send. Returns 201 with `{ thread, message }`.",
+        "description": "Creates the thread and its first user message in one transaction: either both exist or neither does. `agentId` and `body` are required (400). Agent tokens may only use their own agentId (403) and may not set `authorEmail`, `authorName` or `origin` (403); an admin token's `authorEmail` is also recorded as the thread's `createdByEmail`. `body` over `CHAT_MAX_MESSAGE_CHARS` characters (default 50000) returns 413 and creates nothing. An optional file (`attachmentFilename`, `attachmentSize`, base64 `attachmentBytes`) is stored on the first message; over 10 MB returns 413 and creates nothing. An optional `clientRequestId` makes the call idempotent per sender: a repeat returns 200 with the original thread and message and creates no second thread, even when sent concurrently; the same id from another sender is a separate send. Returns 201 with `{ thread, message }`.",
         "security": [
           {
             "bearerAuth": []
@@ -291,6 +291,81 @@
           },
           "413": {
             "description": "Body exceeds the message size limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/threads/author-sends": {
+      "get": {
+        "tags": [
+          "threads"
+        ],
+        "summary": "Creation times of one author's recent user messages",
+        "description": "Admin tokens only (an agent token gets 403). Returns the `createdAt` of the user messages whose `authorEmail` equals `authorEmail` and that were created at or after `since` (ISO time), newest first, at most `limit` (default 50, capped at 200). Backs the admin chat API's per-person send rate limit: counting stored messages holds across admin replicas. `authorEmail` and `since` are required (400).",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "example": "sam@example.com"
+            },
+            "required": true,
+            "name": "authorEmail",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "example": "2026-01-01T00:00:00.000Z"
+            },
+            "required": true,
+            "name": "since",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "example": "30"
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Send times, newest first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthorSendsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request — authorEmail and since are required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden — admin tokens only",
             "content": {
               "application/json": {
                 "schema": {
@@ -1747,11 +1822,42 @@
             ],
             "description": "Admin-only: the surface the thread and message came through.",
             "example": "mcp"
+          },
+          "attachmentFilename": {
+            "type": "string",
+            "description": "Name of an optional file sent with the first message.",
+            "example": "notes.md"
+          },
+          "attachmentSize": {
+            "type": "integer",
+            "example": 1024
+          },
+          "attachmentBytes": {
+            "type": "string",
+            "description": "Base64 bytes of the optional file; capped at 10 MB like a message attachment (413).",
+            "example": "base64-encoded-bytes"
           }
         },
         "required": [
           "agentId",
           "body"
+        ]
+      },
+      "AuthorSendsResponse": {
+        "type": "object",
+        "properties": {
+          "sentAt": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "example": [
+              "2026-01-01T00:00:30.000Z"
+            ]
+          }
+        },
+        "required": [
+          "sentAt"
         ]
       },
       "ClaimNextResponse": {

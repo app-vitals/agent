@@ -19,9 +19,12 @@ import {
 import type { AdminAuthEnv, AdminScope } from "./api-auth.ts";
 import {
   AGENT_CROSS_ROUTES,
+  CHAT_API_PREFIX,
+  CHAT_SCOPE,
   createAdminAuthMiddleware,
   createOwnerAwareAuthFactory,
   extractAgentId,
+  isChatApiPath,
   isPlatformReadPostRoute,
   PLATFORM_OPS_ROUTES,
   PLATFORM_READ_POST_ROUTES,
@@ -1305,5 +1308,67 @@ describe("requireAccountConfigure", () => {
       requireAccountConfigure(ctx({ ownedAccountId: "a" }), undefined),
     ).toThrow();
     expect(() => requireAccountConfigure(ctx({}), "a")).toThrow();
+  });
+});
+
+describe("createAdminAuthMiddleware — chat scope", () => {
+  const CHAT = "chat-token";
+
+  function buildChatApp(): Hono<AdminAuthEnv> {
+    const app = buildApp(
+      async () => null,
+      parseAdminApiKeys(`mcp:${CHAT}:chat`),
+    );
+    app.get("/chat-api/agents", (c) =>
+      c.json({ scope: c.get("scope"), isAdmin: c.get("isAdmin") }),
+    );
+    app.post("/chat-api/agents/:agentId/threads", (c) => c.json({ ok: true }));
+    app.get("/agents", (c) => c.json({ ok: true }));
+    app.get("/accounts", (c) => c.json({ ok: true }));
+    app.get("/chat-apix", (c) => c.json({ ok: true }));
+    return app;
+  }
+
+  const call = (method: string, path: string) =>
+    buildChatApp().request(path, {
+      method,
+      headers: { Authorization: `Bearer ${CHAT}` },
+    });
+
+  it("is admitted on chat API routes with scope kind chat, never admin", async () => {
+    const res = await call("GET", "/chat-api/agents");
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      scope: { kind: "chat" },
+      isAdmin: false,
+    });
+    expect((await call("POST", "/chat-api/agents/a1/threads")).status).toBe(
+      200,
+    );
+  });
+
+  it("is refused with 403 on every other route, including agent paths", async () => {
+    for (const path of [
+      "/agents",
+      `/agents/${AGENT_ID}/envs`,
+      "/accounts",
+      "/test",
+      "/chat-apix",
+    ]) {
+      expect((await call("GET", path)).status).toBe(403);
+    }
+  });
+
+  it("is not treated as an agent id named chat", async () => {
+    const res = await call("GET", "/agents/chat/envs");
+    expect(res.status).toBe(403);
+  });
+
+  it("isChatApiPath matches the prefix and its subpaths only", () => {
+    expect(isChatApiPath(CHAT_API_PREFIX)).toBe(true);
+    expect(isChatApiPath(`${CHAT_API_PREFIX}/agents`)).toBe(true);
+    expect(isChatApiPath(`${CHAT_API_PREFIX}x`)).toBe(false);
+    expect(isChatApiPath("/agents/x/chat-api")).toBe(false);
+    expect(CHAT_SCOPE).not.toContain(":");
   });
 });

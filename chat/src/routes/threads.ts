@@ -6,6 +6,7 @@
  *   GET    /threads         list (scoped to agentId for agent tokens)
  *   POST   /threads         create
  *   POST   /threads/claim-next  claim the oldest queued message across threads
+ *   GET    /threads/author-sends  one author's recent send times (admin only)
  *   GET    /threads/:id     get
  *   PATCH  /threads/:id     update title / memberId
  *   DELETE /threads/:id     delete
@@ -36,6 +37,7 @@ import {
   type ThreadArchivedFilter,
   type ThreadServiceLike,
 } from "../thread-service.ts";
+import { parseAttachmentBytes } from "./messages.ts";
 import {
   assertBodyWithinCap,
   DEFAULT_MAX_MESSAGE_CHARS,
@@ -208,6 +210,16 @@ const StartAndSendBodySchema = z
         "Admin-only: the surface the thread and message came through.",
       example: "mcp",
     }),
+    attachmentFilename: z.string().optional().openapi({
+      description: "Name of an optional file sent with the first message.",
+      example: "notes.md",
+    }),
+    attachmentSize: z.number().int().optional().openapi({ example: 1024 }),
+    attachmentBytes: z.string().optional().openapi({
+      description:
+        "Base64 bytes of the optional file; capped at 10 MB like a message attachment (413).",
+      example: "base64-encoded-bytes",
+    }),
   })
   .openapi("StartAndSendBody");
 
@@ -221,7 +233,7 @@ const startAndSendRoute = createRoute({
   tags: ["threads"],
   summary: "Start a thread and send its first message",
   description:
-    "Creates the thread and its first user message in one transaction: either both exist or neither does. `agentId` and `body` are required (400). Agent tokens may only use their own agentId (403) and may not set `authorEmail`, `authorName` or `origin` (403); an admin token's `authorEmail` is also recorded as the thread's `createdByEmail`. `body` over `CHAT_MAX_MESSAGE_CHARS` characters (default 50000) returns 413 and creates nothing. An optional `clientRequestId` makes the call idempotent per sender: a repeat returns 200 with the original thread and message and creates no second thread, even when sent concurrently; the same id from another sender is a separate send. Returns 201 with `{ thread, message }`.",
+    "Creates the thread and its first user message in one transaction: either both exist or neither does. `agentId` and `body` are required (400). Agent tokens may only use their own agentId (403) and may not set `authorEmail`, `authorName` or `origin` (403); an admin token's `authorEmail` is also recorded as the thread's `createdByEmail`. `body` over `CHAT_MAX_MESSAGE_CHARS` characters (default 50000) returns 413 and creates nothing. An optional file (`attachmentFilename`, `attachmentSize`, base64 `attachmentBytes`) is stored on the first message; over 10 MB returns 413 and creates nothing. An optional `clientRequestId` makes the call idempotent per sender: a repeat returns 200 with the original thread and message and creates no second thread, even when sent concurrently; the same id from another sender is a separate send. Returns 201 with `{ thread, message }`.",
   security: [{ bearerAuth: [] }],
   request: {
     body: {
@@ -252,6 +264,45 @@ const startAndSendRoute = createRoute({
     },
     413: {
       description: "Body exceeds the message size limit",
+      content: { "application/json": { schema: ErrorSchema } },
+    },
+  },
+});
+
+const AuthorSendsQuerySchema = z.object({
+  authorEmail: z.string().openapi({ example: "sam@example.com" }),
+  since: z.string().openapi({ example: "2026-01-01T00:00:00.000Z" }),
+  limit: z.string().optional().openapi({ example: "30" }),
+});
+
+const AuthorSendsResponseSchema = z
+  .object({
+    sentAt: z
+      .array(z.string())
+      .openapi({ example: ["2026-01-01T00:00:30.000Z"] }),
+  })
+  .openapi("AuthorSendsResponse");
+
+const authorSendsRoute = createRoute({
+  method: "get",
+  path: "/author-sends",
+  tags: ["threads"],
+  summary: "Creation times of one author's recent user messages",
+  description:
+    "Admin tokens only (an agent token gets 403). Returns the `createdAt` of the user messages whose `authorEmail` equals `authorEmail` and that were created at or after `since` (ISO time), newest first, at most `limit` (default 50, capped at 200). Backs the admin chat API's per-person send rate limit: counting stored messages holds across admin replicas. `authorEmail` and `since` are required (400).",
+  security: [{ bearerAuth: [] }],
+  request: { query: AuthorSendsQuerySchema },
+  responses: {
+    200: {
+      description: "Send times, newest first",
+      content: { "application/json": { schema: AuthorSendsResponseSchema } },
+    },
+    400: {
+      description: "Bad request — authorEmail and since are required",
+      content: { "application/json": { schema: ErrorSchema } },
+    },
+    403: {
+      description: "Forbidden — admin tokens only",
       content: { "application/json": { schema: ErrorSchema } },
     },
   },
@@ -444,6 +495,7 @@ export function createThreadsRoutes(
         MESSAGE_AUTHOR_FIELDS,
         callerAgentId,
       );
+      const attachmentBytes = parseAttachmentBytes(body.attachmentBytes);
 
       const result = await messageService.startThreadAndSend({
         thread: {
@@ -459,6 +511,19 @@ export function createThreadsRoutes(
           authorEmail: authorship.authorEmail,
           authorName: authorship.authorName,
           origin: authorship.origin,
+          ...(attachmentBytes
+            ? {
+                attachmentBytes,
+                attachmentFilename:
+                  typeof body.attachmentFilename === "string"
+                    ? body.attachmentFilename
+                    : "attachment",
+                attachmentSize:
+                  typeof body.attachmentSize === "number"
+                    ? body.attachmentSize
+                    : attachmentBytes.byteLength,
+              }
+            : {}),
         },
         clientRequest:
           clientRequestId === undefined
@@ -475,6 +540,30 @@ export function createThreadsRoutes(
         },
         result.replayed ? 200 : 201,
       );
+    });
+  }
+
+  // ─── Author sends (rate limit input) ───────────────────────────────────────
+  // Static path, registered before the /:id routes.
+  if (messageService) {
+    app.openapi(authorSendsRoute, async (c) => {
+      if (c.get("agentId") !== null) {
+        throw new ForbiddenError("admin token required");
+      }
+      const authorEmail = c.req.query("authorEmail");
+      if (!authorEmail) throw new BadRequestError("authorEmail is required");
+      const sinceRaw = c.req.query("since");
+      const since = sinceRaw ? new Date(sinceRaw) : undefined;
+      if (!since || Number.isNaN(since.getTime())) {
+        throw new BadRequestError("since must be an ISO timestamp");
+      }
+      const limit = Math.min(parseIntParam(c.req.query("limit"), 50), 200);
+      const times = await messageService.listAuthorSendTimes(
+        authorEmail,
+        since,
+        limit,
+      );
+      return c.json({ sentAt: times.map((t) => t.toISOString()) }, 200);
     });
   }
 

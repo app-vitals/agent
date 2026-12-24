@@ -59,7 +59,7 @@ export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
  * PayloadTooLargeError if the decoded size exceeds MAX_ATTACHMENT_BYTES.
  * Returns undefined when `raw` is undefined or an unrecognized type.
  */
-function parseAttachmentBytes(raw: unknown): Uint8Array | undefined {
+export function parseAttachmentBytes(raw: unknown): Uint8Array | undefined {
   if (raw === undefined) return undefined;
 
   if (typeof raw === "string") {

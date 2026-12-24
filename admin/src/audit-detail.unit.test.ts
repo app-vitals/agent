@@ -213,3 +213,15 @@ describe("sanitizeAuditDetail member", () => {
     );
   });
 });
+
+describe("sanitizeAuditDetail origin", () => {
+  test("keeps an identifier-shaped origin", () => {
+    expect(sanitizeAuditDetail({ origin: "mcp" }).origin).toBe("mcp");
+  });
+
+  test("drops an origin that is not an identifier", () => {
+    const out = sanitizeAuditDetail({ origin: "a b=c" });
+    expect(out.origin).toBeUndefined();
+    expect(out.dropped).toEqual(["origin"]);
+  });
+});
