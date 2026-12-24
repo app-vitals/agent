@@ -260,6 +260,7 @@ import {
 import type { GoogleAuthClient } from "./google-auth-client.ts";
 import {
   type ChatClient,
+  type ChatMessageAuthorship,
   type ChatThread,
   filterSince,
   toPolledMessage,
@@ -1142,6 +1143,15 @@ export function createHtmlResponder(appBaseUrl: string): AdminHtmlResponder {
 // ─── Agent access ─────────────────────────────────────────────────────────────
 
 /** Case-insensitive name order, id as stable tiebreak; returns a new array. */
+/**
+ * Authorship for a message the signed-in person sends from the console. The
+ * session carries no display name, so only the email is stored; the agent's
+ * prompt prefix and the bubble fall back to it.
+ */
+function consoleAuthorship(userEmail: string): ChatMessageAuthorship {
+  return { authorEmail: userEmail, origin: "console" };
+}
+
 function sortAgentsByName<T extends { id: string; name: string }>(
   agents: readonly T[],
 ): T[] {
@@ -6929,7 +6939,10 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     let threads: ChatThread[] = [];
     if (selectedAgentId) {
       try {
-        const result = await chatClient.listThreads(selectedAgentId);
+        // Activity order so each thread carries lastActivityAt for the list.
+        const result = await chatClient.listThreads(selectedAgentId, {
+          order: "activity",
+        });
         threads = result.threads;
         // Server-side filter by search query
         if (q) {
@@ -6985,7 +6998,9 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         await Promise.all([
           chatClient.getThread(threadId),
           chatClient.listMessages(threadId),
-          chatClient.listThreads(agentId).catch(() => null),
+          chatClient
+            .listThreads(agentId, { order: "activity" })
+            .catch(() => null),
           chatClient.getThreadStats(threadId).catch(() => null),
         ]);
       const threadList = threadListResult ? threadListResult.threads : null;
@@ -7046,7 +7061,11 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     }
 
     try {
-      const thread = await chatClient.createThread(agentId, { title });
+      const thread = await chatClient.createThread(agentId, {
+        title,
+        createdByEmail: c.var.userEmail,
+        origin: "console",
+      });
       return c.redirect(
         `/admin/chat/${encodeURIComponent(agentId)}/threads/${encodeURIComponent(thread.id)}`,
         302,
@@ -7132,6 +7151,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
           "user",
           body ?? "",
           attachment,
+          consoleAuthorship(c.var.userEmail),
         );
         // Record that this user is watching the thread so the agent's reply
         // can be targeted back to them via push (CFB-4.2). This is the route
@@ -7297,7 +7317,14 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       }
 
       try {
-        await chatClient.createMessage(threadId, role, body ?? "", attachment);
+        await chatClient.createMessage(
+          threadId,
+          role,
+          body ?? "",
+          attachment,
+          // Only a person's message carries their authorship.
+          role === "user" ? consoleAuthorship(c.var.userEmail) : undefined,
+        );
       } catch {
         // swallow — redirect back regardless
       }
@@ -7514,7 +7541,13 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       }
 
       try {
-        const message = await chatClient.createMessage(threadId, "user", body);
+        const message = await chatClient.createMessage(
+          threadId,
+          "user",
+          body,
+          undefined,
+          consoleAuthorship(c.var.userEmail),
+        );
         if (pushEnabled) {
           await pushService?.recordWatch(
             c.var.userEmail,

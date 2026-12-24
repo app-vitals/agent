@@ -39,7 +39,12 @@ import {
 import type { JsonValue, MessageServiceLike } from "../message-service.ts";
 import { ErrorSchema, MessageSchema } from "../openapi-schemas.ts";
 import type { ThreadServiceLike } from "../thread-service.ts";
-import { parseIntParam, toApiMessage } from "./utils.ts";
+import {
+  MESSAGE_AUTHOR_FIELDS,
+  parseIntParam,
+  readAuthorship,
+  toApiMessage,
+} from "./utils.ts";
 
 /** Maximum allowed size for message attachment bytes (10 MB). */
 export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
@@ -140,6 +145,18 @@ const CreateMessageBodySchema = z
       .string()
       .optional()
       .openapi({ example: "base64-encoded-bytes" }),
+    authorEmail: z.string().optional().openapi({
+      description: "Admin-only: email of the person who wrote the message.",
+      example: "sam@example.com",
+    }),
+    authorName: z.string().optional().openapi({
+      description: "Admin-only: display name of the person who wrote it.",
+      example: "Sam Lee",
+    }),
+    origin: z.enum(["console", "mcp"]).optional().openapi({
+      description: "Admin-only: the surface the message came through.",
+      example: "mcp",
+    }),
   })
   .openapi("CreateMessageBody");
 
@@ -240,7 +257,7 @@ const createMessageRoute = createRoute({
   tags: ["messages"],
   summary: "Create a message",
   description:
-    '`role` and `body` are required — 400 if missing, or if `role` is not `"user"`/`"assistant"`. `attachmentBytes` (base64 or raw bytes) is capped at 10 MB (`MAX_ATTACHMENT_BYTES`) — oversized payloads return 413, because `attachmentBytes` maps to a Postgres `bytea` column loaded in full on every message read; the cap exists to prevent WAL bloat. Returns 201 with the created message.',
+    '`role` and `body` are required — 400 if missing, or if `role` is not `"user"`/`"assistant"`. `attachmentBytes` (base64 or raw bytes) is capped at 10 MB (`MAX_ATTACHMENT_BYTES`) — oversized payloads return 413, because `attachmentBytes` maps to a Postgres `bytea` column loaded in full on every message read; the cap exists to prevent WAL bloat. `authorEmail`, `authorName` and `origin` (`"console"` or `"mcp"`) are admin-only — an agent token sending any of them returns 403 and nothing is stored; an unknown `origin` returns 400. Returns 201 with the created message.',
   request: {
     body: {
       content: { "application/json": { schema: CreateMessageBodySchema } },
@@ -253,6 +270,11 @@ const createMessageRoute = createRoute({
     },
     400: {
       description: "Bad request",
+      content: { "application/json": { schema: ErrorSchema } },
+    },
+    403: {
+      description:
+        "Forbidden — agent token may not set authorEmail/authorName/origin",
       content: { "application/json": { schema: ErrorSchema } },
     },
     404: {
@@ -444,7 +466,7 @@ const replyRoute = createRoute({
   tags: ["messages"],
   summary: "Post an agent reply to a user message",
   description:
-    'The second half of the claim/reply queue cycle. Body: `{ body: string, tokens?: JsonValue, costUsd?: number, errorKind?: string | null, attachmentFilename?: string, attachmentSize?: number, attachmentBytes?: string }` — `body` is required. Preconditions are checked in order: the target message must exist and belong to the thread (404), `role` must be `"user"` (400 if replying to an assistant message), and `repliedAt` must be null (409 if replying twice). `attachmentBytes` (base64 or raw bytes) is capped at 10 MB (`MAX_ATTACHMENT_BYTES`) — oversized payloads return 413, same guard as POST / (create). On success, `repliedAt` is set on the user message and a new `role: "assistant"` message is created (with the attachment fields, if given) — both writes run inside a single transaction, so a partial failure can never leave `repliedAt` set with no assistant message. Returns 201 with `{ userMessage, assistantMessage }`.',
+    'The second half of the claim/reply queue cycle. Body: `{ body: string, tokens?: JsonValue, costUsd?: number, errorKind?: string | null, attachmentFilename?: string, attachmentSize?: number, attachmentBytes?: string }` — `body` is required. Preconditions are checked in order: the target message must exist and belong to the thread (404), `role` must be `"user"` (400 if replying to an assistant message), and `repliedAt` must be null (409 if replying twice). `attachmentBytes` (base64 or raw bytes) is capped at 10 MB (`MAX_ATTACHMENT_BYTES`) — oversized payloads return 413, same guard as POST / (create). On success, `repliedAt` is set on the user message and a new `role: "assistant"` message is created (with the attachment fields, if given, and `inReplyToMessageId` set to the id of the answered message) — both writes run inside a single transaction, so a partial failure can never leave `repliedAt` set with no assistant message. An agent token that sends `authorEmail`, `authorName` or `origin` is refused with 403 (a reply never carries authorship). Returns 201 with `{ userMessage, assistantMessage }`.',
   request: {
     params: MessageIdParamSchema,
     body: {
@@ -533,6 +555,13 @@ export function createMessagesRoutes(
     if (messageBody === undefined)
       throw new BadRequestError("body is required");
 
+    // Admin-only authorship — an agent token setting any of it is refused.
+    const authorship = readAuthorship(
+      body,
+      MESSAGE_AUTHOR_FIELDS,
+      c.get("agentId"),
+    );
+
     // Attachment size guard.
     const attachmentBytes = parseAttachmentBytes(body.attachmentBytes);
 
@@ -551,6 +580,9 @@ export function createMessagesRoutes(
           ? body.attachmentSize
           : undefined,
       attachmentBytes,
+      authorEmail: authorship.authorEmail,
+      authorName: authorship.authorName,
+      origin: authorship.origin,
     });
     return c.json(toApiMessage(message), 201);
   });
@@ -750,6 +782,10 @@ export function createMessagesRoutes(
 
     const replyBody = typeof body.body === "string" ? body.body : undefined;
     if (replyBody === undefined) throw new BadRequestError("body is required");
+
+    // A reply is the agent's; it never carries a person's authorship. An
+    // agent token that tries to set any is refused (admin values are ignored).
+    readAuthorship(body, MESSAGE_AUTHOR_FIELDS, c.get("agentId"));
 
     // Attachment size guard — same as create().
     const attachmentBytes = parseAttachmentBytes(body.attachmentBytes);

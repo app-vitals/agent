@@ -72,8 +72,12 @@ Three Prisma models, defined in `chat/prisma/schema.prisma` and owned exclusivel
 | `createdAt` | `DateTime` | |
 | `updatedAt` | `DateTime` | Bumped on `PATCH /threads/:id` |
 | `lastActivityAt` | `DateTime?` | Time of the newest message. Set in the same transaction as every message create and reply (never on heartbeat) by raw SQL, so `updatedAt` does not move. The migration only adds the column and copies `updatedAt`; `main.ts` runs an idempotent backfill at boot (`thread-activity-backfill.ts`) that sets it to the newest message time; during a rolling deploy, old pods keep creating messages without the bump after this pod's backfill, so the next restart (or any later boot) reconciles those threads. Null for new threads with no messages. Returned only by list calls that use the activity parameters below. |
+| `createdByEmail` | `String?` | Email of the person who started the thread. Admin-only, create-time-only, immutable. Null for agent-token creates and older threads. |
+| `origin` | `String?` | Surface the thread was started through: `"console"` or `"mcp"`. Admin-only, create-time-only, immutable. |
 
 `kind`, `askFromAgentId` and `askDepth` are set only by the admin service when it creates an ask thread (`POST /agents/{id}/ask`, flag-gated); they are read-only to chat clients, which cannot set or change them through the thread routes.
+
+`createdByEmail` and `origin` follow the same rule: only an admin-token `POST /threads` may set them (an agent token sending either gets 403 and no thread is created; an `origin` other than `console`/`mcp` is a 400), and `PATCH /threads/:id` rejects both with 400. The admin console sets them to the signed-in person's email and `"console"`.
 
 Indexes: `[agentId, updatedAt desc]` (list-by-agent ordering), `[agentId, lastActivityAt desc]` (activity ordering), `[memberId]`.
 
@@ -112,7 +116,13 @@ A response gains `nextCursor` (null on the last page) only for `order=activity`,
 | `cancelRequestedAt` | `DateTime?` | Cancellation request timestamp, if set |
 | `repliedAt` | `DateTime?` | Set by the reply queue endpoint; guards against double-reply |
 | `errorKind` | `String?` | |
+| `authorEmail` | `String?` | Email of the person who wrote a user message. Admin-only (see below). |
+| `authorName` | `String?` | Display name of that person, if known. Admin-only. |
+| `origin` | `String?` | Surface the message came through: `"console"` or `"mcp"`. Admin-only. |
+| `inReplyToMessageId` | `String?` | On an assistant reply: the id of the user message it answers, set by `reply()`. Not a foreign key. With several user messages queued, each reply names its own message, so a client waiting on one finds its answer. |
 | `createdAt` | `DateTime` | |
+
+Only an admin-token `POST /threads/:threadId/messages` may set `authorEmail`, `authorName` or `origin`. An agent token can write messages in its own threads, so a request with an agent token that sets any of them is refused with 403 and stores nothing; the same agent-token refusal applies to `POST /:id/reply`. An `origin` other than `console`/`mcp` is a 400. Messages without authorship (agent-token writes, older rows) return null for these fields. On the agent side the chat poll loop prefixes the prompt with the stored author, the same `[Name <email>]: ` prefix a Slack prompt carries (`@app-vitals/agent-lib/sender-prefix`; the email's local part stands in for a missing name); an unauthored message is sent as its bare body, and `ask` threads keep their untrusted wrapping with no person prefix.
 
 Indexes: `[threadId, createdAt]` (message list ordering), `[claimed, threadId]` (claim queue lookups).
 

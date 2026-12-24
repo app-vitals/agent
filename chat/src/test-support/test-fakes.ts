@@ -112,6 +112,8 @@ export function fakeThreadService(
         kind: data.kind ?? null,
         askFromAgentId: data.askFromAgentId ?? null,
         askDepth: data.askDepth ?? null,
+        createdByEmail: data.createdByEmail ?? null,
+        origin: data.origin ?? null,
         createdAt: new Date(),
         updatedAt: new Date(),
         lastActivityAt: null,
@@ -242,6 +244,10 @@ export function fakeMessageService(
         cancelRequestedAt: null,
         repliedAt: null,
         errorKind: null,
+        authorEmail: data.authorEmail ?? null,
+        authorName: data.authorName ?? null,
+        origin: data.origin ?? null,
+        inReplyToMessageId: null,
         createdAt: new Date(),
       };
       store.push(msg);
@@ -396,6 +402,10 @@ export function fakeMessageService(
         cancelRequestedAt: null,
         repliedAt: null,
         errorKind: data.errorKind ?? null,
+        authorEmail: null,
+        authorName: null,
+        origin: null,
+        inReplyToMessageId: messageId,
         createdAt: new Date(),
       };
       store.push(assistant);

@@ -1218,6 +1218,108 @@ describe("POST /admin/chat/:agentId/threads/:threadId/messages.json", () => {
   });
 });
 
+// ─── Console authorship (Feature 3) ───────────────────────────────────────────
+// Every console send records the signed-in person as author with origin
+// "console"; a console-created thread records its creator the same way.
+
+describe("console sends record authorship", () => {
+  let sessionCookie: string;
+
+  beforeAll(async () => {
+    sessionCookie = await makeSessionCookie();
+  });
+
+  function capturingClient() {
+    const calls: unknown[][] = [];
+    const threadCalls: unknown[][] = [];
+    const chatClient = makeMockChatClient({
+      createMessage: async (...args: unknown[]) => {
+        calls.push(args);
+        return MOCK_MESSAGE;
+      },
+      createThread: async (...args: unknown[]) => {
+        threadCalls.push(args);
+        return MOCK_THREAD;
+      },
+    } as Partial<ChatClient>);
+    return { chatClient, calls, threadCalls };
+  }
+
+  const CONSOLE_AUTHOR = {
+    authorEmail: "admin@example.com",
+    origin: "console",
+  };
+
+  it("messages.json sends the session email and origin console", async () => {
+    const { chatClient, calls } = capturingClient();
+    const app = createAdminUIApp(makeBaseDeps({ chatClient }));
+    await app.request(
+      `/admin/chat/${AGENT_ID}/threads/${THREAD_ID}/messages.json`,
+      {
+        method: "POST",
+        headers: {
+          Cookie: `admin_session=${sessionCookie}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ body: "Hello" }),
+      },
+    );
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.[4]).toEqual(CONSOLE_AUTHOR);
+  });
+
+  it("the form route sends authorship on user messages", async () => {
+    const { chatClient, calls } = capturingClient();
+    const app = createAdminUIApp(makeBaseDeps({ chatClient }));
+    await app.request(`/admin/chat/${AGENT_ID}/threads/${THREAD_ID}/messages`, {
+      method: "POST",
+      headers: {
+        Cookie: `admin_session=${sessionCookie}`,
+        "Content-Type": "application/x-www-form-urlencoded",
+      },
+      body: "body=Hello",
+    });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.[4]).toEqual(CONSOLE_AUTHOR);
+  });
+
+  it("the upload route sends authorship", async () => {
+    const { chatClient, calls } = capturingClient();
+    const app = createAdminUIApp(makeBaseDeps({ chatClient }));
+    const form = new FormData();
+    form.set("body", "Hello");
+    await app.request(
+      `/admin/chat/${AGENT_ID}/threads/${THREAD_ID}/messages/upload`,
+      {
+        method: "POST",
+        headers: { Cookie: `admin_session=${sessionCookie}` },
+        body: form,
+      },
+    );
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.[4]).toEqual(CONSOLE_AUTHOR);
+  });
+
+  it("a console-created thread records its creator and origin", async () => {
+    const { chatClient, threadCalls } = capturingClient();
+    const app = createAdminUIApp(makeBaseDeps({ chatClient }));
+    await app.request(`/admin/chat/${AGENT_ID}/threads`, {
+      method: "POST",
+      headers: {
+        Cookie: `admin_session=${sessionCookie}`,
+        "Content-Type": "application/x-www-form-urlencoded",
+      },
+      body: "title=T",
+    });
+    expect(threadCalls).toHaveLength(1);
+    expect(threadCalls[0]?.[1]).toEqual({
+      title: "T",
+      createdByEmail: "admin@example.com",
+      origin: "console",
+    });
+  });
+});
+
 // ─── Upload API: POST messages/upload ─────────────────────────────────────────
 // This is the route the live chat UI's send box actually posts to
 // (admin-ui-pages.ts's uploadUrl) — distinct from the form POST /messages and

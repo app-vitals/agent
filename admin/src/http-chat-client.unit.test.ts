@@ -9,6 +9,7 @@ import {
   type ChatMessage,
   filterSince,
   HttpChatClient,
+  toPolledMessage,
 } from "./http-chat-client.ts";
 
 const cassette: Record<string, { status: number; body: unknown }> = JSON.parse(
@@ -115,6 +116,79 @@ describe("HttpChatClient.createThread ask fields (COS-31.1)", () => {
     const { client, bodies } = cassetteClient("createThread_minimal_success");
     await client.createThread("agent-123", { title: "t" });
     expect(bodies).toEqual([{ agentId: "agent-123", title: "t" }]);
+  });
+});
+
+describe("HttpChatClient authorship fields", () => {
+  test("createMessage sends author and origin when given", async () => {
+    const { client, bodies } = cassetteClient("createMessage_success");
+    await client.createMessage("t1", "user", "hi", undefined, {
+      authorEmail: "sam@example.com",
+      authorName: "Sam",
+      origin: "console",
+    });
+    expect(bodies).toEqual([
+      {
+        role: "user",
+        body: "hi",
+        authorEmail: "sam@example.com",
+        authorName: "Sam",
+        origin: "console",
+      },
+    ]);
+  });
+
+  test("createMessage omits authorship when not given", async () => {
+    const { client, bodies } = cassetteClient("createMessage_success");
+    await client.createMessage("t1", "user", "hi");
+    expect(bodies).toEqual([{ role: "user", body: "hi" }]);
+  });
+
+  test("createThread sends creator and origin when given", async () => {
+    const { client, bodies } = cassetteClient("createThread_minimal_success");
+    await client.createThread("agent-123", {
+      title: "t",
+      createdByEmail: "sam@example.com",
+      origin: "console",
+    });
+    expect(bodies).toEqual([
+      {
+        agentId: "agent-123",
+        title: "t",
+        createdByEmail: "sam@example.com",
+        origin: "console",
+      },
+    ]);
+  });
+});
+
+describe("toPolledMessage", () => {
+  test("carries authorship and the reply link", () => {
+    const polled = toPolledMessage(
+      {
+        ...msg("m1"),
+        authorEmail: "sam@example.com",
+        authorName: "Sam",
+        origin: "mcp",
+        inReplyToMessageId: "u1",
+      },
+      { bubbleHtml: "<div></div>" },
+    );
+    expect(polled).toMatchObject({
+      authorEmail: "sam@example.com",
+      authorName: "Sam",
+      origin: "mcp",
+      inReplyToMessageId: "u1",
+      bubbleHtml: "<div></div>",
+    });
+  });
+
+  test("never passes through unlisted upstream fields", () => {
+    const polled = toPolledMessage(
+      { ...msg("m1"), attachmentBytes: [1, 2] } as ChatMessage,
+      {},
+    );
+    expect("attachmentBytes" in polled).toBe(false);
   });
 });
 

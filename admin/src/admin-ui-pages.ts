@@ -3943,7 +3943,7 @@ export function renderChatMessageBubble(
 
   return `<div class="${CHAT_BUBBLE_CLASS} ${bubbleRoleClass}" data-message-id="${escapeHtml(m.id)}">
       <div class="${bubbleInnerClass}">
-        <div style="font-size:11px;font-weight:600;color:${bubbleColor};margin-bottom:4px;text-transform:uppercase;letter-spacing:0.05em">${escapeHtml(m.role)}</div>
+        <div style="font-size:11px;font-weight:600;color:${bubbleColor};margin-bottom:4px;text-transform:uppercase;letter-spacing:0.05em">${escapeHtml(m.role)}${renderChatAuthorship(m)}</div>
         ${bodyHtml}
         ${markerBadges}
         ${attachmentMedia}
@@ -3953,6 +3953,43 @@ export function renderChatMessageBubble(
       </div>
     </div>`;
 }
+
+/**
+ * Author name and origin marker for a message bubble header (Feature 3): the
+ * stored author's name (else email) and a "via MCP" marker for a message sent
+ * through the MCP chat tools, so a person can tell what their assistant sent
+ * from what they typed. Both are escaped. Empty for unauthored messages.
+ */
+function renderChatAuthorship(m: ChatMessage): string {
+  const author = m.authorName || m.authorEmail;
+  const authorHtml = author
+    ? ` <span class="${CHAT_AUTHOR_CLASS}" style="text-transform:none;letter-spacing:0;font-weight:500">· ${escapeHtml(author)}</span>`
+    : "";
+  const originHtml =
+    m.origin === "mcp"
+      ? ` <span class="${CHAT_ORIGIN_MARKER_CLASS}" style="text-transform:none;letter-spacing:0;font-weight:500;padding:0 6px;border:1px solid currentColor;border-radius:8px">via MCP</span>`
+      : "";
+  return `${authorHtml}${originHtml}`;
+}
+
+/**
+ * Creator and last activity under a thread link in the chat thread lists
+ * (list page and thread-page sidebar). Escaped; empty when neither is known.
+ */
+function renderThreadLinkMeta(t: ChatThread): string {
+  const parts: string[] = [];
+  if (t.createdByEmail) parts.push(`by ${t.createdByEmail}`);
+  if (t.origin === "mcp") parts.push("via MCP");
+  if (t.lastActivityAt) {
+    parts.push(new Date(t.lastActivityAt).toLocaleString());
+  }
+  if (parts.length === 0) return "";
+  return `<span class="${THREAD_LINK_META_CLASS}" style="display:block;font-size:11px;color:var(--vos-text-faint);margin-top:2px">${escapeHtml(parts.join(" · "))}</span>`;
+}
+
+const CHAT_AUTHOR_CLASS = "chat-bubble-author";
+const CHAT_ORIGIN_MARKER_CLASS = "chat-origin-marker";
+const THREAD_LINK_META_CLASS = "thread-pane-meta";
 
 /**
  * Server-rendered live status bubble shown when the last user message is
@@ -4144,7 +4181,7 @@ export function renderChatPage(
         : threads
             .map((t) => {
               const title = escapeHtml(t.title ?? "Untitled");
-              return `<a href="/admin/chat/${escapeHtml(selectedAgentId)}/threads/${escapeHtml(t.id)}" class="thread-pane-link">${title}</a>`;
+              return `<a href="/admin/chat/${escapeHtml(selectedAgentId)}/threads/${escapeHtml(t.id)}" class="thread-pane-link">${title}${renderThreadLinkMeta(t)}</a>`;
             })
             .join("\n");
 
@@ -5112,7 +5149,7 @@ export function renderChatThreadPage(
           .map((t) => {
             const tTitle = escapeHtml(t.title ?? "Untitled");
             const isActive = t.id === threadId;
-            return `<a href="/admin/chat/${escapeHtml(agentId)}/threads/${escapeHtml(t.id)}" class="thread-pane-link${isActive ? " active" : ""}">${tTitle}</a>`;
+            return `<a href="/admin/chat/${escapeHtml(agentId)}/threads/${escapeHtml(t.id)}" class="thread-pane-link${isActive ? " active" : ""}">${tTitle}${renderThreadLinkMeta(t)}</a>`;
           })
           .join("\n")
     : "";

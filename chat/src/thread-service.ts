@@ -54,6 +54,9 @@ export interface ThreadServiceLike {
     kind?: string;
     askFromAgentId?: string;
     askDepth?: number;
+    /** Admin-only: who started the thread and through which surface. */
+    createdByEmail?: string;
+    origin?: string;
   }): Promise<Thread>;
 
   findById(id: string): Promise<Thread | null>;
@@ -83,6 +86,8 @@ export class ThreadService implements ThreadServiceLike {
     kind?: string;
     askFromAgentId?: string;
     askDepth?: number;
+    createdByEmail?: string;
+    origin?: string;
   }): Promise<Thread> {
     return this.prisma.thread.create({
       data: {
@@ -92,6 +97,8 @@ export class ThreadService implements ThreadServiceLike {
         kind: data.kind ?? null,
         askFromAgentId: data.askFromAgentId ?? null,
         askDepth: data.askDepth ?? null,
+        createdByEmail: data.createdByEmail ?? null,
+        origin: data.origin ?? null,
       },
     });
   }

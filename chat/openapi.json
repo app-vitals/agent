@@ -385,7 +385,7 @@
           "threads"
         ],
         "summary": "Create a thread",
-        "description": "Body: `{ agentId: string, memberId?: string, title?: string, kind?: \"ask\", askFromAgentId?: string, askDepth?: number }`. `agentId` is required — returns 400 if missing. Agent tokens may only create threads for their own agentId; a mismatched agentId returns 403. `kind`, `askFromAgentId` and `askDepth` are admin-only — an agent token sending any of them returns 403. Returns 201 with the created thread.",
+        "description": "Body: `{ agentId: string, memberId?: string, title?: string, kind?: \"ask\", askFromAgentId?: string, askDepth?: number }`. `agentId` is required — returns 400 if missing. Agent tokens may only create threads for their own agentId; a mismatched agentId returns 403. `kind`, `askFromAgentId` and `askDepth` are admin-only — an agent token sending any of them returns 403. `createdByEmail` and `origin` (`\"console\"` or `\"mcp\"`) are admin-only too — an agent token sending either returns 403 and no thread is created; an unknown `origin` returns 400. Returns 201 with the created thread.",
         "security": [
           {
             "bearerAuth": []
@@ -423,7 +423,7 @@
             }
           },
           "403": {
-            "description": "Forbidden — agent token may only create threads for itself, and may not set kind/askFromAgentId/askDepth",
+            "description": "Forbidden — agent token may only create threads for itself, and may not set kind/askFromAgentId/askDepth/createdByEmail/origin",
             "content": {
               "application/json": {
                 "schema": {
@@ -553,7 +553,7 @@
           "threads"
         ],
         "summary": "Update thread title and/or memberId",
-        "description": "Body: `{ title?: string | null, memberId?: string | null }`. `kind`, `askFromAgentId` and `askDepth` are immutable — sending any of them returns 400. 403 if an agent token doesn't own the thread; 404 if not found. Returns the updated thread with 200.",
+        "description": "Body: `{ title?: string | null, memberId?: string | null }`. `kind`, `askFromAgentId`, `askDepth`, `createdByEmail` and `origin` are immutable — sending any of them returns 400. 403 if an agent token doesn't own the thread; 404 if not found. Returns the updated thread with 200.",
         "security": [
           {
             "bearerAuth": []
@@ -592,7 +592,7 @@
             }
           },
           "400": {
-            "description": "Bad request — kind/askFromAgentId/askDepth are immutable",
+            "description": "Bad request — kind/askFromAgentId/askDepth/createdByEmail/origin are immutable",
             "content": {
               "application/json": {
                 "schema": {
@@ -765,7 +765,7 @@
           "messages"
         ],
         "summary": "Create a message",
-        "description": "`role` and `body` are required — 400 if missing, or if `role` is not `\"user\"`/`\"assistant\"`. `attachmentBytes` (base64 or raw bytes) is capped at 10 MB (`MAX_ATTACHMENT_BYTES`) — oversized payloads return 413, because `attachmentBytes` maps to a Postgres `bytea` column loaded in full on every message read; the cap exists to prevent WAL bloat. Returns 201 with the created message.",
+        "description": "`role` and `body` are required — 400 if missing, or if `role` is not `\"user\"`/`\"assistant\"`. `attachmentBytes` (base64 or raw bytes) is capped at 10 MB (`MAX_ATTACHMENT_BYTES`) — oversized payloads return 413, because `attachmentBytes` maps to a Postgres `bytea` column loaded in full on every message read; the cap exists to prevent WAL bloat. `authorEmail`, `authorName` and `origin` (`\"console\"` or `\"mcp\"`) are admin-only — an agent token sending any of them returns 403 and nothing is stored; an unknown `origin` returns 400. Returns 201 with the created message.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -788,6 +788,16 @@
           },
           "400": {
             "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden — agent token may not set authorEmail/authorName/origin",
             "content": {
               "application/json": {
                 "schema": {
@@ -1135,7 +1145,7 @@
           "messages"
         ],
         "summary": "Post an agent reply to a user message",
-        "description": "The second half of the claim/reply queue cycle. Body: `{ body: string, tokens?: JsonValue, costUsd?: number, errorKind?: string | null, attachmentFilename?: string, attachmentSize?: number, attachmentBytes?: string }` — `body` is required. Preconditions are checked in order: the target message must exist and belong to the thread (404), `role` must be `\"user\"` (400 if replying to an assistant message), and `repliedAt` must be null (409 if replying twice). `attachmentBytes` (base64 or raw bytes) is capped at 10 MB (`MAX_ATTACHMENT_BYTES`) — oversized payloads return 413, same guard as POST / (create). On success, `repliedAt` is set on the user message and a new `role: \"assistant\"` message is created (with the attachment fields, if given) — both writes run inside a single transaction, so a partial failure can never leave `repliedAt` set with no assistant message. Returns 201 with `{ userMessage, assistantMessage }`.",
+        "description": "The second half of the claim/reply queue cycle. Body: `{ body: string, tokens?: JsonValue, costUsd?: number, errorKind?: string | null, attachmentFilename?: string, attachmentSize?: number, attachmentBytes?: string }` — `body` is required. Preconditions are checked in order: the target message must exist and belong to the thread (404), `role` must be `\"user\"` (400 if replying to an assistant message), and `repliedAt` must be null (409 if replying twice). `attachmentBytes` (base64 or raw bytes) is capped at 10 MB (`MAX_ATTACHMENT_BYTES`) — oversized payloads return 413, same guard as POST / (create). On success, `repliedAt` is set on the user message and a new `role: \"assistant\"` message is created (with the attachment fields, if given, and `inReplyToMessageId` set to the id of the answered message) — both writes run inside a single transaction, so a partial failure can never leave `repliedAt` set with no assistant message. An agent token that sends `authorEmail`, `authorName` or `origin` is refused with 403 (a reply never carries authorship). Returns 201 with `{ userMessage, assistantMessage }`.",
         "parameters": [
           {
             "schema": {
@@ -1430,6 +1440,38 @@
             ],
             "example": null
           },
+          "authorEmail": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Email of the person who wrote the message (admin-set).",
+            "example": "sam@example.com"
+          },
+          "authorName": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Display name of the person who wrote the message.",
+            "example": "Sam Lee"
+          },
+          "origin": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Surface the message came through: \"console\", \"mcp\", or null.",
+            "example": "mcp"
+          },
+          "inReplyToMessageId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "On an assistant reply: the id of the user message it answers.",
+            "example": "clxmessage123456"
+          },
           "createdAt": {
             "type": "string",
             "format": "date-time",
@@ -1564,6 +1606,22 @@
             "format": "date-time",
             "description": "Time of the newest message; only present in `order=activity` list responses.",
             "example": "2026-01-06T12:00:00.000Z"
+          },
+          "createdByEmail": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Email of the person who started the thread (admin-set), or null.",
+            "example": "sam@example.com"
+          },
+          "origin": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Surface the thread was started through: \"console\", \"mcp\", or null.",
+            "example": "mcp"
           }
         },
         "required": [
@@ -1599,6 +1657,20 @@
           "askDepth": {
             "type": "integer",
             "example": 1
+          },
+          "createdByEmail": {
+            "type": "string",
+            "description": "Admin-only: email of the person who started the thread.",
+            "example": "sam@example.com"
+          },
+          "origin": {
+            "type": "string",
+            "enum": [
+              "console",
+              "mcp"
+            ],
+            "description": "Admin-only: the surface the thread was started through.",
+            "example": "mcp"
           }
         },
         "required": [
@@ -1725,6 +1797,25 @@
           "attachmentBytes": {
             "type": "string",
             "example": "base64-encoded-bytes"
+          },
+          "authorEmail": {
+            "type": "string",
+            "description": "Admin-only: email of the person who wrote the message.",
+            "example": "sam@example.com"
+          },
+          "authorName": {
+            "type": "string",
+            "description": "Admin-only: display name of the person who wrote it.",
+            "example": "Sam Lee"
+          },
+          "origin": {
+            "type": "string",
+            "enum": [
+              "console",
+              "mcp"
+            ],
+            "description": "Admin-only: the surface the message came through.",
+            "example": "mcp"
           }
         }
       },
