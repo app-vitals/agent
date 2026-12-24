@@ -78,6 +78,8 @@ interface World {
   /** Whose send times `sendTimes` are; other people have none. */
   sendTimesEmail: string;
   sendTimeQueries: { authorEmail: string; since: string; limit: number }[];
+  /** An older chat service with no send-times route: the query returns null. */
+  sendTimesUnsupported?: boolean;
   threadListOpts: unknown[];
   messageListOpts: { threadId: string; opts: unknown }[];
   calls: string[];
@@ -143,6 +145,7 @@ function freshWorld(): World {
         attachmentSize: 3,
       }),
       msg({ id: "a1", threadId: "ask-1" }),
+      msg({ id: "s1", threadId: "thread-s" }),
     ],
     sendTimes: [],
     sendTimesEmail: OWNER,
@@ -301,6 +304,7 @@ function fakeChat(): ChatClient {
         since: since.toISOString(),
         limit,
       });
+      if (world.sendTimesUnsupported) return null;
       return authorEmail === world.sendTimesEmail ? world.sendTimes : [];
     },
     listMessagesAfter: async (threadId, after, limit) =>
@@ -670,11 +674,12 @@ describe("suspended account owner", () => {
     expect((await call("GET", `${BASE}/thread-s`, P)).status).toBe(200);
   });
 
-  it("is refused send, start and rename with the reason", async () => {
+  it("is refused send, start, rename and cancel with the reason", async () => {
     for (const [method, path, body] of [
       ["POST", BASE, startBody],
       ["POST", `${BASE}/thread-s/messages`, { text: "hi" }],
       ["PATCH", `${BASE}/thread-s`, { title: "New" }],
+      ["POST", `${BASE}/thread-s/messages/s1/cancel`, undefined],
     ] as const) {
       const res = await call(method, path, { ...P, body });
       expect(res.status).toBe(403);
@@ -683,6 +688,8 @@ describe("suspended account owner", () => {
       );
     }
     expect(world.messages.filter((m) => m.id.startsWith("new-"))).toEqual([]);
+    expect(world.calls).not.toContain("updateThread");
+    expect(world.calls.filter((c) => c.startsWith("cancel"))).toEqual([]);
   });
 });
 
@@ -879,6 +886,15 @@ describe("sending", () => {
       201,
     );
     expect(world.sendTimeQueries.map((q) => q.authorEmail)).toEqual([OWNER]);
+  });
+
+  it("sends and starts unlimited against a chat service with no send-times route", async () => {
+    world.sendTimesUnsupported = true;
+    expect((await call("POST", SEND, { body: { text: "hi" } })).status).toBe(
+      201,
+    );
+    expect((await call("POST", START, { body: startBody })).status).toBe(201);
+    expect(world.sendTimeQueries).toHaveLength(2);
   });
 
   it("sends below the limit", async () => {
