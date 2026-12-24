@@ -1,0 +1,8 @@
+{
+  "name": "codex-cli-ci",
+  "private": true,
+  "description": "Pins the Codex CLI the real-CLI plugin manager CI job runs against. Kept out of the root workspace so the CLI and its native binary stay out of the repo's node_modules.",
+  "dependencies": {
+    "@openai/codex": "0.179.0"
+  }
+}

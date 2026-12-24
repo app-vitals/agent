@@ -31,14 +31,6 @@
       "matchStrings": [
         "# renovate: datasource=(?<datasource>[a-z-]+) depName=(?<depName>[^\\s]+)\\s*\\nARG CODEX_VERSION=(?<currentValue>[\\d.]+)"
       ]
-    },
-    {
-      "customType": "regex",
-      "description": "Track the Codex CLI version the real-CLI plugin manager CI job runs against",
-      "managerFilePatterns": ["/^\\.github/workflows/ci\\.yml$/"],
-      "matchStrings": [
-        "CODEX_VERSION: \"(?<currentValue>[\\d.]+)\" # renovate: datasource=(?<datasource>[a-z-]+) depName=(?<depName>[^\\s]+)"
-      ]
     }
   ],
   "packageRules": [
