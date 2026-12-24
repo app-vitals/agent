@@ -6,6 +6,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import {
+  ChatConflictError,
   type ChatMessage,
   filterSince,
   HttpChatClient,
@@ -265,5 +266,133 @@ describe("HttpChatClient createMessage 413", () => {
     const err = await client.createMessage("t1", "user", "x").catch((e) => e);
     expect(err).toBeInstanceOf(MessageTooLongError);
     expect((err as Error).message).toBe("Message is too long to send.");
+  });
+});
+
+describe("HttpChatClient chat API calls", () => {
+  interface Call {
+    url: string;
+    method: string;
+    body: unknown;
+  }
+  const recording = (res: () => Response) => {
+    const calls: Call[] = [];
+    const client = new HttpChatClient("https://chat.example.com", "tok", {
+      fetchFn: (async (input: RequestInfo | URL, init?: RequestInit) => {
+        calls.push({
+          url: String(input),
+          method: init?.method ?? "GET",
+          body: init?.body ? JSON.parse(String(init.body)) : undefined,
+        });
+        return res();
+      }) as typeof fetch,
+    });
+    return { client, calls };
+  };
+  const json =
+    (body: unknown, status = 200) =>
+    () =>
+      new Response(JSON.stringify(body), { status });
+
+  test("cancelMessage posts to the cancel route and returns the message", async () => {
+    const { client, calls } = recording(json(msg("m1")));
+    const m = await client.cancelMessage("t1", "m1");
+    expect(m?.id).toBe("m1");
+    expect(calls[0]).toMatchObject({
+      url: "https://chat.example.com/threads/t1/messages/m1/cancel",
+      method: "POST",
+    });
+  });
+
+  test("cancelMessage and getMessage return null on 404", async () => {
+    const { client } = recording(json({ error: "nope" }, 404));
+    expect(await client.cancelMessage("t1", "m1")).toBeNull();
+    expect(await client.getMessage("t1", "m1")).toBeNull();
+  });
+
+  test("createMessage sends clientRequestId and maps 409 to ChatConflictError", async () => {
+    const { client, calls } = recording(json({ error: "used" }, 409));
+    const err = await client
+      .createMessage("t1", "user", "hi", undefined, undefined, {
+        clientRequestId: "req-1",
+      })
+      .catch((e) => e);
+    expect(err).toBeInstanceOf(ChatConflictError);
+    expect(
+      (calls[0]?.body as { clientRequestId?: string } | undefined)
+        ?.clientRequestId,
+    ).toBe("req-1");
+  });
+
+  test("startThreadAndSend posts one call with authorship, id and file", async () => {
+    const { client, calls } = recording(
+      json({ thread: { id: "t1" }, message: { id: "m1" } }, 201),
+    );
+    const r = await client.startThreadAndSend({
+      agentId: "a1",
+      title: "Subject",
+      body: "hi",
+      clientRequestId: "req-1",
+      authorship: { authorEmail: "sam@example.com", origin: "mcp" },
+      attachment: {
+        filename: "n.md",
+        size: 2,
+        bytes: new Uint8Array([104, 105]),
+      },
+    });
+    expect(r.message.id).toBe("m1");
+    expect(calls[0]?.url).toBe(
+      "https://chat.example.com/threads/start-and-send",
+    );
+    expect(calls[0]?.body).toEqual({
+      agentId: "a1",
+      body: "hi",
+      title: "Subject",
+      clientRequestId: "req-1",
+      authorEmail: "sam@example.com",
+      origin: "mcp",
+      attachmentBytes: "aGk=",
+      attachmentFilename: "n.md",
+      attachmentSize: 2,
+    });
+  });
+
+  test("startThreadAndSend maps 413 to MessageTooLongError", async () => {
+    const { client } = recording(json({ error: "file too big" }, 413));
+    const err = await client
+      .startThreadAndSend({ agentId: "a1", body: "x" })
+      .catch((e) => e);
+    expect(err).toBeInstanceOf(MessageTooLongError);
+    expect((err as Error).message).toBe("file too big");
+  });
+
+  test("listAuthorSendTimes queries the route and returns null when it is missing", async () => {
+    const ok = recording(json({ sentAt: ["2026-01-01T00:00:00.000Z"] }));
+    const since = new Date("2026-01-01T00:00:00.000Z");
+    expect(
+      await ok.client.listAuthorSendTimes("sam@example.com", since, 30),
+    ).toEqual(["2026-01-01T00:00:00.000Z"]);
+    const url = new URL(ok.calls[0]?.url ?? "");
+    expect(url.pathname).toBe("/threads/author-sends");
+    expect(url.searchParams.get("authorEmail")).toBe("sam@example.com");
+    expect(url.searchParams.get("limit")).toBe("30");
+    const old = recording(json({ error: "thread not found" }, 404));
+    expect(
+      await old.client.listAuthorSendTimes("sam@example.com", since, 30),
+    ).toBeNull();
+  });
+
+  test("listMessagesAfter pages ascending after the message's keyset cursor", async () => {
+    const { client, calls } = recording(
+      json({ messages: [msg("m2")], total: 2, limit: 5, offset: 0 }),
+    );
+    const out = await client.listMessagesAfter("t1", msg("m1"), 5);
+    expect(out.map((m) => m.id)).toEqual(["m2"]);
+    const url = new URL(calls[0]?.url ?? "");
+    expect(url.searchParams.get("order")).toBe("asc");
+    const cursor = JSON.parse(
+      Buffer.from(url.searchParams.get("after") ?? "", "base64url").toString(),
+    );
+    expect(cursor).toEqual({ t: "2024-01-01T00:00:00.000Z", id: "m1" });
   });
 });
