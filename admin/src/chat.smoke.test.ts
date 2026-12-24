@@ -2510,7 +2510,7 @@ describe("chat access gaps closed", () => {
     });
   }
 
-  it("suspended owner reads but cannot start or rename a thread", async () => {
+  it("suspended owner reads but cannot start, rename, archive or unarchive a thread", async () => {
     const cookie = await makeSessionCookie(
       SESSION_SECRET,
       "sub-gap",
@@ -2531,6 +2531,8 @@ describe("chat access gaps closed", () => {
     for (const path of [
       `/admin/chat/${AGENT_ID}/threads`,
       `/admin/chat/${AGENT_ID}/threads/${THREAD_ID}/rename`,
+      `/admin/chat/${AGENT_ID}/threads/${THREAD_ID}/archive`,
+      `/admin/chat/${AGENT_ID}/threads/${THREAD_ID}/unarchive`,
     ]) {
       const res = await app.request(path, {
         method: "POST",

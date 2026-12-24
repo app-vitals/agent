@@ -111,9 +111,19 @@ describeOrSkip("thread retention (integration)", () => {
         data: { createdAt: daysAgo(40) },
       });
 
+      const idleUpdatedAt = (
+        await prisma.thread.findUnique({ where: { id: idle.id } })
+      )?.updatedAt.getTime();
+
       const result = await sweeper(30, 0).tick();
       expect(result).toEqual({ archived: 2, purged: 0 });
       expect((await archivedAt(idle.id))?.getTime()).toBe(NOW.getTime());
+      // The sweep stamps archivedAt by raw SQL; @updatedAt must not move.
+      expect(
+        (
+          await prisma.thread.findUnique({ where: { id: idle.id } })
+        )?.updatedAt.getTime(),
+      ).toBe(idleUpdatedAt);
       expect((await archivedAt(empty.id))?.getTime()).toBe(NOW.getTime());
       expect(await archivedAt(recent.id)).toBeNull();
       expect(await archivedAt(queued.id)).toBeNull();
@@ -286,10 +296,10 @@ describeOrSkip("thread retention (integration)", () => {
         (
           await prisma.thread.findUnique({ where: { id: t.id } })
         )?.updatedAt.getTime();
-      // update() stamps updatedAt with the service clock (NOW); an
-      // archived-only PATCH must not reach it. (archive()/unarchive() use
-      // updateMany, whose Prisma @updatedAt stamps wall-clock time instead.)
-      expect(await updatedAtOf()).not.toBe(NOW.getTime());
+      // archive()/unarchive() write archivedAt by raw SQL, so neither the
+      // service clock (update()) nor Prisma's @updatedAt may move updatedAt.
+      const before = await updatedAtOf();
+      expect(before).toBeDefined();
       const patch = (archived: boolean) =>
         app.request(`/threads/${t.id}`, {
           method: "PATCH",
@@ -307,7 +317,7 @@ describeOrSkip("thread retention (integration)", () => {
           .archivedAt,
       ).toBe(NOW.toISOString());
       expect((await archivedAt(t.id))?.getTime()).toBe(NOW.getTime());
-      expect(await updatedAtOf()).not.toBe(NOW.getTime());
+      expect(await updatedAtOf()).toBe(before);
 
       const unarchivedRes = await patch(false);
       expect(unarchivedRes.status).toBe(200);
@@ -316,7 +326,7 @@ describeOrSkip("thread retention (integration)", () => {
           .archivedAt,
       ).toBeNull();
       expect(await archivedAt(t.id)).toBeNull();
-      expect(await updatedAtOf()).not.toBe(NOW.getTime());
+      expect(await updatedAtOf()).toBe(before);
       // Title untouched by an archived-only PATCH.
       expect(
         (await prisma.thread.findUnique({ where: { id: t.id } }))?.title,

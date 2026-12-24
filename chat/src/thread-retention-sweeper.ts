@@ -33,7 +33,7 @@
 import type { Prisma } from "../prisma/client/client.ts";
 import { type Clock, SystemClock } from "./clock.ts";
 import type { PrismaClient } from "./index.ts";
-import { BUSY_MESSAGE } from "./thread-service.ts";
+import { BUSY_MESSAGE, setArchivedAt } from "./thread-service.ts";
 
 export interface ThreadRetentionSweeperDeps {
   prisma: PrismaClient;
@@ -162,11 +162,17 @@ export class ThreadRetentionSweeper {
         const locked = await tx.$queryRaw<{ id: string }[]>`
           SELECT "id" FROM "Thread" WHERE "id" = ANY(${ids}) FOR UPDATE SKIP LOCKED`;
         if (locked.length === 0) return 0;
-        const res = await tx.thread.updateMany({
+        // Re-check eligibility on the locked rows, then stamp by raw SQL so
+        // @updatedAt does not move (see setArchivedAt).
+        const eligible = await tx.thread.findMany({
           where: { AND: [{ id: { in: locked.map((r) => r.id) } }, where] },
-          data: { archivedAt: now },
+          select: { id: true },
         });
-        return res.count;
+        return setArchivedAt(
+          tx,
+          eligible.map((t) => t.id),
+          now,
+        );
       });
       count.n += updated;
       if (batch.length < this.batchSize) break;

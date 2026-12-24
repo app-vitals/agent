@@ -234,12 +234,13 @@ export class ThreadService implements ThreadServiceLike {
       const locked = await tx.$queryRaw<{ id: string }[]>`
         SELECT "id" FROM "Thread" WHERE "id" = ${id} FOR UPDATE`;
       if (locked.length === 0) return { status: "not_found", thread: null };
-      const updated = await tx.thread.updateMany({
+      const eligible = await tx.thread.findFirst({
         where: { id, archivedAt: null, messages: { none: BUSY_MESSAGE } },
-        data: { archivedAt: now },
+        select: { id: true },
       });
+      const updated = eligible ? await setArchivedAt(tx, [id], now) : 0;
       const thread = await tx.thread.findUnique({ where: { id } });
-      if (updated.count === 0 && thread?.archivedAt === null) {
+      if (updated === 0 && thread?.archivedAt === null) {
         return { status: "busy", thread };
       }
       return { status: "archived", thread };
@@ -247,11 +248,8 @@ export class ThreadService implements ThreadServiceLike {
   }
 
   async unarchive(id: string): Promise<Thread | null> {
-    const updated = await this.prisma.thread.updateMany({
-      where: { id },
-      data: { archivedAt: null },
-    });
-    if (updated.count === 0) return null;
+    const updated = await setArchivedAt(this.prisma, [id], null);
+    if (updated === 0) return null;
     return this.prisma.thread.findUnique({ where: { id } });
   }
 
@@ -300,6 +298,26 @@ export class ThreadService implements ThreadServiceLike {
  * A user message that is queued (unclaimed) or being worked (claimed, not yet
  * answered). A thread holding one is never archived.
  */
+/**
+ * Set or clear archivedAt on the given threads by raw SQL so Prisma's
+ * @updatedAt is not bumped: archiving is not an edit, and an unarchived thread
+ * must not jump to the top of the default updatedAt-desc list. ISO string cast
+ * to a UTC timestamp, as in bumpActivity (message-service.ts). Returns the
+ * number of rows updated.
+ */
+export function setArchivedAt(
+  db: Pick<PrismaClient, "$executeRaw">,
+  ids: string[],
+  at: Date | null,
+): Promise<number> {
+  if (ids.length === 0) return Promise.resolve(0);
+  if (at === null) {
+    return db.$executeRaw`UPDATE "Thread" SET "archivedAt" = NULL WHERE "id" = ANY(${ids})`;
+  }
+  const iso = at.toISOString();
+  return db.$executeRaw`UPDATE "Thread" SET "archivedAt" = (${iso}::timestamptz AT TIME ZONE 'UTC') WHERE "id" = ANY(${ids})`;
+}
+
 export const BUSY_MESSAGE: Prisma.MessageWhereInput = {
   role: "user",
   OR: [{ claimed: false }, { claimed: true, repliedAt: null }],
