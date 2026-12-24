@@ -136,6 +136,14 @@ describeOrSkip("safe sends (integration)", () => {
     expect(row?.lastActivityAt).not.toBeNull();
   });
 
+  it("an idempotent send bumps lastActivityAt to the message time", async () => {
+    const thread = await threads.create({ agentId: "agent-1" });
+    expect(thread.lastActivityAt).toBeNull();
+    const r = await messages.createOnce(thread.id, data(), key("a@x.com"));
+    const row = await prisma.thread.findUnique({ where: { id: thread.id } });
+    expect(row?.lastActivityAt?.getTime()).toBe(r.message.createdAt.getTime());
+  });
+
   it("deleting the message lets the same key send afresh", async () => {
     const thread = await threads.create({ agentId: "agent-1" });
     const a = await messages.createOnce(thread.id, data(), key("a@x.com"));
