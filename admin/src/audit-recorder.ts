@@ -19,8 +19,7 @@ export type AuditActorKind =
   | "platform-ops"
   | "agent"
   | "session"
-  | "system"
-  | "chat";
+  | "system";
 export type AuditOutcome = "success" | "denied" | "failed";
 
 const MAX_FIELD = 512;

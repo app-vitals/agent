@@ -2347,7 +2347,6 @@ export const AuditEventSchema = z
       "agent",
       "session",
       "system",
-      "chat",
     ]),
     actorName: z.string(),
     actorEmail: z.string().nullable(),

@@ -147,7 +147,6 @@ const SCOPE_KIND_TO_ACTOR: Record<string, AuditActorKind> = {
   agent: "agent",
   "platform-read": "platform-read",
   "platform-ops": "platform-ops",
-  chat: "chat",
 };
 
 export function resolveAuditActor(vars: AuthVars): AuditActor {

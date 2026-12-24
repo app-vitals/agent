@@ -137,8 +137,7 @@ export function createAuditEventsApp(
             | "platform-ops"
             | "agent"
             | "session"
-            | "system"
-            | "chat",
+            | "system",
           outcome: e.outcome as "success" | "denied" | "failed",
         })),
         nextCursor: page.nextCursor,

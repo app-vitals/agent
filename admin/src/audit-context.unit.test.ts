@@ -120,12 +120,14 @@ describe("resolveAuditActor", () => {
         scope: { kind: "platform-ops" },
       }).kind,
     ).toBe("platform-ops");
+    // The chat key has no actor kind of its own (the audit-events response
+    // enum is a closed contract): it records as system with scope chat.
     expect(
       resolveAuditActor({
         caller: { name: "mcp", scope: "chat" },
         scope: { kind: "chat" },
       }),
-    ).toEqual({ kind: "chat", name: "mcp", email: null, scope: "chat" });
+    ).toEqual({ kind: "system", name: "mcp", email: null, scope: "chat" });
     expect(
       resolveAuditActor({
         caller: { name: "ag1", scope: "ag1" },
