@@ -82,6 +82,31 @@ describe("message size cap", () => {
     expect(ts._threads).toHaveLength(0);
     expect(ms._messages).toHaveLength(0);
   });
+
+  it("does not apply the cap to an agent reply", async () => {
+    const { ts, ms, admin, agent } = setup(10);
+    const t = await ts.create({ agentId: "agent-1" });
+    const created = await post(admin, `/threads/${t.id}/messages`, {
+      role: "user",
+      body: "hi",
+    });
+    expect(created.status).toBe(201);
+    const userMsg = (await created.json()) as { id: string };
+    const res = await post(
+      agent,
+      `/threads/${t.id}/messages/${userMsg.id}/reply`,
+      { body: "x".repeat(11) },
+      AGENT,
+    );
+    expect(res.status).toBe(201);
+    const { assistantMessage } = (await res.json()) as {
+      assistantMessage: { id: string; role: string; body: string };
+    };
+    expect(assistantMessage.role).toBe("assistant");
+    expect(assistantMessage.body).toBe("x".repeat(11));
+    const stored = ms._messages.find((m) => m.id === assistantMessage.id);
+    expect(stored?.body).toBe("x".repeat(11));
+  });
 });
 
 describe("idempotent send", () => {
