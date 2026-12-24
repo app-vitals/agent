@@ -7,6 +7,7 @@ import { describe, expect, it } from "bun:test";
 import {
   DEFAULT_MAX_MESSAGE_CHARS,
   parseIntParam,
+  requestAuthor,
   resolveMaxMessageChars,
   toApiMessage,
 } from "./utils.ts";
@@ -70,5 +71,25 @@ describe("resolveMaxMessageChars", () => {
   });
   it("uses a positive integer", () => {
     expect(resolveMaxMessageChars("1200")).toBe(1200);
+  });
+});
+
+describe("requestAuthor", () => {
+  it("scopes an agent token to agent:<id>", () => {
+    expect(requestAuthor("agent-1", undefined)).toBe("agent:agent-1");
+  });
+  it("ignores authorEmail for an agent token", () => {
+    expect(requestAuthor("agent-1", "sam@example.com")).toBe("agent:agent-1");
+  });
+  it("gives distinct authors to distinct agents", () => {
+    expect(requestAuthor("agent-1", undefined)).not.toBe(
+      requestAuthor("agent-2", undefined),
+    );
+  });
+  it("uses the acting email for an admin token", () => {
+    expect(requestAuthor(null, "sam@example.com")).toBe("sam@example.com");
+  });
+  it("falls back to admin for an admin token with no email", () => {
+    expect(requestAuthor(null, undefined)).toBe("admin");
   });
 });

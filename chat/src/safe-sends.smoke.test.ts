@@ -201,4 +201,38 @@ describe("POST /threads/start-and-send", () => {
     );
     expect(ok.status).toBe(201);
   });
+
+  it("keeps idempotency keys separate per agent token", async () => {
+    const { ts, ms, agent } = setup();
+    const agent2 = createChatServiceApp({
+      tokenService: fakeAgentTokenService("agent-token-2", "agent-2"),
+      threadService: ts,
+      messageService: ms,
+    });
+    const AGENT2 = { ...AGENT, Authorization: "Bearer agent-token-2" };
+    const a = await post(
+      agent,
+      "/threads/start-and-send",
+      { agentId: "agent-1", body: "from one", clientRequestId: "same" },
+      AGENT,
+    );
+    const b = await post(
+      agent2,
+      "/threads/start-and-send",
+      { agentId: "agent-2", body: "from two", clientRequestId: "same" },
+      AGENT2,
+    );
+    expect(a.status).toBe(201);
+    expect(b.status).toBe(201);
+    const first = (await a.json()) as {
+      thread: { id: string; agentId: string };
+      message: { id: string };
+    };
+    const second = (await b.json()) as typeof first;
+    expect(second.thread.id).not.toBe(first.thread.id);
+    expect(second.message.id).not.toBe(first.message.id);
+    expect(second.thread.agentId).toBe("agent-2");
+    expect(ts._threads).toHaveLength(2);
+    expect(ms._messages).toHaveLength(2);
+  });
 });
