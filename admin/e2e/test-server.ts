@@ -217,30 +217,327 @@ function chatMessages(): ChatMessage[] {
   return CHAT_PENDING_MODE ? MOCK_CHAT_PENDING_MESSAGES : MOCK_CHAT_MESSAGES;
 }
 
+// ─── Paging, search and per-message status fixtures (Feature 7) ─────────────
+// Extra threads the paging / status suites open by id. They live beside the
+// original fixture thread so the CFB suites see the same page as before:
+//   - an MCP-started thread (creator, origin, authored messages and a reply)
+//   - a 120-message thread (newest-first load, "load older", retry over 50)
+//   - a thread with two unanswered messages (per-message status; replies are
+//     posted through POST /__e2e/chat/reply, reset by POST /__e2e/chat/reset)
+// and a second agent (BULK_AGENT_ID) with 60 threads for list paging/search.
+
+const BULK_AGENT_ID = "agent-e2e-bulk";
+const MCP_THREAD_ID = "thread-e2e-mcp";
+const LONG_THREAD_ID = "thread-e2e-long";
+const TWO_PENDING_THREAD_ID = "thread-e2e-two-pending";
+
+function e2eMessage(
+  threadId: string,
+  id: string,
+  role: "user" | "assistant",
+  body: string,
+  createdAt: string,
+  extra: Partial<ChatMessage> = {},
+): ChatMessage {
+  return {
+    id,
+    threadId,
+    role,
+    body,
+    createdAt,
+    claimedBy: null,
+    repliedAt: null,
+    tokens: null,
+    costUsd: null,
+    errorKind: null,
+    attachmentFilename: null,
+    attachmentSize: null,
+    ...extra,
+  };
+}
+
+function minutesAfter(base: string, minutes: number): string {
+  return new Date(new Date(base).getTime() + minutes * 60_000).toISOString();
+}
+
+const MCP_THREAD: ChatThread = {
+  id: MCP_THREAD_ID,
+  agentId: ADMIN_E2E_AGENT.id,
+  title: "Release check started over MCP",
+  memberId: null,
+  createdAt: "2024-02-01T00:00:00.000Z",
+  updatedAt: "2024-02-01T00:01:00.000Z",
+  lastActivityAt: "2024-02-01T00:01:00.000Z",
+  createdByEmail: "assistant-user@example.com",
+  origin: "mcp",
+};
+
+const MCP_THREAD_MESSAGES: ChatMessage[] = [
+  e2eMessage(
+    MCP_THREAD_ID,
+    "msg-mcp-1",
+    "user",
+    "Is the release blocked?",
+    "2024-02-01T00:00:00.000Z",
+    {
+      repliedAt: "2024-02-01T00:01:00.000Z",
+      authorEmail: "assistant-user@example.com",
+      authorName: "Sam Example",
+      origin: "mcp",
+    },
+  ),
+  e2eMessage(
+    MCP_THREAD_ID,
+    "msg-mcp-2",
+    "assistant",
+    "No, the release is not blocked.",
+    "2024-02-01T00:01:00.000Z",
+    {
+      repliedAt: "2024-02-01T00:01:00.000Z",
+      inReplyToMessageId: "msg-mcp-1",
+    },
+  ),
+];
+
+const LONG_THREAD: ChatThread = {
+  id: LONG_THREAD_ID,
+  agentId: ADMIN_E2E_AGENT.id,
+  title: "Long thread",
+  memberId: null,
+  createdAt: "2024-03-01T00:00:00.000Z",
+  updatedAt: "2024-03-01T02:00:00.000Z",
+  lastActivityAt: "2024-03-01T02:00:00.000Z",
+};
+
+/**
+ * 120 messages: 58 answered question/answer pairs, then question A, question
+ * B, B's answer and a cancelled reply to A, so the newest reply's Retry must
+ * resend A (the nearest user message is B).
+ */
+function buildLongThreadMessages(): ChatMessage[] {
+  const base = LONG_THREAD.createdAt;
+  const out: ChatMessage[] = [];
+  for (let n = 1; n <= 58; n++) {
+    const q = 2 * (n - 1);
+    out.push(
+      e2eMessage(
+        LONG_THREAD_ID,
+        `msg-long-${q}`,
+        "user",
+        `Long thread question ${n}`,
+        minutesAfter(base, q),
+        { repliedAt: minutesAfter(base, q + 1) },
+      ),
+      e2eMessage(
+        LONG_THREAD_ID,
+        `msg-long-${q + 1}`,
+        "assistant",
+        `Long thread answer ${n}`,
+        minutesAfter(base, q + 1),
+        {
+          repliedAt: minutesAfter(base, q + 1),
+          inReplyToMessageId: `msg-long-${q}`,
+        },
+      ),
+    );
+  }
+  out.push(
+    e2eMessage(
+      LONG_THREAD_ID,
+      "msg-long-116",
+      "user",
+      "Retry me: question A",
+      minutesAfter(base, 116),
+      {
+        repliedAt: minutesAfter(base, 119),
+      },
+    ),
+    e2eMessage(
+      LONG_THREAD_ID,
+      "msg-long-117",
+      "user",
+      "Question B",
+      minutesAfter(base, 117),
+      {
+        repliedAt: minutesAfter(base, 118),
+      },
+    ),
+    e2eMessage(
+      LONG_THREAD_ID,
+      "msg-long-118",
+      "assistant",
+      "Answer to B",
+      minutesAfter(base, 118),
+      {
+        repliedAt: minutesAfter(base, 118),
+        inReplyToMessageId: "msg-long-117",
+      },
+    ),
+    e2eMessage(
+      LONG_THREAD_ID,
+      "msg-long-119",
+      "assistant",
+      "",
+      minutesAfter(base, 119),
+      {
+        repliedAt: minutesAfter(base, 119),
+        errorKind: "cancelled",
+        inReplyToMessageId: "msg-long-116",
+      },
+    ),
+  );
+  return out;
+}
+
+const TWO_PENDING_THREAD: ChatThread = {
+  id: TWO_PENDING_THREAD_ID,
+  agentId: ADMIN_E2E_AGENT.id,
+  title: "Two unanswered questions",
+  memberId: null,
+  createdAt: "2024-04-01T00:00:00.000Z",
+  updatedAt: "2024-04-01T00:00:00.000Z",
+  lastActivityAt: "2024-04-01T00:00:00.000Z",
+};
+
+function buildTwoPendingMessages(): ChatMessage[] {
+  const now = Date.now();
+  return [
+    e2eMessage(
+      TWO_PENDING_THREAD_ID,
+      "msg-pending-a",
+      "user",
+      "First unanswered question",
+      new Date(now - 2000).toISOString(),
+      {
+        claimedBy: ADMIN_E2E_AGENT.id,
+        progressPhase: "reading",
+        progressSeq: 1,
+      },
+    ),
+    e2eMessage(
+      TWO_PENDING_THREAD_ID,
+      "msg-pending-b",
+      "user",
+      "Second unanswered question",
+      new Date(now - 1000).toISOString(),
+    ),
+  ];
+}
+
+/** 60 threads with distinct activity times, newest is "Bulk thread 01". */
+const BULK_THREADS: ChatThread[] = Array.from({ length: 60 }, (_, i) => {
+  const n = String(i + 1).padStart(2, "0");
+  const at = new Date(Date.UTC(2024, 5, 1) - i * 60_000).toISOString();
+  return {
+    id: `thread-bulk-${n}`,
+    agentId: BULK_AGENT_ID,
+    title: `Bulk thread ${n}`,
+    memberId: null,
+    createdAt: at,
+    updatedAt: at,
+    lastActivityAt: at,
+    createdByEmail: "bulk-owner@example.com",
+    origin: "console",
+  };
+});
+
+let twoPendingMessages = buildTwoPendingMessages();
+
+function threadMessages(threadId: string): ChatMessage[] {
+  if (threadId === MCP_THREAD_ID) return MCP_THREAD_MESSAGES;
+  if (threadId === LONG_THREAD_ID) return LONG_THREAD_MESSAGES;
+  if (threadId === TWO_PENDING_THREAD_ID) return twoPendingMessages;
+  if (threadId.startsWith("thread-bulk-")) return [];
+  return chatMessages();
+}
+
+const LONG_THREAD_MESSAGES = buildLongThreadMessages();
+
+const ALL_THREADS: ChatThread[] = [
+  MOCK_CHAT_THREAD,
+  MCP_THREAD,
+  LONG_THREAD,
+  TWO_PENDING_THREAD,
+  ...BULK_THREADS,
+];
+
+/** Opaque-to-admin index cursors, mirroring the chat service's contract. */
+function pageOf<T>(
+  rows: T[],
+  limit: number,
+  start: number,
+): { page: T[]; nextCursor: string | null } {
+  const page = rows.slice(start, start + limit);
+  const end = start + page.length;
+  return { page, nextCursor: end < rows.length ? `idx-${end}` : null };
+}
+
+function cursorIndex(cursor: string | undefined): number {
+  if (!cursor) return 0;
+  const n = Number.parseInt(cursor.replace(/^idx-/, ""), 10);
+  return Number.isFinite(n) ? n : 0;
+}
+
 function buildMockChatClient(): ChatClient {
   return {
-    listThreads: async () => ({
-      threads: [MOCK_CHAT_THREAD],
-      total: 1,
-      limit: 50,
-      offset: 0,
-    }),
-    getThread: async () => MOCK_CHAT_THREAD,
+    listThreads: async (agentId, opts) => {
+      const q = opts?.q?.toLowerCase();
+      const rows = ALL_THREADS.filter(
+        (t) =>
+          (!agentId || t.agentId === agentId) &&
+          (!q || (t.title ?? "").toLowerCase().includes(q)),
+      ).sort((a, b) =>
+        (b.lastActivityAt ?? b.updatedAt).localeCompare(
+          a.lastActivityAt ?? a.updatedAt,
+        ),
+      );
+      const limit = opts?.limit ?? 50;
+      const { page, nextCursor } = pageOf(
+        rows,
+        limit,
+        cursorIndex(opts?.cursor),
+      );
+      return {
+        threads: page,
+        total: rows.length,
+        limit,
+        offset: 0,
+        ...(opts?.order === "activity" ? { nextCursor } : {}),
+      };
+    },
+    getThread: async (id) =>
+      ALL_THREADS.find((t) => t.id === id) ?? MOCK_CHAT_THREAD,
     createThread: async () => MOCK_CHAT_THREAD,
     updateThread: async () => MOCK_CHAT_THREAD,
     deleteThread: async () => {},
-    listMessages: async () => {
-      const messages = chatMessages();
+    listMessages: async (threadId, opts) => {
+      const messages = threadMessages(threadId);
+      const limit = opts?.limit ?? 50;
+      if (opts?.order !== "desc") {
+        return {
+          messages: messages.slice(0, limit),
+          total: messages.length,
+          limit,
+          offset: 0,
+        };
+      }
+      const newestFirst = [...messages].reverse();
+      const { page, nextCursor } = pageOf(
+        newestFirst,
+        limit,
+        cursorIndex(opts.before),
+      );
       return {
-        messages,
+        messages: page,
         total: messages.length,
-        limit: 50,
+        limit,
         offset: 0,
+        nextCursor,
       };
     },
     createMessage: async () => chatMessages()[0],
-    getThreadStats: async () => {
-      const messages = chatMessages();
+    getThreadStats: async (threadId) => {
+      const messages = threadMessages(threadId);
       return {
         messageCount: messages.length,
         totalInputTokens: 0,
@@ -249,6 +546,43 @@ function buildMockChatClient(): ChatClient {
       };
     },
   };
+}
+
+/**
+ * Test-only controls for the two-unanswered-messages thread: reset it, or
+ * answer one of its messages (sets repliedAt and appends the linked reply).
+ */
+function mountChatControls(app: Hono): void {
+  app.post("/__e2e/chat/reset", (c) => {
+    twoPendingMessages = buildTwoPendingMessages();
+    return c.json({ ok: true });
+  });
+  app.post("/__e2e/chat/reply", async (c) => {
+    const { messageId, body } = await c.req.json<{
+      messageId: string;
+      body: string;
+    }>();
+    const now = new Date().toISOString();
+    const target = twoPendingMessages.find((m) => m.id === messageId);
+    if (!target) return c.json({ ok: false }, 404);
+    twoPendingMessages = [
+      ...twoPendingMessages.map((m) =>
+        m.id === messageId ? { ...m, repliedAt: now } : m,
+      ),
+      e2eMessage(
+        TWO_PENDING_THREAD_ID,
+        `reply-${messageId}`,
+        "assistant",
+        body,
+        now,
+        {
+          repliedAt: now,
+          inReplyToMessageId: messageId,
+        },
+      ),
+    ];
+    return c.json({ ok: true });
+  });
 }
 
 // ─── Degraded-mode switch (CFB-2.3) ──────────────────────────────────────────
@@ -922,6 +1256,7 @@ function buildTestApp(): Hono {
   // Mount the admin UI
   const chatClient = CHAT_CLIENT_ABSENT ? undefined : buildMockChatClient();
   mountFakeAuthorizationServer(app);
+  mountChatControls(app);
   const adminApp = createAdminUIApp({
     ...buildMockDeps(chatClient),
     ...buildMcpOAuthDeps(),

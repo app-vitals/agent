@@ -167,3 +167,82 @@ test.describe("GET /admin/chat — CFB-3.1 mobile responsive", () => {
     }
   });
 });
+
+// ─── Feature 7 — MCP threads, activity paging and server search ──────────────
+
+const BULK_AGENT_ID = "agent-e2e-bulk";
+
+async function signIn(context: BrowserContext): Promise<void> {
+  const token = await mintSession();
+  await context.addCookies([
+    {
+      name: SESSION_COOKIE,
+      value: token,
+      domain: "localhost",
+      path: "/",
+      httpOnly: true,
+      sameSite: "Lax",
+    },
+  ]);
+}
+
+test.describe("GET /admin/chat — MCP threads, paging and search", () => {
+  test("a thread started through the chat API is listed with title, creator and origin", async ({
+    page,
+    context,
+  }) => {
+    await loadChatPage(page, context);
+    const link = page.locator(".thread-pane-link", {
+      hasText: "Release check started over MCP",
+    });
+    await expect(link).toBeVisible();
+    await expect(link.locator(".thread-pane-meta")).toContainText(
+      "by assistant-user@example.com",
+    );
+    await expect(link.locator(".thread-pane-meta")).toContainText("via MCP");
+
+    await link.click();
+    await expect(page).toHaveURL(/\/threads\/thread-e2e-mcp$/);
+    await expect(page.locator("[data-message-id]")).toHaveCount(2);
+    await expect(page.locator(".chat-bubble-author")).toContainText(
+      "Sam Example",
+    );
+    await expect(page.locator(".chat-origin-marker")).toContainText("via MCP");
+    await expect(page.locator("#messages-container")).toContainText(
+      "No, the release is not blocked.",
+    );
+  });
+
+  test("with 60 threads the list pages to the 60th, newest activity first", async ({
+    page,
+    context,
+  }) => {
+    await signIn(context);
+    await page.goto(`${BASE_URL}/admin/chat?agentId=${BULK_AGENT_ID}`);
+    const links = page.locator(".thread-pane-list .thread-pane-link");
+    await expect(links).toHaveCount(50);
+    await expect(links.first()).toContainText("Bulk thread 01");
+    await expect(page.getByText("Bulk thread 60")).toHaveCount(0);
+
+    await page.locator(".chat-thread-pager-older").click();
+    await expect(links).toHaveCount(10);
+    await expect(links.last()).toContainText("Bulk thread 60");
+    await expect(page.locator(".chat-thread-pager-older")).toHaveCount(0);
+
+    await page.locator(".chat-thread-pager-newest").click();
+    await expect(links.first()).toContainText("Bulk thread 01");
+  });
+
+  test("search runs on the server over all threads, not just the loaded page", async ({
+    page,
+    context,
+  }) => {
+    await signIn(context);
+    await page.goto(`${BASE_URL}/admin/chat?agentId=${BULK_AGENT_ID}`);
+    await page.locator('input[name="q"]').fill("thread 60");
+    await page.getByRole("button", { name: "Search" }).click();
+    const links = page.locator(".thread-pane-list .thread-pane-link");
+    await expect(links).toHaveCount(1);
+    await expect(links.first()).toContainText("Bulk thread 60");
+  });
+});

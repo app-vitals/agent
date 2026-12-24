@@ -16,6 +16,7 @@ import {
   type AgentSection,
   agentSectionPath,
   type CronJobItem,
+  chatRetryBodies,
   deriveAgentSetupSteps,
   ERROR_KIND_LABELS,
   type MemberItem,
@@ -6142,5 +6143,205 @@ describe("renderAgentDetailPage — Codex runtime", () => {
     expect(
       render({ SHIPWRIGHT_AGENT_RUNTIME: "codex" }, [TEMPLATE_TOOL]),
     ).not.toContain("codex-tool-rule-warning");
+  });
+});
+
+// ─── Console chat paging, search and per-message status (Feature 7) ──────────
+
+describe("console chat — paging, search and per-message status", () => {
+  const THREAD: ChatThread = {
+    id: "thread-p",
+    agentId: "agent-p",
+    title: "Paged",
+    memberId: null,
+    createdAt: "2024-01-01T00:00:00.000Z",
+    updatedAt: "2024-01-01T00:00:00.000Z",
+  };
+  const USER: ChatMessage = {
+    id: "u-1",
+    threadId: "thread-p",
+    role: "user",
+    body: "first question",
+    createdAt: "2024-01-01T00:00:00.000Z",
+    claimedBy: null,
+    repliedAt: null,
+    tokens: null,
+    costUsd: null,
+    errorKind: null,
+    attachmentFilename: null,
+    attachmentSize: null,
+  };
+  const USER_2: ChatMessage = {
+    ...USER,
+    id: "u-2",
+    body: "second question",
+    createdAt: "2024-01-01T00:01:00.000Z",
+  };
+  const REPLY: ChatMessage = {
+    ...USER,
+    id: "a-1",
+    role: "assistant",
+    body: "answer",
+    createdAt: "2024-01-01T00:02:00.000Z",
+    repliedAt: "2024-01-01T00:02:00.000Z",
+  };
+
+  test("an unanswered user message carries its own status; answered and assistant messages do not", () => {
+    expect(renderChatMessageBubble(USER)).toContain(
+      'class="chat-message-status" data-status-for="u-1"',
+    );
+    expect(renderChatMessageBubble(USER)).toContain("Waiting for reply…");
+    expect(
+      renderChatMessageBubble({ ...USER, repliedAt: REPLY.createdAt }),
+    ).not.toContain("chat-message-status");
+    expect(renderChatMessageBubble(REPLY)).not.toContain("chat-message-status");
+  });
+
+  test("the status shows the milestone once claimed and cancelling once a cancel was requested", () => {
+    const claimed = { ...USER, claimedBy: "agent-p", progressPhase: "reading" };
+    expect(renderChatMessageBubble(claimed)).toContain("Reading files…");
+    expect(
+      renderChatMessageBubble({ ...claimed, progressPhase: null }),
+    ).toContain("Working…");
+    expect(
+      renderChatMessageBubble({
+        ...claimed,
+        cancelRequestedAt: "2024-01-01T00:00:05.000Z",
+      }),
+    ).toContain("Cancelling…");
+  });
+
+  test("two unanswered messages render two status indicators", () => {
+    const html = renderChatThreadPage(
+      "agent-p",
+      THREAD,
+      [USER, USER_2],
+      "alice",
+    );
+    expect(html.match(/class="chat-message-status"/g)?.length).toBe(2);
+  });
+
+  test("the live status bubble follows the newest unanswered message even when a reply is last", () => {
+    const html = renderChatThreadPage(
+      "agent-p",
+      THREAD,
+      [
+        { ...USER, repliedAt: REPLY.createdAt },
+        USER_2,
+        { ...REPLY, inReplyToMessageId: "u-1" },
+      ],
+      "alice",
+    );
+    expect(html).toContain('id="live-status-bubble"');
+    expect(html).toContain(
+      `data-created-at="${new Date(USER_2.createdAt).getTime()}"`,
+    );
+  });
+
+  test("retry text follows the reply link, not the nearest user message", () => {
+    const cancelled: ChatMessage = {
+      ...REPLY,
+      id: "a-2",
+      body: "",
+      errorKind: "cancelled",
+      inReplyToMessageId: "u-1",
+    };
+    const bodies = chatRetryBodies([USER, USER_2, cancelled]);
+    expect(bodies.get("a-2")).toBe("first question");
+    const html = renderChatThreadPage(
+      "agent-p",
+      THREAD,
+      [USER, USER_2, cancelled],
+      "alice",
+    );
+    expect(html).toContain('data-retry-body="first question"');
+    expect(html).not.toContain('data-retry-body="second question"');
+  });
+
+  test("a reply whose answered message is not loaded gets no retry text", () => {
+    const cancelled: ChatMessage = {
+      ...REPLY,
+      id: "a-2",
+      errorKind: "cancelled",
+      inReplyToMessageId: "outside-page",
+    };
+    expect(chatRetryBodies([USER_2, cancelled]).get("a-2")).toBeNull();
+  });
+
+  test("a reply without a reply link falls back to the preceding user message", () => {
+    expect(chatRetryBodies([USER, USER_2, REPLY]).get("a-1")).toBe(
+      "second question",
+    );
+  });
+
+  test("a load-older control renders with the older cursor, and not on the first page", () => {
+    const withOlder = renderChatThreadPage(
+      "agent-p",
+      THREAD,
+      [REPLY],
+      null,
+      "alice",
+      null,
+      { olderMessagesCursor: 'c"1' },
+    );
+    expect(withOlder).toContain('id="load-older-btn"');
+    expect(withOlder).toContain('data-before="c&quot;1"');
+    const firstPage = renderChatThreadPage("agent-p", THREAD, [REPLY], "alice");
+    expect(firstPage).not.toContain('id="load-older-btn"');
+  });
+
+  test("the list page links older and newest pages, carrying agent and search", () => {
+    const html = renderChatPage(
+      [{ id: "agent-p", name: "Agent P" }],
+      "agent-p",
+      [THREAD],
+      "alice",
+      "deploy",
+      undefined,
+      { cursor: "c1", nextCursor: "c2" },
+    );
+    expect(html).toContain(
+      'href="/admin/chat?agentId=agent-p&amp;q=deploy&amp;cursor=c2"',
+    );
+    expect(html).toContain('href="/admin/chat?agentId=agent-p&amp;q=deploy"');
+  });
+
+  test("no pager on a single page of threads", () => {
+    const html = renderChatPage(
+      [{ id: "agent-p", name: "Agent P" }],
+      "agent-p",
+      [THREAD],
+      "alice",
+      undefined,
+      undefined,
+      { nextCursor: null },
+    );
+    expect(html).not.toContain("chat-thread-pager");
+  });
+
+  test("the thread-page sidebar searches and pages on the thread URL", () => {
+    const html = renderChatThreadPage(
+      "agent-p",
+      THREAD,
+      [REPLY],
+      [THREAD],
+      "alice",
+      null,
+      { threadsQuery: "<x>", threadsPaging: { nextCursor: "c2" } },
+    );
+    expect(html).toContain('action="/admin/chat/agent-p/threads/thread-p"');
+    expect(html).toContain('value="&lt;x&gt;"');
+    expect(html).toContain(
+      'href="/admin/chat/agent-p/threads/thread-p?q=%3Cx%3E&amp;cursor=c2"',
+    );
+  });
+
+  test("the poll script syncs per-message status and follows the newest pending message", () => {
+    const html = renderChatThreadPage("agent-p", THREAD, [USER], "alice");
+    expect(html).toContain("syncMessageStatus(msgs[i])");
+    expect(html).toContain(
+      "if (msgs[j].role === 'user' && !msgs[j].repliedAt) { pending = msgs[j]; break; }",
+    );
+    expect(html).toContain("var STATUS_LABELS =");
   });
 });
