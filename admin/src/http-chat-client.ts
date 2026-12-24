@@ -172,10 +172,20 @@ interface UpdateThreadOptions {
   title?: string;
 }
 
-/** Optional per-send settings of {@link HttpChatClient.createMessage}. */
-export interface CreateMessageOptions {
+/** Input of {@link HttpChatClient.sendUserMessage}. */
+export interface SendUserMessageOptions {
+  threadId: string;
+  body: string;
+  authorship?: ChatMessageAuthorship;
   /** Idempotency key (1-200 chars), scoped to the sender by the chat service. */
   clientRequestId?: string;
+  attachment?: ChatMessageAttachment;
+}
+
+export interface SendUserMessageResult {
+  message: ChatMessage;
+  /** True when a repeated clientRequestId returned the original (200). */
+  replayed: boolean;
 }
 
 /** A file sent inline with a message. */
@@ -198,6 +208,8 @@ export interface StartThreadAndSendOptions {
 export interface StartThreadAndSendResult {
   thread: ChatThread;
   message: ChatMessage;
+  /** True when a repeated clientRequestId returned the original (200). */
+  replayed: boolean;
 }
 
 // ─── Interface ────────────────────────────────────────────────────────────────
@@ -230,7 +242,6 @@ export interface ChatClient {
     body: string,
     attachment?: MessageAttachment,
     authorship?: ChatMessageAuthorship,
-    opts?: CreateMessageOptions,
   ): Promise<ChatMessage>;
 
   getThreadStats(threadId: string): Promise<ThreadStats>;
@@ -259,6 +270,11 @@ export interface ChatClient {
     threadId: string,
     messageId: string,
   ): Promise<ChatMessage | null>;
+
+  /** Send a user message, optionally idempotent by clientRequestId. */
+  sendUserMessage?(
+    opts: SendUserMessageOptions,
+  ): Promise<SendUserMessageResult>;
 
   /** Create a thread and its first user message in one chat-service call. */
   startThreadAndSend?(
@@ -549,17 +565,38 @@ export class HttpChatClient implements ChatClient {
     body: string,
     attachment?: MessageAttachment,
     authorship?: ChatMessageAuthorship,
-    opts?: CreateMessageOptions,
   ): Promise<ChatMessage> {
-    const payload: Record<string, unknown> = {
+    const res = await this.postMessage(threadId, {
       role,
       body,
       ...authorshipPayload(authorship),
       ...attachmentPayload(attachment),
-      ...(opts?.clientRequestId
+    });
+    return res.json() as Promise<ChatMessage>;
+  }
+
+  async sendUserMessage(
+    opts: SendUserMessageOptions,
+  ): Promise<SendUserMessageResult> {
+    const res = await this.postMessage(opts.threadId, {
+      role: "user",
+      body: opts.body,
+      ...authorshipPayload(opts.authorship),
+      ...attachmentPayload(opts.attachment),
+      ...(opts.clientRequestId
         ? { clientRequestId: opts.clientRequestId }
         : {}),
+    });
+    return {
+      message: (await res.json()) as ChatMessage,
+      replayed: res.status === 200,
     };
+  }
+
+  private async postMessage(
+    threadId: string,
+    payload: Record<string, unknown>,
+  ): Promise<Response> {
     const res = await this.fetchFn(
       `${this.baseUrl}/threads/${threadId}/messages`,
       {
@@ -581,7 +618,7 @@ export class HttpChatClient implements ChatClient {
         `chat-service POST /threads/${threadId}/messages failed: ${res.status} ${res.statusText}`,
       );
     }
-    return res.json() as Promise<ChatMessage>;
+    return res;
   }
 
   async startThreadAndSend(
@@ -611,7 +648,11 @@ export class HttpChatClient implements ChatClient {
         `chat-service POST /threads/start-and-send failed: ${res.status} ${res.statusText}`,
       );
     }
-    return res.json() as Promise<StartThreadAndSendResult>;
+    const out = (await res.json()) as Omit<
+      StartThreadAndSendResult,
+      "replayed"
+    >;
+    return { ...out, replayed: res.status === 200 };
   }
 
   async getMessage(

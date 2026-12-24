@@ -310,12 +310,33 @@ describe("HttpChatClient chat API calls", () => {
     expect(await client.getMessage("t1", "m1")).toBeNull();
   });
 
-  test("createMessage sends clientRequestId and maps 409 to ChatConflictError", async () => {
+  test("sendUserMessage reports a replay (200) and a fresh send (201)", async () => {
+    const fresh = recording(json(msg("m1"), 201));
+    expect(
+      (await fresh.client.sendUserMessage({ threadId: "t1", body: "hi" }))
+        .replayed,
+    ).toBe(false);
+    const again = recording(json(msg("m1"), 200));
+    const r = await again.client.sendUserMessage({
+      threadId: "t1",
+      body: "hi",
+      clientRequestId: "req-1",
+      authorship: { authorEmail: "sam@example.com", origin: "mcp" },
+    });
+    expect(r.replayed).toBe(true);
+    expect(again.calls[0]?.body).toEqual({
+      role: "user",
+      body: "hi",
+      authorEmail: "sam@example.com",
+      origin: "mcp",
+      clientRequestId: "req-1",
+    });
+  });
+
+  test("sendUserMessage sends clientRequestId and maps 409 to ChatConflictError", async () => {
     const { client, calls } = recording(json({ error: "used" }, 409));
     const err = await client
-      .createMessage("t1", "user", "hi", undefined, undefined, {
-        clientRequestId: "req-1",
-      })
+      .sendUserMessage({ threadId: "t1", body: "hi", clientRequestId: "req-1" })
       .catch((e) => e);
     expect(err).toBeInstanceOf(ChatConflictError);
     expect(
