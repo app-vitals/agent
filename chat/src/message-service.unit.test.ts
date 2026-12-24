@@ -82,8 +82,9 @@ describe("MessageService.create — atomicity", () => {
     const message = await svc.create("thread-1", { role: "user", body: "hi" });
 
     expect(message).toBeDefined();
-    // Both writes are prepared before $transaction runs them together.
-    expect(prisma.calls).toEqual(["create", "bump", "$transaction"]);
+    // All three writes (insert, activity bump, title derive) are prepared
+    // before $transaction runs them together.
+    expect(prisma.calls).toEqual(["create", "bump", "bump", "$transaction"]);
   });
 });
 

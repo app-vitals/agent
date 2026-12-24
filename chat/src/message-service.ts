@@ -9,6 +9,7 @@ import { type Clock, SystemClock } from "./clock.ts";
 import { decodeCursor, encodeCursor } from "./cursor.ts";
 import { BadRequestError, ConflictError } from "./errors.ts";
 import type { Message, PrismaClient, Thread } from "./index.ts";
+import { deriveThreadTitle } from "./thread-title.ts";
 
 export type { Message };
 
@@ -267,6 +268,7 @@ export class MessageService implements MessageServiceLike {
     const [message] = await this.prisma.$transaction([
       this.prisma.message.create({ data: messageRow(threadId, data, at) }),
       this.bumpThreadActivity(threadId, at),
+      this.deriveTitle(this.prisma, threadId, data),
     ]);
     return message;
   }
@@ -293,6 +295,7 @@ export class MessageService implements MessageServiceLike {
           },
         });
         await bumpActivity(tx, threadId, at);
+        await this.deriveTitle(tx, threadId, data);
         return created;
       });
       return { message, replayed: false };
@@ -321,7 +324,7 @@ export class MessageService implements MessageServiceLike {
           data: {
             agentId: input.thread.agentId,
             memberId: input.thread.memberId ?? null,
-            title: input.thread.title ?? null,
+            title: input.thread.title ?? deriveThreadTitle(input.message.body),
             createdByEmail: input.thread.createdByEmail ?? null,
             origin: input.thread.origin ?? null,
           },
@@ -383,6 +386,22 @@ export class MessageService implements MessageServiceLike {
       message: existing.message,
       replayed: true,
     };
+  }
+
+  /**
+   * Set-once title from a user message's first line: only an untitled thread
+   * is written, so an existing title is never overwritten. Raw SQL for the
+   * same reason as bumpActivity (@updatedAt stays put).
+   */
+  private deriveTitle(
+    db: Pick<PrismaClient, "$executeRaw">,
+    threadId: string,
+    data: NewMessageData,
+  ) {
+    const title = data.role === "user" ? deriveThreadTitle(data.body) : null;
+    // Always one statement (a no-op for a null title) so it can ride in the
+    // create() batch transaction, which only accepts Prisma promises.
+    return db.$executeRaw`UPDATE "Thread" SET "title" = ${title}::text WHERE "id" = ${threadId} AND ${title}::text IS NOT NULL AND ("title" IS NULL OR "title" = '')`;
   }
 
   /**
