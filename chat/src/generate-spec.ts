@@ -57,6 +57,12 @@ const stubThreadService: ThreadServiceLike = {
   async delete() {
     return null;
   },
+  async archive() {
+    return { status: "not_found", thread: null };
+  },
+  async unarchive() {
+    return null;
+  },
   async getStats() {
     return {
       messageCount: 0,

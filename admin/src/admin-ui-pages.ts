@@ -4214,6 +4214,12 @@ export interface RenderChatPageOptions {
   accountId?: string;
 }
 
+/** Which threads the chat list page shows. */
+export interface RenderChatPageView {
+  /** true: archived threads only (`?archived=1`); default: active threads. */
+  archived?: boolean;
+}
+
 export function renderChatPage(
   agents: AgentOption[],
   selectedAgentId: string | undefined,
@@ -4222,6 +4228,7 @@ export function renderChatPage(
   q?: string,
   accountFilter?: RenderChatPageOptions,
   paging?: ChatThreadListPaging,
+  view?: RenderChatPageView,
 ): string {
   const activePath = "/admin/chat";
   const accountId = accountFilter?.accountId;
@@ -4267,15 +4274,25 @@ export function renderChatPage(
         Select an agent above to view its threads.
       </div>`;
   } else {
+    const archivedView = view?.archived === true;
+    const listHref = `/admin/chat?agentId=${encodeURIComponent(selectedAgentId)}${accountId ? `&accountId=${encodeURIComponent(accountId)}` : ""}`;
+    const archivedHref = `${listHref}&archived=1`;
+    // Archived filter: archived threads leave the default list; this link
+    // switches between the active and the archived list.
+    const archivedToggle = archivedView
+      ? `<a href="${escapeHtml(listHref)}" class="btn btn-secondary chat-archived-filter">Active threads</a>`
+      : `<a href="${escapeHtml(archivedHref)}" class="btn btn-secondary chat-archived-filter">Archived threads</a>`;
     // Search box
     const searchForm = `
       <form method="GET" action="/admin/chat" class="form-row" style="margin-bottom:16px">
         <input type="hidden" name="agentId" value="${escapeHtml(selectedAgentId)}">
         ${accountId ? `<input type="hidden" name="accountId" value="${escapeHtml(accountId)}">` : ""}
+        ${archivedView ? `<input type="hidden" name="archived" value="1">` : ""}
         <div class="form-group" style="max-width:320px">
           <input type="text" name="q" class="form-input" placeholder="Search threads…" value="${escapeHtml(q ?? "")}">
         </div>
         <button type="submit" class="btn btn-secondary">Search</button>
+        ${archivedToggle}
       </form>`;
 
     // New thread form (above the thread list)
@@ -4292,7 +4309,7 @@ export function renderChatPage(
     // Thread list pane
     const threadLinks =
       threads.length === 0
-        ? `<div class="empty-state" style="padding:12px">No threads found.</div>`
+        ? `<div class="empty-state" style="padding:12px">${archivedView ? "No archived threads." : "No threads found."}</div>`
         : threads
             .map((t) => {
               const title = escapeHtml(t.title ?? "Untitled");
@@ -4304,16 +4321,12 @@ export function renderChatPage(
       ${searchForm}
       <div class="chat-list-layout" style="display:flex;gap:24px;align-items:flex-start">
         <div class="card chat-list-sidebar" style="min-width:240px;max-width:300px;flex-shrink:0">
-          <div class="card-title">Threads</div>
-          ${newThreadForm}
+          <div class="card-title">${archivedView ? "Archived threads" : "Threads"}</div>
+          ${archivedView ? "" : newThreadForm}
           <div class="thread-pane-list">
             ${threadLinks}
           </div>
-          ${renderThreadListPager(
-            `/admin/chat?agentId=${encodeURIComponent(selectedAgentId)}${accountId ? `&accountId=${encodeURIComponent(accountId)}` : ""}`,
-            q,
-            paging,
-          )}
+          ${renderThreadListPager(archivedView ? archivedHref : listHref, q, paging)}
         </div>
         <div style="flex:1">
           <div class="empty-state">Select a thread from the list to view messages.</div>
@@ -4476,6 +4489,23 @@ export function renderChatThreadPage(
       <button type="submit" class="btn btn-danger">Delete Thread</button>
     </form>`;
 
+  // Archive / unarchive. The chat service refuses to archive a thread with a
+  // queued or working message (it would never be claimed), so the button is
+  // disabled while one is pending.
+  const isArchived = Boolean(thread.archivedAt);
+  const archiveForm = isArchived
+    ? `
+    <form method="POST" action="/admin/chat/${escapeHtml(agentId)}/threads/${escapeHtml(threadId)}/unarchive" style="margin-top:8px">
+      <button type="submit" class="btn btn-secondary">Unarchive Thread</button>
+    </form>`
+    : `
+    <form method="POST" action="/admin/chat/${escapeHtml(agentId)}/threads/${escapeHtml(threadId)}/archive" style="margin-top:8px">
+      <button type="submit" class="btn btn-secondary"${pendingMsg ? ' disabled title="Wait for the reply before archiving"' : ""}>Archive Thread</button>
+    </form>`;
+  const archivedBadge = isArchived
+    ? `<div class="chat-thread-archived" style="font-size:12px;color:var(--vos-warning-text);margin-top:4px">Archived. Sending a message brings it back.</div>`
+    : "";
+
   // Collapsed by default so rename/delete controls don't eat vertical space
   // above the fold before any conversation is visible on a short mobile
   // viewport — a plain <details>/<summary> disclosure, no JS required.
@@ -4483,6 +4513,7 @@ export function renderChatThreadPage(
     <details class="chat-thread-actions">
       <summary class="chat-thread-actions-summary">Thread actions</summary>
       ${renameForm}
+      ${archiveForm}
       ${deleteForm}
     </details>`;
 
@@ -5439,6 +5470,7 @@ export function renderChatThreadPage(
         </div>
         <h1 class="page-title">${title}</h1>
         <div class="chat-thread-meta" style="font-size:12px;color:var(--vos-text-faint);margin-top:4px">Thread <span class="mono">${safeThreadId}</span></div>
+        ${archivedBadge}
         ${
           stats &&
           (

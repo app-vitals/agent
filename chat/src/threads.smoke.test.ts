@@ -479,3 +479,100 @@ describe("thread routes — agent scoped to own threads", () => {
     expect(res.status).toBe(404);
   });
 });
+
+// ─── Archive ──────────────────────────────────────────────────────────────────
+
+describe("thread archiving", () => {
+  async function seeded() {
+    const ts = fakeThreadService();
+    const kept = await ts.create({ agentId: AGENT_ID, title: "kept" });
+    const old = await ts.create({ agentId: AGENT_ID, title: "old" });
+    await ts.archive(old.id);
+    return { ts, kept, old };
+  }
+
+  async function listIds(app: ReturnType<typeof adminApp>, qs: string) {
+    const res = await app.request(`/threads?agentId=${AGENT_ID}${qs}`, {
+      headers: HA(),
+    });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { threads: { id: string }[] };
+    return body.threads.map((t) => t.id);
+  }
+
+  it("lists archived threads only on request", async () => {
+    const { ts, kept, old } = await seeded();
+    const app = adminApp(ts);
+    expect(await listIds(app, "")).toEqual([kept.id]);
+    expect(await listIds(app, "&archived=exclude")).toEqual([kept.id]);
+    expect(await listIds(app, "&archived=only")).toEqual([old.id]);
+    expect((await listIds(app, "&archived=include")).sort()).toEqual(
+      [kept.id, old.id].sort(),
+    );
+  });
+
+  it("rejects an unknown archived filter with 400", async () => {
+    const res = await adminApp().request("/threads?archived=yes", {
+      headers: HA(),
+    });
+    expect(res.status).toBe(400);
+  });
+
+  it("PATCH archived true/false archives and unarchives", async () => {
+    const { ts, kept } = await seeded();
+    const app = agentApp(ts);
+    const res = await app.request(`/threads/${kept.id}`, {
+      method: "PATCH",
+      headers: HP(AGENT_TOKEN),
+      body: JSON.stringify({ archived: true }),
+    });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { archivedAt: string | null };
+    expect(body.archivedAt).not.toBeNull();
+
+    const back = await app.request(`/threads/${kept.id}`, {
+      method: "PATCH",
+      headers: HP(AGENT_TOKEN),
+      body: JSON.stringify({ archived: false }),
+    });
+    expect(back.status).toBe(200);
+    expect(((await back.json()) as { archivedAt: unknown }).archivedAt).toBe(
+      null,
+    );
+  });
+
+  it("PATCH archived true on a busy thread is 409", async () => {
+    const ts = fakeThreadService();
+    const t = await ts.create({ agentId: AGENT_ID });
+    ts.archive = async () => ({ status: "busy", thread: t });
+    const res = await adminApp(ts).request(`/threads/${t.id}`, {
+      method: "PATCH",
+      headers: HP(),
+      body: JSON.stringify({ archived: true }),
+    });
+    expect(res.status).toBe(409);
+  });
+
+  it("PATCH archived that is not a boolean is 400", async () => {
+    const ts = fakeThreadService();
+    const t = await ts.create({ agentId: AGENT_ID });
+    const res = await adminApp(ts).request(`/threads/${t.id}`, {
+      method: "PATCH",
+      headers: HP(),
+      body: JSON.stringify({ archived: "yes" }),
+    });
+    expect(res.status).toBe(400);
+  });
+
+  it("an agent token cannot archive another agent's thread", async () => {
+    const ts = fakeThreadService();
+    const t = await ts.create({ agentId: "someone-else" });
+    const res = await agentApp(ts).request(`/threads/${t.id}`, {
+      method: "PATCH",
+      headers: HP(AGENT_TOKEN),
+      body: JSON.stringify({ archived: true }),
+    });
+    expect(res.status).toBe(403);
+    expect(t.archivedAt).toBeNull();
+  });
+});

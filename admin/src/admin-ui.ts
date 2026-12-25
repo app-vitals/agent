@@ -6943,6 +6943,8 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     }
 
     const cursor = c.req.query("cursor") || undefined;
+    // Archived filter: `?archived=1` lists the agent's archived threads only.
+    const archived = c.req.query("archived") === "1";
     let threads: ChatThread[] = [];
     let nextCursor: string | null = null;
     if (selectedAgentId) {
@@ -6954,6 +6956,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
           limit: CHAT_THREAD_PAGE_SIZE,
           ...(q ? { q } : {}),
           ...(cursor ? { cursor } : {}),
+          ...(archived ? { archived: "only" as const } : {}),
         });
         threads = result.threads;
         nextCursor = result.nextCursor ?? null;
@@ -6971,6 +6974,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         q,
         undefined,
         { cursor, nextCursor },
+        { archived },
       ),
     );
   });
@@ -7431,6 +7435,45 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       return c.redirect(backUrl, 302);
     },
   );
+
+  // Archive / unarchive (Feature 11). Same access rule as rename: the person
+  // must see the thread and the agent must accept sends. A refused archive
+  // (the thread has a queued or working message) redirects back unchanged.
+  for (const [action, archived] of [
+    ["archive", true],
+    ["unarchive", false],
+  ] as const) {
+    app.post(
+      `/admin/chat/:agentId/threads/:threadId/${action}`,
+      requireAuth,
+      async (c) => {
+        const agentId = c.req.param("agentId") ?? "";
+        const threadId = c.req.param("threadId") ?? "";
+        if (
+          !(await canAccessChat(
+            c.var.userEmail,
+            c.var.isAdmin,
+            agentId,
+            threadId,
+          ))
+        ) {
+          return new Response("Forbidden", { status: 403 });
+        }
+        const blocked = await chatSendBlockedMessage(agentId, c.var.isAdmin);
+        if (blocked) return new Response(blocked, { status: 403 });
+
+        const backUrl = `/admin/chat/${encodeURIComponent(agentId)}/threads/${encodeURIComponent(threadId)}`;
+        if (chatClient) {
+          try {
+            await chatClient.updateThread(threadId, { archived });
+          } catch {
+            // swallow — redirect back regardless
+          }
+        }
+        return c.redirect(backUrl, 302);
+      },
+    );
+  }
 
   app.post(
     "/admin/chat/:agentId/threads/:threadId/delete",

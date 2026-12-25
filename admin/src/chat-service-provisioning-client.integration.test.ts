@@ -238,13 +238,15 @@ describe("HttpChatServiceProvisioningClient — deleteThreadsForAgent", () => {
       {
         match: (url, method) =>
           method === "GET" &&
-          url === "https://chat.example.com/threads?agentId=agent-123&offset=0",
+          url ===
+            "https://chat.example.com/threads?agentId=agent-123&offset=0&archived=include",
         key: "listThreads_page_agent123_page1",
       },
       {
         match: (url, method) =>
           method === "GET" &&
-          url === "https://chat.example.com/threads?agentId=agent-123&offset=2",
+          url ===
+            "https://chat.example.com/threads?agentId=agent-123&offset=2&archived=include",
         key: "listThreads_page_agent123_page2",
       },
       {
@@ -284,6 +286,63 @@ describe("HttpChatServiceProvisioningClient — deleteThreadsForAgent", () => {
     for (const req of deleteRequests) {
       expect(req.headers.get("authorization")).toBe("Bearer admin-token-xyz");
     }
+  });
+
+  it("deletes archived threads too, leaving no thread of the agent", async () => {
+    // A chat service double that, like the real one, hides archived threads
+    // unless the list asks for them (archived=include).
+    const store = [
+      { id: "t-active", agentId: "agent-9", archivedAt: null },
+      {
+        id: "t-archived",
+        agentId: "agent-9",
+        archivedAt: "2027-01-01T00:00:00.000Z",
+      },
+      {
+        id: "t-other",
+        agentId: "agent-1",
+        archivedAt: "2027-01-01T00:00:00.000Z",
+      },
+    ];
+    const fetchFn = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(typeof input === "string" ? input : input.toString());
+      const method = init?.method ?? "GET";
+      if (method === "GET" && url.pathname === "/threads") {
+        const archived = url.searchParams.get("archived");
+        const threads = store.filter(
+          (t) =>
+            t.agentId === url.searchParams.get("agentId") &&
+            (archived === "include" ||
+              (archived === "only"
+                ? t.archivedAt !== null
+                : t.archivedAt === null)),
+        );
+        const offset = Number(url.searchParams.get("offset") ?? 0);
+        return Response.json({
+          threads: threads.slice(offset, offset + 50),
+          total: threads.length,
+        });
+      }
+      if (method === "DELETE") {
+        const id = url.pathname.split("/").pop();
+        const idx = store.findIndex((t) => t.id === id);
+        if (idx === -1) return new Response("{}", { status: 404 });
+        const [deleted] = store.splice(idx, 1);
+        return Response.json(deleted);
+      }
+      return new Response("{}", { status: 500 });
+    }) as typeof fetch;
+    const client = new HttpChatServiceProvisioningClient(
+      "https://chat.example.com",
+      "admin-token-xyz",
+      { fetchFn },
+    );
+
+    expect(await client.deleteThreadsForAgent("agent-9")).toEqual({
+      deleted: 2,
+    });
+    expect(store.filter((t) => t.agentId === "agent-9")).toEqual([]);
+    expect(store.map((t) => t.id)).toEqual(["t-other"]);
   });
 
   it("returns {deleted: 0} and makes no DELETE calls when there are no threads", async () => {

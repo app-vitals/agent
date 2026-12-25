@@ -35,6 +35,12 @@ export interface ChatThread {
    */
   createdByEmail?: string | null;
   origin?: string | null;
+  /**
+   * When the thread was archived, or null. Optional: older chat services do
+   * not return it. Archived threads are left out of lists unless
+   * ListThreadsOptions.archived asks for them.
+   */
+  archivedAt?: string | null;
 }
 
 export interface MessageTokens {
@@ -133,6 +139,11 @@ export interface ListThreadsOptions {
   activitySince?: string;
   /** nextCursor from a previous order=activity page. */
   cursor?: string;
+  /**
+   * Archived threads: "include" lists them with the rest, "only" lists them
+   * alone. Omitted, the chat service leaves them out.
+   */
+  archived?: "include" | "only";
 }
 
 interface ListMessagesOptions {
@@ -170,6 +181,11 @@ interface CreateThreadOptions {
 
 interface UpdateThreadOptions {
   title?: string;
+  /**
+   * true archives, false unarchives. Archiving a thread with a queued or
+   * working message is refused by the chat service (409, thrown as an Error).
+   */
+  archived?: boolean;
 }
 
 /** Input of {@link HttpChatClient.sendUserMessage}. */
@@ -492,6 +508,7 @@ export class HttpChatClient implements ChatClient {
     if (opts?.q) params.set("q", opts.q);
     if (opts?.activitySince) params.set("activitySince", opts.activitySince);
     if (opts?.cursor) params.set("cursor", opts.cursor);
+    if (opts?.archived) params.set("archived", opts.archived);
     const qs = params.size > 0 ? `?${params}` : "";
     const res = await this.fetchFn(`${this.baseUrl}/threads${qs}`, {
       headers: this.authHeaders(),

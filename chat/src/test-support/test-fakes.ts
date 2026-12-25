@@ -121,6 +121,7 @@ export function fakeThreadService(
         createdAt: new Date(),
         updatedAt: new Date(),
         lastActivityAt: null,
+        archivedAt: null,
       };
       store.push(thread);
       return thread;
@@ -140,6 +141,11 @@ export function fakeThreadService(
             .toLowerCase()
             .includes((filter.q ?? "").toLowerCase()),
         );
+      const archived = filter.archived ?? "exclude";
+      if (archived === "exclude")
+        results = results.filter((t) => t.archivedAt === null);
+      if (archived === "only")
+        results = results.filter((t) => t.archivedAt !== null);
       const since = filter.activitySince;
       if (since !== undefined)
         results = results.filter(
@@ -200,6 +206,18 @@ export function fakeThreadService(
       if (idx === -1) return null;
       const [deleted] = store.splice(idx, 1);
       return deleted ?? null;
+    },
+    async archive(id) {
+      const thread = store.find((t) => t.id === id);
+      if (!thread) return { status: "not_found", thread: null };
+      thread.archivedAt ??= new Date();
+      return { status: "archived", thread };
+    },
+    async unarchive(id) {
+      const thread = store.find((t) => t.id === id);
+      if (!thread) return null;
+      thread.archivedAt = null;
+      return thread;
     },
     async getStats(_thread: Thread): Promise<ThreadStats> {
       // Fake has no message store — return zeros.
@@ -269,6 +287,7 @@ export function fakeMessageService(
         createdAt: new Date(),
         updatedAt: new Date(),
         lastActivityAt: null,
+        archivedAt: null,
       };
       threads.push(thread);
       const message = await service.create(thread.id, {

@@ -156,7 +156,9 @@ export class HttpChatServiceProvisioningClient
   }
 
   /**
-   * Fetch every thread id scoped to `agentId`, looping on `offset` while the
+   * Fetch every thread id scoped to `agentId`, archived ones included
+   * (`archived=include`; a chat service that predates archiving ignores the
+   * parameter and has none), looping on `offset` while the
    * response's `total` exceeds what's been collected so far. Orphan cleanup
    * must not silently leave rows behind, so (unlike listTokensForAgent, which
    * chat-service returns in one unfiltered page) this follows pagination
@@ -168,7 +170,7 @@ export class HttpChatServiceProvisioningClient
 
     for (;;) {
       const res = await this.fetchFn(
-        `${this.baseUrl}/threads?agentId=${encodeURIComponent(agentId)}&offset=${offset}`,
+        `${this.baseUrl}/threads?agentId=${encodeURIComponent(agentId)}&offset=${offset}&archived=include`,
         {
           method: "GET",
           headers: {

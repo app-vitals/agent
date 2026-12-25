@@ -21,6 +21,11 @@ import { createReplyNotifier } from "./reply-notifier.ts";
 import { resolveMaxMessageChars } from "./routes/utils.ts";
 import { StallReaper } from "./stall-reaper.ts";
 import { backfillThreadLastActivity } from "./thread-activity-backfill.ts";
+import {
+  resolveThreadRetentionDays,
+  THREAD_RETENTION_SWEEP_INTERVAL_MS,
+  ThreadRetentionSweeper,
+} from "./thread-retention-sweeper.ts";
 import { ThreadService } from "./thread-service.ts";
 import { backfillThreadTitles } from "./thread-title-backfill.ts";
 import { ChatTokenService } from "./token-service.ts";
@@ -98,9 +103,11 @@ async function startServer(): Promise<void> {
   // and idempotent; a failure must not stop the service from booting. During a
   // rolling deploy, old pods may still write messages without the bump after
   // this runs; the next restart's backfill reconciles those threads.
+  let activityBackfilled = false;
   try {
     const updated = await backfillThreadLastActivity(prisma);
     console.log(`[chat] thread lastActivityAt backfill: ${updated} updated`);
+    activityBackfilled = true;
   } catch (err) {
     console.error("[chat] thread lastActivityAt backfill failed:", err);
   }
@@ -126,6 +133,36 @@ async function startServer(): Promise<void> {
     60_000,
   );
   console.log("[chat] stall reaper started (interval: 60s)");
+
+  // Optional archive/purge of idle threads (thread-retention-sweeper.ts),
+  // both off at 0 (the default). Started only after the lastActivityAt
+  // backfill above has finished: before it, idle times are not real and
+  // active threads could be archived. Runs once now, then hourly.
+  const retention = new ThreadRetentionSweeper({
+    prisma,
+    archiveAfterDays: resolveThreadRetentionDays(
+      process.env,
+      "CHAT_THREAD_ARCHIVE_AFTER_DAYS",
+    ),
+    purgeAfterDays: resolveThreadRetentionDays(
+      process.env,
+      "CHAT_THREAD_PURGE_AFTER_DAYS",
+    ),
+  });
+  if (!retention.enabled) {
+    console.log("[chat] thread retention off (archive and purge both 0)");
+  } else if (!activityBackfilled) {
+    console.error(
+      "[chat] thread retention not started: lastActivityAt backfill failed",
+    );
+  } else {
+    void retention.tick();
+    setInterval(
+      () => void retention.tick(),
+      THREAD_RETENTION_SWEEP_INTERVAL_MS,
+    );
+    console.log("[chat] thread retention started (interval: 1h)");
+  }
 
   const seedToken = process.env.CHAT_SEED_ADMIN_TOKEN;
   if (seedToken) {

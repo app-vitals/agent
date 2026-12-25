@@ -6306,6 +6306,51 @@ describe("console chat — paging, search and per-message status", () => {
     expect(html).toContain('href="/admin/chat?agentId=agent-p&amp;q=deploy"');
   });
 
+  test("the archived view lists archived threads and keeps the filter in search and paging", () => {
+    const html = renderChatPage(
+      [{ id: "agent-p", name: "Agent P" }],
+      "agent-p",
+      [THREAD],
+      "alice",
+      "deploy",
+      undefined,
+      { nextCursor: "c2" },
+      { archived: true },
+    );
+    expect(html).toContain("Archived threads");
+    expect(html).toContain('name="archived" value="1"');
+    expect(html).toContain(
+      'href="/admin/chat?agentId=agent-p&amp;archived=1&amp;q=deploy&amp;cursor=c2"',
+    );
+    expect(html).toContain('href="/admin/chat?agentId=agent-p"');
+    // No new-thread form inside the archived list.
+    expect(html).not.toContain('action="/admin/chat/agent-p/threads"');
+  });
+
+  test("the default view links the archived filter", () => {
+    const html = renderChatPage(
+      [{ id: "agent-p", name: "Agent P" }],
+      "agent-p",
+      [THREAD],
+      "alice",
+    );
+    expect(html).toContain('href="/admin/chat?agentId=agent-p&amp;archived=1"');
+    expect(html).not.toContain('name="archived"');
+    expect(html).toContain('action="/admin/chat/agent-p/threads"');
+  });
+
+  test("the thread page disables Archive while a reply is pending", () => {
+    const pending = renderChatThreadPage(
+      "agent-p",
+      THREAD,
+      [{ ...REPLY, role: "user", repliedAt: null }],
+      "alice",
+    );
+    expect(pending).toMatch(/\/archive"[^>]*>\s*<button[^>]*disabled/);
+    const idle = renderChatThreadPage("agent-p", THREAD, [REPLY], "alice");
+    expect(idle).not.toMatch(/\/archive"[^>]*>\s*<button[^>]*disabled/);
+  });
+
   test("no pager on a single page of threads", () => {
     const html = renderChatPage(
       [{ id: "agent-p", name: "Agent P" }],

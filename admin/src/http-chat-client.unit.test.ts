@@ -309,6 +309,13 @@ describe("HttpChatClient list query parameters", () => {
     expect(url.searchParams.get("cursor")).toBe("abc");
   });
 
+  test("listThreads forwards archived", async () => {
+    const { client, urls } = urlCapturingClient();
+    await client.listThreads("a1", { archived: "only" });
+    const url = new URL(urls[0] as string);
+    expect(url.searchParams.get("archived")).toBe("only");
+  });
+
   test("listThreads with no options sends no new parameters", async () => {
     const { client, urls } = urlCapturingClient();
     await client.listThreads();
