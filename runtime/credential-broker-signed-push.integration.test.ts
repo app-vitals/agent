@@ -214,10 +214,11 @@ describe("signed push via the broker", () => {
     fail = true;
     await push();
     const audits = lines.filter((l) => l.target !== undefined);
-    expect(audits.map((l) => [l.target, l.outcome])).toEqual([
-      ["acme/widgets", "pushed"],
-      ["acme/widgets", "failed"],
+    expect(audits.map((l) => [l.target, l.outcome, l.reason])).toEqual([
+      ["acme/widgets", "pushed", undefined],
+      ["acme/widgets", "failed", "other"],
     ]);
+    expect(JSON.stringify(lines)).not.toContain("boom");
     expect(JSON.stringify(lines)).not.toContain("broker-held-token");
   });
 

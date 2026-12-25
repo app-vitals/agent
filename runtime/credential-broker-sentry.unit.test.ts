@@ -75,6 +75,54 @@ describe("createBrokerAuditReporter", () => {
     expect(events[3]?.[1].tags.decision).toBe("signed-push-failed");
   });
 
+  test("failed push carries a reason tag, fingerprint and level per reason", () => {
+    const expected: [string, "warning" | "error"][] = [
+      ["busy", "warning"],
+      ["rejected", "warning"],
+      ["timeout", "error"],
+      ["worker-crash", "error"],
+      ["auth", "error"],
+      ["other", "error"],
+    ];
+    for (const [reason, level] of expected) {
+      const { events, report } = setup();
+      report(
+        line({
+          decision: "allowed",
+          outcome: "failed",
+          reason,
+          route: null,
+          path: "/_signed-push",
+          method: "POST",
+        }),
+      );
+      const [, hint] = events[0] ?? [];
+      expect(hint?.tags.reason).toBe(reason);
+      expect(hint?.fingerprint.at(-1)).toBe(reason);
+      expect(hint?.level).toBe(level);
+    }
+  });
+
+  test("different reasons are separate groups; unknown reason becomes other", () => {
+    const { events, report } = setup();
+    const push = (reason?: string) =>
+      report(
+        line({
+          decision: "allowed",
+          outcome: "failed",
+          route: null,
+          path: "/_signed-push",
+          method: "POST",
+          ...(reason ? { reason } : {}),
+        }),
+      );
+    push("busy");
+    push("timeout");
+    push("free text");
+    expect(events).toHaveLength(3);
+    expect(events[2]?.[1].tags.reason).toBe("other");
+  });
+
   test("never reports allowed, unknown-route or unparseable lines", () => {
     const { events, report } = setup();
     report(line({ decision: "allowed", status: 200 }));
