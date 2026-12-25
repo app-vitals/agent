@@ -152,7 +152,7 @@ feature. Importance is prioritization-only and never excludes a feature from the
 | Helm charts | charts/** | integration | core | y |
 | Docs content contracts | docs/*.md content tests | unit | auxiliary | y |
 
-**feature_coverage_pct:** 100 (25 of 25 features covered; Helm charts covered by `chart-checks` in `CI`) (covered_features / total_features x 100 — no exclusion category of any kind)
+**feature_coverage_pct:** 100 (26 of 26 features covered; Helm charts covered by `chart-checks` in `CI`) (covered_features / total_features x 100 — no exclusion category of any kind)
 
 ## Per-category detail
 
