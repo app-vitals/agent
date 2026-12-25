@@ -155,6 +155,12 @@ function sweepStaleRewrites(
     "--get-regexp",
     "\\.(insteadof|extraheader)$",
   ]);
+  // git prints keys in canonical form (variable name lowercased), so compare
+  // against the canonical form of the keys this process is about to assert.
+  const canonical = (k: string | null) =>
+    k?.replace(/\.[^.]+$/, (v) => v.toLowerCase()) ?? null;
+  keep = canonical(keep);
+  keepHeader = canonical(keepHeader);
   for (const key of (stdout ?? "").split("\n")) {
     const stale =
       (STALE_KEY.test(key) && key !== keep) ||

@@ -201,6 +201,48 @@ describe("applyGitBrokerRewrite", () => {
     expect(calls.length).toBe(before);
   });
 
+  it("sweeps stale loopback extraHeader keys once, keeping the current one and non-broker headers", () => {
+    const calls: string[][] = [];
+    const state: {
+      applied: string | null;
+      appliedHeader?: string | null;
+      swept?: boolean;
+    } = { applied: null };
+    const spawnSync = (cmd: string, args: string[]) => {
+      calls.push([cmd, ...args]);
+      return {
+        status: 0,
+        // git prints canonical keys: variable names lowercased.
+        stdout: args.includes("--get-regexp")
+          ? "http.http://127.0.0.1:3400/git/.extraheader\nhttp.http://127.0.0.1:3462/git/.extraheader\nhttp.https://github.com/.extraheader\nurl.http://127.0.0.1:3462/git/.insteadof\n"
+          : "",
+      };
+    };
+    const apply = () =>
+      applyGitBrokerRewrite({
+        routeName: "git",
+        port: 3462,
+        runId: "r1",
+        state,
+        spawnSync,
+      });
+    apply();
+    expect(calls.filter((c) => c.includes("--unset-all"))).toEqual([
+      [
+        "git",
+        "config",
+        "--global",
+        "--unset-all",
+        "http.http://127.0.0.1:3400/git/.extraheader",
+      ],
+    ]);
+    const before = calls.length;
+    apply();
+    expect(calls.slice(before).some((c) => c.includes("--get-regexp"))).toBe(
+      false,
+    );
+  });
+
   it("does nothing for an unrouted agent", () => {
     expect(run(null, null, { applied: null })).toEqual([]);
     expect(run("git", null, { applied: null })).toEqual([]);
