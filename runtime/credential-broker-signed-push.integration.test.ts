@@ -92,13 +92,18 @@ function setGithubRemote(url = "https://github.com/acme/widgets") {
 }
 
 /** git env that serves the github.com fixture URL from the local bare repo. */
-function fixtureGitEnv(): Record<string, string | undefined> {
-  return {
+function fixtureGitEnv(
+  repos: string[] = ["acme/widgets"],
+): Record<string, string | undefined> {
+  const env: Record<string, string | undefined> = {
     ...process.env,
-    GIT_CONFIG_COUNT: "1",
-    GIT_CONFIG_KEY_0: `url.${bare}.insteadOf`,
-    GIT_CONFIG_VALUE_0: "https://github.com/acme/widgets",
+    GIT_CONFIG_COUNT: String(repos.length),
   };
+  repos.forEach((repo, i) => {
+    env[`GIT_CONFIG_KEY_${i}`] = `url.${bare}.insteadOf`;
+    env[`GIT_CONFIG_VALUE_${i}`] = `https://github.com/${repo}`;
+  });
+  return env;
 }
 
 describe("signed push via the broker", () => {
@@ -360,6 +365,7 @@ describe("signed push via the broker — several orgs", () => {
         argv: r.args,
         cwd: r.cwd,
         env: {},
+        gitEnv: fixtureGitEnv(["acme/widgets", "beta/widgets"]),
         fetch: ((url: string, init: RequestInit) =>
           gh.fetch(
             url.replace("/repos/beta/widgets", "/repos/acme/widgets"),
@@ -386,9 +392,9 @@ describe("signed push via the broker — several orgs", () => {
       env: childEnvOnly,
       fetch,
     });
-    // The remote has no server behind it, so only the trailing `git fetch`
-    // fails; the signed ref move has already happened.
-    expect(r.stderr).toContain("git fetch origin failed");
+    // The trailing `git fetch` is served by the local bare repo, so no
+    // request leaves the test.
+    expect(r.stderr).not.toContain("git fetch origin failed");
     expect(
       git(bare, ["rev-parse", "--verify", "refs/heads/feat/x"]),
     ).toBeTruthy();
