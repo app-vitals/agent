@@ -196,18 +196,20 @@ export function classifySignedPushFailure(
   if (m.includes("too many signed pushes in progress")) return "busy";
   if (m.includes("timed out")) return "timeout";
   if (m.includes("the broker worker failed")) return "worker-crash";
+  // Rate limits (also 403) and push rejections come before auth so a 403 rate
+  // limit stays a warning-level `rejected`.
+  if (/rate-limited|rate limit|failed to push some refs/.test(m)) {
+    return "rejected";
+  }
+  // Match the status token only, so a branch like `fix/issue-403` is not auth.
   if (
-    /\b40[13]\b|bad credentials|permission denied|authentication failed|resource not accessible/.test(
+    /\bhttp 40[13]\b|bad credentials|permission denied|authentication failed|resource not accessible/.test(
       m,
     )
   ) {
     return "auth";
   }
-  if (
-    /rejected|non-fast-forward|protected branch|failed to push some refs|not a fast-forward/.test(
-      m,
-    )
-  ) {
+  if (/rejected|non-fast-forward|protected branch|not a fast-forward/.test(m)) {
     return "rejected";
   }
   return "other";
