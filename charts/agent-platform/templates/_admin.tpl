@@ -521,6 +521,17 @@ spec:
               value: {{ . | toJson | quote }}
             {{- end }}
             {{- end }}
+            {{- with .Values.admin.chatKey }}
+            {{- if .existingSecret }}
+            # admin.chatKey: the key registry (`name:token:chat` tuples) is read from
+            # the caller's Secret; the chart never holds the value.
+            - name: SHIPWRIGHT_ADMIN_API_KEYS
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .existingSecret }}
+                  key: {{ .key | default "SHIPWRIGHT_ADMIN_API_KEYS" }}
+            {{- end }}
+            {{- end }}
             {{- with .Values.admin.extraEnv }}
             # admin.extraEnv: caller-supplied env vars appended last so they can
             # override anything above if needed.

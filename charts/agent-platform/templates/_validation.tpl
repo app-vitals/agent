@@ -21,6 +21,7 @@ agent-platform.certManagerIssuer. Each check `fail`s; the first failing one wins
   7. agent-platform.validate.claudePolicy.
   8. agent-platform.validate.anthropicFederation.
   9. agent-platform.validate.templateSeed.
+ 10. agent-platform.validate.chatSettings.
 */}}
 {{- define "agent-platform.validate" -}}
 {{- $ingress := .Values.networking.ingress -}}
@@ -51,6 +52,7 @@ agent-platform.certManagerIssuer. Each check `fail`s; the first failing one wins
 {{- end -}}
 {{- include "agent-platform.validate.claudePolicy" . -}}
 {{- include "agent-platform.validate.anthropicFederation" . -}}
+{{- include "agent-platform.validate.chatSettings" . -}}
 {{- end -}}
 
 {{/*
@@ -90,6 +92,30 @@ unconditionally from agent-platform.admin.deployment.
 {{- if not (kindIs "string" $p) -}}
 {{- fail (printf "admin.templateSeed.plugins[%d] must be a string (e.g. some-plugin@example-plugins), got %s." $i (kindOf $p)) -}}
 {{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+agent-platform.validate.chatSettings — unknown-key guard for the chat.retention
+and admin.chatKey blocks. This library chart ships no values.schema.json, so a
+typo (e.g. chat.retention.purgeAfterDay) would otherwise be silently ignored;
+fail instead, naming the key. Also requires the retention days to be whole
+numbers >= 0. Called from agent-platform.validate.
+*/}}
+{{- define "agent-platform.validate.chatSettings" -}}
+{{- $blocks := dict "chat.retention" (dict "values" (.Values.chat.retention | default dict) "allowed" (list "archiveAfterDays" "purgeAfterDays")) "admin.chatKey" (dict "values" (.Values.admin.chatKey | default dict) "allowed" (list "existingSecret" "key")) -}}
+{{- range $name, $b := $blocks -}}
+{{- range $k, $_ := $b.values -}}
+{{- if not (has $k $b.allowed) -}}
+{{- fail (printf "unknown key %s.%s (allowed: %s)." $name $k (join ", " $b.allowed)) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- range $k := list "archiveAfterDays" "purgeAfterDays" -}}
+{{- $v := get ($.Values.chat.retention | default dict) $k | default 0 -}}
+{{- if or (not (or (kindIs "float64" $v) (kindIs "int64" $v) (kindIs "int" $v))) (lt (float64 $v) 0.0) (ne (float64 $v) (floor (float64 $v))) -}}
+{{- fail (printf "chat.retention.%s must be a whole number of days >= 0 (0 = off), got %v." $k $v) -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}

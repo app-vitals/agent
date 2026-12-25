@@ -279,6 +279,16 @@ admin:
   # List of Kubernetes envVar objects (name/value or name/valueFrom). Use for
   # env vars not otherwise covered by chart values.
   extraEnv: []
+  # -- Chat-scoped API key for the admin's chat credential-mint route
+  # (SHIPWRIGHT_ADMIN_API_KEYS). The Secret value is the comma-separated
+  # `name:token:chat` tuple list; the chart only references it via secretKeyRef
+  # and never takes a literal value. Empty existingSecret (default) renders no
+  # env var. Unknown keys under this block fail the render.
+  chatKey:
+    # -- Name of a pre-existing Secret holding the key registry.
+    existingSecret: ""
+    # -- Key within that Secret.
+    key: SHIPWRIGHT_ADMIN_API_KEYS
   # -- Optional Sentry error reporting for the admin service. Leave
   # dsn.existingSecret empty to disable (no Sentry init, no middleware mounted).
   sentry:
@@ -1210,6 +1220,13 @@ chat:
     existingSecret: ""
     # -- Key within that Secret holding the raw token value.
     key: "SHIPWRIGHT_CHAT_SERVICE_ADMIN_TOKEN"
+  # -- Thread retention for the chat service. Both are whole days; 0 (default) =
+  # off and renders no env var. Unknown keys under this block fail the render.
+  retention:
+    # -- Archive threads idle this many days (CHAT_THREAD_ARCHIVE_AFTER_DAYS).
+    archiveAfterDays: 0
+    # -- Purge archived threads after this many days (CHAT_THREAD_PURGE_AFTER_DAYS).
+    purgeAfterDays: 0
   # -- Extra env vars to inject into the chat container. Use for optional service
   # wiring (e.g. SHIPWRIGHT_CHAT_AGENTS_URL, SHIPWRIGHT_CHAT_AGENTS_API_KEY)
   # without baking those into the chart template.

@@ -1,0 +1,53 @@
+suite: admin chat key wiring
+templates:
+  - templates/admin-deployment.yaml
+release:
+  name: r
+tests:
+  - it: renders no SHIPWRIGHT_ADMIN_API_KEYS by default
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: SHIPWRIGHT_ADMIN_API_KEYS
+
+  - it: references the key registry through secretKeyRef with the default key
+    set:
+      admin.chatKey.existingSecret: chat-keys
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: SHIPWRIGHT_ADMIN_API_KEYS
+            valueFrom:
+              secretKeyRef:
+                name: chat-keys
+                key: SHIPWRIGHT_ADMIN_API_KEYS
+
+  - it: honours a custom secret key and never renders a literal value
+    set:
+      admin.chatKey.existingSecret: chat-keys
+      admin.chatKey.key: CHAT_KEYS
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: SHIPWRIGHT_ADMIN_API_KEYS
+            valueFrom:
+              secretKeyRef:
+                name: chat-keys
+                key: CHAT_KEYS
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].env[?(@.name=="SHIPWRIGHT_ADMIN_API_KEYS")].value
+          pattern: ".+"
+
+  - it: renders the chat key before admin.extraEnv
+    set:
+      admin.chatKey.existingSecret: chat-keys
+      admin.extraEnv:
+        - name: ZZ_LAST
+          value: "x"
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env[-1:].name
+          value: ZZ_LAST

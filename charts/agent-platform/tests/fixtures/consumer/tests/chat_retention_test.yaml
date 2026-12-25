@@ -1,0 +1,62 @@
+suite: chat retention settings
+templates:
+  - templates/chat-deployment.yaml
+release:
+  name: r
+tests:
+  - it: renders no retention env by default (0 = off)
+    set:
+      chat.enabled: true
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: CHAT_THREAD_ARCHIVE_AFTER_DAYS
+            value: "0"
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: CHAT_THREAD_PURGE_AFTER_DAYS
+            value: "0"
+
+  - it: renders the archive env when archiveAfterDays > 0
+    set:
+      chat.enabled: true
+      chat.retention.archiveAfterDays: 30
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: CHAT_THREAD_ARCHIVE_AFTER_DAYS
+            value: "30"
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: CHAT_THREAD_PURGE_AFTER_DAYS
+            value: "0"
+
+  - it: renders the purge env when purgeAfterDays > 0
+    set:
+      chat.enabled: true
+      chat.retention.purgeAfterDays: 90
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: CHAT_THREAD_PURGE_AFTER_DAYS
+            value: "90"
+
+  - it: renders retention env before chat.extraEnv entries
+    set:
+      chat.enabled: true
+      chat.retention.archiveAfterDays: 7
+      chat.extraEnv:
+        - name: ZZ_LAST
+          value: "x"
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env[2].name
+          value: CHAT_THREAD_ARCHIVE_AFTER_DAYS
+      - equal:
+          path: spec.template.spec.containers[0].env[3].name
+          value: ZZ_LAST

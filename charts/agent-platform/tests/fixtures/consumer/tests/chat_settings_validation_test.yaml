@@ -1,0 +1,33 @@
+suite: chat settings unknown-key validation
+templates:
+  - templates/NOTES.txt
+tests:
+  - it: accepts the documented chat.retention and admin.chatKey keys
+    set:
+      chat.retention.archiveAfterDays: 30
+      chat.retention.purgeAfterDays: 90
+      admin.chatKey.existingSecret: chat-keys
+      admin.chatKey.key: K
+    asserts:
+      - notFailedTemplate: {}
+
+  - it: rejects an unknown key under chat.retention
+    set:
+      chat.retention.purgeAfterDay: 5
+    asserts:
+      - failedTemplate:
+          errorPattern: "unknown key chat.retention.purgeAfterDay"
+
+  - it: rejects an unknown key under admin.chatKey
+    set:
+      admin.chatKey.value: "a:b:chat"
+    asserts:
+      - failedTemplate:
+          errorPattern: "unknown key admin.chatKey.value"
+
+  - it: rejects negative retention days
+    set:
+      chat.retention.archiveAfterDays: -1
+    asserts:
+      - failedTemplate:
+          errorPattern: "chat.retention.archiveAfterDays must be a whole number"

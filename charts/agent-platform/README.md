@@ -129,6 +129,24 @@ They read the consumer's `chat.*`, `agent.voice.*`, `cloudSqlProxy.*`,
 `postgresql.*`, `global.*` and `imagePullPolicy` values, and render the same
 names as the shipwright chart they were ported from.
 
+## Chat settings
+
+- `chat.retention.archiveAfterDays` / `chat.retention.purgeAfterDays` (whole
+  days, default `0` = off): render `CHAT_THREAD_ARCHIVE_AFTER_DAYS` /
+  `CHAT_THREAD_PURGE_AFTER_DAYS` on the chat container only when greater than 0,
+  before `chat.extraEnv`.
+- `admin.chatKey.existingSecret` / `admin.chatKey.key` (default
+  `SHIPWRIGHT_ADMIN_API_KEYS`): when the Secret name is set, the admin container
+  gets `SHIPWRIGHT_ADMIN_API_KEYS` through a `secretKeyRef`. The Secret value is
+  the `name:token:chat` tuple list; the chart never takes a literal value.
+- Unknown keys under `chat.retention` and `admin.chatKey` fail the render (this
+  library chart has no `values.schema.json`, so the check is in
+  `templates/_validation.tpl`).
+- Poll concurrency (`SHIPWRIGHT_CHAT_MAX_CONCURRENT_REPLIES`, default 3) is an
+  agent-pod setting. The admin provisioner does not pass chart env through to
+  agent pods, so set it as a per-agent env var in the admin console or API; the
+  chart has no value for it.
+
 ## Networking, database and NOTES templates
 
 Same one-line-stub pattern; each renders nothing when its own guard is off:
