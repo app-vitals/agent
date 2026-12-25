@@ -122,20 +122,20 @@ No passing test is recommended for rebuild or delete. Risk items:
 
 ### Tier 1 — aggregate (always measured)
 
-- **Aggregate wall-clock:** about 6.5 min (a recent completed green `ci.yml` run on main, https://github.com/app-vitals/agent/actions/runs/51255835054: 05:24:05Z to 05:30:34Z) vs. <15 min Full PR pipeline budget
-- **Pass / fail / skip counts (from CI):** not extracted. Run 51255835054 on main concluded success, all jobs green.
+- **Aggregate wall-clock:** about 5.2 min (a recent completed green `CI` run on main, https://github.com/app-vitals/agent/actions/runs/51728287861: 04:58:39Z to 05:03:48Z) vs. <15 min Full PR pipeline budget
+- **Pass / fail / skip counts (from CI):** not extracted. Run 51728287861 on main concluded success, all jobs green.
 
-- **Clean-checkout run:** install plus `bun run test` on a fresh checkout took about 42 s wall (about 17 s for the suite); all 7934 tests passed across 427 files.
+- **Clean-checkout run:** install plus `bun run test` on a fresh checkout took about 79 s wall (about 42 s for the suite); all 8082 tests passed across 434 files.
 
 ### Tier 2 — per-layer breakdown (conditional)
 
-- **Tier 2 triggered:** no (aggregate is about 43% of the budget, below the 50% trigger)
+- **Tier 2 triggered:** no (aggregate is about 35% of the budget, below the 50% trigger)
 
 Tier 2 not triggered — suite is within the Tier 1 aggregate budget.
 
 ### Coverage
 
-- **line coverage:** 95.9% (67485 of 70383 lines, union of the unit, integration and smoke lcov reports), commit `11bfa60`, https://github.com/app-vitals/agent/actions/runs/51255835054
+- **line coverage:** 95.9% (70239 of 73227 lines, union of the unit, integration and smoke lcov reports), commit `cab090b`, https://github.com/app-vitals/agent/actions/runs/51728287861
 - **function coverage:** not measured (the lcov reports carry no function totals)
 - **branch coverage:** not measured (lcov carries no branch data)
 - **feature_coverage_pct:** 100, carried forward from `docs/test-readiness/test-inventory.md`.
