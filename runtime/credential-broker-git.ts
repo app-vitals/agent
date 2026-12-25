@@ -124,18 +124,28 @@ export function gitInsteadOfKey(port: number, routeName: string): string {
   return `url.http://127.0.0.1:${port}/${routeName}/.insteadOf`;
 }
 
+/** The git config key for extra headers on requests to the broker route. */
+export function gitExtraHeaderKey(port: number, routeName: string): string {
+  return `http.http://127.0.0.1:${port}/${routeName}/.extraHeader`;
+}
+
 export interface GitRewriteState {
   /** The key this process last set, so it can be removed later. */
   applied: string | null;
+  /** The extraHeader key this process last set. */
+  appliedHeader?: string | null;
   /** True once rewrites left by an earlier process were swept. */
   swept?: boolean;
 }
 
 const STALE_KEY = /^url\.http:\/\/127\.0\.0\.1:\d+\/[^/]+\/\.insteadof$/i;
+const STALE_HEADER_KEY =
+  /^http\.http:\/\/127\.0\.0\.1:\d+\/[^/]+\/\.extraheader$/i;
 
 /** Unsets loopback-broker rewrites a previous process left in git config. */
 function sweepStaleRewrites(
   keep: string | null,
+  keepHeader: string | null,
   spawnSync: ApplyGitBrokerRewriteOptions["spawnSync"],
 ): void {
   const { stdout } = spawnSync("git", [
@@ -143,12 +153,19 @@ function sweepStaleRewrites(
     "--global",
     "--name-only",
     "--get-regexp",
-    "\\.insteadof$",
+    "\\.(insteadof|extraheader)$",
   ]);
+  // git prints keys in canonical form (variable name lowercased), so compare
+  // against the canonical form of the keys this process is about to assert.
+  const canonical = (k: string | null) =>
+    k?.replace(/\.[^.]+$/, (v) => v.toLowerCase()) ?? null;
+  keep = canonical(keep);
+  keepHeader = canonical(keepHeader);
   for (const key of (stdout ?? "").split("\n")) {
-    if (STALE_KEY.test(key) && key !== keep) {
-      spawnSync("git", ["config", "--global", "--unset-all", key]);
-    }
+    const stale =
+      (STALE_KEY.test(key) && key !== keep) ||
+      (STALE_HEADER_KEY.test(key) && key !== keepHeader);
+    if (stale) spawnSync("git", ["config", "--global", "--unset-all", key]);
   }
 }
 
@@ -158,6 +175,8 @@ export interface ApplyGitBrokerRewriteOptions {
   /** Port of the running broker, or null when it is not running. */
   port: number | null;
   state: GitRewriteState;
+  /** Id sent as `X-Agent-Run-Id` on broker requests; none when absent/blank. */
+  runId?: string | null;
   spawnSync: (
     cmd: string,
     args: string[],
@@ -177,20 +196,31 @@ export function applyGitBrokerRewrite(
 ): void {
   const { routeName, port, state, spawnSync } = options;
   const log = options.log ?? ((m) => console.warn(m));
+  const unset = (key: string) =>
+    spawnSync("git", ["config", "--global", "--unset-all", key]);
   try {
     const key =
       routeName !== null && port !== null
         ? gitInsteadOfKey(port, routeName)
         : null;
+    const runId = options.runId?.trim();
+    const headerKey =
+      key !== null && runId && /^[A-Za-z0-9_-]{1,64}$/.test(runId)
+        ? gitExtraHeaderKey(port as number, routeName as string)
+        : null;
     // A restart loses `state`, so clear what an earlier process left behind
     // (e.g. a route removed while down) once, before the first assertion.
     if (!state.swept) {
       state.swept = true;
-      sweepStaleRewrites(key, spawnSync);
+      sweepStaleRewrites(key, headerKey, spawnSync);
+    }
+    if (state.appliedHeader && state.appliedHeader !== headerKey) {
+      unset(state.appliedHeader);
+      state.appliedHeader = null;
     }
     if (key !== null) {
       if (state.applied !== null && state.applied !== key) {
-        spawnSync("git", ["config", "--global", "--unset-all", state.applied]);
+        unset(state.applied);
         state.applied = null;
       }
       const { status } = spawnSync("git", [
@@ -202,10 +232,24 @@ export function applyGitBrokerRewrite(
       ]);
       if (status === 0) state.applied = key;
       else log(`[credential-broker] git config exited with status ${status}`);
+      if (headerKey !== null) {
+        const header = spawnSync("git", [
+          "config",
+          "--global",
+          "--replace-all",
+          headerKey,
+          `X-Agent-Run-Id: ${runId}`,
+        ]);
+        if (header.status === 0) state.appliedHeader = headerKey;
+        else
+          log(
+            `[credential-broker] git config exited with status ${header.status}`,
+          );
+      }
       return;
     }
     if (state.applied !== null) {
-      spawnSync("git", ["config", "--global", "--unset-all", state.applied]);
+      unset(state.applied);
       state.applied = null;
     }
   } catch {
