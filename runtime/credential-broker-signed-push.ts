@@ -176,11 +176,50 @@ export async function pushRemoteTarget(
   return url === null ? null : repoSlugFromRemoteUrl(url);
 }
 
+/** Why a signed push failed; a fixed set, never message text. */
+export type SignedPushFailureReason =
+  | "busy"
+  | "timeout"
+  | "worker-crash"
+  | "rejected"
+  | "auth"
+  | "other";
+
+/**
+ * Classifies a runner failure into the fixed reason enum from its message.
+ * Only the enum value leaves this function.
+ */
+export function classifySignedPushFailure(
+  message: string,
+): SignedPushFailureReason {
+  const m = message.toLowerCase();
+  if (m.includes("too many signed pushes in progress")) return "busy";
+  if (m.includes("timed out")) return "timeout";
+  if (m.includes("the broker worker failed")) return "worker-crash";
+  if (
+    /\b40[13]\b|bad credentials|permission denied|authentication failed|resource not accessible/.test(
+      m,
+    )
+  ) {
+    return "auth";
+  }
+  if (
+    /rejected|non-fast-forward|protected branch|failed to push some refs|not a fast-forward/.test(
+      m,
+    )
+  ) {
+    return "rejected";
+  }
+  return "other";
+}
+
 /** What a signed push reports to the broker's audit line. */
 export interface SignedPushAudit {
   /** `owner/repo` of the push remote; null when it could not be resolved. */
   target: string | null;
   outcome: "pushed" | "failed";
+  /** Failed pushes only. */
+  reason?: SignedPushFailureReason;
 }
 
 export interface SignedPushHandlerOptions {
@@ -282,8 +321,12 @@ export async function handleSignedPush(
     options.onAudit?.({ target, outcome: "pushed" });
     return out(0, `${message}\n`, "");
   } catch (err) {
-    options.onAudit?.({ target, outcome: "failed" });
     const message = err instanceof Error ? err.message : String(err);
+    options.onAudit?.({
+      target,
+      outcome: "failed",
+      reason: classifySignedPushFailure(message),
+    });
     return out(1, "", `${message}\n`);
   }
 }

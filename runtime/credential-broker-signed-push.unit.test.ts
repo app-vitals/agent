@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { createCredentialBrokerHandler } from "./credential-broker.ts";
 import { AppTokenStore } from "./credential-broker-app-tokens.ts";
 import {
+  classifySignedPushFailure,
   createWorkerSignedPushRunner,
   handleSignedPush,
   parseSignedPushRequest,
@@ -313,5 +314,52 @@ describe("createWorkerSignedPushRunner", () => {
     const first = run(request);
     await expect(run(request)).rejects.toThrow("too many signed pushes");
     await expect(first).rejects.toThrow("timed out");
+  });
+});
+
+describe("classifySignedPushFailure", () => {
+  const cases: [string, string][] = [
+    [
+      "signed-push: too many signed pushes in progress in the credential broker; try again shortly.",
+      "busy",
+    ],
+    ["signed-push: timed out after 600s in the credential broker", "timeout"],
+    ["signed-push: the broker worker failed", "worker-crash"],
+    ["error: failed to push some refs to 'github.com/a/b'", "rejected"],
+    ["! [rejected] feat/x -> feat/x (non-fast-forward)", "rejected"],
+    ["GH006: Protected branch update failed", "rejected"],
+    ["GitHub API 401: Bad credentials", "auth"],
+    ["request failed with 403", "auth"],
+    ["remote: Permission denied to app", "auth"],
+    ["signed-push: refusing — tag pushes", "other"],
+    ["", "other"],
+  ];
+  for (const [msg, reason] of cases) {
+    test(`${JSON.stringify(msg.slice(0, 40))} -> ${reason}`, () => {
+      expect(classifySignedPushFailure(msg)).toBe(reason as never);
+    });
+  }
+});
+
+describe("handleSignedPush failure audit", () => {
+  test("onAudit carries only the reason enum; the response is unchanged", async () => {
+    const audits: unknown[] = [];
+    const res = await handleSignedPush(post(good), {
+      ...deps(
+        async () => {
+          throw new Error("signed-push: timed out after 600s secret-text");
+        },
+        new AppTokenStore({ ownerTokens: { acme: "tok-acme" } }),
+      ),
+      onAudit: (a) => audits.push(a),
+    });
+    expect(audits).toHaveLength(1);
+    expect(audits[0]).toMatchObject({ outcome: "failed", reason: "timeout" });
+    expect(JSON.stringify(audits)).not.toContain("secret-text");
+    expect(await res.json()).toEqual({
+      exitCode: 1,
+      stdout: "",
+      stderr: "signed-push: timed out after 600s secret-text\n",
+    });
   });
 });

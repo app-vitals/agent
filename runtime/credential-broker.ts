@@ -34,6 +34,7 @@ import {
   handleSignedPush,
   SIGNED_PUSH_PATH,
   type SignedPushAudit,
+  type SignedPushFailureReason,
   type SignedPushRunner,
 } from "./credential-broker-signed-push.ts";
 import { assertLoopbackHost, loopbackHostHeaders } from "./hardened-child.ts";
@@ -88,6 +89,8 @@ export interface CredentialBrokerAuditLine {
   target?: string;
   /** Signed pushes only: whether the push succeeded. */
   outcome?: "pushed" | "failed";
+  /** Failed signed pushes only: a fixed enum, never message text. */
+  reason?: SignedPushFailureReason;
 }
 
 export interface CreateCredentialBrokerHandlerOptions {
@@ -199,6 +202,9 @@ export function createCredentialBrokerHandler(
                 ? { target: redactor.text(push.target).slice(0, 140) }
                 : {}),
               outcome: push.outcome,
+              ...(push.outcome === "failed" && push.reason
+                ? { reason: push.reason }
+                : {}),
             }
           : {}),
       };

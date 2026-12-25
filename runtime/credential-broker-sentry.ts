@@ -61,7 +61,20 @@ interface ParsedLine {
   decision: string;
   status: number;
   push: boolean;
+  /** Failed signed pushes only; one of the broker's fixed reasons. */
+  reason: string;
 }
+
+const PUSH_REASONS: ReadonlySet<string> = new Set([
+  "busy",
+  "timeout",
+  "worker-crash",
+  "rejected",
+  "auth",
+  "other",
+]);
+/** Expected failure causes: reported as warnings, not errors. */
+const WARNING_PUSH_REASONS: ReadonlySet<string> = new Set(["busy", "rejected"]);
 
 function str(value: unknown, max: number): string {
   return typeof value === "string" ? value.slice(0, max) : "";
@@ -94,6 +107,11 @@ function parseReportable(line: string): ParsedLine | null {
         : decision,
     status: typeof raw.status === "number" ? raw.status : 0,
     push: failedPush,
+    reason: failedPush
+      ? PUSH_REASONS.has(str(raw.reason, 32))
+        ? str(raw.reason, 32)
+        : "other"
+      : "",
   };
 }
 
@@ -116,9 +134,13 @@ export function createBrokerAuditReporter(
       const entry = parseReportable(line);
       if (!entry) return;
       const pattern = pathPattern(entry.path);
-      const key = [entry.scope, entry.method, pattern, entry.decision].join(
-        " ",
-      );
+      const key = [
+        entry.scope,
+        entry.method,
+        pattern,
+        entry.decision,
+        ...(entry.push ? [entry.reason] : []),
+      ].join(" ");
       const t = now();
       const seen = groups.get(key);
       if (seen && t - seen.sentAt < windowMs) {
@@ -135,13 +157,18 @@ export function createBrokerAuditReporter(
       client.captureMessage(
         `credential broker ${entry.decision}: ${entry.method} ${entry.scope} ${pattern}`,
         {
-          level: entry.decision === "denied" ? "warning" : "error",
+          level:
+            entry.decision === "denied" ||
+            (entry.push && WARNING_PUSH_REASONS.has(entry.reason))
+              ? "warning"
+              : "error",
           fingerprint: [
             "credential-broker",
             entry.scope,
             entry.method,
             pattern,
             entry.decision,
+            ...(entry.push ? [entry.reason] : []),
           ],
           tags: {
             route: entry.scope,
@@ -149,6 +176,7 @@ export function createBrokerAuditReporter(
             path_pattern: pattern,
             decision: entry.decision,
             status: String(entry.status),
+            ...(entry.push ? { reason: entry.reason } : {}),
             ...(suppressed > 0
               ? { repeats_since_last: String(suppressed) }
               : {}),
