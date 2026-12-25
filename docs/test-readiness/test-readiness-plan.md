@@ -11,7 +11,7 @@ The headline machine-checkable verdict — computed by `check-coverage-gate.ts`,
 | Field | Value |
 |---|---|
 | Feature coverage | 100% (target 90%) — source: docs/test-readiness/test-inventory.md |
-| Line coverage | 95.8894% (target 90%; repo `minLinePct` 94.9 met) — source: CI run https://github.com/app-vitals/agent/actions/runs/51478079726 @ 295805c77608a211a8232fdac413085349c47fa4 |
+| Line coverage | 95.9195% (target 90%; repo `minLinePct` 94.9 met) — source: CI run https://github.com/app-vitals/agent/actions/runs/51728287861 @ cab090bcf4e9c82ebb91d74b6b6695a8af5b3b06 |
 | Branch coverage | not measured (target 80%) — source: not measured |
 | **Verdict** | **READY** |
 
@@ -45,7 +45,7 @@ The READY verdict is against the 90% line-coverage target; merged line coverage 
 
 | Aggregate wall-clock | Budget | Ratio |
 |---|---|---|
-| about 6.5 min | <15 min (Full PR pipeline) | 0.43 |
+| about 5.2 min | <15 min (Full PR pipeline) | 0.35 |
 
 **Tier 2 triggered:** no (yes/no — per speed-budgets' escalation formula)
 
@@ -77,7 +77,7 @@ The suite matches the blueprint: naming convention, per-layer runner configs, ca
 
 | Aggregate wall-clock | Budget | Ratio / time-to-close |
 |---|---|---|
-| about 6.5 min | <15 min (Full PR pipeline) | 0.43; about 8.5 min of headroom |
+| about 5.2 min | <15 min (Full PR pipeline) | 0.35; about 9.8 min of headroom |
 
 **Tier 2 triggered:** no (yes/no)
 
@@ -116,7 +116,7 @@ T-022 | M4 | scripts/, .github/workflows/ | infra | net-new | Design and add a r
 
 ## 6. Open risks
 
-- Merged coverage sits within 0.9 points of the 94.9 minimum, so any PR that adds code without tests may turn `CI` red; consider a minimum with a small tolerance or round-down policy in `scripts/check-coverage-min.ts`.
+- Merged coverage sits within 1.0 points of the 94.9 minimum, so any PR that adds code without tests may turn `CI` red; consider a minimum with a small tolerance or round-down policy in `scripts/check-coverage-min.ts`.
 - Branch coverage is not measured (lcov from bun carries no branch data), so the 80% branch target cannot be checked.
 - - Canary: deploy_model is undeclared, so Milestone 3 is skipped. Declare `## Deploy model` in CLAUDE.md to enable.
 - T-022 needs a human decision (token handling, cadence, ownership); expect it to route to plan.

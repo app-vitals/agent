@@ -38,6 +38,8 @@ Layer structure (from root `CLAUDE.md`): composition roots (`index.ts`, `admin/s
 | `admin/src/*trial-expiry*.ts`, `account-trial-*-sweeper.ts` | Scheduled jobs, time-dependent logic | unit (clock-injected) | high | n/a |
 | `admin/src/account-email.ts`, `account-created-notifier.ts`, `push-*.ts` | External integrations (email, web push) | integration | high | n/a |
 | `admin/src/user-prefs.ts` (per-member display timezone and notification prefs), `timezone-resolver.ts` | Service boundary (Prisma) + pure resolution logic (user -> cookie -> default fallthrough) | integration (store) / unit (resolver) | medium | n/a |
+| `admin/src/chat-api-state.ts` (message state model: queued/working/replied/cancelled/stalled/incomplete, reply lookup, marker-stripped projection, console link), `chat-api-schemas.ts` | Pure business logic | unit | high | n/a |
+| `admin/src/chat-api.ts` (`/chat-api` JSON API for the MCP server: chat-scoped key only, person resolved per request, per-person send rate limit, audit detail; no delete route), `audit-actions-chat.ts` | HTTP routes / public API + authz boundary | smoke (wire contract, 403/401 matrix) / integration (rate limit from stored messages) | critical | n/a |
 | `admin/src/chat-access.ts` (single chat access rule matrix: maySee, maySend, threadBelongsToAgent; I/O injected, suspended/trial-expired sends refused) | Pure business logic (authz) | unit | critical | n/a |
 | `admin/src/slack-*.ts`, other `chat-*.ts`, `http-chat-client.ts` | External integrations (Slack/chat provisioning) | integration | high | n/a |
 | `admin/src/cron-run-now*.ts`, `startup-policy-reconcile.ts`, `admin-boot*.ts`, `service-integration.ts` | Service boundary / startup wiring | integration | high | n/a |
@@ -88,6 +90,9 @@ Layer structure (from root `CLAUDE.md`): composition roots (`index.ts`, `admin/s
 | `runtime/agent-config-client.ts`, `shipwright-runtime-client.ts`, `agent-*-ref.ts`, `cleanup-*-ref.ts`, `baked-marketplaces-reporter.ts` | Service boundary (config pull/report) | integration | high | n/a |
 | `runtime/boot.ts`, `entrypoint.ts`, `entrypoint-main.ts`, `setup.ts`, `sync-config-clone.ts`, `plugin-sync-gate.ts`, `cutover-validate.ts`, `Dockerfile` | Startup sequence + container contract | smoke (base-image contract) / integration | critical | n/a |
 | `runtime/worktree-reaper.ts`, `users.ts`, `browser.ts`, `health.ts` (plus `plugins/sync-status.ts`, in-memory last-reconcile outcome surfaced on `/health`), `agent-extension.ts` | File I/O / small boundaries | integration | medium | n/a |
+| `chat/src/cursor.ts` (opaque keyset cursor encode/decode), `thread-title.ts` (derive title from first line, code-point cap) | Pure business logic | unit | medium | n/a |
+| `chat/src/thread-retention-sweeper.ts` (optional archive/purge, both off by default, never archives a thread with queued/working user message), `thread-title-backfill.ts`, `thread-activity-backfill.ts` (idempotent boot backfills) | Scheduled jobs + Prisma boundary | integration (clock-injected) | high | n/a |
+| `lib/sender-prefix.ts` (`[Name <email>]: ` prefix, strips bracket/@ characters from untrusted names, rejects malformed emails) | Pure business logic (untrusted input) | unit | high | n/a |
 | `chat/src/thread-service.ts`, `message-service.ts`, `stall-reaper.ts`, `reply-notifier.ts`, `prisma-client.ts`, `prisma/migrations/*` | Service boundary (Postgres) | integration | critical | n/a |
 | `chat/src/app.ts`, `routes/{messages,threads,tokens,utils}.ts`, `openapi-schemas.ts`, `generate-spec.ts`, `main.ts`, `index.ts` | HTTP routes / public API | smoke | critical | n/a |
 | `lib/chat-notify.ts`, `http.ts`, `sentry.ts`, `pool-observability.ts`, `graceful-shutdown.ts`, `request-context.ts` | Shared infrastructure | unit / integration (sentry, pool) | high | n/a |
@@ -121,6 +126,7 @@ feature. Importance is prioritization-only and never excludes a feature from the
 | Feature name | Member units | Required layer | Importance | Covered (y/n) |
 |---|---|---|---|---|
 | Admin authn/authz and credential crypto | api-auth, tools-token-policy, agent-tools-token, lib/child-env, caller-scope, dev-auth-guard, principal-lookup, secrets-equal, repo-access-rules, user-repo-access-resolver, google/okta auth clients, token-crypto, crypto, push-crypto, anthropic credential/federation modules, lib/redact, lib/secret-env-vars, lib/logger, oidc-id-token, oidc-pkce, secret-store-classifier, secret-store-inventory, secret-crypto-report, runtime/process-hardening, lib/route-auth-sweep, admin-session, runtime/safe-filename | integration | security-path | y |
+| Admin chat API | chat-api, chat-api-state, chat-api-schemas, chat-access, audit-actions-chat | smoke | security-path | y |
 | Admin audit trail | audit-detail, audit-*-detail, audit-settings-diff, audit-actions*, audit-route-exempt, audit-route-sweep, audit-recorder, audit-middleware, audit-context, audit-events, audit-events-api, audit-retention-sweeper, audit migrations | smoke | security-path | y |
 | Agent credential routing | agent-credential-routes, agent-runtime-credentials, runtime/runtime-credentials, lib/credential-source, agent_credential_route and agent_runtime_credential migrations | integration | security-path | y |
 | Chat service auth and tokens | chat auth, token-service, routes/tokens | smoke | security-path | y |
@@ -137,16 +143,16 @@ feature. Importance is prioritization-only and never excludes a feature from the
 | Cron execution and reporting | runtime cron-*, admin agent-cron-*, cron-run-now* | integration | core | y |
 | Agent runtime execution (Claude and Codex) | runtime claude, claude-adapter, codex, codex-config, agents-md, codex-runner, runtime-sessions, dispatching-runner, cli-version, agent-run/*, admin agent-runtime-fields, mcp-proxy-log-forward, sessions, session-activity, tool-cache-cap, process-tree-kill, run-telemetry, progress-milestones, claude-version, pricing, lib progress/claude-timeout/pricing | integration | core | y |
 | Slack and voice channel | runtime slack*, startup-dm, voice, piper-voice, markers | integration | core | y |
-| Runtime chat channel | chat-poller, http-chat-service-client, chat-token-reporter, lib/chat-notify | integration | core | y |
+| Runtime chat channel | chat-poller, http-chat-service-client, chat-token-reporter, lib/chat-notify, lib/sender-prefix | integration | core | y |
 | MCP servers, OAuth and proxy | admin mcp-oauth-*, agent-mcp-server-contract, agent-mcp-servers, admin-ui-mcp-servers, runtime mcp-proxy*, mcp-proxy-lockdown, slack-mcp-*, fixtures/mcp-proxy | integration | security-path | y |
-| Chat service | chat thread/message services, stall-reaper, reply-notifier, routes, app, migrations | smoke | core | y |
+| Chat service | chat thread/message services, cursor, thread-title, thread-retention-sweeper, title/activity backfills, stall-reaper, reply-notifier, routes, app, migrations | smoke | core | y |
 | Runtime startup and config sync | boot, entrypoint*, setup, config, cli-args, workspace-paths, tool-cache-env, sync-config-clone, plugin-sync-gate, agent-config-client, *-ref modules, Dockerfile, index.ts | smoke | core | y |
 | Shared library utilities | lib untrusted-text, clone-plan, org-repo, http, sentry, pool-observability, graceful-shutdown, request-context, specialist-type, defaults | unit | core | y |
 | Repo CI gates and release tooling | scripts/check-* (incl. check-breaking-change, check-breaking-change-exports), biome-plugins, pack-ranges, stamp-plugin-version, plugin-gen (lib/plugin-gen, generate-plugins), integration-env, consumer-smoke/compat, verify-*, .github workflows | integration | auxiliary | y |
 | Helm charts | charts/** | integration | core | y |
 | Docs content contracts | docs/*.md content tests | unit | auxiliary | y |
 
-**feature_coverage_pct:** 100 (24 of 24 features covered; Helm charts covered by `chart-checks` in `CI`) (covered_features / total_features x 100 — no exclusion category of any kind)
+**feature_coverage_pct:** 100 (26 of 26 features covered; Helm charts covered by `chart-checks` in `CI`) (covered_features / total_features x 100 — no exclusion category of any kind)
 
 ## Per-category detail
 
