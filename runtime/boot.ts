@@ -938,6 +938,7 @@ export async function startAgent(
             routeName,
             port,
             state: gitRewriteState,
+            runId: process.env.SHIPWRIGHT_AGENT_ID,
             spawnSync: (cmd, args) => {
               const r = Bun.spawnSync([cmd, ...args], {
                 stdout: "pipe",

@@ -3,6 +3,8 @@ import {
   type BrokerRoute,
   CREDENTIAL_BROKER_DEFAULT_PORT,
   createCredentialBrokerHandler,
+  sanitizeAgentRun,
+  sanitizeUserAgent,
   serveCredentialBroker,
 } from "./credential-broker.ts";
 import { CREDENTIAL_REDACTED } from "./credential-broker-redact.ts";
@@ -373,5 +375,53 @@ describe("a route without a credential", () => {
     const h = harness();
     const res = await h.call("/_status");
     expect(res.status).toBe(404);
+  });
+});
+
+describe("credential broker: caller context", () => {
+  it("sanitizes X-Agent-Run-Id", () => {
+    expect(sanitizeAgentRun("run_1-A")).toBe("run_1-A");
+    expect(sanitizeAgentRun("a".repeat(64))).toBe("a".repeat(64));
+    expect(sanitizeAgentRun("a".repeat(65))).toBeUndefined();
+    expect(sanitizeAgentRun("bad id")).toBeUndefined();
+    expect(sanitizeAgentRun("a;b")).toBeUndefined();
+    expect(sanitizeAgentRun("")).toBeUndefined();
+    expect(sanitizeAgentRun(null)).toBeUndefined();
+  });
+
+  it("keeps the lowercased first User-Agent product token", () => {
+    expect(sanitizeUserAgent("git/2.43.0")).toBe("git");
+    expect(sanitizeUserAgent("Mozilla/5.0 (X11; Linux) Gecko")).toBe("mozilla");
+    expect(sanitizeUserAgent("pyenv-Thing.2 extra")).toBe("pyenv-thing.2");
+    expect(sanitizeUserAgent("a".repeat(33))).toBeUndefined();
+    expect(sanitizeUserAgent("bad$token/1")).toBeUndefined();
+    expect(sanitizeUserAgent("")).toBeUndefined();
+    expect(sanitizeUserAgent(null)).toBeUndefined();
+  });
+
+  it("puts agent_run and ua on denied audit lines and nothing else from headers", async () => {
+    const h = harness();
+    await h.call("/tasks/admin/keys", {
+      headers: {
+        "x-agent-run-id": "run-42",
+        "user-agent": "Git/2.43.0",
+        "x-secret-header": "leak-me",
+      },
+    });
+    expect(h.audit[0]).toMatchObject({
+      decision: "denied",
+      agent_run: "run-42",
+      ua: "git",
+    });
+    expect(JSON.stringify(h.audit[0])).not.toContain("leak-me");
+  });
+
+  it("omits invalid values and carries them on allowed lines too", async () => {
+    const h = harness();
+    await h.call("/tasks/tasks/t-1", {
+      headers: { "x-agent-run-id": "bad id!", "user-agent": "curl/8" },
+    });
+    expect(h.audit[0]).toMatchObject({ decision: "allowed", ua: "curl" });
+    expect(h.audit[0]).not.toHaveProperty("agent_run");
   });
 });

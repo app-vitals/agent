@@ -280,4 +280,61 @@ describe("gitRequestAllowed (stored publicFetch value)", () => {
       true,
     );
   });
+
+  it("sets http.extraHeader X-Agent-Run-Id for the broker URL and removes it with the route", () => {
+    const calls: string[][] = [];
+    const state: {
+      applied: string | null;
+      appliedHeader?: string | null;
+      swept?: boolean;
+    } = { applied: null, swept: true };
+    const apply = (routeName: string | null, runId?: string | null) =>
+      applyGitBrokerRewrite({
+        routeName,
+        port: 3462,
+        state,
+        runId,
+        spawnSync: (cmd, args) => {
+          calls.push([cmd, ...args]);
+          return { status: 0 };
+        },
+      });
+    apply("git", "agent-123");
+    expect(calls).toContainEqual([
+      "git",
+      "config",
+      "--global",
+      "--replace-all",
+      "http.http://127.0.0.1:3462/git/.extraHeader",
+      "X-Agent-Run-Id: agent-123",
+    ]);
+    calls.length = 0;
+    apply(null, "agent-123");
+    expect(calls).toContainEqual([
+      "git",
+      "config",
+      "--global",
+      "--unset-all",
+      "http.http://127.0.0.1:3462/git/.extraHeader",
+    ]);
+  });
+
+  it("sets no header for a missing or invalid run id", () => {
+    for (const runId of [undefined, null, "", "bad id\nX: y", "a".repeat(65)]) {
+      const calls: string[][] = [];
+      applyGitBrokerRewrite({
+        routeName: "git",
+        port: 3462,
+        state: { applied: null, swept: true },
+        runId,
+        spawnSync: (cmd, args) => {
+          calls.push([cmd, ...args]);
+          return { status: 0 };
+        },
+      });
+      expect(calls.some((c) => c.join(" ").includes("extraHeader"))).toBe(
+        false,
+      );
+    }
+  });
 });

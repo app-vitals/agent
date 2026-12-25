@@ -85,6 +85,10 @@ export interface CredentialBrokerAuditLine {
   decision: CredentialBrokerDecision;
   status: number;
   durationMs: number;
+  /** Caller run id from `X-Agent-Run-Id`; present only when valid. */
+  agent_run?: string;
+  /** First `User-Agent` product token, lowercased; present only when valid. */
+  ua?: string;
   /** Signed pushes only: the target `owner/repo` (never a secret). */
   target?: string;
   /** Signed pushes only: whether the push succeeded. */
@@ -145,6 +149,23 @@ export const BROKER_DROP_RESPONSE_HEADERS: ReadonlySet<string> = new Set([
 
 const MAX_AUDIT_PATH = 512;
 
+/** Request header the runtime sets so a denial can be traced to a run. */
+const AGENT_RUN_HEADER = "x-agent-run-id";
+const AGENT_RUN_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
+const UA_PATTERN = /^[a-z0-9._-]{1,32}$/;
+
+/** The run id when it is 1-64 chars of `[A-Za-z0-9_-]`, else undefined. */
+export function sanitizeAgentRun(value: string | null): string | undefined {
+  return value !== null && AGENT_RUN_PATTERN.test(value) ? value : undefined;
+}
+
+/** The lowercased first product token of a User-Agent, if it is a safe token. */
+export function sanitizeUserAgent(value: string | null): string | undefined {
+  if (value === null) return undefined;
+  const product = (value.trim().split(/[\s/]/, 1)[0] ?? "").toLowerCase();
+  return UA_PATTERN.test(product) ? product : undefined;
+}
+
 function jsonError(status: number, error: string): Response {
   return Response.json({ error }, { status });
 }
@@ -181,6 +202,9 @@ export function createCredentialBrokerHandler(
       slash < 0 ? url.pathname.slice(1) : url.pathname.slice(1, slash);
     const path = slash < 0 ? "/" : url.pathname.slice(slash);
 
+    const agentRun = sanitizeAgentRun(req.headers.get(AGENT_RUN_HEADER));
+    const ua = sanitizeUserAgent(req.headers.get("user-agent"));
+
     const finish = (
       decision: CredentialBrokerDecision,
       status: number,
@@ -196,6 +220,8 @@ export function createCredentialBrokerHandler(
         decision,
         status,
         durationMs: Math.max(0, now() - started),
+        ...(agentRun ? { agent_run: agentRun } : {}),
+        ...(ua ? { ua } : {}),
         ...(push
           ? {
               ...(push.target

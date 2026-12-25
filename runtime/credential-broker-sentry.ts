@@ -63,6 +63,9 @@ interface ParsedLine {
   push: boolean;
   /** Failed signed pushes only; one of the broker's fixed reasons. */
   reason: string;
+  /** Sanitized caller context (tags only, never the fingerprint). */
+  agentRun: string;
+  ua: string;
 }
 
 const PUSH_REASONS: ReadonlySet<string> = new Set([
@@ -78,6 +81,19 @@ const WARNING_PUSH_REASONS: ReadonlySet<string> = new Set(["busy", "rejected"]);
 
 function str(value: unknown, max: number): string {
   return typeof value === "string" ? value.slice(0, max) : "";
+}
+
+const AGENT_RUN_TAG = /^[A-Za-z0-9_-]+$/;
+const UA_TAG = /^[a-z0-9._-]+$/;
+
+/** A tag value only when it is a short string of the allowed charset. */
+function tagValue(value: unknown, pattern: RegExp, max: number): string {
+  return typeof value === "string" &&
+    value.length > 0 &&
+    value.length <= max &&
+    pattern.test(value)
+    ? value
+    : "";
 }
 
 /** The reportable fields of an audit line, or null when it is not reportable. */
@@ -112,6 +128,8 @@ function parseReportable(line: string): ParsedLine | null {
         ? str(raw.reason, 32)
         : "other"
       : "",
+    agentRun: tagValue(raw.agent_run, AGENT_RUN_TAG, 64),
+    ua: tagValue(raw.ua, UA_TAG, 32),
   };
 }
 
@@ -177,6 +195,8 @@ export function createBrokerAuditReporter(
             decision: entry.decision,
             status: String(entry.status),
             ...(entry.push ? { reason: entry.reason } : {}),
+            ...(entry.agentRun ? { agent_run: entry.agentRun } : {}),
+            ...(entry.ua ? { ua: entry.ua } : {}),
             ...(suppressed > 0
               ? { repeats_since_last: String(suppressed) }
               : {}),

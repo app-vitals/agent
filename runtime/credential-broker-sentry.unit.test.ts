@@ -206,3 +206,49 @@ describe("createBrokerAuditReporter", () => {
     expect(() => report(line())).not.toThrow();
   });
 });
+
+describe("caller context tags", () => {
+  test("adds agent_run and ua as tags and leaves the fingerprint alone", () => {
+    const a = setup();
+    a.report(line({ agent_run: "run-1", ua: "git" }));
+    const b = setup();
+    b.report(line());
+    const [, hint] = a.events[0] as Captured;
+    expect(hint.tags).toMatchObject({ agent_run: "run-1", ua: "git" });
+    expect(hint.fingerprint).toEqual((b.events[0] as Captured)[1].fingerprint);
+    expect(JSON.stringify(hint.fingerprint)).not.toContain("run-1");
+  });
+
+  test("omits absent or invalid values", () => {
+    const a = setup();
+    a.report(line({ agent_run: "bad id", ua: "X".repeat(40) }));
+    a.report(line({ method: "POST", agent_run: 5 }));
+    for (const [, hint] of a.events) {
+      expect(hint.tags).not.toHaveProperty("agent_run");
+      expect(hint.tags).not.toHaveProperty("ua");
+    }
+  });
+
+  test("covers unavailable, error and failed-push events", () => {
+    const a = setup();
+    a.report(line({ decision: "unavailable", status: 503, agent_run: "r1" }));
+    a.report(
+      line({ decision: "error", status: 502, method: "POST", ua: "git" }),
+    );
+    a.report(
+      line({
+        decision: "allowed",
+        outcome: "failed",
+        reason: "auth",
+        path: "/_signed-push",
+        agent_run: "r2",
+      }),
+    );
+    expect(a.events.map(([, h]) => h.tags.agent_run ?? "none")).toEqual([
+      "r1",
+      "none",
+      "r2",
+    ]);
+    expect(a.events[1]?.[1].tags.ua).toBe("git");
+  });
+});
