@@ -227,6 +227,16 @@ describe("applyGitBrokerRewrite", () => {
         spawnSync,
       });
     apply();
+    expect(calls.filter((c) => c.includes("--get-regexp"))).toEqual([
+      [
+        "git",
+        "config",
+        "--global",
+        "--name-only",
+        "--get-regexp",
+        "\\.(insteadof|extraheader)$",
+      ],
+    ]);
     expect(calls.filter((c) => c.includes("--unset-all"))).toEqual([
       [
         "git",
