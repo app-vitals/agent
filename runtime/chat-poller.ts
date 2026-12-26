@@ -36,6 +36,7 @@ import {
   RunAbortedError,
   type RunResult,
 } from "./agent-run/types.ts";
+import { loadReplyFile } from "./chat-reply-files.ts";
 import type { ChatServiceClient, Message } from "./http-chat-service-client.ts";
 import { parseMarkers } from "./markers.ts";
 import { safeFilename } from "./safe-filename.ts";
@@ -363,6 +364,38 @@ export function createChatPoller(opts: ChatPollerOptions): ChatPoller {
         );
         replyBody = speakText;
       }
+    }
+
+    // [upload:<path>] markers: attach the first qualifying workspace file
+    // (when no speech audio already holds the single attachment slot) and
+    // list the remaining files by name. Files outside the workspace or over
+    // the size limit attach nothing; the text still posts.
+    const uploadPaths = markers.flatMap((m) =>
+      m.type === "upload" ? [m.path] : [],
+    );
+    if (uploadPaths.length > 0 && workspaceDir) {
+      if (speakText === undefined) replyBody = cleaned;
+      const loaded = [];
+      for (const path of uploadPaths) {
+        const file = await loadReplyFile(workspaceDir, path);
+        if (file) loaded.push(file);
+      }
+      let rest = loaded;
+      if (attachmentBytes === undefined && loaded[0]) {
+        attachmentBytes = loaded[0].bytes;
+        attachmentFilename = loaded[0].filename;
+        attachmentSize = loaded[0].bytes.length;
+        rest = loaded.slice(1);
+      }
+      if (rest.length > 0) {
+        const names = rest.map((f) => f.filename).join(", ");
+        replyBody = `${replyBody}\n\nAlso in the workspace: ${names}`.trim();
+      }
+    }
+
+    // Never post an empty bubble: a marker-only reply with nothing attached.
+    if (replyBody.trim().length === 0 && attachmentBytes === undefined) {
+      replyBody = body;
     }
 
     try {
