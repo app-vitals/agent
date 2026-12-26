@@ -96,13 +96,14 @@ describeOrSkip("thread activity (integration)", () => {
   });
 
   describe("thread list", () => {
-    async function seed(n: number): Promise<string[]> {
+    async function seed(n: number, updatedAt?: Date): Promise<string[]> {
       const ids: string[] = [];
       for (let i = 0; i < n; i++) {
         const t = await prisma.thread.create({
           data: {
             agentId: "a",
             title: i === 3 ? "Deploy runbook" : `thread ${i}`,
+            updatedAt,
             // Spread over time, with deliberate ties every 10 rows.
             lastActivityAt: new Date(
               Date.UTC(2026, 0, 1) + Math.floor(i / 10) * 1000,
@@ -251,7 +252,8 @@ describeOrSkip("thread activity (integration)", () => {
     });
 
     it("default listing keeps updatedAt desc offset paging (deleteThreadsForAgent walk)", async () => {
-      await seed(120);
+      // Every row ties on updatedAt, so only the id tie-breaker orders them.
+      const ids = await seed(120, new Date(Date.UTC(2026, 0, 1)));
       const all: string[] = [];
       let offset = 0;
       for (;;) {
@@ -261,13 +263,14 @@ describeOrSkip("thread activity (integration)", () => {
         expect("nextCursor" in res).toBe(false);
         if (res.threads.length === 0 || offset >= res.total) break;
       }
-      expect(new Set(all).size).toBe(120);
-      // A message bump must not move updatedAt (the default sort key). Rows
-      // seeded in the same millisecond tie, so compare keys, not row order.
+      expect(all.length).toBe(120);
+      expect(new Set(all)).toEqual(new Set(ids));
+      expect(all).toEqual([...ids].sort().reverse());
+      // A message bump must not move updatedAt (the default sort key).
       const snapshot = async () =>
-        (await threads.list({ agentId: "a", limit: 200 })).threads
-          .map((t) => `${t.id}@${t.updatedAt.getTime()}`)
-          .sort();
+        (await threads.list({ agentId: "a", limit: 200 })).threads.map(
+          (t) => `${t.id}@${t.updatedAt.getTime()}`,
+        );
       const before = await snapshot();
       const target = (await threads.list({ agentId: "a", limit: 1 }))
         .threads[0] as { id: string };

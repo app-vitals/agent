@@ -24,7 +24,7 @@ export interface ThreadListFilter {
   limit?: number;
   offset?: number;
   /**
-   * "updated" (default): updatedAt desc, offset paging. "activity":
+   * "updated" (default): updatedAt desc, id desc, offset paging. "activity":
    * lastActivityAt desc (nulls last), id desc, with keyset cursor paging.
    */
   order?: "updated" | "activity";
@@ -163,7 +163,8 @@ export class ThreadService implements ThreadServiceLike {
       const [threads, total] = await Promise.all([
         this.prisma.thread.findMany({
           where,
-          orderBy: { updatedAt: "desc" },
+          // id breaks updatedAt ties so offset pages never repeat or skip rows.
+          orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
           take: limit,
           skip: offset,
         }),
