@@ -33,6 +33,22 @@ describe("SECURITY.md", () => {
     );
   });
 
+  it("keeps broker policy bypasses in scope", () => {
+    const entry =
+      section("Not vulnerabilities")
+        .split("\n")
+        .find((line) => line.includes("brokered credential")) ?? "";
+    expect(entry).toContain("policy allows");
+    for (const control of [
+      "repo scope",
+      "read-only marketplace scope",
+      "method and path rules",
+      "org selection",
+    ]) {
+      expect(entry).toContain(control);
+    }
+  });
+
   it("has only resolvable relative links", () => {
     const missing = [...POLICY.matchAll(/\]\(([^)\s]+)\)/g)]
       .map((m) => m[1] ?? "")

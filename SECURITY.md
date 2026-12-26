@@ -55,7 +55,7 @@ MCP servers should be registered in the admin app and used through the MCP proxy
 
 These are documented design decisions. Each covers only what it says; anything beyond it is in scope. Scanner findings that a maintainer judges false positive or accepted risk are recorded in `.shipwright/suppressions.yml`, which is created when the first one is accepted.
 
-- The model using a brokered credential it cannot read. The platform-generated `http` and `gh` routes apply no method or path rules of their own; [limits live upstream](docs/credential-broker.md#route-kinds). A missing upstream limit is in scope.
+- The model making a call its route's policy allows with a brokered credential it cannot read. The platform-generated `http` routes and the `gh` route apply no method or path rules of their own; [limits live upstream](docs/credential-broker.md#route-kinds), and for `gh` they are the token's own permissions. A missing upstream limit is in scope, as is getting past a `git` route's repo scope or read-only marketplace scope, a custom route's method and path rules, or the broker's org selection.
 - The broker's `git` route allowing force-push and ref deletion on repositories the agent may push to. Branch protection owns the default branch.
 - The model's process reading the model provider credential of the runtime it runs on (Claude or Codex), or operator-defined environment variables (the [child environment filter](lib/child-env.ts) is a denylist on purpose).
 - The default unscoped `Bash`, `WebSearch` and `WebFetch` [tool rules](docs/admin-console-glossary.md#tools-pattern), Codex running unsandboxed, and no application-level [egress allow-list](docs/credential-broker.md#isolation-model-and-its-limits).
