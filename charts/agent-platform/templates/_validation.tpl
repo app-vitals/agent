@@ -101,7 +101,9 @@ agent-platform.validate.chatSettings — unknown-key guard for the chat.retentio
 and admin.chatKey blocks. This library chart ships no values.schema.json, so a
 typo (e.g. chat.retention.purgeAfterDay) would otherwise be silently ignored;
 fail instead, naming the key. Also requires the retention days to be whole
-numbers >= 0. Called from agent-platform.validate.
+numbers >= 0, and rejects admin.chatKey.existingSecret together with an
+admin.extraEnv entry named SHIPWRIGHT_ADMIN_API_KEYS (the name would render
+twice and extraEnv would silently win). Called from agent-platform.validate.
 */}}
 {{- define "agent-platform.validate.chatSettings" -}}
 {{- $blocks := dict "chat.retention" (dict "values" (.Values.chat.retention | default dict) "allowed" (list "archiveAfterDays" "purgeAfterDays")) "admin.chatKey" (dict "values" (.Values.admin.chatKey | default dict) "allowed" (list "existingSecret" "key")) -}}
@@ -116,6 +118,13 @@ numbers >= 0. Called from agent-platform.validate.
 {{- $v := get ($.Values.chat.retention | default dict) $k | default 0 -}}
 {{- if or (not (or (kindIs "float64" $v) (kindIs "int64" $v) (kindIs "int" $v))) (lt (float64 $v) 0.0) (ne (float64 $v) (floor (float64 $v))) -}}
 {{- fail (printf "chat.retention.%s must be a whole number of days >= 0 (0 = off), got %v." $k $v) -}}
+{{- end -}}
+{{- end -}}
+{{- if (.Values.admin.chatKey | default dict).existingSecret -}}
+{{- range $e := (.Values.admin.extraEnv | default list) -}}
+{{- if and (kindIs "map" $e) (eq (toString (get $e "name")) "SHIPWRIGHT_ADMIN_API_KEYS") -}}
+{{- fail "admin.chatKey.existingSecret and admin.extraEnv both set SHIPWRIGHT_ADMIN_API_KEYS; the later extraEnv entry would silently win. Use one: put the whole key registry (all scopes) in the admin.chatKey Secret and drop the extraEnv entry, or leave admin.chatKey.existingSecret empty." -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}

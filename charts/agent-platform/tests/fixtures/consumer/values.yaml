@@ -281,9 +281,12 @@ admin:
   extraEnv: []
   # -- Chat-scoped API key for the admin's chat credential-mint route
   # (SHIPWRIGHT_ADMIN_API_KEYS). The Secret value is the comma-separated
-  # `name:token:chat` tuple list; the chart only references it via secretKeyRef
-  # and never takes a literal value. Empty existingSecret (default) renders no
-  # env var. Unknown keys under this block fail the render.
+  # `name:token:scope` tuple list; the chart only references it via secretKeyRef
+  # and never takes a literal value. This is the admin's only env key registry,
+  # so the Secret must hold the whole registry (all scopes, e.g. `*` and
+  # per-agent keys), not only chat keys. Setting it while admin.extraEnv also
+  # names SHIPWRIGHT_ADMIN_API_KEYS fails the render. Empty existingSecret
+  # (default) renders no env var. Unknown keys under this block fail the render.
   chatKey:
     # -- Name of a pre-existing Secret holding the key registry.
     existingSecret: ""

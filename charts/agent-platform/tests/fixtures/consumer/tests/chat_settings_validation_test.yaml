@@ -31,3 +31,24 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "chat.retention.archiveAfterDays must be a whole number"
+
+  - it: rejects admin.chatKey together with an admin.extraEnv SHIPWRIGHT_ADMIN_API_KEYS entry
+    set:
+      admin.chatKey.existingSecret: chat-keys
+      admin.extraEnv:
+        - name: SHIPWRIGHT_ADMIN_API_KEYS
+          valueFrom:
+            secretKeyRef:
+              name: other-keys
+              key: SHIPWRIGHT_ADMIN_API_KEYS
+    asserts:
+      - failedTemplate:
+          errorPattern: "admin.chatKey.existingSecret and admin.extraEnv both set SHIPWRIGHT_ADMIN_API_KEYS"
+
+  - it: accepts admin.extraEnv SHIPWRIGHT_ADMIN_API_KEYS when admin.chatKey is unset
+    set:
+      admin.extraEnv:
+        - name: SHIPWRIGHT_ADMIN_API_KEYS
+          value: "a:b:*"
+    asserts:
+      - notFailedTemplate: {}

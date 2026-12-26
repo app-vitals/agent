@@ -10,6 +10,7 @@ tests:
           path: spec.template.spec.containers[0].env
           content:
             name: SHIPWRIGHT_ADMIN_API_KEYS
+          any: true
 
   - it: references the key registry through secretKeyRef with the default key
     set:
