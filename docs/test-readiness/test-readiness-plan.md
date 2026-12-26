@@ -73,7 +73,7 @@ Tier 2 not triggered — suite is within the Tier 1 aggregate budget.
 The suite matches the blueprint: naming convention, per-layer runner configs, canary entry point, real-Postgres integration jobs, per-layer lcov, chart checks inside `CI`, consolidated test-support, the MCP proxy lockdown, credential broker and main-entry unit tests and the clean-checkout environment scrub all shipped in earlier cycles (T-001 to T-021, T-023 to T-026 released). Three gaps remain:
 
 - An integration test fails intermittently on main: the default thread listing orders by `updatedAt` with no tie-breaker, so offset pages can repeat or drop rows, including the walk that deletes an agent's threads (T-028).
-- When integration fails on main, smoke used to be skipped while the coverage artifact was still published, so a partial report read as a coverage drop. The `smoke` job now also runs on pushes to main after an integration failure, so the published coverage holds every layer and the aggregate CI check still fails (T-027).
+- (Addressed by T-027) When integration failed on main, smoke was skipped but the coverage artifact was still published, so a partial report read as a coverage drop. `smoke` now also runs on pushes to main after an integration failure; the aggregate `CI` check still fails.
 - There is no refresh loop for recorded external-API fixtures (T-022, plan-route, needs a human decision).
 
 ### Speed delta
