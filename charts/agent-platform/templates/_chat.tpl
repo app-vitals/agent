@@ -205,6 +205,17 @@ spec:
                   name: {{ . }}
                   key: {{ include "agent-platform.chat.adminTokenSecretKey" $ }}
             {{- end }}
+            {{- $retention := .Values.chat.retention | default dict }}
+            {{- if gt (int ($retention.archiveAfterDays | default 0)) 0 }}
+            # chat.retention.archiveAfterDays: archive threads idle this many days (0 = off, not rendered).
+            - name: CHAT_THREAD_ARCHIVE_AFTER_DAYS
+              value: {{ int $retention.archiveAfterDays | quote }}
+            {{- end }}
+            {{- if gt (int ($retention.purgeAfterDays | default 0)) 0 }}
+            # chat.retention.purgeAfterDays: purge archived threads after this many days (0 = off, not rendered).
+            - name: CHAT_THREAD_PURGE_AFTER_DAYS
+              value: {{ int $retention.purgeAfterDays | quote }}
+            {{- end }}
             {{- with .Values.chat.extraEnv }}
             # chat.extraEnv: caller-supplied env vars appended last so they can
             # override anything above if needed.
