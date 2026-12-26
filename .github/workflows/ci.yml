@@ -361,11 +361,19 @@ jobs:
           echo "Codex CLI: $("$CODEX_BIN" --version)" | tee -a "$GITHUB_STEP_SUMMARY"
           bun test --config=bunfig.integration.toml runtime/plugins/codex.real-cli.integration.test.ts
 
-  # Layer 3: in-process apps against the Postgres service. Skipped when
-  # integration (and so unit / gates) fail. Step-level timeout, see unit job.
+  # Layer 3: in-process apps against the Postgres service. Skipped when unit or
+  # gates fail, and on a PR when integration fails. A push to main still runs it
+  # after an integration failure so the published coverage holds every layer
+  # (the CI check still fails). Step-level timeout, see unit job.
   smoke:
     name: smoke
     needs: integration
+    # `!cancelled()` replaces the implicit success() on `needs`.
+    if: >-
+      !cancelled() &&
+      (needs.integration.result == 'success' ||
+      (needs.integration.result == 'failure' &&
+      github.event_name == 'push' && github.ref == 'refs/heads/main'))
     timeout-minutes: 10
     runs-on: ubuntu-latest
     services:
