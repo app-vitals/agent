@@ -86,7 +86,7 @@ Indexes: `[agentId, updatedAt desc]` (list-by-agent ordering), `[agentId, lastAc
 
 `GET /threads` accepts, in addition to `limit`/`offset`/`agentId`/`memberId`:
 
-- `order=activity`: sort by `lastActivityAt` desc (threads without one last), ties by id desc. The default order is unchanged (`updatedAt` desc, offset paging).
+- `order=activity`: sort by `lastActivityAt` desc (threads without one last), ties by id desc. The default order is `updatedAt` desc, ties by id desc, with offset paging.
 - `q`: case-insensitive title substring, matched in the database (so it finds threads outside the newest page).
 - `activitySince`: ISO time; only threads with `lastActivityAt` at or after it.
 - `cursor`: the `nextCursor` of the previous `order=activity` page. It is opaque base64url of the last row's `(lastActivityAt, id)`, a keyset position, so paging is not shifted by activity landing between pages: a thread that is bumped after it was returned is not returned again, and one bumped before it is reached is returned at most once. `offset` is ignored with a cursor; a cursor without `order=activity`, or a malformed one, is a 400.
