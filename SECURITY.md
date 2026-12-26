@@ -63,4 +63,3 @@ These are documented design decisions. Each covers only what it says; anything b
 - The broker token being unprotected from same-user processes on non-Linux hosts.
 - A `tools` token managing its own agent's cron jobs within the [documented limits](docs/admin-service.md#tools-kind-token-policy).
 - A `chat`-scoped key acting as any person it names on the [chat API](docs/agent-api.md#chat-api). It is a trusted-service credential.
-- An empty review author allowlist accepting every author.
