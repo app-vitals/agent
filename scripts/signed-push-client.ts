@@ -15,7 +15,7 @@
 export const BROKER_FALLBACK_EXIT: number = 64;
 const PATH = "/_signed-push";
 
-export interface BrokerPushOptions {
+interface BrokerPushOptions {
   url: string;
   argv: string[];
   cwd: string;
@@ -23,7 +23,7 @@ export interface BrokerPushOptions {
   fetch: typeof fetch;
 }
 
-export interface BrokerPushResult {
+interface BrokerPushResult {
   exitCode: number;
   stdout: string;
   stderr: string;

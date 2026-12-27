@@ -33,7 +33,7 @@ import {
 } from "./hardened-child.ts";
 import type { ChildEvent } from "./mcp-proxy-protocol.ts";
 
-export interface BrokerChildDeps {
+interface BrokerChildDeps {
   /** Makes this process non-dumpable; throws when it cannot. */
   harden(): void;
   stdin: ReadableStream<Uint8Array>;
@@ -50,7 +50,7 @@ export function runBrokerChild(deps: BrokerChildDeps): Promise<void> {
   });
 }
 
-export interface StartBrokerOptions {
+interface StartBrokerOptions {
   fetch?: typeof fetch;
   log?: (message: string) => void;
   /** Audit-line sink; defaults to stderr (stdout is the protocol channel). */

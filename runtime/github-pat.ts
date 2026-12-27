@@ -29,7 +29,7 @@ export const GITHUB_PAT_NAME: string = "GH_TOKEN";
  */
 export type GitHubRouteState = "unknown" | "routed" | "unrouted";
 
-export interface GitHubPatHolderOptions {
+interface GitHubPatHolderOptions {
   /** The env the PAT is applied to. Defaults to `process.env`. */
   processEnv?: Record<string, string | undefined>;
 }

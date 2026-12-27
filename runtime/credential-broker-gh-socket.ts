@@ -84,7 +84,7 @@ export interface GhSocketCredentialRequest {
 export type { GhSocketRefusal } from "./credential-broker-gh-owner.ts";
 
 /** A source's answer: the token, null (none available, 503) or a refusal (403). */
-export type GhSocketCredential = string | null | GhSocketRefusal;
+type GhSocketCredential = string | null | GhSocketRefusal;
 
 /** Supplies the token for each API request. Its values are secrets. */
 export interface GhSocketCredentialSource {
@@ -95,7 +95,7 @@ export interface GhSocketCredentialSource {
   secrets(): readonly string[];
 }
 
-export type GhSocketDecision =
+type GhSocketDecision =
   | "allowed"
   | "forwarded"
   | "denied"
@@ -103,7 +103,7 @@ export type GhSocketDecision =
   | "error";
 
 /** One audit line. Holds no header, query, body or credential. */
-export interface GhSocketAuditLine {
+interface GhSocketAuditLine {
   ts: string;
   event: "credential-broker.gh-socket";
   /** The normalised Host, or null when it was missing or refused. */
@@ -117,7 +117,7 @@ export interface GhSocketAuditLine {
   durationMs: number;
 }
 
-export interface CreateGhSocketHandlerOptions {
+interface CreateGhSocketHandlerOptions {
   credentials: GhSocketCredentialSource;
   /**
    * Base URL a request for `host` is sent to. Defaults to `https://<host>`;
@@ -363,8 +363,7 @@ export function createGhSocketHandler(
 
 // ─── App-token source ─────────────────────────────────────────────────────────
 
-export interface AppTokenGhCredentialOptions
-  extends GhNodeOwnerResolverOptions {
+interface AppTokenGhCredentialOptions extends GhNodeOwnerResolverOptions {
   /** Shared resolver (and its ID cache); built from the options when absent. */
   resolver?: GhNodeOwnerResolver;
 }
@@ -412,7 +411,7 @@ export function appTokenGhCredentialSource(
 
 // ─── Listener ─────────────────────────────────────────────────────────────────
 
-export interface ServeGhSocketOptions extends CreateGhSocketHandlerOptions {
+interface ServeGhSocketOptions extends CreateGhSocketHandlerOptions {
   /** Absolute path of the socket. Its directory is created 0700 if missing. */
   path: string;
 }

@@ -23,7 +23,7 @@ export interface BrokerEventClient {
   ) => unknown;
 }
 
-export interface BrokerAuditReporterOptions {
+interface BrokerAuditReporterOptions {
   client?: BrokerEventClient;
   now?: () => number;
   /** Repeats of one group inside this window are counted, not sent. */

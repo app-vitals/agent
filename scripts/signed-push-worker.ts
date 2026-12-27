@@ -18,7 +18,7 @@ import {
 } from "./signed-push-guard.ts";
 import { signedPush } from "./signed-push.ts";
 
-export interface SignedPushWorkerRequest {
+interface SignedPushWorkerRequest {
   argv: string[];
   cwd: string;
   token: string;
@@ -30,7 +30,7 @@ export interface SignedPushWorkerRequest {
   maxBytes?: number;
 }
 
-export type SignedPushWorkerResult =
+type SignedPushWorkerResult =
   | { ok: true; message: string }
   | { ok: false; message: string };
 

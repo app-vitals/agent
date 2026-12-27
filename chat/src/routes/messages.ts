@@ -51,7 +51,7 @@ import {
 } from "./utils.ts";
 
 /** Maximum allowed size for message attachment bytes (10 MB). */
-export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
 
 /**
  * Parse+size-guard a request body's `attachmentBytes` field (base64 string or

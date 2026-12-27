@@ -17,8 +17,6 @@ export const ErrorSchema = z
   })
   .openapi("Error");
 
-export type ErrorResponse = z.infer<typeof ErrorSchema>;
-
 // ─── Chat Token ───────────────────────────────────────────────────────────────
 
 /**
@@ -213,8 +211,6 @@ export const ClaimNextResponseSchema = z
       .openapi("ClaimedThread"),
   })
   .openapi("ClaimNextResponse");
-
-export type ClaimNextResponse = z.infer<typeof ClaimNextResponseSchema>;
 
 // ─── Thread Stats ─────────────────────────────────────────────────────────────
 

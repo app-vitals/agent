@@ -3,7 +3,7 @@
  * thread: turn 2 reports turn 1's tokens plus its own. Includes reasoning
  * tokens and one tool call per turn.
  */
-export const THREAD_ID = "019a0000-0000-7000-8000-000000000002";
+const THREAD_ID = "019a0000-0000-7000-8000-000000000002";
 
 export const lines: string[] = [
   JSON.stringify({ type: "thread.started", thread_id: THREAD_ID }),

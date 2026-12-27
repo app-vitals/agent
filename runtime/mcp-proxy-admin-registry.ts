@@ -22,7 +22,7 @@ const SLACK_BACKEND_SCRIPT = fileURLToPath(
   new URL("./slack-mcp-server.ts", import.meta.url),
 );
 
-export interface ToBackendConfigsOptions {
+interface ToBackendConfigsOptions {
   /**
    * The runtime's Slack bot token, from the handoff. Without it a built-in
    * Slack entry is skipped. It only ever lands in the backend's credential
@@ -150,7 +150,7 @@ function isResolvedServer(v: unknown): v is ResolvedMcpServer {
   return true;
 }
 
-export interface AdminBackendRegistryOptions {
+interface AdminBackendRegistryOptions {
   apiUrl: string;
   agentId: string;
   /** The runtime-kind key. Held in memory only. */

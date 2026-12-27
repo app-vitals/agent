@@ -21,7 +21,7 @@ export interface SyncableCronJob extends ExtensionCronJob {
   preCheck: string | null;
 }
 
-export interface StoppableTask {
+interface StoppableTask {
   stop(): void;
 }
 
@@ -31,7 +31,7 @@ export interface ScheduledEntry<TTask extends StoppableTask> {
 }
 
 /** Everything that, when edited, must take effect on the next sync tick. */
-export function cronSignature(
+function cronSignature(
   job: SyncableCronJob,
   dispatch: CronDispatchKind,
 ): string {

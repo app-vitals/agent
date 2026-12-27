@@ -9,7 +9,7 @@
 
 export const CREDENTIAL_REDACTED: string = "[REDACTED]";
 
-export interface CredentialRedactor {
+interface CredentialRedactor {
   /** `s` with every credential value replaced. */
   text(s: string): string;
   /** A byte stream transform that replaces every credential value. */

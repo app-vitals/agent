@@ -66,12 +66,12 @@ export function redact(text: string, secrets: string[]): string {
   return out.replace(/postgres(?:ql)?:\/\/\S+/gi, "[redacted-url]");
 }
 
-export interface RunStep {
+interface RunStep {
   cmd: string[];
   cwd: string;
 }
 
-export interface RunPlan {
+interface RunPlan {
   /** Env vars the CI integration job sets, pointed at this run's databases. */
   env: Record<string, string>;
   /** Prisma migrations to apply, in order, before the tests. */
@@ -81,7 +81,7 @@ export interface RunPlan {
 }
 
 /** Connection URLs of one run's admin and chat databases. */
-export interface RunDatabaseUrls {
+interface RunDatabaseUrls {
   admin: string;
   chat: string;
 }

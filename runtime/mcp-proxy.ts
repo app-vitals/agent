@@ -25,7 +25,7 @@ import {
 // ─── Names ────────────────────────────────────────────────────────────────────
 
 /** Separator between the backend name and the backend's own tool name. */
-export const TOOL_NAMESPACE_SEPARATOR: string = "__";
+const TOOL_NAMESPACE_SEPARATOR: string = "__";
 
 /**
  * Backend names are alphanumeric runs joined by single `-` or `_`, so a name
@@ -105,7 +105,7 @@ export interface BackendConnector {
   connect(config: BackendConfig): Promise<BackendClient>;
 }
 
-export type AuditOutcome = "ok" | "error" | "denied";
+type AuditOutcome = "ok" | "error" | "denied";
 
 /** One audit record per call. Deliberately has no room for arguments. */
 export interface AuditEntry {
@@ -138,13 +138,13 @@ export interface BackendStatus {
 }
 
 /** What the latest connect attempt (or call) of a backend found. */
-export type BackendOutcome =
+type BackendOutcome =
   | "connected"
   | "connect_failed"
   | "list_failed"
   | "unauthorized";
 
-export interface DeriveBackendStateInput {
+interface DeriveBackendStateInput {
   outcome: BackendOutcome;
   /** Advertised tool names (connected only). */
   advertised?: readonly string[];
@@ -172,12 +172,12 @@ export function deriveBackendState(
     : "zero_tools";
 }
 
-export interface McpProxyOptionsServerInfo {
+interface McpProxyOptionsServerInfo {
   name: string;
   version: string;
 }
 
-export interface McpProxyOptions {
+interface McpProxyOptions {
   registry: BackendRegistry;
   connector: BackendConnector;
   /** Receives each audit record; defaults to one JSON line via `write`. */

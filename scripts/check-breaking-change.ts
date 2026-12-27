@@ -106,7 +106,7 @@ import {
 export type { Classification };
 
 /** Gate log written next to report.json in the artifact dir. */
-export const GATE_LOG_FILE: string = "breaking-change-gate.log";
+const GATE_LOG_FILE: string = "breaking-change-gate.log";
 
 export type Task = {
   id: string;
@@ -167,13 +167,13 @@ export const SQUAWK_BREAKING_RULES: readonly string[] = [
  * `require-concurrent-index-creation` (which also flags non-unique indexes),
  * never as `disallowed-unique-constraint`, so the gate checks it directly.
  */
-export const UNIQUE_INDEX_RULE: string = "create-unique-index";
+const UNIQUE_INDEX_RULE: string = "create-unique-index";
 
 /**
  * Pseudo-rule reported for data-changing statements (`UPDATE`, `DELETE`,
  * `TRUNCATE`), which squawk's breaking rules do not flag. Checked directly.
  */
-export const DATA_CHANGE_RULE: string = "data-changing-statement";
+const DATA_CHANGE_RULE: string = "data-changing-statement";
 
 /**
  * Removes `--` line comments and (nested) block comments, leaving quoted
@@ -181,7 +181,7 @@ export const DATA_CHANGE_RULE: string = "data-changing-statement";
  * comment swallows the rest of the input; Postgres rejects that SQL anyway and
  * squawk reports it as a syntax error, which fails closed.
  */
-export function stripSqlComments(sql: string): string {
+function stripSqlComments(sql: string): string {
   let out = "";
   let i = 0;
   while (i < sql.length) {
@@ -310,7 +310,7 @@ export function hasDataChange(sql: string): boolean {
 }
 
 /** Prisma packages: migrations are classified by squawk, schema by coverage. */
-export const PRISMA_PACKAGES: readonly {
+const PRISMA_PACKAGES: readonly {
   name: string;
   migrationsDir: string;
   /** A schema path is a file, or a directory when it has no extension match. */
@@ -339,7 +339,7 @@ export function isMigrationSql(file: string): boolean {
 
 export type SquawkOutcome = ChildOutcome & { stdout: string };
 
-export type SquawkVerdict =
+type SquawkVerdict =
   | { kind: "failed" }
   | { kind: "clean" }
   | { kind: "breaking"; rules: string[] };
@@ -400,7 +400,7 @@ function majorMarkerFailure(
   return `breaking-change gate: this PR is breaking and needs a major marker: ${MAJOR_FIX}.`;
 }
 
-export type Result = { ok: boolean; messages: string[] };
+type Result = { ok: boolean; messages: string[] };
 
 const GENERIC_LOOKUP_FAILURE =
   "breaking-change gate: a contract path changed but the downstream lookup is unavailable (missing configuration or lookup error). Failing closed. Fork PRs receive no secrets; a maintainer must re-run this from a branch in this repository.";
@@ -440,12 +440,12 @@ export function parseDiffNames(output: string): string[] {
     .filter(Boolean);
 }
 
-export function dependsOnReleased(task: Task, ids: string[]): boolean {
+function dependsOnReleased(task: Task, ids: string[]): boolean {
   const deps = task.dependencies ?? [];
   return ids.some((id) => deps.includes(`${id}@released`));
 }
 
-export interface EvaluateOptions {
+interface EvaluateOptions {
   repo: string;
   prNumber: number;
   taskStore: TaskStoreClient;
@@ -576,7 +576,7 @@ export function createConsumersClient(
   };
 }
 
-export interface OpenApiDeps {
+interface OpenApiDeps {
   mergeBase?: (base: string, head: string) => string;
   readSpec?: (rev: string, path: string) => string | null;
   oasdiff?: (baseSpec: string, headSpec: string) => OasdiffOutcome;
@@ -686,7 +686,7 @@ export function templatePlaceholders(source: string): Set<string> {
   return out;
 }
 
-export interface TemplateDeps {
+interface TemplateDeps {
   mergeBase?: (base: string, head: string) => string;
   readSpec?: (rev: string, path: string) => string | null;
 }
@@ -728,7 +728,7 @@ export function classifyTemplates(
 }
 
 /** The base-image contract file: unclassified unless a change is digest-only. */
-export const RUNTIME_DOCKERFILE: string = "runtime/Dockerfile";
+const RUNTIME_DOCKERFILE: string = "runtime/Dockerfile";
 
 const DIGEST = /@sha256:[0-9a-f]{64}$/;
 const IMAGE_REF_LINE =
@@ -742,7 +742,7 @@ const IMAGE_REF_LINE =
  * image references, a file added or deleted, identical content). "failed"
  * when a changed line carries a malformed digest or the file cannot be read.
  */
-export type DockerfileVerdict = "digest-only" | "needs-pairing" | "failed";
+type DockerfileVerdict = "digest-only" | "needs-pairing" | "failed";
 
 export function classifyDockerfile(
   base: string,
@@ -888,7 +888,7 @@ export function uncoveredSchemaFiles(
 const isSchemaFile = (f: string) =>
   PRISMA_PACKAGES.some((p) => p.schemaPaths.some((sp) => underPath(f, sp)));
 
-export interface RunOptions {
+interface RunOptions {
   changedFiles: (base: string, head: string) => string[];
   contractPaths: string[];
   /** Merge base of base and head (not the base branch tip). */

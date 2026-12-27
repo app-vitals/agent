@@ -45,7 +45,7 @@ const SPECIFIER_PATTERNS = [
   /\bmock\.module\(\s*["']([^"']+)["']/g,
 ];
 
-export interface BoundaryViolation {
+interface BoundaryViolation {
   file: string;
   specifier: string;
   reason: string;

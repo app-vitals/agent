@@ -7,12 +7,12 @@
  * when it mints. Mirrors agent-repos-ref.ts.
  */
 
-export interface AgentMarketplaceSourcesRef {
+interface AgentMarketplaceSourcesRef {
   get(): string[];
   set(sources: string[]): void;
 }
 
-export function createAgentMarketplaceSourcesRef(): AgentMarketplaceSourcesRef {
+function createAgentMarketplaceSourcesRef(): AgentMarketplaceSourcesRef {
   let current: string[] = [];
   return {
     get: () => current,

@@ -59,7 +59,7 @@ export interface RunSessionStore {
  * Model and tool configuration for one attempt, resolved by the caller at the
  * moment the argv is built (call start, and again for a resume retry).
  */
-export interface RunArgsConfig {
+interface RunArgsConfig {
   model: string;
   fallbackModel?: string;
   effortLevel?: string;
@@ -86,7 +86,7 @@ export interface RunSupervisorOptions {
 }
 
 /** One run: the function {@link createRunSupervisor} returns. */
-export type RunFunction = (
+type RunFunction = (
   message: string,
   sessionKey?: string,
   onProgress?: ProgressCallback,

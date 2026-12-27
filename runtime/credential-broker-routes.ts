@@ -135,7 +135,7 @@ function agentUrl(apiUrl: string, agentId: string, suffix: string): string {
   return `${apiUrl.replace(/\/+$/, "")}/agents/${encodeURIComponent(agentId)}/${suffix}`;
 }
 
-export interface AdminCredentialRouteRegistryOptions {
+interface AdminCredentialRouteRegistryOptions {
   apiUrl: string;
   agentId: string;
   /** The runtime-kind key. Held in memory only. */
@@ -254,7 +254,7 @@ export class AdminCredentialRouteRegistry {
 
 // ─── Opt-in probe (runtime side) ──────────────────────────────────────────────
 
-export interface HasEnabledCredentialRoutesOptions {
+interface HasEnabledCredentialRoutesOptions {
   apiUrl: string;
   agentId: string;
   /** The runtime-kind key; the masked list holds no credential. */
@@ -263,14 +263,14 @@ export interface HasEnabledCredentialRoutesOptions {
 }
 
 /** An enabled route from the masked list (no credential). */
-export interface EnabledCredentialRoute {
+interface EnabledCredentialRoute {
   name: string;
   kind: string;
   /** `platform:NAME`, `github-app` or `literal`, when the list reports it. */
   credentialSource?: string;
 }
 
-export interface EnabledHttpRoute {
+interface EnabledHttpRoute {
   name: string;
   upstream: string;
   credentialSource: string;
@@ -428,7 +428,7 @@ export function toChildEnvRouting(
   };
 }
 
-export interface RefreshChildEnvRoutingOptions
+interface RefreshChildEnvRoutingOptions
   extends HasEnabledCredentialRoutesOptions {
   /** The broker's port, or null while it is not serving. */
   port: number | null;

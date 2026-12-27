@@ -3,7 +3,7 @@
  * `cumulative-turns.ts`: its totals continue from that run's final totals
  * (input 2000, cached 1700, output 100, reasoning 30).
  */
-export const THREAD_ID = "019a0000-0000-7000-8000-000000000002";
+const THREAD_ID = "019a0000-0000-7000-8000-000000000002";
 
 export const lines: string[] = [
   JSON.stringify({ type: "thread.started", thread_id: THREAD_ID }),

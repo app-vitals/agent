@@ -22,18 +22,18 @@ export interface RemoteMarketplace {
 }
 
 /** A plugin row from the agent config bundle. */
-export interface PluginRow {
+interface PluginRow {
   plugin: string;
   marketplace: string;
 }
 
 /** Ledger of what the reconcile installed from the config bundle. */
-export interface PluginLedger {
+interface PluginLedger {
   plugins: string[];
   marketplaces: string[];
 }
 
-export interface ReconcileOptions {
+interface ReconcileOptions {
   manager: PluginManager;
   /** Marketplace directories baked into the image, registered first. */
   extraDirs: string[];

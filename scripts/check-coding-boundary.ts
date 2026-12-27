@@ -44,13 +44,13 @@ const CODING_MODULES = [
 ];
 const ALLOWLIST_PATH = join("scripts", "coding-boundary-allowlist.txt");
 
-export interface CodingLeak {
+interface CodingLeak {
   rule: string;
   file: string;
   count: number;
 }
 
-export interface CodingBoundaryResult {
+interface CodingBoundaryResult {
   newLeaks: CodingLeak[];
   staleEntries: CodingLeak[];
 }

@@ -18,7 +18,7 @@ import { join } from "node:path";
 export const LAYERS: readonly string[] = ["unit", "integration", "smoke"];
 
 /** file -> line -> hit count. */
-export type LineMap = Map<string, Map<number, number>>;
+type LineMap = Map<string, Map<number, number>>;
 
 export function parseLcov(text: string): LineMap {
   const files: LineMap = new Map();
@@ -63,7 +63,7 @@ export function mergeLcov(layers: LineMap[]): { found: number; hit: number } {
   return { found, hit };
 }
 
-export interface CheckResult {
+interface CheckResult {
   ok: boolean;
   pct: number;
   found: number;

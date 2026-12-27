@@ -24,14 +24,14 @@ To record fixtures:
 
 Output: runtime/fixtures/codex-json/real/<scenario>.jsonl and manifest.json`;
 
-export const OUT_DIR: string = resolve(
+const OUT_DIR: string = resolve(
   import.meta.dir,
   "../runtime/fixtures/codex-json/real",
 );
 
 const REDACTED = "[REDACTED]";
 
-export interface ScrubOptions {
+interface ScrubOptions {
   /** Exact secret values to remove (e.g. the API key in use). */
   secrets?: readonly string[];
   /** Home directories to replace with `~`. */
@@ -72,8 +72,8 @@ interface Scenario {
   dispatch?: boolean;
 }
 
-export const CHILD_TOKEN_A: string = "toy-token-alpha";
-export const CHILD_TOKEN_B: string = "toy-token-beta";
+const CHILD_TOKEN_A: string = "toy-token-alpha";
+const CHILD_TOKEN_B: string = "toy-token-beta";
 
 /**
  * Write the toy skills under `<codexHome>/skills`: `toy` (the parent, which

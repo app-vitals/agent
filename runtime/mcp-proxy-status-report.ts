@@ -24,14 +24,14 @@ const TOOL = /^[A-Za-z0-9_.-]{1,128}$/;
 /** Abort a report that takes longer than this. */
 const REPORT_TIMEOUT_MS = 10_000;
 
-export interface McpServerStatusReportEntry {
+interface McpServerStatusReportEntry {
   name: string;
   state: BackendState;
   tools: string[];
 }
 
 /** The request body of the status endpoint. */
-export interface McpServerStatusReport {
+interface McpServerStatusReport {
   servers: McpServerStatusReportEntry[];
 }
 
@@ -57,7 +57,7 @@ export function toStatusReport(
   };
 }
 
-export interface McpStatusReporterOptions {
+interface McpStatusReporterOptions {
   apiUrl: string;
   agentId: string;
   /** The runtime-kind key. Held in memory only. */

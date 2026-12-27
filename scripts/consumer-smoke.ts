@@ -49,15 +49,15 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-export type Exports = Record<string, string>;
-export type Entry = { specifier: string; mode: "import" | "resolve" };
+type Exports = Record<string, string>;
+type Entry = { specifier: string; mode: "import" | "resolve" };
 
-export interface SmokePackage {
+interface SmokePackage {
   dir: string;
   name: string;
 }
 
-export const PACKAGES: readonly SmokePackage[] = [
+const PACKAGES: readonly SmokePackage[] = [
   { dir: "lib", name: "@app-vitals/agent-lib" },
   { dir: "runtime", name: "@app-vitals/agent-runtime" },
   { dir: "admin", name: "@app-vitals/agent-admin" },
@@ -128,7 +128,7 @@ export function deriveEntries(
  */
 const GENERATED_TARGET_PREFIXES = ["./prisma/client/"];
 
-export function isGeneratedTarget(target: string): boolean {
+function isGeneratedTarget(target: string): boolean {
   return GENERATED_TARGET_PREFIXES.some((p) => target.startsWith(p));
 }
 
@@ -212,7 +212,7 @@ const BOOT_MARKERS = {
   admin: "[admin] starting admin service",
 } as const;
 
-export interface EvaluateBootOptions {
+interface EvaluateBootOptions {
   logs: string;
   exitCode: number | null;
 }
@@ -233,7 +233,7 @@ export function evaluateBoot(
 }
 
 /** Throwaway Postgres for the chat boot check; not a published artifact. */
-export const CHAT_SMOKE_POSTGRES_IMAGE: string = "postgres:17-alpine";
+const CHAT_SMOKE_POSTGRES_IMAGE: string = "postgres:17-alpine";
 const CHAT_SMOKE_DB_PASSWORD = "smoke";
 const CHAT_MIGRATIONS_MARKER = "[chat] migrations complete";
 
@@ -258,7 +258,7 @@ export function buildChatDockerRunArgs(
   ];
 }
 
-export interface EvaluateChatBootOptions {
+interface EvaluateChatBootOptions {
   logs: string;
   healthBody: string | null;
 }
@@ -283,7 +283,7 @@ export function evaluateChatBoot(r: EvaluateChatBootOptions): {
   return { ok: false, reason: `unexpected /health body: ${r.healthBody}` };
 }
 
-export type Args = {
+type Args = {
   version: string;
   dir?: string;
   tarballs?: string;
@@ -350,11 +350,7 @@ function run(cmd: string[], cwd: string, quiet = false) {
 }
 
 /** Pack lib/runtime/admin from COPIES with the version stamped; the repo is untouched. */
-export function packLocal(
-  repoRoot: string,
-  version: string,
-  outDir: string,
-): void {
+function packLocal(repoRoot: string, version: string, outDir: string): void {
   const work = mkdtempSync(join(tmpdir(), "consumer-smoke-pack-"));
   for (const { dir, name } of PACKAGES) {
     const dest = join(work, dir);
@@ -378,7 +374,7 @@ export function packLocal(
   }
 }
 
-export function tarballFor(dir: string, pkgName: string): string {
+function tarballFor(dir: string, pkgName: string): string {
   const prefix = pkgName.replace("@", "").replace("/", "-");
   const f = readdirSync(dir).find(
     (n) => n.startsWith(`${prefix}-`) && n.endsWith(".tgz"),
@@ -443,10 +439,10 @@ async function install(args: Args, scratch: string): Promise<void> {
 }
 
 /** Total time to wait for npm propagation, and for bun add to succeed after it. */
-export const REGISTRY_WAIT_MS: number = 10 * 60_000;
-export const REGISTRY_POLL_INTERVAL_MS: number = 15_000;
-export const BUN_ADD_ATTEMPTS: number = 30;
-export const BUN_ADD_RETRY_DELAY_MS: number = 20_000;
+const REGISTRY_WAIT_MS: number = 10 * 60_000;
+const REGISTRY_POLL_INTERVAL_MS: number = 15_000;
+const BUN_ADD_ATTEMPTS: number = 30;
+const BUN_ADD_RETRY_DELAY_MS: number = 20_000;
 export const PACK_BUN_ADD_ATTEMPTS: number = 3;
 export const PACK_BUN_ADD_RETRY_DELAY_MS: number = 5_000;
 
@@ -462,7 +458,7 @@ function npmViewVisible(name: string, version: string): boolean {
   return r.exitCode === 0 && r.stdout.trim() === version;
 }
 
-export interface WaitForPackagesOptions {
+interface WaitForPackagesOptions {
   isVisible: (name: string, version: string) => boolean | Promise<boolean>;
   sleep: Sleep;
   log?: (msg: string) => void;
@@ -500,7 +496,7 @@ export async function waitForPackages(
   }
 }
 
-export interface RetryBunAddOptions {
+interface RetryBunAddOptions {
   sleep: Sleep;
   log?: (msg: string) => void;
   attempts?: number;
@@ -579,7 +575,7 @@ function importProbe(repoRoot: string, scratch: string): boolean {
 }
 
 /** Script run inside the scratch dir: listTypes() must not throw without agent-types/. */
-export const LIST_TYPES_PROBE: string = `import { createRequire } from "node:module";
+const LIST_TYPES_PROBE: string = `import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 // specialty-types is internal (no exports entry), so load it from the installed package dir.

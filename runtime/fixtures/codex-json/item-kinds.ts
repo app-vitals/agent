@@ -1,5 +1,5 @@
 /** Hand-built transcript exercising every Codex item type the mapper knows. */
-export const THREAD_ID = "019a0000-0000-7000-8000-000000000003";
+const THREAD_ID = "019a0000-0000-7000-8000-000000000003";
 
 const item = (type: string, extra: Record<string, unknown> = {}, id = type) =>
   JSON.stringify({

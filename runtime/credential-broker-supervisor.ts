@@ -47,7 +47,7 @@ export function resolveCredentialBrokerPort(raw: string | undefined): number {
     : CREDENTIAL_BROKER_DEFAULT_PORT;
 }
 
-export interface CredentialBrokerSupervisorOptions {
+interface CredentialBrokerSupervisorOptions {
   apiUrl: string;
   agentId: string;
   /** The runtime-kind key; handed to the child over stdin only. */

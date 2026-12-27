@@ -12,7 +12,7 @@ export type DispatchableRunner = ReturnType<typeof createRunClaude>;
 
 export const RUNTIME_ENV_KEY: string = "SHIPWRIGHT_AGENT_RUNTIME";
 
-export const DEFAULT_RUNTIME: RuntimeKind = "claude";
+const DEFAULT_RUNTIME: RuntimeKind = "claude";
 
 const KNOWN_RUNTIMES: readonly RuntimeKind[] = ["claude", "codex"];
 
@@ -45,7 +45,7 @@ export function resolveRuntime(
   return DEFAULT_RUNTIME;
 }
 
-export interface DispatchingRunnerOptions {
+interface DispatchingRunnerOptions {
   /** Adapter runners by runtime. A runtime with no entry fails when selected. */
   runners: Partial<Record<RuntimeKind, DispatchableRunner>>;
   /** Reads the live setting on each call. Defaults to `process.env`. */

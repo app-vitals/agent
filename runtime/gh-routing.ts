@@ -24,7 +24,7 @@ import {
 export const GH_CONFIG_FILE: string = "config.yml";
 export const GH_HOSTS_FILE: string = "hosts.yml";
 
-export interface WriteGhConfigOptions {
+interface WriteGhConfigOptions {
   /** The `GH_CONFIG_DIR` to write (created 0700 if missing). */
   configDir: string;
   /** Absolute path of the broker's gh socket. */
@@ -47,7 +47,7 @@ export function writeGhConfig(options: WriteGhConfigOptions): void {
   );
 }
 
-export interface ApplyGhRoutingOptions {
+interface ApplyGhRoutingOptions {
   /** Name of the agent's enabled, credentialed gh route; null when none. */
   routeName: string | null;
   /** Port of the running broker; null when it is not running. */

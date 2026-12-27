@@ -12,8 +12,7 @@
 
 import { readFileSync, writeFileSync } from "node:fs";
 
-export const PLUGIN_JSON: string =
-  "plugins/agent-platform/.claude-plugin/plugin.json";
+const PLUGIN_JSON: string = "plugins/agent-platform/.claude-plugin/plugin.json";
 
 const VERSION_RE = /^\d+\.\d+\.\d+$/;
 

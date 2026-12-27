@@ -25,7 +25,7 @@ import {
   type RegisteredMarketplace,
 } from "./types.ts";
 
-export interface CodexPluginManagerOptions {
+interface CodexPluginManagerOptions {
   execFn: PluginExecFn;
   cwd: string;
   /** Codex home directory (`CODEX_HOME`); config.toml, the cache and the ledger live under it. */

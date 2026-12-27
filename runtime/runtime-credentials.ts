@@ -30,7 +30,7 @@ import {
 } from "@app-vitals/agent-lib/credential-source";
 import { GITHUB_PAT_NAME } from "./github-pat.ts";
 
-export type RuntimeCredentialValues = Record<string, string>;
+type RuntimeCredentialValues = Record<string, string>;
 
 /**
  * Record names whose value is held outside process.env (github-pat.ts). When
@@ -75,7 +75,7 @@ export function ignoredBundleCredentialNames(
 }
 
 /** Warns about ignored bundle copies (see ignoredBundleCredentialNames). */
-export type IgnoredBundleCredentialWarner = (
+type IgnoredBundleCredentialWarner = (
   bundleEnv: Readonly<Record<string, string>>,
   record: Readonly<RuntimeCredentialValues>,
 ) => void;
@@ -111,7 +111,7 @@ function isStringRecord(v: unknown): v is RuntimeCredentialValues {
   );
 }
 
-export interface RuntimeCredentialSourceOptions {
+interface RuntimeCredentialSourceOptions {
   apiUrl: string;
   agentId: string;
   /** The runtime-kind key. Held in memory only. */

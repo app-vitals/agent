@@ -81,7 +81,7 @@ export interface SlackFile {
 }
 
 /** Hosts allowed to receive the bot token (exact match, https only). */
-export const SLACK_FILE_HOSTS: readonly string[] = ["files.slack.com"];
+const SLACK_FILE_HOSTS: readonly string[] = ["files.slack.com"];
 
 const MAX_FILE_REDIRECTS = 3;
 
@@ -182,7 +182,7 @@ interface SlackConfig {
   signingSecret: string;
 }
 
-export interface HasSlackCredentialsOptions {
+interface HasSlackCredentialsOptions {
   botToken: string;
   appToken: string;
 }
@@ -238,8 +238,6 @@ export type SlackRunner = (
   signal?: AbortSignal,
   extraEnv?: Record<string, string>,
 ) => Promise<RunResult>;
-/** Historical name of {@link SlackRunner}; kept so no export is lost. */
-export type ClaudeRunner = SlackRunner;
 
 type ResolveUserFn = (
   userId: string,
@@ -425,7 +423,7 @@ function normalizeForComparison(text: string | undefined): string {
     .trim();
 }
 
-export interface DispatchMarkersOptions {
+interface DispatchMarkersOptions {
   // biome-ignore lint/suspicious/noExplicitAny: Bolt client type is complex
   client: any;
   channel: string;
@@ -549,7 +547,7 @@ export async function dispatchMarkers(
 }
 
 /** A classified run error: the Slack lead line and whether it is a known failure. */
-export interface RunErrorClassification {
+interface RunErrorClassification {
   lead: string;
   known: boolean;
 }

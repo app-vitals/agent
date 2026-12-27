@@ -110,7 +110,7 @@ export function assertBodyWithinCap(body: string, max: number): void {
 }
 
 /** Longest accepted client request id. */
-export const MAX_CLIENT_REQUEST_ID_CHARS: number = 200;
+const MAX_CLIENT_REQUEST_ID_CHARS: number = 200;
 
 /**
  * Read the optional idempotency key from a request body: a non-empty string of

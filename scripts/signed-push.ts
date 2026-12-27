@@ -67,7 +67,7 @@ export class Refusal extends Error {
 // Pure logic
 // ---------------------------------------------------------------------------
 
-export interface PushArgs {
+interface PushArgs {
   raw: string[];
   remote?: string;
   refspecs: string[];
@@ -134,7 +134,7 @@ export function refusalMessage(
 }
 
 /** Verified-preserving alternatives to a force push (mirrors RUNTIME.md "Signed Commits"). */
-export const FORCE_PUSH_GUIDANCE: string[] = [
+const FORCE_PUSH_GUIDANCE: string[] = [
   "",
   "To keep commits verified, do not rewrite pushed history:",
   "  - Catch up with the base branch by merging it: git merge origin/main (or gh pr update-branch <n>), then a normal git push.",
@@ -147,7 +147,7 @@ export const FORCE_PUSH_GUIDANCE: string[] = [
 ];
 
 /** Guidance for deleting a branch, which the helper never replays. */
-export const DELETE_GUIDANCE: string[] = [
+const DELETE_GUIDANCE: string[] = [
   "",
   "To delete a branch, use the API: gh api -X DELETE repos/{owner}/{repo}/git/refs/heads/<branch>",
   "Only bypass signing if a human approves an unsigned push:",
@@ -218,16 +218,16 @@ export function resolveBranch(
   return strip(target);
 }
 
-export interface Addition {
+interface Addition {
   path: string;
   sha: string;
   mode: string;
 }
-export interface Deletion {
+interface Deletion {
   path: string;
   mode: string;
 }
-export interface Classified {
+interface Classified {
   additions: Addition[];
   deletions: Deletion[];
 }
@@ -305,7 +305,7 @@ export class PushRejected extends Error {
   }
 }
 
-export type ApiClient = <T>(
+type ApiClient = <T>(
   method: string,
   path: string,
   body?: unknown,
@@ -324,10 +324,10 @@ export class RateLimitError extends ApiError {
   }
 }
 
-export const DEFAULT_CONCURRENCY: number = 4;
-export const DEFAULT_MAX_RETRIES: number = 4;
+const DEFAULT_CONCURRENCY: number = 4;
+const DEFAULT_MAX_RETRIES: number = 4;
 /** Longest single wait honoured; a longer Retry-After fails fast instead. */
-export const DEFAULT_MAX_DELAY_MS: number = 120_000;
+const DEFAULT_MAX_DELAY_MS: number = 120_000;
 const BASE_BACKOFF_MS = 2_000;
 
 /**
@@ -360,7 +360,7 @@ export function rateLimitDelay(
   return (BASE_BACKOFF_MS * 2 ** attempt) / 1000;
 }
 
-export interface CreateApiClientOptions {
+interface CreateApiClientOptions {
   fetch: typeof fetch;
   token: string;
   url?: string;

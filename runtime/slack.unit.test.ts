@@ -967,7 +967,7 @@ describe("agent_session_stopped handler", () => {
             signal?.addEventListener("abort", () =>
               reject(new ClaudeAbortedError()),
             );
-          // biome-ignore lint/suspicious/noExplicitAny: deliberately never resolves (or rejects on abort) — type matches ClaudeRunner's return via cast
+          // biome-ignore lint/suspicious/noExplicitAny: deliberately never resolves (or rejects on abort) — type matches SlackRunner's return via cast
         }) as any,
     );
     _createSlackApp(

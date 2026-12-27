@@ -39,7 +39,7 @@ type TableBlock = {
   rows: RawTextCell[][];
 };
 type SectionBlock = { type: "section"; text: { type: "mrkdwn"; text: string } };
-export type SlackBlock = TableBlock | SectionBlock;
+type SlackBlock = TableBlock | SectionBlock;
 
 function pushSectionBlocks(blocks: SlackBlock[], mrkdwn: string): void {
   if (!mrkdwn) return;

@@ -20,7 +20,7 @@ export const REPO_ACCESS_INTERVAL_MS = 30 * 60 * 1000;
 const REPO_ACCESS_CONCURRENCY = 3;
 const REQUEST_TIMEOUT_MS = 10_000;
 
-export type RepoAccessErrorClass =
+type RepoAccessErrorClass =
   | "not_found"
   | "forbidden"
   | "rate_limited"
@@ -35,7 +35,7 @@ export interface RepoAccessEntry {
   error?: RepoAccessErrorClass;
 }
 
-export interface RepoAccessProbeDeps {
+interface RepoAccessProbeDeps {
   fetch: typeof fetch;
   clock: Clock;
   /** Token for the owner's installation, the PAT, or null when there is none. */

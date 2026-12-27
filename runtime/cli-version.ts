@@ -61,7 +61,7 @@ export async function detectRuntimeCliVersions(
   return { claude, codex };
 }
 
-export interface ActiveCliVersion {
+interface ActiveCliVersion {
   runtime: RuntimeKind;
   version: string;
 }

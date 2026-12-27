@@ -36,7 +36,7 @@ export interface SignedPushGuardRoute {
 }
 
 /** Overrides applied on every git call; command-line scope wins over repo config. */
-export const HARDENED_GIT_CONFIG: readonly [string, string][] = [
+const HARDENED_GIT_CONFIG: readonly [string, string][] = [
   ["core.fsmonitor", "false"],
   ["core.hooksPath", "/dev/null"],
   ["core.pager", "cat"],
@@ -84,21 +84,21 @@ const ENV_ALLOWLIST = [
 
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
 
-export interface HardenedGitRewrite {
+interface HardenedGitRewrite {
   /** The broker's loopback origin (`http://127.0.0.1:<port>`). */
   origin: string;
   /** The git route name. */
   route: string;
 }
 
-export interface HardenedGitRemote {
+interface HardenedGitRemote {
   /** The remote name. */
   name: string;
   /** The guard-validated URL every git call uses for it. */
   url: string;
 }
 
-export interface HardenedGitEnvOptions {
+interface HardenedGitEnvOptions {
   /** The broker env to take the allowlisted vars from. */
   base: Record<string, string | undefined>;
   /**
@@ -233,7 +233,7 @@ const GITHUB_HTTPS =
   /^https:\/\/github\.com\/([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/;
 const REMOTE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
-export interface GuardSignedPushOptions {
+interface GuardSignedPushOptions {
   argv: string[];
   cwd: string;
   /** The agent's git routes that use GitHub App tokens. */
@@ -244,7 +244,7 @@ export interface GuardSignedPushOptions {
   env: Record<string, string | undefined>;
 }
 
-export interface GuardedSignedPush {
+interface GuardedSignedPush {
   /** `owner/repo` the push targets. */
   repo: string;
   /** The env for every git call of the push. */
@@ -263,7 +263,7 @@ function runGit(cwd: string, args: string[], env: Record<string, string>) {
 }
 
 /** Throws when the repo's local/worktree config holds a key off the allowlist. */
-export function assertRepoConfigAllowed(
+function assertRepoConfigAllowed(
   cwd: string,
   env: Record<string, string>,
 ): void {
@@ -289,7 +289,7 @@ export function assertRepoConfigAllowed(
 }
 
 /** Throws unless git resolves `remote` to exactly `url` (fetch and push). */
-export function assertRemotePinned(
+function assertRemotePinned(
   cwd: string,
   env: Record<string, string>,
   remote: string,

@@ -3,9 +3,9 @@
  * responses to clear errors and never lets the token appear in an error.
  */
 
-export type SlackFetch = (url: string, init: RequestInit) => Promise<Response>;
+type SlackFetch = (url: string, init: RequestInit) => Promise<Response>;
 
-export interface SlackClientOptions {
+interface SlackClientOptions {
   token: string;
   fetch?: SlackFetch;
   baseUrl?: string;

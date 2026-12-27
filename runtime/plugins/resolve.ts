@@ -10,7 +10,7 @@ import { createClaudePluginManager } from "./claude.ts";
 import { createCodexPluginManager } from "./codex.ts";
 import type { PluginExecFn, PluginManager } from "./types.ts";
 
-export interface PluginManagerFactoryOptions {
+interface PluginManagerFactoryOptions {
   execFn: PluginExecFn;
   cwd: string;
   /** Claude only: path of `installed_plugins.json`. Defaults under `$HOME/.claude`. */
@@ -24,7 +24,7 @@ export type PluginManagerFactory = (
   opts: PluginManagerFactoryOptions,
 ) => PluginManager;
 
-export const createPluginManagerForRuntime: PluginManagerFactory = (
+const createPluginManagerForRuntime: PluginManagerFactory = (
   runtime,
   { execFn, cwd, manifestPath, env = process.env },
 ) => {

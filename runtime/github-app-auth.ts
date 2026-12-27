@@ -139,7 +139,7 @@ export class GitHubTokenManager {
 }
 
 /** The slice of a synced GitHub App the token manager and bot identity need. */
-export interface GitHubAppCredentials {
+interface GitHubAppCredentials {
   appId: string;
   privateKey: string;
   pinnedId: number | null;

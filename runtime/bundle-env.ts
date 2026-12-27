@@ -28,7 +28,7 @@ interface BundleEnvHandoff {
   shadowed: Record<string, string>;
 }
 
-export interface EncodeBundleEnvHandoffOptions {
+interface EncodeBundleEnvHandoffOptions {
   /** The process env before the bundle was applied. */
   before: Readonly<Env>;
   /** The bundle env that was handed to the apply step. */
@@ -78,7 +78,7 @@ function decodeHandoff(
   return tracked;
 }
 
-export interface BundleEnvSyncOptions {
+interface BundleEnvSyncOptions {
   /** Defaults to `process.env`. */
   processEnv?: Record<string, string | undefined>;
   /**
@@ -92,7 +92,7 @@ export interface BundleEnvSyncOptions {
  * Applies one bundle env (the complete set, not a patch). Returns the names of
  * the vars whose value changed.
  */
-export type BundleEnvSync = (env: Record<string, string>) => string[];
+type BundleEnvSync = (env: Record<string, string>) => string[];
 
 /**
  * Creates the server's sync. Reads BUNDLE_ENV_HANDOFF_VAR and deletes it from

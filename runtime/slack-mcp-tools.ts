@@ -79,7 +79,7 @@ export function wrapUntrusted(text: string): string {
   return `${UNTRUSTED_START}\n${safe}\n${UNTRUSTED_END}`;
 }
 
-export type MentionQuery =
+type MentionQuery =
   | { kind: "email"; value: string }
   | { kind: "name"; value: string };
 
@@ -92,7 +92,7 @@ export function parseMentionQuery(query: string): MentionQuery {
   return { kind: "name", value: q.replace(/^@/, "") };
 }
 
-export function formatMention(userId: string): string {
+function formatMention(userId: string): string {
   return `<@${userId}>`;
 }
 
@@ -134,31 +134,31 @@ export function membershipRefFromEnv(env: EnvLike): AgentSlackMembershipRef {
   return ref;
 }
 
-export interface ToolResult {
+interface ToolResult {
   [key: string]: unknown;
   content: { type: "text"; text: string }[];
   isError?: boolean;
 }
 
-export interface SlackToolDefinitionInputSchema {
+interface SlackToolDefinitionInputSchema {
   type: "object";
   properties: Record<string, unknown>;
   required?: string[];
 }
 
-export interface SlackToolDefinition {
+interface SlackToolDefinition {
   name: string;
   description: string;
   inputSchema: SlackToolDefinitionInputSchema;
 }
 
-export interface SlackToolsOptions {
+interface SlackToolsOptions {
   client: SlackClient;
   policy: SlackPolicy;
   membership: AgentSlackMembershipRef;
 }
 
-export interface SlackTools {
+interface SlackTools {
   definitions: SlackToolDefinition[];
   call(name: string, args: Record<string, unknown>): Promise<ToolResult>;
 }

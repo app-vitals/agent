@@ -10,7 +10,7 @@
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
-export interface Thread {
+interface Thread {
   id: string;
   agentId: string;
   memberId: string | null;
@@ -58,21 +58,21 @@ interface HeartbeatResult {
 }
 
 /** The thread a cross-thread claim came from. */
-export interface ClaimedThread {
+interface ClaimedThread {
   id: string;
   /** Thread kind ("ask" for agent-to-agent asks), or null. */
   kind: string | null;
 }
 
 /** claimNext() claimed a message. */
-export interface ClaimNextClaimed {
+interface ClaimNextClaimed {
   status: "claimed";
   message: Message;
   thread: ClaimedThread;
 }
 
 /** claimNext() found nothing queued (204). */
-export interface ClaimNextEmpty {
+interface ClaimNextEmpty {
   status: "empty";
 }
 
@@ -80,7 +80,7 @@ export interface ClaimNextEmpty {
  * The chat service has no POST /threads/claim-next (404): it predates the
  * cross-thread claim, so the caller should use listThreads + claimMessage.
  */
-export interface ClaimNextUnsupported {
+interface ClaimNextUnsupported {
   status: "unsupported";
 }
 
@@ -94,13 +94,13 @@ interface ReplyResult {
   assistantMessage: Message;
 }
 
-export interface ListThreadsOptions {
+interface ListThreadsOptions {
   agentId?: string;
   limit?: number;
   offset?: number;
 }
 
-export interface ListThreadsResult {
+interface ListThreadsResult {
   threads: Thread[];
   total: number;
   limit: number;

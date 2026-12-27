@@ -34,7 +34,7 @@ export interface SlackPendingMessage {
   text: string;
 }
 
-export interface SlackPendingStore {
+interface SlackPendingStore {
   /** Records a message; false when it is already recorded (a redelivery). */
   add(message: SlackPendingMessage): Promise<boolean>;
   remove(channel: string, ts: string): Promise<void>;
@@ -45,7 +45,7 @@ export interface SlackPendingStore {
   claimInterrupted(): Promise<SlackPendingMessage[][]>;
 }
 
-export interface SlackPendingStoreOptions {
+interface SlackPendingStoreOptions {
   file: string;
   clock?: Clock;
   maxAgeMs?: number;

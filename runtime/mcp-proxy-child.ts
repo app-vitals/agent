@@ -46,7 +46,7 @@ import { McpStatusReporter } from "./mcp-proxy-status-report.ts";
 /** A started proxy, as the main loop sees it. */
 export interface RunningProxy extends RunningHardenedService {}
 
-export interface ProxyChildDeps {
+interface ProxyChildDeps {
   /** Makes this process non-dumpable; throws when it cannot. */
   harden(): void;
   stdin: ReadableStream<Uint8Array>;
@@ -90,7 +90,7 @@ function jsonRpcError(status: number, message: string): Response {
   );
 }
 
-export interface ServeProxyHttpOptions {
+interface ServeProxyHttpOptions {
   host?: string;
   port?: number;
   now?: () => number;
@@ -190,7 +190,7 @@ export function serveProxyHttp(
 
 // ─── Default wiring ───────────────────────────────────────────────────────────
 
-export interface StartProxyOptions {
+interface StartProxyOptions {
   fetch?: typeof fetch;
   log?: (message: string) => void;
   /** Audit-line sink; defaults to stderr (stdout is the protocol channel). */

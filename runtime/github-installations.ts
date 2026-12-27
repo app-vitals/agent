@@ -30,7 +30,7 @@ type DiscoveryResult =
   | { ok: true; installations: DiscoveredInstallation[] }
   | { ok: false; error: string };
 
-export interface SelectedInstallation {
+interface SelectedInstallation {
   id: number;
   /** null only for a pinned id GitHub did not return from discovery. */
   owner: string | null;
@@ -186,7 +186,7 @@ export function selectInstallations(
 // ─── Multi-app merge ──────────────────────────────────────────────────────────
 
 /** One app's selection, the input to mergeInstallationsByOwner. */
-export interface AppInstallationSelection {
+interface AppInstallationSelection {
   /** null for a single unnamed app (its snapshot carries no appId). */
   appId: string | null;
   /** Lowest wins when two apps are installed on the same owner. */
@@ -195,7 +195,7 @@ export interface AppInstallationSelection {
   installations: SelectedInstallation[];
 }
 
-export interface MergedInstallation extends SelectedInstallation {
+interface MergedInstallation extends SelectedInstallation {
   appId: string | null;
   /** True when a higher-priority app owns this installation's owner. */
   shadowed: boolean;

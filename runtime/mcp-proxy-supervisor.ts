@@ -140,7 +140,7 @@ export function buildProxyChildEnv(
 
 // ─── Supervisor ───────────────────────────────────────────────────────────────
 
-export interface ProxyChildProcessStdin {
+interface ProxyChildProcessStdin {
   write(data: string): void;
   end(): void;
 }
@@ -155,7 +155,7 @@ export interface ProxyChildProcess {
   kill(): void;
 }
 
-export type SpawnProxyChild = (
+type SpawnProxyChild = (
   cmd: string[],
   env: Record<string, string>,
   forwardStderr?: boolean,
@@ -165,7 +165,7 @@ const DEFAULT_ENTRY_SCRIPT = fileURLToPath(
   new URL("./mcp-proxy-main.ts", import.meta.url),
 );
 
-export interface McpProxySupervisorOptions {
+interface McpProxySupervisorOptions {
   apiUrl: string;
   agentId: string;
   /** The runtime-kind key; handed to the child over stdin only. */

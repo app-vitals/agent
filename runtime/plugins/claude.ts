@@ -14,7 +14,7 @@ import {
   type RegisteredMarketplace,
 } from "./types.ts";
 
-export interface ClaudePluginManagerOptions {
+interface ClaudePluginManagerOptions {
   execFn: PluginExecFn;
   cwd: string;
   /** Path of `installed_plugins.json`; the registry and ledger sit beside it. */

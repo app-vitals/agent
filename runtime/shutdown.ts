@@ -27,7 +27,7 @@ const DRAIN_POLL_MS = 100;
 
 // ─── Run gate ─────────────────────────────────────────────────────────────────
 
-export interface RunGate {
+interface RunGate {
   /** Refuses every run started from now on. */
   close(): void;
   isClosed(): boolean;
@@ -42,7 +42,7 @@ export interface RunGate {
   ): (...args: TArgs) => Promise<TResult>;
 }
 
-export interface RunGateOptions {
+interface RunGateOptions {
   log?: (message: string) => void;
 }
 

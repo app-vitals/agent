@@ -137,7 +137,7 @@ interface SlackProgressStartOptions {
   queued?: boolean;
 }
 
-export interface SlackProgressFinishOptions {
+interface SlackProgressFinishOptions {
   /**
    * True when the caller (ThreadStatusTracker.exit()'s inverse) signals
    * other messages on this thread are still in flight. Only changes the

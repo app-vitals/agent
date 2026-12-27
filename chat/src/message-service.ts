@@ -22,7 +22,7 @@ export type JsonValue =
   | JsonValue[]
   | { [key: string]: JsonValue };
 
-export interface MessageListFilter {
+interface MessageListFilter {
   limit?: number;
   offset?: number;
   /** Sort direction on createdAt (default "asc"). */
@@ -33,7 +33,7 @@ export interface MessageListFilter {
   after?: string;
 }
 
-export interface MessageListResult {
+interface MessageListResult {
   messages: Omit<Message, "attachmentBytes">[];
   total: number;
   /**
@@ -44,14 +44,14 @@ export interface MessageListResult {
 }
 
 /** The thread a claimNext() claim came from. */
-export interface ClaimedThread {
+interface ClaimedThread {
   id: string;
   /** Thread kind ("ask" for agent-to-agent asks), or null. */
   kind: string | null;
 }
 
 /** Result of claimNext(): the claimed message and its thread. */
-export interface ClaimNextResult {
+interface ClaimNextResult {
   message: Message;
   thread: ClaimedThread;
 }
@@ -73,7 +73,7 @@ export interface ClientRequestKey {
 }
 
 /** Body of a message written by createOnce / startThreadAndSend. */
-export interface NewMessageData {
+interface NewMessageData {
   role: string;
   body: string;
   tokens?: JsonValue;
@@ -87,13 +87,13 @@ export interface NewMessageData {
 }
 
 /** Result of an idempotent send; `replayed` is true when nothing was created. */
-export interface SendResult {
+interface SendResult {
   message: Message;
   replayed: boolean;
 }
 
 /** Thread fields of a start-and-send. */
-export interface NewThreadData {
+interface NewThreadData {
   agentId: string;
   memberId?: string;
   title?: string;
@@ -101,14 +101,14 @@ export interface NewThreadData {
   origin?: string;
 }
 
-export interface StartThreadAndSendInput {
+interface StartThreadAndSendInput {
   thread: NewThreadData;
   /** First message; always a user message. */
   message: Omit<NewMessageData, "role">;
   clientRequest?: ClientRequestKey;
 }
 
-export interface StartThreadAndSendResult extends SendResult {
+interface StartThreadAndSendResult extends SendResult {
   thread: Thread;
 }
 

@@ -56,7 +56,7 @@ type ChatRunner = (
 ) => Promise<RunResult>;
 
 /** DI seam for STT — defaults to `transcribeAudio` from ./voice.ts. */
-export type TranscribeAudioFn = typeof transcribeAudio;
+type TranscribeAudioFn = typeof transcribeAudio;
 /** DI seam for TTS — defaults to `synthesizeSpeech` from ./voice.ts. */
 export type SynthesizeSpeechFn = typeof synthesizeSpeech;
 
