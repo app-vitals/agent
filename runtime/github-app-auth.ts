@@ -4,7 +4,8 @@
  * GitHub App authentication module.
  *
  * Provides installation-token management with caching and proactive refresh,
- * plus a one-shot lookup of the App's bot identity (for git author config).
+ * plus one-shot lookups of the App's bot identity (for git author config) and
+ * of an installation's owner.
  * Built for dependency injection so it's testable.
  */
 
@@ -146,6 +147,7 @@ export interface GitHubAppCredentials {
 
 export function createGitHubTokenManager(
   source: GitHubAppCredentials,
+  getRepositoryNames?: () => string[],
 ): GitHubTokenManager {
   const { appId, privateKey, pinnedId: installationId } = source;
 
@@ -161,7 +163,22 @@ export function createGitHubTokenManager(
       params as Parameters<typeof appAuth>[0],
     ) as Promise<InstallationAuthResult>;
 
-  return new GitHubTokenManager({ auth, installationId });
+  return new GitHubTokenManager({ auth, installationId, getRepositoryNames });
+}
+
+const API_HEADERS: Readonly<Record<string, string>> = {
+  Accept: "application/vnd.github+json",
+  "X-GitHub-Api-Version": "2022-11-28",
+};
+
+/** Headers for a request authenticated as the App itself (App JWT). */
+async function appJwtHeaders(
+  appId: string,
+  privateKey: string,
+): Promise<Record<string, string>> {
+  const appAuth = createAppAuth({ appId, privateKey });
+  const { token: jwt } = (await appAuth({ type: "app" })) as { token: string };
+  return { Authorization: `Bearer ${jwt}`, ...API_HEADERS };
 }
 
 /**
@@ -174,14 +191,7 @@ export async function fetchBotIdentity(
   privateKey: string,
   fetchFn: FetchFn = fetch,
 ): Promise<BotIdentity> {
-  const appAuth = createAppAuth({ appId, privateKey });
-  const { token: jwt } = (await appAuth({ type: "app" })) as { token: string };
-
-  const headers = {
-    Authorization: `Bearer ${jwt}`,
-    Accept: "application/vnd.github+json",
-    "X-GitHub-Api-Version": "2022-11-28",
-  };
+  const headers = await appJwtHeaders(appId, privateKey);
 
   const appResp = await fetchFn("https://api.github.com/app", { headers });
   if (!appResp.ok) {
@@ -193,12 +203,7 @@ export async function fetchBotIdentity(
   };
 
   const userUrl = `https://api.github.com/users/${encodeURIComponent(`${slug}[bot]`)}`;
-  const userResp = await fetchFn(userUrl, {
-    headers: {
-      Accept: "application/vnd.github+json",
-      "X-GitHub-Api-Version": "2022-11-28",
-    },
-  });
+  const userResp = await fetchFn(userUrl, { headers: API_HEADERS });
   if (!userResp.ok) {
     throw new Error(
       `GET /users/${slug}[bot] failed: ${userResp.status} ${userResp.statusText}`,
@@ -207,6 +212,28 @@ export async function fetchBotIdentity(
   const { id: userId } = (await userResp.json()) as { id: number };
 
   return { slug, name, userId };
+}
+
+/** The account login an installation belongs to. */
+export async function fetchInstallationOwner(
+  appId: string,
+  privateKey: string,
+  installationId: number,
+  fetchFn: FetchFn = fetch,
+): Promise<string> {
+  const headers = await appJwtHeaders(appId, privateKey);
+  const path = `/app/installations/${installationId}`;
+  const resp = await fetchFn(`https://api.github.com${path}`, { headers });
+  if (!resp.ok) {
+    throw new Error(`GET ${path} failed: ${resp.status} ${resp.statusText}`);
+  }
+  const { account } = (await resp.json()) as {
+    account?: { login?: string } | null;
+  };
+  if (!account?.login) {
+    throw new Error(`GET ${path} returned no account login`);
+  }
+  return account.login;
 }
 
 export function getBotIdentity(

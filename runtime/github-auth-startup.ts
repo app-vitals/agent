@@ -88,7 +88,8 @@ export function createGitHubInstallationsManagerRef(): GitHubInstallationsManage
 
 /**
  * Process-wide installations manager ref — set by setupGitHubAuth() once App
- * auth activates via the manager, read by index.ts's syncConfig() tick.
+ * auth activates via the manager (or, on the pinned path, to its repo-limit
+ * re-check handle), read by index.ts's syncConfig() tick.
  */
 export const githubInstallationsManagerRef: GitHubInstallationsManagerRef =
   createGitHubInstallationsManagerRef();

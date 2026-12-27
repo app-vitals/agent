@@ -1,8 +1,11 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, spyOn } from "bun:test";
 import {
   type AgentConfigGitHubApp,
   createAgentGitHubAppsRef,
 } from "./agent-github-apps-ref.ts";
+import { agentMarketplaceSourcesRef } from "./agent-marketplace-sources-ref.ts";
+import { createGitHubTokenManager } from "./github-app-auth.ts";
+import { githubInstallationsManagerRef } from "./github-auth-startup.ts";
 import {
   buildGitHubAuthDeps,
   createManagedAppsProvider,
@@ -75,6 +78,72 @@ describe("buildGitHubAuthDeps publishToken (pinned single installation)", () => 
     const deps = buildGitHubAuthDeps();
     expect(deps.publishToken).toBeUndefined();
     expect(deps.installations).toBeUndefined();
+  });
+});
+
+describe("buildGitHubAuthDeps repo limit (pinned single installation)", () => {
+  it("reads the live repo limit on every call", () => {
+    const before = agentMarketplaceSourcesRef.get();
+    const deps = buildGitHubAuthDeps();
+    try {
+      agentMarketplaceSourcesRef.set(["acme/plugins"]);
+      expect(deps.getRepoLimits?.()?.byOwner.get("acme")).toContain("plugins");
+      agentMarketplaceSourcesRef.set(["acme/tools"]);
+      expect(deps.getRepoLimits?.()?.byOwner.get("acme")).toContain("tools");
+    } finally {
+      agentMarketplaceSourcesRef.set(before);
+    }
+  });
+
+  it("offers no token manager without a repo limit", () => {
+    expect(() =>
+      buildGitHubAuthDeps().createTokenManager({
+        appId: "100",
+        priority: 1,
+        privateKey: "key-one",
+        pinnedId: 1,
+      }),
+    ).toThrow(/no repo limit/);
+  });
+
+  it("builds the pinned manager with the limit-aware factory", () => {
+    expect(buildGitHubAuthDeps().createLimitedTokenManager).toBe(
+      createGitHubTokenManager,
+    );
+  });
+
+  it("refuses to look up an owner without a pinned installation", async () => {
+    await expect(
+      buildGitHubAuthDeps().getInstallationOwner?.({
+        appId: "100",
+        priority: 1,
+        privateKey: "key-one",
+        pinnedId: null,
+      }),
+    ).rejects.toThrow(/pinned installation/);
+  });
+
+  it("clears the default token through the sink", () => {
+    const published: unknown[] = [];
+    buildGitHubAuthDeps({
+      appTokenSink: { publish: (i) => published.push(i) },
+    }).clearToken?.();
+    expect(published).toEqual([{ clearDefault: true }]);
+    expect(buildGitHubAuthDeps().clearToken).toBeUndefined();
+  });
+
+  it("hands the pinned re-check to the config-sync tick's manager ref", () => {
+    const before = githubInstallationsManagerRef.get();
+    const handle = { reconcile: async () => {}, refresh: async () => {} };
+    try {
+      buildGitHubAuthDeps({
+        appTokenSink: { publish: () => {} },
+      }).onPinnedActivated?.(handle);
+      expect(githubInstallationsManagerRef.get()).toBe(handle);
+      expect(buildGitHubAuthDeps().onPinnedActivated).toBeUndefined();
+    } finally {
+      githubInstallationsManagerRef.set(before);
+    }
   });
 });
 
@@ -249,5 +318,34 @@ describe("syncBrokerPatHiding", () => {
     state.patPublished = false;
     await tick();
     expect(hidden).toEqual([false]);
+  });
+});
+
+describe("buildGitHubAuthDeps installations heartbeat", () => {
+  it("keeps one heartbeat running across repeated setup attempts", () => {
+    const setSpy = spyOn(globalThis, "setInterval");
+    const clearSpy = spyOn(globalThis, "clearInterval");
+    try {
+      const attempt = () =>
+        buildGitHubAuthDeps({
+          withInstallations: true,
+          appTokenSink: { publish: () => {} },
+        }).installations?.createManager(() => {});
+      attempt();
+      const first = setSpy.mock.results.at(-1)?.value;
+      attempt();
+      attempt();
+      const second = setSpy.mock.results.at(-2)?.value;
+      const cleared: unknown[] = clearSpy.mock.calls.map((c) => c[0]);
+      expect(cleared).toContain(first);
+      expect(cleared).toContain(second);
+      expect(cleared).not.toContain(setSpy.mock.results.at(-1)?.value);
+    } finally {
+      for (const r of setSpy.mock.results) {
+        clearInterval(r.value as ReturnType<typeof setInterval>);
+      }
+      setSpy.mockRestore();
+      clearSpy.mockRestore();
+    }
   });
 });
