@@ -53,8 +53,8 @@ A generic, non-coding agent: no system crons, no GitHub scope, tools
 runtime (`requiredEnvByRuntime` in `lib/specialist-type.ts`). A Claude agent needs
 `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`, and the check ignores both on a
 federated agent. A Codex agent needs `CODEX_API_KEY`. The check is informational
-and never blocks creation. Slack, voice and `GH_TOKEN` env are optional and set per
-agent. It is meant to be specialized after creation through the admin API.
+and never blocks creation. Slack, voice and the GitHub PAT (`GH_TOKEN`, held in the runtime
+credential record) are optional and set per agent. It is meant to be specialized after creation through the admin API.
 
 ## Default plugins
 
