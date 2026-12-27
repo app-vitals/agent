@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, spyOn } from "bun:test";
 import {
   type AgentConfigGitHubApp,
   createAgentGitHubAppsRef,
@@ -292,5 +292,34 @@ describe("syncBrokerPatHiding", () => {
     state.patPublished = false;
     await tick();
     expect(hidden).toEqual([false]);
+  });
+});
+
+describe("buildGitHubAuthDeps installations heartbeat", () => {
+  it("keeps one heartbeat running across repeated setup attempts", () => {
+    const setSpy = spyOn(globalThis, "setInterval");
+    const clearSpy = spyOn(globalThis, "clearInterval");
+    try {
+      const attempt = () =>
+        buildGitHubAuthDeps({
+          withInstallations: true,
+          appTokenSink: { publish: () => {} },
+        }).installations?.createManager(() => {});
+      attempt();
+      const first = setSpy.mock.results.at(-1)?.value;
+      attempt();
+      attempt();
+      const second = setSpy.mock.results.at(-2)?.value;
+      const cleared: unknown[] = clearSpy.mock.calls.map((c) => c[0]);
+      expect(cleared).toContain(first);
+      expect(cleared).toContain(second);
+      expect(cleared).not.toContain(setSpy.mock.results.at(-1)?.value);
+    } finally {
+      for (const r of setSpy.mock.results) {
+        clearInterval(r.value as ReturnType<typeof setInterval>);
+      }
+      setSpy.mockRestore();
+      clearSpy.mockRestore();
+    }
   });
 });

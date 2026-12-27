@@ -98,6 +98,9 @@ function agentRepoLimits(): RepoLimits {
   return buildRepoLimits(agentReposRef.get(), agentMarketplaceSourcesRef.get());
 }
 
+/** Each setup attempt builds a new manager; only the newest one heartbeats. */
+let stopHeartbeat: (() => void) | undefined;
+
 /**
  * Production installations manager. Apps come from the config bundle
  * (agentGitHubAppsRef).
@@ -123,7 +126,10 @@ function createInstallationsManager(
       void reporter.report(state);
     },
   });
-  startInstallationsHeartbeat(reporter, () => manager.getState());
+  stopHeartbeat?.();
+  stopHeartbeat = startInstallationsHeartbeat(reporter, () =>
+    manager.getState(),
+  );
   return manager;
 }
 
