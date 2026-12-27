@@ -39,6 +39,7 @@ class FakePrisma {
   constructor(
     private readonly row: AgentRow | null,
     private readonly envRows: EnvRow[] = [],
+    private readonly recordNames: string[] = [],
   ) {}
 
   agent = {
@@ -76,6 +77,14 @@ class FakePrisma {
       where: { agentId: string };
       select: { key: true; value: true; secret: true };
     }): Promise<EnvRow[]> => this.envRows,
+  };
+
+  agentRuntimeCredential = {
+    findMany: async (_args: {
+      where: { agentId: string };
+      select: { name: true };
+    }): Promise<{ name: string }[]> =>
+      this.recordNames.map((name) => ({ name })),
   };
 }
 
@@ -239,6 +248,60 @@ describe("deleteAgentFully — happy path", () => {
 });
 
 // ─── AC2: Partial failure ────────────────────────────────────────────────────
+
+describe("deleteAgentFully — runtime credential record in the checklist", () => {
+  it("lists a GitHub PAT stored only in the record", async () => {
+    const prisma = new FakePrisma(AGENT, [], ["GH_TOKEN"]);
+    const { deps } = makeDeps({ prisma });
+
+    const result = await deleteAgentFully(AGENT.id, deps);
+
+    expect(result.agentDeleted).toBe(true);
+    const step = result.manualStepsRequired.find((s) => s.key === "GH_TOKEN");
+    expect(step?.message).toContain("github.com/settings/tokens");
+  });
+
+  it("lists a name once when both the env and the record hold it", async () => {
+    const prisma = new FakePrisma(
+      AGENT,
+      [{ key: "GH_TOKEN", value: "ghp_x", secret: true }],
+      ["GH_TOKEN"],
+    );
+    const { deps } = makeDeps({ prisma });
+
+    const result = await deleteAgentFully(AGENT.id, deps);
+
+    expect(result.manualStepsRequired.map((s) => s.key)).toEqual(["GH_TOKEN"]);
+  });
+
+  it("lists a record value even when the env row is marked non-secret", async () => {
+    const prisma = new FakePrisma(
+      AGENT,
+      [{ key: "GH_TOKEN", value: "ghp_x", secret: false }],
+      ["GH_TOKEN"],
+    );
+    const { deps } = makeDeps({ prisma });
+
+    const result = await deleteAgentFully(AGENT.id, deps);
+
+    expect(result.manualStepsRequired.map((s) => s.key)).toEqual(["GH_TOKEN"]);
+  });
+
+  it("leaves out platform-minted and Slack-app-managed record names", async () => {
+    const prisma = new FakePrisma(
+      AGENT,
+      [],
+      ["SHIPWRIGHT_AGENT_TOOLS_API_KEY", "SLACK_BOT_TOKEN", "GROQ_API_KEY"],
+    );
+    const { deps } = makeDeps({ prisma });
+
+    const result = await deleteAgentFully(AGENT.id, deps);
+
+    expect(result.manualStepsRequired.map((s) => s.key)).toEqual([
+      "GROQ_API_KEY",
+    ]);
+  });
+});
 
 describe("deleteAgentFully — partial failure", () => {
   it("does not delete the Agent row, records the failed step, and still runs the others", async () => {
