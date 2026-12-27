@@ -1656,6 +1656,76 @@ ${lines}
   );
 
   it(
+    "a chat message claimed while shutting down starts no run",
+    async () => {
+      // Runs finish at once: the boot probe of the main runner must not hold
+      // the drain.
+      const release = join(tmpRoot, "release");
+      writeFileSync(release, "");
+      const claim = Promise.withResolvers<Response>();
+      let claims = 0;
+      const admin = startFakeAdmin({
+        [`GET /agents/${AGENT_ID}/config`]: () =>
+          Response.json({
+            ...BUNDLE,
+            env: { ...BUNDLE.env, SHIPWRIGHT_AGENT_RUNTIME: "codex" },
+          }),
+        // The first claim is held until after SIGTERM; later ones find nothing.
+        "POST /threads/claim-next": () =>
+          claims++ === 0 ? claim.promise : new Response(null, { status: 204 }),
+      });
+      const b = bootAgent({
+        ...adminEnv(admin),
+        SHIPWRIGHT_CHAT_SERVICE_URL: admin.url,
+        SHIPWRIGHT_CHAT_SERVICE_TOKEN: "chat-token",
+        SHIPWRIGHT_CHAT_POLL_INTERVAL_MS: "200",
+        CODEX_MODEL: "stub-model",
+        PATH: slowCodexStub(release),
+      });
+      try {
+        await b.waitFor("[boot-test] main runner result");
+        await waitForRequest(admin, "POST /threads/claim-next");
+        const runsBefore = runs().length;
+        expect(runsBefore).toBe(1);
+        b.proc.kill("SIGTERM");
+        await b.waitFor("beginning graceful shutdown");
+        claim.resolve(
+          Response.json({
+            thread: { id: "t1", kind: null },
+            message: {
+              id: "m1",
+              threadId: "t1",
+              role: "user",
+              body: "hello",
+              claimedBy: null,
+              claimedAt: null,
+              heartbeatAt: null,
+              cancelRequestedAt: null,
+              repliedAt: null,
+              tokens: null,
+              costUsd: null,
+              attachmentFilename: null,
+            },
+          }),
+        );
+
+        await b.waitFor("[agent] shutting down: run not started");
+        expect(await b.exited).toBe(0);
+        const out = b.output();
+        expect(out).toContain("[agent] shutdown complete");
+        expect(out).not.toContain("drain limit");
+        // Only the boot probe ran; the claimed message started nothing.
+        expect(runs()).toHaveLength(runsBefore);
+      } finally {
+        b.proc.kill("SIGKILL");
+        await b.exited;
+        admin.stop();
+      }
+    },
+    BOOT_TIMEOUT_MS,
+  );
+
+  it(
     "a signal during the first config sync shuts down cleanly and that sync starts nothing",
     async () => {
       const config = Promise.withResolvers<Response>();
