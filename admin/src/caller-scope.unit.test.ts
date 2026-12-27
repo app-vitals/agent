@@ -408,6 +408,11 @@ describe("scopeCanAdministerAgent / scopeCanConfigureAgent", () => {
         scopeCanConfigureAgent(scoped("acct-1", "member"), "a1", "acct-1"),
       ).toBe(true);
     });
+    it("a member whose account differs from the agent's does not", () => {
+      expect(
+        scopeCanConfigureAgent(scoped("acct-1", "member"), "a1", "acct-2"),
+      ).toBe(false);
+    });
     it("a member of another agent does not", () => {
       expect(
         scopeCanConfigureAgent(scoped("acct-1", "member"), "a2", "acct-1"),

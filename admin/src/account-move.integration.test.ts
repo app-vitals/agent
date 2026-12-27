@@ -291,7 +291,7 @@ describeOrSkip("admin account move (integration)", () => {
     const text = plan.warnings.join("\n");
     expect(text).toContain('account "example-home" is left with no owner');
     expect(text).toContain(
-      'member "owner@example.com" keeps access to 1 agent(s) outside account "example-account-a"',
+      'member "owner@example.com" keeps use (not configure) access to 1 agent(s) outside account "example-account-a"',
     );
     expect(text).toContain(
       'account "example-account-a" will have 1 agents, over its limit of 0',

@@ -83,6 +83,7 @@ interface FakeRequest {
   redirectUri: string;
   expiresAt: Date;
   connection: SaveMcpOAuthConnectionInput | null;
+  createdBy: string | null;
 }
 
 function makeStore() {
@@ -141,6 +142,7 @@ function makeStore() {
         redirectUri: input.redirectUri,
         expiresAt: new Date("2026-06-01T00:10:00Z"),
         connection: input.connection ?? null,
+        createdBy: input.createdBy ?? null,
       };
       requests.set(input.state, r);
       return { id: "r1", expiresAt: r.expiresAt };
@@ -153,7 +155,7 @@ function makeStore() {
       requests.delete(state);
       return {
         ok: true,
-        request: { id: "r1", createdBy: null, ...r },
+        request: { id: "r1", ...r },
       } as never;
     },
     setAuthType: async (_id: string, t: McpAuthType) => {
@@ -177,6 +179,7 @@ function build(flowOver: Partial<McpOAuthFlowCore> = {}) {
 }
 
 const cb = (q: Record<string, string>) => new URLSearchParams(q);
+const ADMIN = { isAdmin: true };
 
 async function rejects(p: Promise<unknown>): Promise<ApiError> {
   try {
@@ -351,7 +354,7 @@ describe("callback", () => {
 
   it("stores tokens after the checks pass and returns no secret", async () => {
     const { service, store, calls } = await started();
-    const out = await service.callback("a1", "s1", cb(good));
+    const out = await service.callback("a1", "s1", cb(good), ADMIN);
     expect(out).toEqual({
       serverId: "s1",
       status: "connected",
@@ -384,14 +387,14 @@ describe("callback", () => {
       },
     });
     await service.start("a1", "s1", { clientId: "cid", createdBy: null });
-    await service.callback("a1", "s1", cb(good));
+    await service.callback("a1", "s1", cb(good), ADMIN);
     expect(seen).toMatchObject({ codeVerifier: "ver-1", code: "code-1" });
   });
 
   it("rejects an unknown state without exchanging or storing", async () => {
     const { service, store, calls } = await started();
     const e = await rejects(
-      service.callback("a1", "s1", cb({ ...good, state: "bad" })),
+      service.callback("a1", "s1", cb({ ...good, state: "bad" }), ADMIN),
     );
     expect(e.statusCode).toBe(400);
     expect(calls).toEqual([]);
@@ -405,6 +408,7 @@ describe("callback", () => {
         "a1",
         "s1",
         cb({ ...good, iss: "https://evil.example.test" }),
+        ADMIN,
       ),
     );
     expect(e.statusCode).toBe(400);
@@ -415,7 +419,12 @@ describe("callback", () => {
   it("rejects a missing iss when the AS advertised support", async () => {
     const { service, calls } = await started();
     const e = await rejects(
-      service.callback("a1", "s1", cb({ state: "state-1", code: "code-1" })),
+      service.callback(
+        "a1",
+        "s1",
+        cb({ state: "state-1", code: "code-1" }),
+        ADMIN,
+      ),
     );
     expect(e.statusCode).toBe(400);
     expect(calls).toEqual(["verify"]);
@@ -428,10 +437,11 @@ describe("callback", () => {
         "a1",
         "s1",
         cb({ state: "state-1", iss: ISSUER, error: "access_denied" }),
+        ADMIN,
       ),
     );
     expect(e.message).toContain("access_denied");
-    const replay = await rejects(service.callback("a1", "s1", cb(good)));
+    const replay = await rejects(service.callback("a1", "s1", cb(good), ADMIN));
     expect(replay.statusCode).toBe(400);
   });
 
@@ -445,11 +455,11 @@ describe("callback", () => {
       appBaseUrl: "https://admin.example.test",
       flow: (service as never as { flow: McpOAuthFlowCore }).flow,
     });
-    const e = await rejects(svc.callback("a1", "s2", cb(good)));
+    const e = await rejects(svc.callback("a1", "s2", cb(good), ADMIN));
     expect(e.statusCode).toBe(400);
     expect(calls).toEqual([]);
     // The right server's callback still completes the sign-in.
-    const out = await svc.callback("a1", "s1", cb(good));
+    const out = await svc.callback("a1", "s1", cb(good), ADMIN);
     expect(out.status).toBe("connected");
   });
 
@@ -469,6 +479,7 @@ describe("callback", () => {
       "a1",
       "s1",
       cb({ state: "state-1", code: "c", iss: ISSUER }),
+      ADMIN,
     );
     expect(seen).toEqual(["cid-a"]);
     expect(store.conn?.clientId).toBe("cid-a");
@@ -476,7 +487,7 @@ describe("callback", () => {
 
   it("a denied reconnect leaves the working connection and authType alone", async () => {
     const { service, store } = await started();
-    await service.callback("a1", "s1", cb(good));
+    await service.callback("a1", "s1", cb(good), ADMIN);
     const before = { ...store.conn };
     const logLen = store.log.length;
     await service.start("a1", "s1", { clientId: "cid-2", createdBy: null });
@@ -485,6 +496,7 @@ describe("callback", () => {
         "a1",
         "s1",
         cb({ state: "state-1", iss: ISSUER, error: "access_denied" }),
+        ADMIN,
       ),
     );
     expect(store.conn).toEqual(before);
@@ -501,13 +513,62 @@ describe("callback", () => {
       },
     });
     await service.start("a1", "s1", { clientId: "cid", createdBy: null });
-    const e = await rejects(service.callback("a1", "s1", cb(good)));
+    const e = await rejects(service.callback("a1", "s1", cb(good), ADMIN));
     expect(e.statusCode).toBe(502);
     expect(e.message).not.toContain("code-1");
     expect(store.log).not.toContain("saveTokens");
     expect(store.log).not.toContain("saveConnection");
     expect(store.log).not.toContain("authType:oauth");
     expect(store.conn).toBeNull();
+  });
+});
+
+describe("callback completer", () => {
+  const good = { state: "state-1", code: "code-1", iss: ISSUER };
+
+  async function startedBy(createdBy: string | null) {
+    const ctx = build();
+    await ctx.service.start("a1", "s1", { clientId: "cid", createdBy });
+    return ctx;
+  }
+
+  it("lets the user who started the sign-in finish it", async () => {
+    const { service } = await startedBy("Me@Example.com");
+    const out = await service.callback("a1", "s1", cb(good), {
+      email: "me@example.com",
+    });
+    expect(out.status).toBe("connected");
+  });
+
+  it.each([
+    ["another user", { email: "other@example.com" }],
+    ["another user who is an admin", { email: "o@example.com", isAdmin: true }],
+    ["a non-user admin caller", { isAdmin: true }],
+    ["no completer", undefined],
+  ])("refuses %s and stores nothing", async (_label, completer) => {
+    const { service, store, calls } = await startedBy("me@example.com");
+    const e = await rejects(service.callback("a1", "s1", cb(good), completer));
+    expect(e.statusCode).toBe(403);
+    expect(calls).toEqual([]);
+    expect(store.log).toEqual(["createRequest"]);
+  });
+
+  it("lets only a platform admin finish a non-user sign-in", async () => {
+    const refused = await startedBy(null);
+    const e = await rejects(
+      refused.service.callback("a1", "s1", cb(good), {
+        email: "me@example.com",
+      }),
+    );
+    expect(e.statusCode).toBe(403);
+    expect(refused.calls).toEqual([]);
+
+    const allowed = await startedBy(null);
+    const out = await allowed.service.callback("a1", "s1", cb(good), {
+      email: "root@example.com",
+      isAdmin: true,
+    });
+    expect(out.status).toBe("connected");
   });
 });
 
@@ -519,6 +580,7 @@ describe("disconnect", () => {
       "a1",
       "s1",
       cb({ state: "state-1", code: "c", iss: ISSUER }),
+      ADMIN,
     );
     return ctx;
   }

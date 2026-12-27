@@ -70,6 +70,10 @@ For a manual client, register this exact redirect URI at the provider (it must m
 
 The **Advanced** section shows the exact value for the server. CIMD and DCR register it for you. A redirect URI registered before the Connect UI shipped used `/agents/...` and needs updating to the `/admin/agents/...` form.
 
+### Who can finish a sign-in
+
+The user who clicked Connect must be the one who completes the sign-in. A sign-in started with an admin API key has no user, so only a platform admin can complete it.
+
 ## Choosing tools and reading status
 
 - **Load tools:** the add and edit forms have a **Load tools** button. It lists the tool names the proxy last reported for the server as checkboxes, none selected (read-style tools are never guessed). **Use selected tools** writes the checked names into the allowlist field. Before the server has reported, the picker says the agent has not reported the server's tools yet, so save and enable it, wait for the Status column to report, then load tools again.
