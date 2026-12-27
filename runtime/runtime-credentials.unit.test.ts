@@ -1,8 +1,8 @@
 /**
  * runtime/runtime-credentials.unit.test.ts
  * Record-only resolution (a bundle value is ignored) and the fetch source's
- * failure handling: 404/503 mean "no record", other failures keep the last
- * good values, and nothing logged carries a value.
+ * failure handling: only a 200 replaces the values, a 404/503 or any other
+ * failure keeps the last good ones, and nothing logged carries a value.
  */
 
 import { describe, expect, it } from "bun:test";
@@ -202,16 +202,32 @@ describe("RuntimeCredentialSource", () => {
     ]);
   });
 
-  it("treats 404 and 503 as no record", async () => {
+  it("is empty on a 404 or 503 before any good fetch, logging nothing", async () => {
+    const logs: string[] = [];
+    const { src } = source(
+      [
+        json({ error: "not found" }, 404),
+        json({ error: "not configured" }, 503),
+      ],
+      logs,
+    );
+    expect(await src.refresh()).toEqual({});
+    expect(await src.refresh()).toEqual({});
+    expect(logs).toEqual([]);
+  });
+
+  it("keeps the last good values on a 404 or 503; only a 200 replaces them", async () => {
     const { src } = source([
       json({ credentials: { SLACK_BOT_TOKEN: "xoxb-record" } }),
       json({ error: "not found" }, 404),
-      json({ credentials: { SLACK_BOT_TOKEN: "xoxb-record" } }),
       json({ error: "not configured" }, 503),
+      json({ error: "boom" }, 500),
+      json({ credentials: {} }),
     ]);
     await src.refresh();
-    expect(await src.refresh()).toEqual({});
-    await src.refresh();
+    for (let i = 0; i < 3; i++) {
+      expect(await src.refresh()).toEqual({ SLACK_BOT_TOKEN: "xoxb-record" });
+    }
     expect(await src.refresh()).toEqual({});
   });
 

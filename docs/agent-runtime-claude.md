@@ -23,8 +23,9 @@ startup. Synthesis and transcription instead call `buildVoiceConfig()`
 `ELEVENLABS_VOICE_ID` set via `PATCH /agents/{id}/envs` take effect within one
 config-sync tick (≤ 60 s) without a restart. Per-agent env wins over
 fleet-wide `admin.extraEnv` (config-sync overwrites the process value); when a
-per-agent voice key is removed, `revertRemovedVoiceEnv` restores the fleet
-value or unsets it, so the agent falls back to Piper on the next tick. Each
+per-agent voice key is removed, config sync restores the fleet value or unsets
+it ([removed env vars](./agent-runtime.md#removed-env-vars)), so the agent falls
+back to Piper on the next tick. Each
 synthesis logs `[voice] TTS backend: elevenlabs|piper` (never the key).
 
 | Variable | Default | Effect |

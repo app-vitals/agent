@@ -2,10 +2,8 @@ import { describe, expect, it, spyOn } from "bun:test";
 import {
   createDispatchingRunner,
   type DispatchableRunner,
-  RUNTIME_ENV_KEY,
   resolveRuntime,
   RuntimeUnavailableError,
-  revertRemovedRuntimeEnv,
 } from "./dispatching-runner.ts";
 
 function fake(tag: string): DispatchableRunner {
@@ -40,40 +38,6 @@ describe("resolveRuntime", () => {
     }
     expect(warn).toHaveBeenCalledTimes(1);
     warn.mockRestore();
-  });
-});
-
-describe("revertRemovedRuntimeEnv", () => {
-  it("deletes the key when the bundle omits it", () => {
-    const env: Record<string, string | undefined> = {
-      [RUNTIME_ENV_KEY]: "codex",
-    };
-    expect(revertRemovedRuntimeEnv({}, env)).toEqual([RUNTIME_ENV_KEY]);
-    expect(RUNTIME_ENV_KEY in env).toBe(false);
-    expect(resolveRuntime(env)).toBe("claude");
-  });
-  it("deletes a value the entrypoint applied before the server started", () => {
-    // The entrypoint applied a bundle with codex before spawning the server,
-    // so process.env holds codex at boot. A later bundle without the key
-    // must not restore it.
-    const env: Record<string, string | undefined> = {
-      [RUNTIME_ENV_KEY]: "codex",
-    };
-    revertRemovedRuntimeEnv({ [RUNTIME_ENV_KEY]: "codex" }, env);
-    expect(revertRemovedRuntimeEnv({}, env)).toEqual([RUNTIME_ENV_KEY]);
-    expect(env[RUNTIME_ENV_KEY]).toBeUndefined();
-    expect(resolveRuntime(env)).toBe("claude");
-  });
-  it("leaves the key alone when the bundle has it, and reports nothing when it is already unset", () => {
-    const env: Record<string, string | undefined> = {
-      [RUNTIME_ENV_KEY]: "codex",
-    };
-    expect(
-      revertRemovedRuntimeEnv({ [RUNTIME_ENV_KEY]: "codex" }, env),
-    ).toEqual([]);
-    expect(env[RUNTIME_ENV_KEY]).toBe("codex");
-    const empty: Record<string, string | undefined> = {};
-    expect(revertRemovedRuntimeEnv({}, empty)).toEqual([]);
   });
 });
 
