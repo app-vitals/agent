@@ -5,6 +5,7 @@ import {
 } from "./agent-github-apps-ref.ts";
 import { agentMarketplaceSourcesRef } from "./agent-marketplace-sources-ref.ts";
 import { createGitHubTokenManager } from "./github-app-auth.ts";
+import { githubInstallationsManagerRef } from "./github-auth-startup.ts";
 import {
   buildGitHubAuthDeps,
   createManagedAppsProvider,
@@ -129,6 +130,20 @@ describe("buildGitHubAuthDeps repo limit (pinned single installation)", () => {
     }).clearToken?.();
     expect(published).toEqual([{ clearDefault: true }]);
     expect(buildGitHubAuthDeps().clearToken).toBeUndefined();
+  });
+
+  it("hands the pinned re-check to the config-sync tick's manager ref", () => {
+    const before = githubInstallationsManagerRef.get();
+    const handle = { reconcile: async () => {}, refresh: async () => {} };
+    try {
+      buildGitHubAuthDeps({
+        appTokenSink: { publish: () => {} },
+      }).onPinnedActivated?.(handle);
+      expect(githubInstallationsManagerRef.get()).toBe(handle);
+      expect(buildGitHubAuthDeps().onPinnedActivated).toBeUndefined();
+    } finally {
+      githubInstallationsManagerRef.set(before);
+    }
   });
 });
 

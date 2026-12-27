@@ -49,6 +49,7 @@ import {
 import type {
   GitHubAuthDeps,
   GitHubInstallationsDeps,
+  PinnedTokenRecheck,
 } from "./setup-github-auth.ts";
 
 type InstallationAuthFn = ConstructorParameters<
@@ -325,6 +326,9 @@ export function buildGitHubAuthDeps(
           publishToken: (token: string) =>
             sink.publish({ defaultToken: token }),
           clearToken: () => sink.publish({ clearDefault: true }),
+          // The config-sync tick re-checks the pinned token's repo limit.
+          onPinnedActivated: (handle: PinnedTokenRecheck) =>
+            githubInstallationsManagerRef.set(handle),
         }
       : {}),
     installations,

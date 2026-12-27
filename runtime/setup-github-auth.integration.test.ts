@@ -1171,6 +1171,79 @@ describe("setupGitHubAuth — pinned path repo limit", () => {
     expect(pinned.store.tokenFor(null)).toBe("ghs_pinned_2");
   });
 
+  /** Activates the pinned path; `tick` runs one config-sync reconcile. */
+  async function activateWithTick(pinned: PinnedPath) {
+    const managerRef = createGitHubInstallationsManagerRef();
+    expect(
+      await setupGitHubAuth(
+        depsFor(pinned, { onPinnedActivated: (h) => managerRef.set(h) }),
+      ),
+    ).toBe(true);
+    const reposRef = createAgentReposRef();
+    reposRef.set(pinned.state.repos);
+    return () => reconcileGitHubInstallations(managerRef, reposRef);
+  }
+
+  test("a narrowed repo list applies on the next config-sync tick, not the refresh timer", async () => {
+    const pinned = makePinnedPath();
+    const tick = await activateWithTick(pinned);
+    expect(pinned.store.tokenFor(null)).toBe("ghs_pinned_1");
+
+    // Unchanged limit: the cached token is reused, nothing re-minted.
+    expect(await tick()).toBe(true);
+    expect(pinned.mints).toHaveLength(1);
+    expect(pinned.store.tokenFor(null)).toBe("ghs_pinned_1");
+
+    pinned.state.repos = ["acme/api"];
+    await tick();
+    expect(pinned.mints.at(-1)?.repositoryNames).toEqual(["api"]);
+    expect(pinned.store.tokenFor(null)).toBe("ghs_pinned_2");
+  });
+
+  test("a refusal on the tick clears the token, and a later tick republishes", async () => {
+    const pinned = makePinnedPath();
+    const tick = await activateWithTick(pinned);
+
+    pinned.state.repos = ["other/lib"];
+    await tick();
+    expect(pinned.clearToken).toHaveBeenCalledTimes(1);
+    expect(pinned.store.isEmpty).toBe(true);
+
+    // A second refused tick does not clear again.
+    await tick();
+    expect(pinned.clearToken).toHaveBeenCalledTimes(1);
+
+    pinned.state.repos = ["acme/web"];
+    await tick();
+    expect(pinned.mints.at(-1)?.repositoryNames).toEqual(["web"]);
+    expect(pinned.store.tokenFor(null)).toBe("ghs_pinned_2");
+  });
+
+  test("a refusal at refresh recovers on the next tick", async () => {
+    const pinned = makePinnedPath();
+    const tick = await activateWithTick(pinned);
+
+    pinned.state.repos = ["other/lib"];
+    await pinned.refresh();
+    expect(pinned.store.isEmpty).toBe(true);
+
+    pinned.state.repos = ["acme/api"];
+    await tick();
+    expect(pinned.store.tokenFor(null)).toBe("ghs_pinned_2");
+  });
+
+  test("a transient mint error on the tick keeps the last good token", async () => {
+    const pinned = makePinnedPath();
+    const tick = await activateWithTick(pinned);
+
+    pinned.state.repos = ["acme/api"];
+    pinned.state.mintError = new Error("socket hang up");
+    await tick();
+
+    expect(pinned.clearToken).not.toHaveBeenCalled();
+    expect(pinned.store.tokenFor(null)).toBe("ghs_pinned_1");
+  });
+
   test("a transient mint error at refresh keeps the last good token", async () => {
     const pinned = makePinnedPath();
     await setupGitHubAuth(depsFor(pinned));

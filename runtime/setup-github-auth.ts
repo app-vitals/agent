@@ -64,6 +64,12 @@ export interface GitHubAuthDeps {
   getInstallationOwner?: (source: GitHubAppSource) => Promise<string>;
   /** Drops the published default token. */
   clearToken?: () => void;
+  /**
+   * Called once the pinned path activates and publishes, with a handle for
+   * the config-sync tick (it fits githubInstallationsManagerRef). Without
+   * it, a changed repo limit applies only at the 30-minute refresh.
+   */
+  onPinnedActivated?: (handle: PinnedTokenRecheck) => void;
   getBotIdentity: (source: GitHubAppSource) => Promise<BotIdentity>;
   spawnSync: (
     cmd: string,
@@ -85,6 +91,17 @@ export interface GitHubAuthDeps {
    * single-installation token manager (the pre-discovery behavior).
    */
   installations?: GitHubInstallationsDeps;
+}
+
+/**
+ * The pinned path's config-sync hook. `refresh` re-reads the repo limit: a
+ * changed limit re-mints and publishes, a refused one clears the published
+ * token, and an unchanged one reuses the cached token (no GitHub call).
+ * `reconcile` is a no-op: a pinned installation has nothing to discover.
+ */
+export interface PinnedTokenRecheck {
+  reconcile(scopeOwners: string[] | null): Promise<void>;
+  refresh(): Promise<void>;
 }
 
 /** The slice of GitHubInstallationsManager setupGitHubAuth drives. */
@@ -219,6 +236,7 @@ async function setupPinnedTokenManager(
   console.log(
     "[entrypoint] GitHub App credentials detected — initializing token manager",
   );
+  const { logger } = deps;
   const publish = deps.publishToken;
   if (!publish) {
     // This process holds no broker: only the author identity is configured.
@@ -230,24 +248,51 @@ async function setupPinnedTokenManager(
     throw new Error("repo limit unavailable: no limited token manager");
   }
   const repositoryNames = await pinnedRepositoryNames(deps, source);
-  // Set once this setup owns the default token; before that it may hold another
-  // credential, which a refusal must leave in place.
-  let published = false;
+  // The token this setup currently publishes: null before the first publish
+  // (the broker may hold another credential, which a refusal must leave in
+  // place) and after a refusal cleared it.
+  let current: string | null = null;
+  const publishCurrent = (token: string) => {
+    if (token === current) return;
+    publish(token);
+    current = token;
+  };
   const manager = createManager(source, () => {
     try {
       return repositoryNames();
     } catch (err) {
-      if (published) deps.clearToken?.();
+      if (current !== null) {
+        deps.clearToken?.();
+        current = null;
+      }
       throw err;
     }
   });
   const token = await manager.getToken();
   const identity = await configureAppGit(deps, source);
   // Published only after every fallible step, so a failed setup leaves nothing.
-  publish(token);
-  published = true;
+  publishCurrent(token);
   manager.startBackgroundRefresh(async (refreshedToken) => {
-    publish(refreshedToken);
+    publishCurrent(refreshedToken);
+  });
+  // The config-sync tick re-checks the limit, so a narrowed repo list (or a
+  // refused one listed again) applies on the next tick, not the next refresh.
+  deps.onPinnedActivated?.({
+    reconcile: async () => {},
+    refresh: async () => {
+      try {
+        publishCurrent(await manager.getToken());
+      } catch (err) {
+        if (err instanceof RepoLimitError) {
+          console.log(`[github-auth] ${err.message}`);
+          return;
+        }
+        (logger ?? console).error(
+          "[github-auth] pinned token re-check failed:",
+          err instanceof Error ? err.message : String(err),
+        );
+      }
+    },
   });
   logAppConfigured(identity);
 }

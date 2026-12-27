@@ -208,7 +208,10 @@ import a specialty module; only `index.ts` wires one in.
   The single pinned-installation path applies the same repo limit: its token
   is restricted to the repos listed for the installation's owner. If that owner
   or the limit cannot be resolved, no token is published and the next
-  config-sync tick retries. `github-installations.ts` tracks the
+  config-sync tick retries. Once active, each config-sync tick re-checks the
+  limit: a changed repo list re-mints the token on that tick (not at the
+  30-minute refresh), a refused one drops the published token, and a later
+  tick that lists the owner's repos again republishes it. `github-installations.ts` tracks the
   installations, and
   `github-installations-reporter.ts` reports them to the admin API.
 - Tokens are never written to disk: App installation tokens go to the broker's
