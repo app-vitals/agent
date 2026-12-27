@@ -11,11 +11,11 @@ The headline machine-checkable verdict — computed by `check-coverage-gate.ts`,
 | Field | Value |
 |---|---|
 | Feature coverage | 100% (target 90%) — source: docs/test-readiness/test-inventory.md |
-| Line coverage | 86.17102709204735% (target 90%) — source: CI run https://github.com/app-vitals/agent/actions/runs/51751191167 @ 8ee4797a82abd447e192fcdc5dacbfb7486a328e (partial: smoke skipped after an integration failure; previous complete run 51745290422 measured 95.9%) |
+| Line coverage | 95.97386% (target 90%) — source: CI run https://github.com/app-vitals/agent/actions/runs/52130165188 @ 531adacca1f56585207a1093c1bacee8e4c098a3 |
 | Branch coverage | not measured (target 80%) — source: not measured |
-| **Verdict** | **BLOCKED: line coverage 86.17102709204735% < 90%** |
+| **Verdict** | **READY** |
 
-The BLOCKED verdict comes from a partial report, not from lost tests: the newest default-branch artifact has no smoke layer. The previous complete report (95.9%, commit `62bf128`) cleared both the 90% target and the repo's `minLinePct` 94.9. T-027 and T-028 close the two causes.
+The report is complete (unit, integration and smoke) and clears both the 90% target and the repo's `minLinePct` 94.9.
 
 ## 1. Where we are now
 
@@ -23,9 +23,9 @@ The BLOCKED verdict comes from a partial report, not from lost tests: the newest
 
 | Layer | Existing tests | Inventory items | Coverage gap |
 |---|---|---|---|
-| Unit | 434 files (incl. docs content tests) | ~15 logic families | a handful of modules without a direct test, including the new Codex and Claude runtime adapter helpers (see test-migration.md Promote / deepen) |
-| Integration | 207 files | ~18 boundary families | one intermittent test backed by a non-deterministic default thread listing (T-028); the shared hardened-child and credential-broker entry modules without a direct test (exercised through the supervisor tests) |
-| Smoke | 111 files | 2 apps (admin, chat) plus runtime container contract | none identified (the chat composition root is booted by the `chat docker build` CI job) |
+| Unit | 438 files (incl. docs content tests) | ~15 logic families | a handful of modules without a direct test, including the new Codex and Claude runtime adapter helpers (see test-migration.md Promote / deepen) |
+| Integration | 209 files | ~18 boundary families | the shared hardened-child and credential-broker entry modules without a same-named test (exercised through other suites) |
+| Smoke | 112 files | 2 apps (admin, chat) plus runtime container contract | none identified (the chat composition root is booted by the `chat docker build` CI job) |
 | E2E | 24 Playwright files | 2 journey groups (mocked, real-stack) | none identified |
 
 ### Local-runnable status
@@ -45,7 +45,7 @@ The BLOCKED verdict comes from a partial report, not from lost tests: the newest
 
 | Aggregate wall-clock | Budget | Ratio |
 |---|---|---|
-| about 5.2 min | <15 min (Full PR pipeline) | 0.35 |
+| about 5.1 min | <15 min (Full PR pipeline) | 0.34 |
 
 **Tier 2 triggered:** no (yes/no — per speed-budgets' escalation formula)
 
@@ -57,8 +57,8 @@ Tier 2 not triggered — suite is within the Tier 1 aggregate budget.
 |---|---|---|
 | Rebuild | 0 | n/a |
 | Delete (redundant) | 0 | n/a |
-| Net-new | 1 inventory item (recorded-fixture refresh loop, deferred) | large |
-| Promote | 2 actionable items (T-027, T-028) | small |
+| Net-new | 0 | n/a |
+| Promote | 0 actionable items (the migration promote rows are confirm-only checks on indirectly tested modules) | n/a |
 
 ## 2. Where we want to be
 
@@ -70,11 +70,7 @@ Tier 2 not triggered — suite is within the Tier 1 aggregate budget.
 
 ## 3. The gap
 
-The suite matches the blueprint: naming convention, per-layer runner configs, canary entry point, real-Postgres integration jobs, per-layer lcov, chart checks inside `CI`, consolidated test-support, the MCP proxy lockdown, credential broker and main-entry unit tests and the clean-checkout environment scrub all shipped in earlier cycles (T-001 to T-021, T-023 to T-026 released). Three gaps remain:
-
-- An integration test fails intermittently on main: the default thread listing orders by `updatedAt` with no tie-breaker, so offset pages can repeat or drop rows, including the walk that deletes an agent's threads (T-028).
-- (Addressed by T-027) When integration failed on main, smoke was skipped but the coverage artifact was still published, so a partial report read as a coverage drop. `smoke` now also runs on pushes to main after an integration failure; the aggregate `CI` check still fails.
-- There is no refresh loop for recorded external-API fixtures (T-022, plan-route, needs a human decision).
+The suite matches the blueprint: naming convention, per-layer runner configs, canary entry point, real-Postgres integration jobs, per-layer lcov with a complete report on every main run, chart checks inside `CI`, consolidated test-support, the MCP proxy lockdown, credential broker and main-entry unit tests, the clean-checkout environment scrub and deterministic thread listing are all in place. No actionable gap remains.
 
 ### Speed delta
 
@@ -82,7 +78,7 @@ The suite matches the blueprint: naming convention, per-layer runner configs, ca
 
 | Aggregate wall-clock | Budget | Ratio / time-to-close |
 |---|---|---|
-| about 5.2 min | <15 min (Full PR pipeline) | 0.35; about 9.8 min of headroom |
+| about 5.1 min | <15 min (Full PR pipeline) | 0.34; about 9.9 min of headroom |
 
 **Tier 2 triggered:** no (yes/no)
 
@@ -93,12 +89,12 @@ Per-layer ratios are omitted: Tier 2 was not triggered and no per-layer numbers 
 ### Milestone 1 — Infrastructure baseline
 **DOD:** Runners, local substitutes, CI pipeline shape in place. No new tests yet — just the rails.
 
-All earlier rails shipped (naming and runner exclusions, local Postgres docs, chart checks in `CI`, canary entry point, consolidated test-support, coverage publication). One open task: T-027, so every main run publishes a complete coverage report.
+All rails shipped (naming and runner exclusions, local Postgres docs, chart checks in `CI`, canary entry point, consolidated test-support, coverage publication including main runs where integration fails). No open tasks.
 
 ### Milestone 2 — Critical-path coverage
 **DOD:** 100% of `critical` tier inventory items have passing tests at the prescribed layer.
 
-One open task: T-028 (chat service boundary, `critical`). The process-hardening, tools-token, MCP OAuth, MCP proxy, credential broker, admin audit trail and credential-route modules have unit, integration and smoke tests.
+No open tasks. The process-hardening, tools-token, MCP OAuth, MCP proxy, credential broker, admin audit trail, credential-route and chat service modules have tests at their prescribed layers.
 
 ### Milestone 3 — Canary suite live
 **DOD:** canary not applicable -- deploy_model=undeclared
@@ -106,7 +102,7 @@ One open task: T-028 (chat service boundary, `critical`). The process-hardening,
 ### Milestone 4 — High-tier coverage
 **DOD:** 100% of `high` tier inventory items covered.
 
-T-022 only; recorded-fixture automation is a plan-route item.
+No open tasks.
 
 ### Milestone 5 — Cleanup
 **DOD:** Zero tests in `rebuild` or `delete (redundant)` buckets. CI green.
@@ -115,20 +111,15 @@ No tasks. The trim audit (T-023) and the unit-test DB audit (T-020) are released
 
 ## 5. Task list
 
-Flat, ordered, agent-executable. Format: `T-NNN | M# | files | layer | bucket | outcome | verify`. Numbering continues from the highest existing `test-t-*-agent` id (T-026); T-022 is filed but still pending and keeps its number.
+Flat, ordered, agent-executable. Format: `T-NNN | M# | files | layer | bucket | outcome | verify`. Numbering continues from the highest existing `test-t-*-agent` id (T-028).
 
-T-027 | M1 | .github/workflows/ci.yml | infra | promote | On pushes to main, run `smoke` even when `integration` fails so the published `shipwright-coverage` artifact holds every layer, while the aggregate `CI` check still fails; PR fail-fast is unchanged, and measured files and lines do not drop on a green main run | `actionlint .github/workflows/ci.yml && awk '/^  smoke:$/{s=1} s && /refs.heads.main/{f=1} /steps:/{s=0} END{exit !f}' .github/workflows/ci.yml`
-
-T-028 | M2 | chat/src/thread-service.ts, chat/src/thread-activity.integration.test.ts | integration | promote | Make the default thread listing deterministic by adding `id` as a secondary sort key after `updatedAt`, and have the offset-walk test seed equal `updatedAt` values so it returns every thread exactly once | `bun run test:integration:env chat/src/thread-activity.integration.test.ts` (with `DATABASE_URL` pointing at a scratch Postgres)
-
-T-022 | M4 | scripts/, .github/workflows/ | infra | net-new | Design and add a recorded-fixture refresh loop for external-API fixtures (Slack, GitHub, Anthropic) so recorded payloads do not go stale; needs a human decision on tokens and cadence | `ls .github/workflows | grep -i fixture`
+No open tasks.
 
 ## 6. Open risks
 
-- The last complete merged coverage (95.9%) sits about 1.0 point above the 94.9 minimum, so a PR that adds code without tests may turn `CI` red; consider a minimum with a small tolerance or round-down policy in `scripts/check-coverage-min.ts`.
+- The merged coverage (95.97%) sits about 1.1 points above the 94.9 minimum, so a PR that adds code without tests may turn `CI` red; consider a minimum with a small tolerance or round-down policy in `scripts/check-coverage-min.ts`.
 - Branch coverage is not measured (lcov from bun carries no branch data), so the 80% branch target cannot be checked.
 - Canary: deploy_model is undeclared, so Milestone 3 is skipped. Declare `## Deploy model` in CLAUDE.md to enable.
-- T-022 needs a human decision (token handling, cadence, ownership); expect it to route to plan.
 - Tier promotion signals (feature flag removed, traffic ramp to 10% of users, general availability milestone, explicit engineer flag) should trigger re-tiering; out-of-band `/test-inventory` re-run on a new service boundary or top-level journey.
 
 ---

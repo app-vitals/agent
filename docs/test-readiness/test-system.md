@@ -26,6 +26,9 @@ Every external dependency from the inventory, with its local substitute. No test
 | Postgres (admin DB, chat DB) | Real Postgres via a CI service container; locally a mise-provisioned `pg_ctl` instance (testcontainers where Docker is available); one database per service, migrations applied once per run | `scripts/test-env-preload.ts`, CONTRIBUTING.md local setup section |
 | Slack API (runtime channel and Slack MCP backend) | Recorded fixtures plus a hand-written fake Web API client interface (shared by `slack-mcp-client`) | `runtime/test-support/slack-fake.ts` |
 | GitHub API (App, Enterprise, lookups) | Mock the client interfaces (`github-*-client`) for unit; recorded JSON fixtures for integration | `admin/src/fixtures/github/` |
+| GitHub App setup check (`github-app-checks.ts`) | A recorded GitHub client answering the four endpoints the check reads, with scripted bad-key, missing-permission, uncovered-repo and outage cases; a throwaway generated RSA key | `admin/src/github-app-checks.fixtures.ts` |
+| Config bundle environment (`bundle-env.ts`) | Plain env records at unit (apply, remove, restore, handoff encoding); the real entrypoint-to-server handoff at integration | `runtime/bundle-env.ts` |
+| Chat reply attachments (`chat-reply-files.ts`) | A temp workspace with real files and symlinks that escape it; an in-process fake chat service that records the upload | `runtime/chat-reply-files.ts` |
 | Google / Okta OIDC | Local fake OIDC token issuer (signed JWTs from a test key) | `admin/test-support/fake-oidc.ts` |
 | Anthropic identity/federation API | Recorded fixtures (OpenAPI-derived) | `admin/src/fixtures/anthropic-openapi/` |
 | Kubernetes API | Fake `KubernetesClient` interface implementation that records applied manifests | `admin/test-support/fake-kube.ts` |
@@ -51,7 +54,7 @@ Every external dependency from the inventory, with its local substitute. No test
 **Blockers (no clean local substitute):**
 
 - Real Kubernetes behavior (pod scheduling, service accounts) cannot be proven locally; only manifest shape is testable. Accepted as a manual/post-deploy concern.
-- Real Slack, GitHub Enterprise and Okta behavior is covered by recorded fixtures only; a fixture re-record loop is not yet implemented (see `repo-config/SKILL.md`, deferred).
+- Real Slack, GitHub Enterprise and Okta behavior is covered by recorded fixtures only. The repo does not opt in to a recorded-fixture drift check, so none is prescribed.
 
 ## Canary execution contract
 
@@ -94,7 +97,7 @@ canary            : post-deploy (when deploy model is staged)
 ```
 
 - **Layer order:** unit → integration → smoke. E2E + canary run post-merge / post-deploy.
-- **Fail-fast:** lower-layer failure skips higher layers.
+- **Fail-fast:** lower-layer failure skips higher layers on pull requests. On pushes to the default branch, smoke still runs after an integration failure so the published coverage holds every layer, and the `CI` check still fails.
 - **Job shape:** default is one test job running all three layers (per-job overhead outweighs savings). Layers may stay in separate jobs where measurements show a saving above 2x the added fixed overhead; all join the single `CI` check via `needs`.
 - **Parallelism:** unit and integration run with bun's in-process workers; integration files isolate by table truncation/unique ids; Postgres service shared across the integration and smoke steps; Playwright with 2 workers on the mocked project, serial on the real-stack project.
 - **Budget:** <15 min total per PR.
@@ -171,7 +174,6 @@ Single floor, measured across all layers: >=90% line, >=80% branch, enforced as 
 
 - `TEST_CANARY_API_KEY` (only when a staged deploy model is adopted)
 - Release/publish tokens already used by `release.yml` (no test secrets needed for the local-substitute suite)
-- Fixture re-recording tokens (Slack, GitHub App) kept out of CI, used manually
 
 ### Required GitHub Environments
 
