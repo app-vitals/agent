@@ -5271,13 +5271,44 @@ describe("admin UI — POST /admin/agents/:id/connect-github (mode=pat)", () => 
 
   const PAT = "ghp_faketokenfortesting1234567890";
 
-  async function connectPat(routed: boolean) {
+  const ACCOUNT_ID = "acct-pat-1";
+  const IMAGE_ID = "img-agent";
+
+  /** An account image as `accountImageService.list` returns it. */
+  const accountImage = (id: string, platformBaseVersion: string) =>
+    ({ id, accountId: ACCOUNT_ID, platformBaseVersion }) as never;
+
+  async function connectPat(
+    routed: boolean,
+    // The agent runs account image IMAGE_ID; these are the account's images.
+    accountImages?: ReturnType<typeof accountImage>[],
+  ) {
     const patchCalls: Array<Record<string, string>> = [];
     const envDeletes: string[] = [];
     const record = makeFakeRuntimeCredentials();
+    const imageListCalls: string[] = [];
+    const baseAgents = makeMockDeps().agentService;
     const app = createAdminUIApp(
       makeMockDeps({
         agentRuntimeCredentialService: record,
+        ...(accountImages
+          ? {
+              agentService: {
+                ...baseAgents,
+                getDetail: async (id: string) => ({
+                  ...(await baseAgents.getDetail(id))!,
+                  accountId: ACCOUNT_ID,
+                  imageId: IMAGE_ID,
+                }),
+              },
+              accountImageService: {
+                list: async (accountId: string) => {
+                  imageListCalls.push(accountId);
+                  return accountImages;
+                },
+              },
+            }
+          : {}),
         ...(routed
           ? {
               agentCredentialRouteService: {
@@ -5308,7 +5339,7 @@ describe("admin UI — POST /admin/agents/:id/connect-github (mode=pat)", () => 
         Cookie: `admin_session=${adminCookie}`,
       },
     });
-    return { res, record, patchCalls, envDeletes };
+    return { res, record, patchCalls, envDeletes, imageListCalls };
   }
 
   it("valid PAT → 200 completion page, stored in the runtime credential record, not the env", async () => {
@@ -5316,6 +5347,34 @@ describe("admin UI — POST /admin/agents/:id/connect-github (mode=pat)", () => 
 
     expect(res.status).toBe(200);
     expect(await res.text()).not.toContain(PAT);
+    expect(record.setCalls).toEqual([{ GH_TOKEN: PAT }]);
+    expect(patchCalls).toEqual([]);
+    expect(envDeletes).toEqual(["GH_TOKEN"]);
+  });
+
+  it("account image older than the record runtime → env copy kept, even when a newer image is listed first", async () => {
+    const { res, record, patchCalls, envDeletes, imageListCalls } =
+      await connectPat(true, [
+        accountImage("img-newer", "5.40.0"),
+        accountImage(IMAGE_ID, "5.31.0"),
+      ]);
+
+    expect(res.status).toBe(200);
+    expect(imageListCalls).toEqual([ACCOUNT_ID]);
+    expect(record.setCalls).toEqual([{ GH_TOKEN: PAT }]);
+    expect(patchCalls).toEqual([{ GH_TOKEN: PAT }]);
+    expect(envDeletes).toEqual([]);
+  });
+
+  it("account image at the record runtime → env copy removed, even when an older image is listed first", async () => {
+    const { res, record, patchCalls, envDeletes, imageListCalls } =
+      await connectPat(true, [
+        accountImage("img-older", "5.31.0"),
+        accountImage(IMAGE_ID, "5.32.0"),
+      ]);
+
+    expect(res.status).toBe(200);
+    expect(imageListCalls).toEqual([ACCOUNT_ID]);
     expect(record.setCalls).toEqual([{ GH_TOKEN: PAT }]);
     expect(patchCalls).toEqual([]);
     expect(envDeletes).toEqual(["GH_TOKEN"]);
