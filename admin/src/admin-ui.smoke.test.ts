@@ -5295,11 +5295,16 @@ describe("admin UI — POST /admin/agents/:id/connect-github (mode=pat)", () => 
           ? {
               agentService: {
                 ...baseAgents,
-                getDetail: async (id: string) => ({
-                  ...(await baseAgents.getDetail(id))!,
-                  accountId: ACCOUNT_ID,
-                  imageId: IMAGE_ID,
-                }),
+                getDetail: async (id: string) => {
+                  const detail = await baseAgents.getDetail(id);
+                  return (
+                    detail && {
+                      ...detail,
+                      accountId: ACCOUNT_ID,
+                      imageId: IMAGE_ID,
+                    }
+                  );
+                },
               },
               accountImageService: {
                 list: async (accountId: string) => {
