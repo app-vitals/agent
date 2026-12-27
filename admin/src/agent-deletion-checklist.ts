@@ -7,7 +7,9 @@
  * hand-pasted into AgentEnv with no stored ID/owner metadata, so no automated
  * revocation is possible on agent delete. Rather than silently dropping them,
  * this module turns the agent's `AgentEnv` rows into a reminder checklist for
- * the operator to work through by hand.
+ * the operator to work through by hand. The caller (agent-deletion.ts) also
+ * passes each secret held only in the runtime credential record, so a GitHub
+ * PAT stored there gets the same revoke reminder.
  *
  * Uses the existing `AgentEnv.secret` boolean (checked by default in the "add
  * env var" admin UI form) — no schema changes needed.
@@ -19,7 +21,7 @@
 
 /** A single operator-facing reminder produced for one AgentEnv row. */
 export interface ManualStep {
-  /** The AgentEnv key this reminder is about (e.g. "GH_TOKEN"). */
+  /** The env key or record name this reminder is about (e.g. "GH_TOKEN"). */
   key: string;
   /** Human-readable instructions for the operator. */
   message: string;

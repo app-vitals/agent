@@ -91,6 +91,15 @@ describe("console env editor mirrors Slack tokens into the runtime record", () =
     expect(b.sets).toEqual([]);
   });
 
+  it("Remove GitHub PAT deletes a record value the env does not hold", async () => {
+    const b = build();
+    const res = await post(b, `/admin/agents/${AGENT_ID}/envs/delete`, {
+      key: "GH_TOKEN",
+    });
+    expect(res.status).toBe(302);
+    expect(b.deletes).toEqual([[AGENT_ID, ["GH_TOKEN"]]]);
+  });
+
   it("save of a non-Slack key leaves the record untouched", async () => {
     const b = build();
     const res = await post(b, `/admin/agents/${AGENT_ID}/envs`, {

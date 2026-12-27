@@ -126,3 +126,36 @@ describe("additive type contract", () => {
     expect(detail?.missingRequiredEnv).toEqual(["CLAUDE_CODE_OAUTH_TOKEN"]);
   });
 });
+
+describe("missingRequiredEnv and the GitHub PAT", () => {
+  const patType = {
+    ...SPECIALIST_TYPE,
+    requiredEnv: ["GH_TOKEN"],
+    requiredEnvByRuntime: undefined,
+  };
+  const patRegistry: SpecialtyTypeResolver = {
+    getType: () => patType,
+    tryGetType: () => patType,
+    listTypes: () => [{ name: "specialist", displayName: "Specialist" }],
+  };
+
+  async function missingPat(recordNames: string[]): Promise<string[]> {
+    const prisma = {
+      agent: {
+        findUnique: async () => ({ id: "a1", specialty: "specialist" }),
+      },
+      agentEnv: { findMany: async () => [] },
+      agentRuntimeCredential: {
+        findFirst: async ({ where }: { where: { name: string } }) =>
+          recordNames.includes(where.name) ? { name: where.name } : null,
+      },
+    };
+    const service = new AgentService(prisma as never, patRegistry);
+    return (await service.getDetail("a1"))?.missingRequiredEnv ?? [];
+  }
+
+  it("counts a PAT held only in the runtime credential record", async () => {
+    expect(await missingPat(["GH_TOKEN"])).toEqual([]);
+    expect(await missingPat([])).toEqual(["GH_TOKEN"]);
+  });
+});

@@ -14,8 +14,10 @@
  * HTTP-specific mechanics (reading/writing the GITHUB_PROVISION_STATE_COOKIE,
  * issuing redirects, rendering HTML) stay in the route handlers; this service
  * owns the GitHub App manifest-flow API calls, the signed provision-state
- * token payload, and the credential side effects (the GH_TOKEN env var for
- * PAT mode; GitHub App credentials go to the AgentGitHubApp table).
+ * token payload, and the credential side effects (PAT mode writes the runtime
+ * credential record, and an env copy only where the agent still needs one,
+ * see github-pat-env-copy.ts; GitHub App credentials go to the AgentGitHubApp
+ * table).
  *
  * Mirrors SlackProvisioningService's DI/result-union shape exactly
  * (slack-provisioning-service.ts) — see that file's header for the same
@@ -24,6 +26,7 @@
 
 import { sign, verify } from "hono/jwt";
 import type { AdminUIGithubAppClient } from "./admin-ui.ts";
+import type { AgentCredentialRouteService } from "./agent-credential-routes.ts";
 import type { AgentCronJobService } from "./agent-cron-jobs.ts";
 import type { AgentEnvService } from "./agent-envs.ts";
 import type {
@@ -32,10 +35,7 @@ import type {
   AgentGitHubAppView,
 } from "./agent-github-apps.ts";
 import type { AgentMarketplaceService } from "./agent-marketplaces.ts";
-import {
-  type AgentRuntimeCredentialService,
-  mirrorEnvWriteToRuntimeCredentials,
-} from "./agent-runtime-credentials.ts";
+import type { AgentRuntimeCredentialService } from "./agent-runtime-credentials.ts";
 import type { AgentService } from "./agents.ts";
 import {
   createGithubAppChecker,
@@ -44,6 +44,7 @@ import {
 } from "./github-app-checks.ts";
 import { signGithubAppJwt } from "./github-app-jwt.ts";
 import { buildAgentAppManifest } from "./github-app-provisioning-client.ts";
+import { patEnvCopyBlockers } from "./github-pat-env-copy.ts";
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -148,19 +149,42 @@ type CompleteInstalledResult =
       alreadyStored: boolean;
     };
 
+/** The account image whose platform base version is wanted. */
+export interface ImageBaseVersionLookup {
+  accountId: string;
+  imageId: string;
+}
+
 interface GithubProvisioningServiceDeps {
   githubAppClient: AdminUIGithubAppClient;
   agentService: Pick<AgentService, "getDetail">;
-  agentEnvService: Pick<AgentEnvService, "patch">;
   /**
-   * The runtime credential record. Optional: when present a stored PAT is
-   * mirrored into it, so a record copy written earlier never shadows the new
-   * bundle value (the runtime reads the record first).
+   * The env store. PAT connect writes it directly, never through the record
+   * mirroring, so removing an env copy leaves the record value. Without
+   * `deleteKey` an env copy is overwritten with the new token instead.
+   */
+  agentEnvService: Pick<AgentEnvService, "patch"> &
+    Partial<Pick<AgentEnvService, "deleteKey">>;
+  /**
+   * The runtime credential record, where a connected PAT is stored. Optional:
+   * without it the PAT goes to the env bundle only.
    */
   agentRuntimeCredentialService?: Pick<
     AgentRuntimeCredentialService,
     "set" | "delete"
   >;
+  /**
+   * The agent's credential routes. Optional: without it no brokered gh or git
+   * route is known, so a connected PAT keeps an env copy.
+   */
+  agentCredentialRouteService?: Pick<AgentCredentialRouteService, "list">;
+  /**
+   * The platform base version of an agent's account image, when known.
+   * Optional: without it such an agent's runtime version is unknown.
+   */
+  readImageBaseVersion?: (
+    target: ImageBaseVersionLookup,
+  ) => Promise<string | null>;
   /**
    * The AgentGitHubApp table: App credentials are written here, and the
    * stored installation id / slug are read from it.
@@ -251,8 +275,9 @@ export class GithubProvisioningService {
   // ── PAT mode ────────────────────────────────────────────────────────────
 
   /**
-   * Stores GH_TOKEN directly — no GitHub API call. Mirrors the ghAuthMode=pat
-   * branch of the legacy POST /admin/provision/start handler.
+   * Stores the PAT in the runtime credential record — no GitHub API call. An
+   * older env copy is removed when the agent no longer needs one; otherwise
+   * the env holds the new token too (github-pat-env-copy.ts).
    */
   async startPatConnect(
     agentId: string,
@@ -271,18 +296,53 @@ export class GithubProvisioningService {
       return { ok: false, agentId, error: "Agent not found." };
     }
 
-    await this.deps.agentEnvService.patch(
-      agentId,
-      { GH_TOKEN: ghPat },
-      this.deps.secretEnvVars,
-    );
-    await mirrorEnvWriteToRuntimeCredentials(
-      this.deps.agentRuntimeCredentialService,
-      agentId,
-      { set: { GH_TOKEN: ghPat } },
-    );
+    const record = this.deps.agentRuntimeCredentialService;
+    // Record first: the runtime reads it before the env, so a failure below
+    // never leaves the previous token in force.
+    await record?.set(agentId, { GH_TOKEN: ghPat });
+
+    const env = this.deps.agentEnvService;
+    if (record && env.deleteKey && (await this.envCopyRedundant(agent))) {
+      await env.deleteKey(agentId, "GH_TOKEN");
+    } else {
+      await env.patch(agentId, { GH_TOKEN: ghPat }, this.deps.secretEnvVars);
+    }
 
     return { ok: true, agentId };
+  }
+
+  /**
+   * Whether the agent works from the record alone. False when that cannot be
+   * established (the failure is logged without details), so the env copy is
+   * kept.
+   */
+  private async envCopyRedundant(agent: {
+    id: string;
+    selfHosted: boolean;
+    accountId?: string | null;
+    imageId?: string | null;
+  }): Promise<boolean> {
+    const routes = this.deps.agentCredentialRouteService;
+    if (!routes) return false;
+    try {
+      const { accountId, imageId } = agent;
+      const platformBaseVersion =
+        accountId && imageId && this.deps.readImageBaseVersion
+          ? await this.deps.readImageBaseVersion({ accountId, imageId })
+          : null;
+      const blockers = patEnvCopyBlockers({
+        selfHosted: agent.selfHosted,
+        imageId: imageId ?? null,
+        platformBaseVersion,
+        routes: await routes.list(agent.id),
+      });
+      return blockers.length === 0;
+    } catch {
+      console.error(
+        "[github-provisioning] could not tell whether the agent still needs an env copy of its PAT; keeping one",
+      );
+      return false;
+    }
   }
 
   // ── App table access ────────────────────────────────────────────────────

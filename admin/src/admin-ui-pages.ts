@@ -3076,9 +3076,21 @@ export function renderAgentDetailPage(
   // with its reason when the App is missing), the Apps list and add forms, and
   // a link to the repo list on the Environment & repos tab.
   const reposLinkHtml = `<div style="margin-top:16px"><a id="github-repos-link" href="${escapeHtml(agentSectionPath(agent.id, "environment"))}#agent-repos">Manage this agent's repos on the Environment &amp; repos tab</a></div>`;
+  // A PAT held only in the runtime credential record has no row in the env
+  // editor, so it is named and removed here. The env delete route removes the
+  // record value too.
+  const recordPatHtml =
+    (opts?.runtimeCredentialNames?.includes("GH_TOKEN") ?? false) &&
+    !("GH_TOKEN" in envVars)
+      ? `<form id="github-pat-record" method="POST" action="/admin/agents/${escapeHtml(agent.id)}/envs/delete" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:16px">
+        <input type="hidden" name="key" value="GH_TOKEN" />
+        <span style="font-size:13px">A GitHub personal access token is stored for this agent.</span>
+        <button type="submit" class="btn btn-danger" style="font-size:12px">Remove GitHub PAT</button>
+      </form>`
+      : "";
   const githubCardBody = isAdmin
-    ? `${githubConnectActionsHtml}${renderGithubSyncCard(agent.id, { hasAppId: hasGithubApp, githubUsername: agent.githubUsername, ...(appsState === "both" ? {} : { appsState }) })}${renderGithubAppsCard(agent.id, opts?.githubApps ?? [], opts?.githubInstallations ?? [], appsState)}${reposLinkHtml}`
-    : githubConnectActionsHtml;
+    ? `${recordPatHtml}${githubConnectActionsHtml}${renderGithubSyncCard(agent.id, { hasAppId: hasGithubApp, githubUsername: agent.githubUsername, ...(appsState === "both" ? {} : { appsState }) })}${renderGithubAppsCard(agent.id, opts?.githubApps ?? [], opts?.githubInstallations ?? [], appsState)}${reposLinkHtml}`
+    : `${recordPatHtml}${githubConnectActionsHtml}`;
   const githubLinkHtml = renderSettingLinks(
     "githubEnterprise",
     opts?.settingLinks?.githubEnterprise,

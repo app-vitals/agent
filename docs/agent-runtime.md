@@ -254,6 +254,9 @@ import a specialty module; only `index.ts` wires one in.
   too and puts it back (it is the PAT again) once the record has none. Only
   for an agent known to have no brokered gh or git route does a record PAT go
   into `process.env`, as a bundle PAT always has.
+  Admin stores a connected PAT in the record. Which runtime releases read it,
+  and when an env copy is kept, is in
+  [encryption-at-rest.md](./encryption-at-rest.md#github-pat).
 - For a PAT agent (no App active), `createPatBrokerPublisher()` in
   `github-auth-deps.ts` hands the holder's PAT to the broker as its default
   token, on change only (constant-time compare), and clears it when the PAT

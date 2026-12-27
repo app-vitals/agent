@@ -14,6 +14,7 @@
 import { beforeAll, describe, expect, it } from "bun:test";
 import { DEFAULT_AGENT_ENV } from "@app-vitals/agent-lib/default-agent-env";
 import { sign } from "hono/jwt";
+import { makeFakeRuntimeCredentials } from "./admin-ui.fixtures.ts";
 import type {
   AdminUIDeps,
   AdminUIGithubAppClient,
@@ -934,6 +935,24 @@ describe("admin UI — new local agent create flow", () => {
     return { deps, calls };
   }
 
+  /**
+   * An in-cluster agent with a brokered gh route and a runtime credential
+   * record: a connected PAT needs no env copy.
+   */
+  function withRoutedRecord(deps: AdminUIDeps) {
+    const record = makeFakeRuntimeCredentials();
+    const getDetail = deps.agentService.getDetail.bind(deps.agentService);
+    deps.agentService.getDetail = async (id: string) => {
+      const detail = await getDetail(id);
+      return detail && { ...detail, selfHosted: false };
+    };
+    deps.agentRuntimeCredentialService = record;
+    deps.agentCredentialRouteService = {
+      list: async () => [{ kind: "gh", enabled: true } as never],
+    };
+    return record;
+  }
+
   async function postAgent(
     deps: AdminUIDeps,
     fields: Record<string, string>,
@@ -1245,8 +1264,9 @@ describe("admin UI — new local agent create flow", () => {
     expect(calls.deleted).toEqual([]);
   });
 
-  it("GitHub PAT provided stores GH_TOKEN directly and continues to the detail page", async () => {
+  it("GitHub PAT provided stores GH_TOKEN in the runtime credential record and continues to the detail page", async () => {
     const { deps, calls } = makeProvisioningDeps();
+    const record = withRoutedRecord(deps);
     const res = await postAgent(deps, {
       name: "gh-pat-agent",
       type: TYPE,
@@ -1256,10 +1276,8 @@ describe("admin UI — new local agent create flow", () => {
     });
     expect(res.status).toBe(302);
     expect(res.headers.get("Location")).toBe(`/admin/agents/${NEW_AGENT_ID}`);
-    const patch = calls.envPatches.find((p) => p.env.GH_TOKEN);
-    expect(patch).toBeDefined();
-    expect(patch?.env.GH_TOKEN).toBe("ghp_exampletoken");
-    expect(patch?.secretKeys?.has("GH_TOKEN")).toBe(true);
+    expect(record.setCalls).toEqual([{ GH_TOKEN: "ghp_exampletoken" }]);
+    expect(calls.envPatches.find((p) => p.env.GH_TOKEN)).toBeUndefined();
   });
 
   it("GitHub PAT mode with no token supplied redirects to the detail page with an error — agent is NOT rolled back", async () => {
@@ -1379,6 +1397,7 @@ describe("admin UI — new local agent create flow", () => {
 
   it("both Connect Slack and GitHub PAT requested — GitHub PAT is stored first, then Slack's OAuth redirect is returned", async () => {
     const { deps, calls } = makeProvisioningDeps();
+    const record = withRoutedRecord(deps);
     const res = await postAgent(deps, {
       name: "slack-and-gh-pat",
       type: TYPE,
@@ -1391,8 +1410,8 @@ describe("admin UI — new local agent create flow", () => {
     expect(res.status).toBe(302);
     const location = res.headers.get("Location") ?? "";
     expect(location).toContain("slack.com/oauth/authorize");
-    const patch = calls.envPatches.find((p) => p.env.GH_TOKEN);
-    expect(patch?.env.GH_TOKEN).toBe("ghp_bothflow");
+    expect(record.setCalls).toContainEqual({ GH_TOKEN: "ghp_bothflow" });
+    expect(calls.envPatches.find((p) => p.env.GH_TOKEN)).toBeUndefined();
   });
 
   it("both Connect Slack and GitHub PAT requested — GitHub PAT storage fails while Slack succeeds: Slack redirect is preserved and the failure is carried through the signed provision-state cookie", async () => {

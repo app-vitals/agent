@@ -15,7 +15,8 @@
  * The record is the only source for the record-only names
  * (RECORD_ONLY_CREDENTIAL_NAMES): the runtime and admin ignore a bundle value
  * under them (runtime/runtime-credentials.ts). The GitHub PAT is read from the
- * record first and from the env bundle as the fallback while agents migrate.
+ * record first and from the env bundle as the fallback while agents migrate;
+ * connecting a PAT stores it here (github-provisioning-service.ts).
  */
 
 import { withoutRecordOnlyCredentials } from "@app-vitals/agent-lib/credential-source";
@@ -179,7 +180,8 @@ function isMirroredName(name: string): boolean {
 /**
  * Mirrors an env bundle write of a record name (the Slack tokens, the GitHub
  * PAT) into the record, so a rotate or disconnect through the env routes is not shadowed by
- * a stale record value (the record wins over the bundle). A set with a
+ * a stale record value (the record wins over the bundle). PAT connect writes
+ * both stores itself and does not use this. A set with a
  * non-empty value upserts the row; a removal or an empty value deletes it.
  * Other keys, and the names the platform mints (the tools token), are
  * ignored. No-op without a service.
@@ -202,6 +204,23 @@ export async function mirrorEnvWriteToRuntimeCredentials(
   }
   if (Object.keys(toSet).length > 0) await service.set(agentId, toSet);
   if (toDelete.size > 0) await service.delete(agentId, [...toDelete]);
+}
+
+/**
+ * The record names a bulk env replace removes: every record name the new env
+ * omits, except the GitHub PAT, which is removed only when the env held it. A
+ * PAT held only in the record is not part of the env the caller replaces.
+ */
+export function runtimeCredentialsRemovedByReplace(
+  nextEnv: Readonly<Record<string, string>>,
+  heldEnvKeys: readonly string[],
+): string[] {
+  return RUNTIME_CREDENTIAL_NAMES.filter(
+    (name) =>
+      !(name in nextEnv) &&
+      (!GITHUB_PAT_RUNTIME_CREDENTIAL_NAMES.includes(name) ||
+        heldEnvKeys.includes(name)),
+  );
 }
 
 export class AgentRuntimeCredentialService {

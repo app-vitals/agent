@@ -3,7 +3,8 @@
  * GithubProvisioningService against a real PostgreSQL DB with the real
  * AgentGitHubAppService and AgentEnvService: App writes land only in the
  * table (never env), and single-app behavior (overwrite, installation id
- * kept) is unchanged.
+ * kept) is unchanged. PAT connect stores the token in the runtime credential
+ * record and keeps an env copy only where the agent still needs one.
  *
  * Requires DATABASE_URL_ADMIN_TEST to be set; skips otherwise.
  */
@@ -11,8 +12,10 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { sign } from "hono/jwt";
 import type { PrismaClient } from "../prisma/client/client.ts";
+import { AgentCredentialRouteService } from "./agent-credential-routes.ts";
 import { AgentEnvService } from "./agent-envs.ts";
 import { AgentGitHubAppService } from "./agent-github-apps.ts";
+import { AgentRuntimeCredentialService } from "./agent-runtime-credentials.ts";
 import { GithubProvisioningService } from "./github-provisioning-service.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
 import { defaultAccountId } from "./test-support/fixture-account.ts";
@@ -195,5 +198,89 @@ describeOrSkip("GithubProvisioningService (integration)", () => {
     expect(Object.keys((await envs.getByAgentId(agentId))?.env ?? {})).toEqual(
       [],
     );
+  });
+});
+
+describeOrSkip("GithubProvisioningService PAT connect (integration)", () => {
+  const OLD_PAT = "ghp-fake-old-gadget";
+  const NEW_PAT = "ghp-fake-new-gadget";
+  let prisma: PrismaClient;
+  let envs: AgentEnvService;
+  let record: AgentRuntimeCredentialService;
+  let agentId: string;
+
+  const connectService = (
+    opts: { routes?: Pick<AgentCredentialRouteService, "list"> } = {},
+  ) => {
+    const crypto = makeTokenCrypto(TEST_KEY);
+    return new GithubProvisioningService({
+      githubAppClient: {} as never,
+      agentService: {
+        getDetail: async (id: string) =>
+          prisma.agent.findUnique({ where: { id } }),
+      } as never,
+      agentEnvService: envs,
+      agentRuntimeCredentialService: record,
+      agentCredentialRouteService:
+        opts.routes ?? new AgentCredentialRouteService(prisma, crypto),
+      readImageBaseVersion: async () => null,
+      agentGitHubAppService: {} as never,
+      agentCronJobService: {} as never,
+      sessionSecret: SESSION_SECRET,
+      appBaseUrl: "https://example.com",
+      secretEnvVars: SECRETS,
+    });
+  };
+
+  const envPat = () => envs.getValue(agentId, "GH_TOKEN");
+
+  beforeEach(async () => {
+    prisma = createAdminPrismaClient(TEST_DB as string);
+    const crypto = makeTokenCrypto(TEST_KEY);
+    envs = new AgentEnvService(prisma, crypto);
+    record = new AgentRuntimeCredentialService(prisma, crypto);
+    agentId = (
+      await prisma.agent.create({
+        data: { accountId: await defaultAccountId(prisma), name: "Pat Agent" },
+      })
+    ).id;
+    await envs.patch(agentId, { GH_TOKEN: OLD_PAT, WIDGET_MODE: "on" });
+  });
+
+  afterEach(async () => {
+    await prisma.agent.deleteMany({ where: { id: agentId } });
+    await prisma.$disconnect();
+  });
+
+  it("stores the PAT encrypted in the record only and removes the env copy", async () => {
+    const result = await connectService().startPatConnect(agentId, NEW_PAT);
+    expect(result.ok).toBe(true);
+    expect(await record.resolve(agentId)).toEqual({ GH_TOKEN: NEW_PAT });
+    expect(await envPat()).toBeNull();
+    expect((await envs.getByAgentId(agentId))?.env).toEqual({
+      WIDGET_MODE: "on",
+    });
+    const rows = await prisma.agentRuntimeCredential.findMany({
+      where: { agentId },
+    });
+    expect(JSON.stringify(rows)).not.toContain(NEW_PAT);
+  });
+
+  it("keeps an env copy with the new token for a self-hosted agent", async () => {
+    await prisma.agent.update({
+      where: { id: agentId },
+      data: { selfHosted: true },
+    });
+    await connectService().startPatConnect(agentId, NEW_PAT);
+    expect(await record.resolve(agentId)).toEqual({ GH_TOKEN: NEW_PAT });
+    expect(await envPat()).toBe(NEW_PAT);
+  });
+
+  it("keeps an env copy with the new token without a brokered route", async () => {
+    await connectService({
+      routes: { list: async () => [] },
+    }).startPatConnect(agentId, NEW_PAT);
+    expect(await record.resolve(agentId)).toEqual({ GH_TOKEN: NEW_PAT });
+    expect(await envPat()).toBe(NEW_PAT);
   });
 });
