@@ -5,13 +5,20 @@
  * No I/O — all inputs are inline strings.
  */
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import {
   collectDocumentedVars,
   collectTsFiles,
+  CONFIG_DOC_FILES,
   extractDocumentedVars,
   extractEnvVarNames,
 } from "./check-config-docs.ts";
@@ -420,5 +427,20 @@ describe("collectTsFiles generated prisma client", () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// CONFIG_DOC_FILES
+// ---------------------------------------------------------------------------
+
+describe("CONFIG_DOC_FILES", () => {
+  test("lists every configuration-agent doc in docs/", () => {
+    const onDisk = readdirSync(join(import.meta.dirname, "..", "docs")).filter(
+      (name) => /^configuration-agent(-[a-z]+)?\.md$/.test(name),
+    );
+
+    expect([...CONFIG_DOC_FILES].sort()).toEqual(onDisk.sort());
+    expect(onDisk.length).toBeGreaterThan(1);
   });
 });
