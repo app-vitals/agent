@@ -40,6 +40,11 @@ describe("Codex RUNTIME.md rendering", () => {
     expect(waiting).toContain("actions/runs");
   });
 
+  it("omits the Claude harness scratch-cleanup guidance", () => {
+    expect(rendered).not.toContain("command substitution");
+    expect(rendered).not.toContain("mktemp -d");
+  });
+
   it("asks clarifying questions as plain text", () => {
     expect(rendered.toLowerCase()).toContain("plain text");
   });

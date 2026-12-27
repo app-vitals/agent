@@ -1,0 +1,2 @@
+
+Shell variables do not survive between Bash calls, so don't save a `mktemp -d` path to a file and clean up later with `rm -rf $(cat file)`. The harness refuses any rm whose target is a command substitution and rejects the whole Bash call, including any task-store or recorder call in it. Use a literal, run-specific scratch path (for example `/tmp/<task-id>-tools`), and remove it with that literal path in its own Bash call.

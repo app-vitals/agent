@@ -77,6 +77,34 @@ describe("RUNTIME.md.template — leading sleep warning", () => {
   });
 });
 
+describe("RUNTIME.md.template — Dev Tools scratch cleanup", () => {
+  function devTools(): string {
+    const template = readTemplate();
+    const start = template.indexOf("### Dev Tools");
+    expect(start).toBeGreaterThan(-1);
+    return template.slice(start, template.indexOf("\n### ", start + 1));
+  }
+
+  it("says shell variables do not survive between Bash calls", () => {
+    expect(devTools()).toContain(
+      "Shell variables do not survive between Bash calls",
+    );
+  });
+
+  it("warns that an rm on a command substitution rejects the whole call", () => {
+    const section = devTools();
+    expect(section).toContain("`rm -rf $(cat file)`");
+    expect(section).toContain("command substitution");
+    expect(section).toContain("rejects the whole Bash call");
+  });
+
+  it("tells agents to remove a literal scratch path in its own call", () => {
+    const section = devTools();
+    expect(section).toContain("`/tmp/<task-id>-tools`");
+    expect(section).toContain("in its own Bash call");
+  });
+});
+
 describe("RUNTIME.md.template — GitHub access", () => {
   it("teaches the placeholder override and never asks for SHIPWRIGHT_GH_OWNER", () => {
     const template = readTemplate();
