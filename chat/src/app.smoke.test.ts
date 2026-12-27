@@ -11,7 +11,7 @@
  *   - GET /health with invalid token → 200 (health is unauthenticated)
  */
 
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, spyOn } from "bun:test";
 import { createChatServiceApp } from "./app.ts";
 import {
   fakeAdminTokenService,
@@ -68,5 +68,42 @@ describe("auth — missing/invalid token", () => {
     const res = await app.request("/tokens");
     expect(res.status).toBe(401);
     expect(res.headers.get("WWW-Authenticate")).toBeTruthy();
+  });
+});
+
+describe("unhandled errors", () => {
+  const DETAIL = "lookup failed at db-host.internal";
+
+  async function requestWithFailingLookup() {
+    const app = createChatServiceApp({
+      tokenService: {
+        ...fakeAdminTokenService(),
+        validate: async () => {
+          throw new Error(DETAIL);
+        },
+      },
+      threadService: fakeThreadService(),
+      messageService: fakeMessageService(),
+    });
+    const log = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const res = await app.request("/threads", {
+        headers: { Authorization: "Bearer any-token" },
+      });
+      return { res, logged: log.mock.calls };
+    } finally {
+      log.mockRestore();
+    }
+  }
+
+  it("returns a generic 500 body and logs the detail", async () => {
+    const { res, logged } = await requestWithFailingLookup();
+
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual({ error: "Internal server error" });
+    expect(logged).toHaveLength(1);
+    expect(logged[0]).toContainEqual(
+      expect.objectContaining({ message: DETAIL }),
+    );
   });
 });
