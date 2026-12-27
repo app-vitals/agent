@@ -181,12 +181,11 @@ export function makeCloneRepo(
     const proc = spawn(["gh", "repo", "clone", repo, dest], {
       // env: process.env is required — Bun.spawn otherwise snapshots env at
       // Bun startup and misses runtime mutations. This clone runs inside
-      // syncConfig()'s tick, right after the bundle env is applied
-      // to process.env, so without this a freshly-synced/rotated GH_TOKEN never
+      // syncConfig()'s tick, right after the bundle env is applied to
+      // process.env, so without this a freshly-synced/rotated GH_TOKEN never
       // reaches `gh`. Mirrors setup.ts's defaultExec and cron-handler.ts,
-      // which document the same gotcha. The repo scope entry's org
-      // names the broker token in the placeholder, over a fresh copy of
-      // process.env.
+      // which document the same gotcha. The repo scope entry's org names the
+      // broker token in the placeholder, over a fresh copy of process.env.
       env: buildRuntimeGhEnv(process.env, ownerOfRepo(repo)),
       stdout: "inherit",
       stderr: "inherit",

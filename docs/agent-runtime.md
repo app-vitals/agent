@@ -90,7 +90,7 @@ never deleted.
 Removing `GH_TOKEN` also clears the credential broker's copy on the same tick.
 Removing an override of a tool cache var puts the runtime default back. Settings
 read only at boot (timeouts, chat service, alert channel, owner) still need a
-restart to change.
+restart to change, and a Slack app that has already started keeps its tokens.
 
 ## Boot order (`boot.ts`)
 
