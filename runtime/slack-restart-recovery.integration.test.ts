@@ -634,6 +634,26 @@ describe("nudging interrupted threads at startup", () => {
     expect(app.client.chat.startStream).not.toHaveBeenCalled();
   });
 
+  test("does not run a redelivery of a recorded channel mention", async () => {
+    const first = fakeRunner(hang);
+    void startProcess(first.run).mention("2.1", "<@UBOT> hello");
+    await until(() => first.calls.length === 1);
+    const runner = fakeRunner(hang);
+    const app = startProcess(runner.run);
+
+    await app.mention("2.1", "<@UBOT> hello");
+    expect(runner.calls).toEqual([]);
+    expect(app.client.chat.startStream).not.toHaveBeenCalled();
+
+    void app.nudge();
+    await until(() => runner.calls.length === 1);
+    await app.mention("2.1", "<@UBOT> hello");
+
+    expect(runner.calls).toHaveLength(1);
+    expect(runner.calls[0]?.sessionKey).toBe("C1:2.1");
+    expect(app.client.chat.startStream).not.toHaveBeenCalled();
+  });
+
   test("keeps records and nudges nothing while stopping", async () => {
     await interrupt(["1.1", "water the plants"]);
     const runner = fakeRunner(() => "done");
