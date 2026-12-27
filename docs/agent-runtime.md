@@ -182,6 +182,16 @@ See `agent-key-files.md` for each module's contract.
    socket, waits up to 30 s for active runs, then stops the MCP proxy and
    credential broker.
 
+Slack messages the agent has accepted are recorded in
+`<workspace>/state/slack-pending.json` until they are answered
+(`slack-restart-recovery.ts`). After a restart, each thread that still has an
+unanswered message gets one system nudge once Slack is connected. The nudge
+tells the agent that a restart may have interrupted the message, so it checks
+what already happened before repeating anything. The file holds message text:
+it is readable by its owner only, and records older than 7 days are dropped.
+Reactions, cron runs, chat service messages and attachment content are not
+recorded, so a restart does not nudge them.
+
 Slack is optional. With no `SLACK_BOT_TOKEN`/`SLACK_APP_TOKEN` the agent runs
 chat-only, and `slack-startup.ts` (`startSlackIfPossible`) starts Bolt exactly
 once whenever a later config sync supplies the credentials. Each config sync

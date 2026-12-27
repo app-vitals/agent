@@ -14,7 +14,8 @@
  *     each tick also (re)starts and refreshes the MCP proxy child
  *  5. reconcileTemplate + reconcileSystemCrons — best-effort, non-fatal
  *  6. Cron sync loop (60s)
- *  7. Slack Bolt Socket Mode app
+ *  7. Slack Bolt Socket Mode app; once it is up, nudge the threads a restart
+ *     interrupted (slack-restart-recovery.ts)
  *  8. Ready
  *
  * Graceful SIGTERM/SIGINT shutdown is registered before Step 3 (Slack can
@@ -175,6 +176,7 @@ import {
 } from "./shutdown.ts";
 import { singleFlight } from "./single-flight.ts";
 import { createSlackApp, hasSlackCredentials } from "./slack.ts";
+import { createSlackPendingStore } from "./slack-restart-recovery.ts";
 import {
   type StartableSlackApp,
   slackClientRef,
@@ -469,6 +471,16 @@ export async function startAgent(
   // either call site is visible to the other via isAppStarted()/slackClientRef.
   let app: ReturnType<typeof createSlackApp> | undefined;
 
+  // Messages not answered yet, so a restart can nudge their threads.
+  const slackPending = createSlackPendingStore({
+    file: join(config.paths.workspace, "state", "slack-pending.json"),
+  });
+  let slackNudge: (() => Promise<void>) | undefined;
+  // A no-op until Slack has started; each record is handed out only once.
+  function nudgeInterruptedSlackThreads() {
+    if (app) void slackNudge?.();
+  }
+
   function buildSlackApp() {
     return createSlackApp(
       (
@@ -498,6 +510,13 @@ export async function startAgent(
       agentTrialExpiryRef,
       agentAccountStatusRef,
       createRunErrorClassifier(),
+      {
+        store: slackPending,
+        isStopping: runGate.isClosed,
+        bindNudge: (nudge) => {
+          slackNudge = nudge;
+        },
+      },
     );
   }
 
@@ -1062,6 +1081,9 @@ export async function startAgent(
       setChildEnvPatHidden(patHiddenFor(patPublished, githubPat.routeState()));
       await syncMcpProxy();
       await syncCredentialBroker();
+      // After the proxy and broker, which a nudged run needs. Covers Slack
+      // starting on this tick.
+      nudgeInterruptedSlackThreads();
       // Only now, with the PAT published and gh/git routing in place, so the
       // first tick never clones before routing is ready.
       if (synced) await syncRepoClones();
@@ -1405,6 +1427,9 @@ export async function startAgent(
         "skipping Slack startup. Offline mode: use the admin chat UI (/admin/chat) to interact.",
     );
   }
+
+  // Covers Slack starting here, with no config sync to do it.
+  nudgeInterruptedSlackThreads();
 
   // ─── Step 8: Ready ────────────────────────────────────────────────────────────
 
