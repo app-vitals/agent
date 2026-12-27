@@ -2,8 +2,9 @@
  * docs/platform-docs.content.test.ts
  *
  * Content-layer tests for the platform halves of the docs split out of the
- * shipwright repo: docs/agent-key-files.md and docs/configuration-agent.md
- * (an index) with its per-topic docs/configuration-agent-*.md files.
+ * shipwright repo: docs/agent-key-files.md (an index plus one file per topic,
+ * docs/agent-key-files-<topic>.md) and docs/configuration-agent.md (an index)
+ * with its per-topic docs/configuration-agent-*.md files.
  * Pure file reads, no I/O boundary beyond the repo checkout.
  *
  * Acceptance criteria covered:
@@ -13,7 +14,9 @@
  *      nor the nonexistent resolve-gh-owner.ts.
  *   3. The configuration docs list each platform var once and no coding-only
  *      var (those stay in the shipwright repo's configuration-agent.md).
- *   4. configuration-agent.md is a short index that links to the per-topic docs
+ *   4. The key-files index links each topic file, and the index and every topic
+ *      file stay under the 200-line docs threshold.
+ *   5. configuration-agent.md is a short index that links to the per-topic docs
  *      and keeps the section anchors; every one of these docs is under 200
  *      lines.
  */
@@ -26,7 +29,19 @@ import { CONFIG_DOC_FILES } from "../scripts/check-config-docs.ts";
 const DOCS_DIR = import.meta.dir;
 const REPO_ROOT = join(DOCS_DIR, "..");
 
-const keyFiles = readFileSync(join(DOCS_DIR, "agent-key-files.md"), "utf-8");
+const KEY_FILES_INDEX = "agent-key-files.md";
+const KEY_FILES_TOPICS = [
+  "agent-key-files-admin.md",
+  "agent-key-files-runtime.md",
+  "agent-key-files-lib.md",
+  "agent-key-files-database.md",
+];
+const keyFileDocs = [KEY_FILES_INDEX, ...KEY_FILES_TOPICS].map((name) => ({
+  name,
+  markdown: readFileSync(join(DOCS_DIR, name), "utf-8"),
+}));
+const keyFilesIndex = keyFileDocs[0]?.markdown ?? "";
+const keyFiles = keyFileDocs.map((doc) => doc.markdown).join("\n");
 const CONFIG_INDEX = "configuration-agent.md";
 
 /** Per-topic docs and the sections each one holds, in the index's order. */
@@ -128,6 +143,20 @@ function mentions(markdown: string, name: string): boolean {
 
 describe("docs/agent-key-files.md", () => {
   const paths = firstColumnCells(keyFiles);
+
+  it("links each topic file from the index", () => {
+    const unlinked = KEY_FILES_TOPICS.filter(
+      (name) => !keyFilesIndex.includes(`](./${name})`),
+    );
+    expect(unlinked).toEqual([]);
+  });
+
+  it("keeps the index and each topic file under 200 lines", () => {
+    const tooLong = keyFileDocs
+      .filter((doc) => doc.markdown.trimEnd().split("\n").length >= 200)
+      .map((doc) => doc.name);
+    expect(tooLong).toEqual([]);
+  });
 
   it("has key-file rows", () => {
     expect(paths.length).toBeGreaterThan(50);
