@@ -1913,6 +1913,59 @@ ${lines}
   );
 
   it(
+    "a signal after the config fetch but before the repo clone step clones nothing",
+    async () => {
+      const events = join(tmpRoot, "events.log");
+      const stubBin = join(tmpRoot, "stub-gh-bin");
+      mkdirSync(stubBin, { recursive: true });
+      const ghStub = join(stubBin, "gh");
+      writeFileSync(
+        ghStub,
+        `#!/bin/sh
+if [ "$1" = "repo" ] && [ "$2" = "clone" ]; then
+  echo clone >> ${JSON.stringify(events)}
+fi
+exit 1
+`,
+      );
+      chmodSync(ghStub, 0o755);
+      // Held open so the first tick is parked in the broker step: the config
+      // fetch has succeeded, the clone step has not run yet.
+      const routes = Promise.withResolvers<void>();
+      const admin = startFakeAdmin({
+        [`GET /agents/${AGENT_ID}/config`]: () =>
+          Response.json({ ...BUNDLE, repos: ["acme/widget"] }),
+        [`GET /agents/${AGENT_ID}/credential-routes`]: async () => {
+          await routes.promise;
+          return Response.json({ routes: [] });
+        },
+      });
+      const b = bootAgent({
+        ...adminEnv(admin),
+        PATH: `${stubBin}:${process.env.PATH ?? ""}`,
+      });
+      try {
+        await waitForRequest(
+          admin,
+          `GET /agents/${AGENT_ID}/credential-routes`,
+        );
+        b.proc.kill("SIGTERM");
+        await b.waitFor("beginning graceful shutdown");
+        routes.resolve();
+
+        expect(await b.exited).toBe(0);
+        expect(b.output()).toContain("[agent] shutdown complete");
+        expect(existsSync(events)).toBe(false);
+      } finally {
+        b.proc.kill("SIGKILL");
+        await b.exited;
+        admin.stop();
+      }
+    },
+    BOOT_TIMEOUT_MS,
+  );
+
+  it(
     "a cron sync in flight at shutdown schedules nothing",
     async () => {
       const crons = Promise.withResolvers<Response>();

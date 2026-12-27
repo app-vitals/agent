@@ -875,8 +875,8 @@ export async function startAgent(
         return false;
       }
 
-      // A tick still in flight at shutdown starts nothing.
-      if (runGate.isClosed()) return;
+      // A tick still in flight at shutdown starts nothing (and clones nothing).
+      if (runGate.isClosed()) return false;
 
       // SLK-1.1: retry Slack startup on every successful tick — a no-op unless
       // credentials are newly complete against live process.env AND Bolt
@@ -1068,6 +1068,8 @@ export async function startAgent(
     }
 
     async function syncRepoClones() {
+      // Shutdown can begin during the proxy/broker steps that run before this.
+      if (runGate.isClosed()) return;
       // RSF-4.1: auto-clone any repo that's newly configured but not yet on
       // disk — reuses computeMissingClones()'s existing skip-if-exists plan
       // (the same planner the manual agent-workspace-pull CLI and hitl.ts
