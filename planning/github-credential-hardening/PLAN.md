@@ -12,6 +12,12 @@ Spec: `PRODUCT-SPEC.md` (spec 1). Priority: medium.
 
 **PAT storage.** `GH_TOKEN` joins the runtime credential record (`admin/src/agent-runtime-credentials.ts`). The runtime reads it from the record, falling back to the bundle during migration, and passes it to the credential broker without placing it in `process.env`. Other readers are updated to use the same source. Agents without brokered git/gh routes keep working as they do today.
 
+**PAT removal.** From 3.2, env writes mirror `GH_TOKEN` into the record, removals included. From 3.3, cleaning up an env copy must not delete the record PAT:
+- PAT connect and the script's env-copy delete step (used by 3.4) write the env store directly, bypassing mirroring. 3.4 does not use the env delete route or editor.
+- A bulk env replace mirrors a `GH_TOKEN` removal only if the env held it, so omitting it for a migrated agent keeps the PAT.
+
+A user removing an existing env copy still removes both. The runtime credential delete route removes a PAT held only in the record.
+
 **No schema change** is expected beyond the accepted record names.
 
 ## Tests
