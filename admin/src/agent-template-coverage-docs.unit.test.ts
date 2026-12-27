@@ -2,7 +2,7 @@
  * admin/src/agent-template-coverage-docs.unit.test.ts
  *
  * Unit test: every `excluded` entry in the template coverage manifest
- * appears in docs/admin-service.md with its reason.
+ * appears in docs/admin-service-templates.md with its reason.
  */
 
 import { describe, expect, it } from "bun:test";
@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { AGENT_TEMPLATE_COVERAGE } from "./agent-template-coverage.ts";
 
 const doc = readFileSync(
-  join(import.meta.dir, "../../docs/admin-service.md"),
+  join(import.meta.dir, "../../docs/admin-service-templates.md"),
   "utf-8",
 );
 
@@ -31,7 +31,7 @@ export function undocumentedExclusions(markdown: string): string[] {
     .map((e) => e.name);
 }
 
-describe("docs/admin-service.md template coverage", () => {
+describe("docs/admin-service-templates.md template coverage", () => {
   it("lists every excluded manifest entry with its reason", () => {
     expect(undocumentedExclusions(doc)).toEqual([]);
   });
