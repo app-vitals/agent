@@ -10,6 +10,7 @@ import {
   buildGitHubAuthDeps,
   createManagedAppsProvider,
   createPatBrokerPublisher,
+  patHiddenFor,
   shouldHidePat,
   syncBrokerPatHiding,
 } from "./github-auth-deps.ts";
@@ -189,6 +190,27 @@ describe("createPatBrokerPublisher", () => {
     ]);
   });
 
+  it("reads the PAT from getPat (the record) instead of the env", () => {
+    const published: unknown[] = [];
+    let pat: string | undefined = "record-pat";
+    const sync = createPatBrokerPublisher({
+      sink: { publish: (i) => published.push(i) },
+      env: { GH_TOKEN: "env-pat" },
+      isAppActive: () => false,
+      getPat: () => pat,
+    });
+    expect(sync()).toBe(true);
+    pat = "record-pat-2";
+    sync();
+    pat = undefined;
+    expect(sync()).toBe(false);
+    expect(published).toEqual([
+      { defaultToken: "record-pat" },
+      { defaultToken: "record-pat-2" },
+      { clearDefault: true },
+    ]);
+  });
+
   it("leaves an App agent's tokens alone", () => {
     const { published, state, sync } = setup("unit-pat");
     state.appActive = true;
@@ -209,21 +231,27 @@ describe("shouldHidePat", () => {
     expect(shouldHidePat(base)).toBe(true);
   });
 
-  it("keeps the real PAT while a gh route is not served yet", () => {
-    // Broker down or socket not ready: gh would call GitHub with the placeholder.
-    expect(shouldHidePat({ ...base, ghRouted: false })).toBe(false);
+  it("keeps the PAT hidden while a gh route is not served yet", () => {
+    // Broker down or socket not ready: gh fails rather than see the PAT.
+    expect(shouldHidePat({ ...base, ghRouted: false })).toBe(true);
   });
 
-  it("hides the PAT for a git-only agent once git is rewritten to the broker", () => {
+  it("hides the PAT for a git-only agent, served or not", () => {
+    const gitOnly = { ...base, ghRouteEnabled: false, ghRouted: false };
+    expect(shouldHidePat(gitOnly)).toBe(true);
     expect(
-      shouldHidePat({ ...base, ghRouteEnabled: false, ghRouted: false }),
+      shouldHidePat({ ...gitOnly, gitRouted: false, gitRouteEnabled: true }),
     ).toBe(true);
+  });
+
+  it("passes the PAT through for an agent with no gh or git route", () => {
     expect(
       shouldHidePat({
         ...base,
         ghRouteEnabled: false,
         ghRouted: false,
         gitRouted: false,
+        gitRouteEnabled: false,
       }),
     ).toBe(false);
   });
@@ -233,9 +261,19 @@ describe("shouldHidePat", () => {
   });
 });
 
+describe("patHiddenFor", () => {
+  it("hides a held PAT unless the agent is known to have no route", () => {
+    expect(patHiddenFor(true, "unknown")).toBe(true);
+    expect(patHiddenFor(true, "routed")).toBe(true);
+    expect(patHiddenFor(true, "unrouted")).toBe(false);
+    expect(patHiddenFor(false, "routed")).toBe(false);
+  });
+});
+
 describe("syncBrokerPatHiding", () => {
   function setup() {
     const hidden: boolean[] = [];
+    const routeStates: string[] = [];
     const errors: unknown[] = [];
     const ghCalls: (string | null)[] = [];
     const state = {
@@ -265,26 +303,44 @@ describe("syncBrokerPatHiding", () => {
         isPatPublished: () => state.patPublished,
         setPatHidden: (h) => hidden.push(h),
         onError: (err) => errors.push(err),
+        setRouteState: (s) => routeStates.push(s),
       });
-    return { hidden, errors, ghCalls, state, tick };
+    return { hidden, routeStates, errors, ghCalls, state, tick };
   }
 
-  it("hides the PAT after a served tick and unhides it when refresh throws", async () => {
-    const { hidden, errors, state, tick } = setup();
+  it("hides the PAT after a served tick and keeps it hidden when refresh throws", async () => {
+    const { hidden, routeStates, errors, state, tick } = setup();
     await tick();
     expect(hidden).toEqual([true]);
     state.fail = true;
     await tick();
-    expect(hidden.at(-1)).toBe(false);
+    expect(hidden).toEqual([true]);
+    expect(routeStates).toEqual(["routed"]);
     expect(errors).toHaveLength(1);
   });
 
-  it("decides from the served gh routing, not just the enabled route", async () => {
+  it("keeps the PAT hidden while an enabled gh route is not served", async () => {
     const { hidden, ghCalls, state, tick } = setup();
-    state.plan = { ghRouteEnabled: true, ghRouteName: null, gitRouteName: "g" };
+    state.plan = {
+      ghRouteEnabled: true,
+      ghRouteName: null,
+      gitRouteName: null,
+    };
     await tick();
     expect(ghCalls).toEqual([null]);
+    expect(hidden).toEqual([true]);
+  });
+
+  it("reports an agent with no gh or git route as unrouted", async () => {
+    const { hidden, routeStates, state, tick } = setup();
+    state.plan = {
+      ghRouteEnabled: false,
+      ghRouteName: null,
+      gitRouteName: null,
+    };
+    await tick();
     expect(hidden).toEqual([false]);
+    expect(routeStates).toEqual(["unrouted"]);
   });
 
   it("uses git routing for an agent with no gh route", async () => {
@@ -305,11 +361,12 @@ describe("syncBrokerPatHiding", () => {
   });
 
   it("keeps the current hiding when the broker's answer is unknown", async () => {
-    const { hidden, ghCalls, state, tick } = setup();
+    const { hidden, routeStates, ghCalls, state, tick } = setup();
     await tick();
     state.plan = null;
     await tick();
     expect(hidden).toEqual([true]);
+    expect(routeStates).toEqual(["routed"]);
     expect(ghCalls).toHaveLength(1);
   });
 

@@ -245,17 +245,35 @@ import a specialty module; only `index.ts` wires one in.
   memory through the sink `buildGitHubAuthDeps()` is given, and a PAT
   (`GH_TOKEN`) is published the same way when no App is configured. Neither
   `git` nor `gh` has a credential helper or token file.
+- The PAT comes from one holder, `GitHubPatHolder` in `github-pat.ts`: the
+  runtime credential record's `GH_TOKEN` first, else the env's `GH_TOKEN`
+  (the env bundle copy, kept as the fallback while agents migrate, or a value
+  the deployment sets itself). `withRuntimeCredentials()` leaves a record
+  `GH_TOKEN`, and the bundle copy it replaces, out of the env applied to
+  `process.env`; the holder takes any older env copy out of `process.env`
+  too and puts it back (it is the PAT again) once the record has none. Only
+  for an agent known to have no brokered gh or git route does a record PAT go
+  into `process.env`, as a bundle PAT always has.
 - For a PAT agent (no App active), `createPatBrokerPublisher()` in
-  `github-auth-deps.ts` hands the PAT to the broker as its default token, on
-  change only, and clears it when the PAT goes away or an App takes over. Each config-sync tick the publisher runs after the env sync;
-  once the broker sync confirms it serves the session's routes,
-  `setChildEnvPatHidden()` (decided by `shouldHidePat()`) makes
-  `buildChildEnv()` (`lib/child-env.ts`) replace `GH_TOKEN` in model child
-  processes with the broker placeholder. With a gh route that means `gh` is
-  routed through the socket; with no gh route, git's broker rewrite is in
-  place (direct `gh` then fails until the gh group is on). Until then, or
-  when the broker fails, sessions keep the real PAT. The runtime keeps its
-  own copy in env.
+  `github-auth-deps.ts` hands the holder's PAT to the broker as its default
+  token, on change only (constant-time compare), and clears it when the PAT
+  goes away or an App takes over. Each config-sync tick the publisher runs
+  after the env sync. While the broker holds the PAT,
+  `setChildEnvPatHidden()` (decided by `patHiddenFor()` and
+  `shouldHidePat()`) makes `buildChildEnv()` (`lib/child-env.ts`) set
+  `GH_TOKEN` in model sessions and cron preChecks to the broker placeholder,
+  also when the runtime's env holds no `GH_TOKEN`, unless the agent is known
+  to have no gh or git route. The route state starts unknown and only a
+  successful route lookup changes it (`listEnabledCredentialRoutesOrNull()`:
+  a failed lookup is unknown, never "no routes". "No routes" is a successful
+  empty list, a 404 or the admin's own "Credential routes are not configured"
+  503; any other 503 is a failed lookup); an unknown state, a broker
+  error or a route the broker does not serve yet keeps the PAT hidden, so
+  sessions' `gh` and git fail during a broker outage instead of seeing the
+  PAT. The runtime's own `gh` calls (`buildRuntimeGhEnv()`: repo clone, gh
+  helpers) use the holder's PAT while gh is not routed, and the repo access
+  probe reads it too. The repo auto-clone runs after the PAT publish and the
+  broker sync, so the first tick never clones before routing is in place.
 - `sync-config-clone.ts` clones repos that appear in the config, using
   `gh repo clone` through an async spawn so health probes are not blocked.
 - `worktree-reaper.ts` force-removes `worktrees/<repo>-<branch>` directories

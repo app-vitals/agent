@@ -41,6 +41,15 @@ describe("toCredentialRouteItem: git and gh availability", () => {
       expect(item.available).toBe(true);
     });
 
+    it(`${name}: available for a PAT held in the runtime credential record`, () => {
+      const item = toCredentialRouteItem(view(name), {
+        envKeys: new Set(),
+        runtimeCredentialNames: new Set(["GH_TOKEN"]),
+        hasGithubApp: false,
+      });
+      expect(item.available).toBe(true);
+    });
+
     it(`${name}: missing with neither an App nor a PAT`, () => {
       const item = toCredentialRouteItem(view(name), {
         envKeys: new Set(["OTHER"]),

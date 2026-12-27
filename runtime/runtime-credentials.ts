@@ -15,6 +15,12 @@
  * (SHIPWRIGHT_AGENT_TOOLS_API_KEY), which lib/child-env.ts maps to the
  * model's SHIPWRIGHT_AGENT_API_KEY.
  *
+ * The agent's GitHub PAT (GH_TOKEN) is the exception: the record value comes
+ * first, the bundle copy is the fallback while agents migrate, and a record
+ * value never reaches process.env this way. withRuntimeCredentials leaves it
+ * (and the bundle copy it replaces) out of the env, and github-pat.ts holds it
+ * for its readers.
+ *
  * Log lines carry a status code at most, never a value.
  */
 
@@ -22,13 +28,25 @@ import {
   RECORD_ONLY_CREDENTIAL_NAMES,
   withoutRecordOnlyCredentials,
 } from "@app-vitals/agent-lib/credential-source";
+import { GITHUB_PAT_NAME } from "./github-pat.ts";
 
 export type RuntimeCredentialValues = Record<string, string>;
 
 /**
+ * Record names whose value is held outside process.env (github-pat.ts). When
+ * the record has a value, neither it nor the bundle copy goes into the env;
+ * without one, the bundle copy is kept as the fallback.
+ */
+const RECORD_CREDENTIALS_HELD_OUTSIDE_ENV: readonly string[] = [
+  GITHUB_PAT_NAME,
+];
+
+/**
  * The env a reader should use: the bundle env minus the record-only names,
  * with every non-empty record value laid over it. A bundle value under a
- * record-only name is ignored. Pure.
+ * record-only name is ignored. A name held outside the env
+ * (RECORD_CREDENTIALS_HELD_OUTSIDE_ENV) is left out when the record has a
+ * value for it. Pure.
  */
 export function withRuntimeCredentials(
   bundleEnv: Readonly<Record<string, string>>,
@@ -36,7 +54,9 @@ export function withRuntimeCredentials(
 ): Record<string, string> {
   const out = withoutRecordOnlyCredentials(bundleEnv);
   for (const [name, value] of Object.entries(record)) {
-    if (typeof value === "string" && value !== "") out[name] = value;
+    if (typeof value !== "string" || value === "") continue;
+    if (RECORD_CREDENTIALS_HELD_OUTSIDE_ENV.includes(name)) delete out[name];
+    else out[name] = value;
   }
   return out;
 }

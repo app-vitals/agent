@@ -1,9 +1,20 @@
 // A PAT agent's token reaches the broker as the default token of its token
 // store (no per-owner tokens). gh (the socket), git (the loopback route) and a
 // signed push are all served with that PAT for every repo it covers, with no
-// org selection or override, against fake upstreams.
+// org selection or override, against fake upstreams. The PAT may come from the
+// runtime credential record (held outside the env by GitHubPatHolder) or the
+// env bundle; sessions get the placeholder unless the agent is known to have
+// no brokered gh or git route, also when the broker fails.
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import {
+  BROKER_PLACEHOLDER_TOKEN,
+  buildChildEnv,
+  buildRuntimeGhEnv,
+  setChildEnvGhRouting,
+  setChildEnvPatHidden,
+  setRuntimeGhPat,
+} from "@app-vitals/agent-lib/child-env";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -22,6 +33,14 @@ import {
 } from "./credential-broker-gh-socket.ts";
 import { gitBasicAuth } from "./credential-broker-git.ts";
 import type { SignedPushRunner } from "./credential-broker-signed-push.ts";
+import {
+  type BrokerRoutePlan,
+  createPatBrokerPublisher,
+  patHiddenFor,
+  syncBrokerPatHiding,
+} from "./github-auth-deps.ts";
+import { GitHubPatHolder } from "./github-pat.ts";
+import { makeCloneRepo } from "./sync-config-clone.ts";
 
 const PAT = "it-fake-pat-only-token-4d2b";
 
@@ -170,5 +189,219 @@ describe("a PAT-only token store", () => {
     expect(gh.requests.length).toBeGreaterThan(0);
     expect(gh.requests.every((q) => q.auth === `Bearer ${PAT}`)).toBe(true);
     expect(JSON.stringify(r)).not.toContain(PAT);
+  });
+});
+
+const RECORD_PAT = "it-fake-record-pat-91c3";
+const RECORD_PAT_2 = "it-fake-record-pat-rotated-55e0";
+const BUNDLE_PAT = "it-fake-bundle-pat-a7d4";
+
+/**
+ * The runtime's PAT path as boot.ts wires it, against a real token store and
+ * broker: the holder, the publisher, the per-tick hiding and the broker sync.
+ */
+function patRuntime(initialEnv: Record<string, string | undefined> = {}) {
+  const env: Record<string, string | undefined> = { ...initialEnv };
+  const holder = new GitHubPatHolder({ processEnv: env });
+  const store = new AppTokenStore();
+  const publish = createPatBrokerPublisher({
+    sink: { publish: (u) => store.apply(u) },
+    env,
+    isAppActive: () => false,
+    getPat: () => holder.pat(),
+  });
+  setRuntimeGhPat(() => holder.pat());
+  let published = false;
+  const state: { plan: BrokerRoutePlan | null; fail: boolean } = {
+    plan: null,
+    fail: false,
+  };
+  /** One config-sync tick: env apply, publish, then broker sync. */
+  const tick = async (
+    bundleEnv: Record<string, string>,
+    record: Record<string, string>,
+  ) => {
+    holder.applyEnv(record, () => Object.assign(env, bundleEnv));
+    published = publish();
+    setChildEnvPatHidden(patHiddenFor(published, holder.routeState()));
+    await syncBrokerPatHiding({
+      refresh: async () => {
+        if (state.fail) throw new Error("broker down");
+        return state.plan;
+      },
+      applyGhRouting: () => false,
+      applyGitRouting: (name) => name !== null,
+      isPatPublished: () => published,
+      setPatHidden: setChildEnvPatHidden,
+      onError: () => {},
+      setRouteState: (s) => holder.setRouteState(s),
+    });
+  };
+  const sessionEnv = () => buildChildEnv({ ...env });
+  return { env, holder, store, state, tick, sessionEnv };
+}
+
+/** The env the runtime's own repo clone hands `gh`, captured from the spawn. */
+async function cloneEnv(): Promise<Record<string, string | undefined>> {
+  let captured: Record<string, string | undefined> = {};
+  const spawn = ((_cmd: string[], opts: { env: Record<string, string> }) => {
+    captured = opts.env;
+    return { exited: Promise.resolve(0) };
+  }) as unknown as typeof Bun.spawn;
+  await makeCloneRepo(spawn)("acme/app", join(root, "dest"));
+  return captured;
+}
+
+const gitOnlyPlan: BrokerRoutePlan = {
+  ghRouteEnabled: false,
+  ghRouteName: null,
+  gitRouteName: "git",
+};
+const noRoutePlan: BrokerRoutePlan = {
+  ghRouteEnabled: false,
+  ghRouteName: null,
+  gitRouteName: null,
+};
+
+describe("a PAT from the runtime credential record", () => {
+  afterEach(() => {
+    setChildEnvGhRouting(null);
+    setChildEnvPatHidden(false);
+    setRuntimeGhPat(null);
+  });
+
+  test("serves gh over the socket, and the runtime clone works whether or not gh is routed", async () => {
+    const rt = patRuntime();
+    rt.state.plan = gitOnlyPlan;
+    await rt.tick({}, { GH_TOKEN: RECORD_PAT });
+    // gh not routed: the runtime's own clone carries the PAT itself.
+    expect((await cloneEnv()).GH_TOKEN).toBe(RECORD_PAT);
+
+    const sockPath = join(root, "run", "gh.sock");
+    socket = serveGhSocket({
+      path: sockPath,
+      credentials: appTokenGhCredentialSource(rt.store),
+      resolveUpstream: () => `http://127.0.0.1:${upstream.port}`,
+      write: () => {},
+    });
+    const res = await fetch("http://api.github.com/repos/acme/app/issues", {
+      unix: sockPath,
+      headers: { authorization: "token broker-managed" },
+    } as RequestInit);
+    expect(res.status).toBe(200);
+    expect(seen.map((x) => x.auth)).toEqual([`token ${RECORD_PAT}`]);
+
+    // gh routed: the clone goes through the socket with the placeholder.
+    setChildEnvGhRouting({ configDir: join(root, "gh-config") });
+    const routed = await cloneEnv();
+    expect(routed.GH_TOKEN).toBe(`${BROKER_PLACEHOLDER_TOKEN}:acme`);
+    expect(JSON.stringify(routed)).not.toContain(RECORD_PAT);
+  });
+
+  test("a routed bundle-only agent keeps the bundle PAT in the env and the placeholder in sessions", async () => {
+    const rt = patRuntime();
+    rt.state.plan = gitOnlyPlan;
+    await rt.tick({ GH_TOKEN: BUNDLE_PAT }, {});
+    expect(rt.env.GH_TOKEN).toBe(BUNDLE_PAT);
+    expect(rt.sessionEnv().GH_TOKEN).toBe(BROKER_PLACEHOLDER_TOKEN);
+    expect(rt.store.tokenFor(null)).toBe(BUNDLE_PAT);
+    expect((await cloneEnv()).GH_TOKEN).toBe(BUNDLE_PAT);
+  });
+
+  test("reaches the broker, which serves git with it, while the env and sessions never hold it", async () => {
+    const rt = patRuntime({ GH_TOKEN: BUNDLE_PAT });
+    rt.state.plan = gitOnlyPlan;
+    await rt.tick({ GH_TOKEN: BUNDLE_PAT }, { GH_TOKEN: RECORD_PAT });
+    expect("GH_TOKEN" in rt.env).toBe(false);
+    expect(rt.sessionEnv().GH_TOKEN).toBe(BROKER_PLACEHOLDER_TOKEN);
+    broker = serveCredentialBroker({
+      routes: () => [gitRoute()],
+      appTokens: rt.store,
+      port: 0,
+      write: () => {},
+    });
+    const res = await fetch(
+      `http://127.0.0.1:${broker.port}/git/acme/app.git/info/refs?service=git-upload-pack`,
+    );
+    expect(res.status).toBe(200);
+    expect(seen.map((x) => x.auth)).toEqual([gitBasicAuth(RECORD_PAT)]);
+  });
+
+  test("a rotated record PAT replaces the broker's token; a removed one falls back to the bundle", async () => {
+    const rt = patRuntime();
+    rt.state.plan = gitOnlyPlan;
+    await rt.tick({ GH_TOKEN: BUNDLE_PAT }, { GH_TOKEN: RECORD_PAT });
+    expect(rt.store.tokenFor(null)).toBe(RECORD_PAT);
+    await rt.tick({ GH_TOKEN: BUNDLE_PAT }, { GH_TOKEN: RECORD_PAT_2 });
+    expect(rt.store.tokenFor(null)).toBe(RECORD_PAT_2);
+    await rt.tick({ GH_TOKEN: BUNDLE_PAT }, {});
+    expect(rt.store.tokenFor(null)).toBe(BUNDLE_PAT);
+    expect(rt.env.GH_TOKEN).toBe(BUNDLE_PAT);
+    // Still routed: sessions keep the placeholder over the bundle copy.
+    expect(rt.sessionEnv().GH_TOKEN).toBe(BROKER_PLACEHOLDER_TOKEN);
+  });
+
+  test("is cleared from the broker when neither source has a PAT", async () => {
+    const rt = patRuntime();
+    rt.state.plan = gitOnlyPlan;
+    await rt.tick({}, { GH_TOKEN: RECORD_PAT });
+    await rt.tick({}, {});
+    expect(rt.store.tokenFor(null)).toBeNull();
+    expect(rt.sessionEnv().GH_TOKEN).toBeUndefined();
+  });
+
+  test("broker errors and an unknown route state never put it into a session env", async () => {
+    const rt = patRuntime();
+    // Boot: the broker's answer is unknown.
+    rt.state.plan = null;
+    await rt.tick({}, { GH_TOKEN: RECORD_PAT });
+    expect(rt.sessionEnv().GH_TOKEN).toBe(BROKER_PLACEHOLDER_TOKEN);
+    expect(JSON.stringify(rt.sessionEnv())).not.toContain(RECORD_PAT);
+    // A served tick, then the broker fails.
+    rt.state.plan = gitOnlyPlan;
+    await rt.tick({}, { GH_TOKEN: RECORD_PAT });
+    rt.state.fail = true;
+    await rt.tick({}, { GH_TOKEN: RECORD_PAT });
+    expect(rt.sessionEnv().GH_TOKEN).toBe(BROKER_PLACEHOLDER_TOKEN);
+    expect("GH_TOKEN" in rt.env).toBe(false);
+    // The runtime's own gh still authenticates (gh is not routed here).
+    expect(buildRuntimeGhEnv({ ...rt.env }, "acme").GH_TOKEN).toBe(RECORD_PAT);
+  });
+
+  test("a bundle PAT is hidden on broker error too, rather than restored", async () => {
+    const rt = patRuntime();
+    rt.state.fail = true;
+    await rt.tick({ GH_TOKEN: BUNDLE_PAT }, {});
+    expect(rt.env.GH_TOKEN).toBe(BUNDLE_PAT);
+    expect(rt.sessionEnv().GH_TOKEN).toBe(BROKER_PLACEHOLDER_TOKEN);
+  });
+
+  test("an agent known to have no gh or git route keeps today's behaviour, also after a recovered outage", async () => {
+    const rt = patRuntime();
+    rt.state.fail = true;
+    await rt.tick({}, { GH_TOKEN: RECORD_PAT });
+    expect(rt.sessionEnv().GH_TOKEN).toBe(BROKER_PLACEHOLDER_TOKEN);
+    // The broker recovers and answers: nothing from the outage sticks.
+    rt.state.fail = false;
+    rt.state.plan = noRoutePlan;
+    await rt.tick({}, { GH_TOKEN: RECORD_PAT });
+    expect(rt.env.GH_TOKEN).toBe(RECORD_PAT);
+    expect(rt.sessionEnv().GH_TOKEN).toBe(RECORD_PAT);
+    // A later failed lookup keeps the last known answer.
+    rt.state.plan = null;
+    await rt.tick({}, { GH_TOKEN: RECORD_PAT });
+    expect(rt.sessionEnv().GH_TOKEN).toBe(RECORD_PAT);
+  });
+
+  test("a deployment GH_TOKEN keeps working for an unrouted agent and comes back after a record PAT is removed", async () => {
+    const rt = patRuntime({ GH_TOKEN: "it-fake-deploy-pat-3b18" });
+    rt.state.plan = noRoutePlan;
+    await rt.tick({}, {});
+    expect(rt.sessionEnv().GH_TOKEN).toBe("it-fake-deploy-pat-3b18");
+    await rt.tick({}, { GH_TOKEN: RECORD_PAT });
+    expect(rt.sessionEnv().GH_TOKEN).toBe(RECORD_PAT);
+    await rt.tick({}, {});
+    expect(rt.env.GH_TOKEN).toBe("it-fake-deploy-pat-3b18");
+    expect(rt.store.tokenFor(null)).toBe("it-fake-deploy-pat-3b18");
   });
 });

@@ -209,6 +209,23 @@ describe("createRepoAccessTokenFor", () => {
     expect(await createRepoAccessTokenFor(() => null, {})("x")).toBeNull();
   });
 
+  test("reads the PAT from getPat (the record) over the env", async () => {
+    expect(
+      await createRepoAccessTokenFor(
+        () => null,
+        { GH_TOKEN: "env-pat" },
+        () => "record-pat",
+      )("x"),
+    ).toBe("record-pat");
+    expect(
+      await createRepoAccessTokenFor(
+        () => null,
+        { GH_TOKEN: "env-pat" },
+        () => undefined,
+      )("x"),
+    ).toBeNull();
+  });
+
   test("skips a shadowed installation for the owner and uses the winning one", async () => {
     const multi = {
       getState: () => ({

@@ -376,3 +376,54 @@ describe("GithubProvisioningService.startAppAutoConnect workflows setting", () =
     expect(JSON.stringify(logged)).not.toContain("secret-detail-xyz");
   });
 });
+
+describe("GithubProvisioningService.startPatConnect", () => {
+  function patService(withRecord: boolean) {
+    const patchCalls: Array<Record<string, string>> = [];
+    const recordCalls: Array<Record<string, string>> = [];
+    const service = new GithubProvisioningService({
+      githubAppClient: {} as never,
+      agentService: { getDetail: async () => ({ id: AGENT_ID }) } as never,
+      agentEnvService: {
+        patch: async (_id: string, env: Record<string, string>) => {
+          patchCalls.push(env);
+        },
+      } as never,
+      ...(withRecord
+        ? {
+            agentRuntimeCredentialService: {
+              set: async (_id: string, values: Record<string, string>) => {
+                recordCalls.push(values);
+                return [];
+              },
+              delete: async () => 0,
+            },
+          }
+        : {}),
+      agentGitHubAppService: {} as never,
+      agentCronJobService: {} as never,
+      sessionSecret: SESSION_SECRET,
+      appBaseUrl: "https://example.com",
+      secretEnvVars: new Set(),
+    });
+    return { service, patchCalls, recordCalls };
+  }
+
+  it("writes the PAT to the bundle and mirrors it into the record", async () => {
+    const { service, patchCalls, recordCalls } = patService(true);
+    expect((await service.startPatConnect(AGENT_ID, "pat-fake-1")).ok).toBe(
+      true,
+    );
+    expect(patchCalls).toEqual([{ GH_TOKEN: "pat-fake-1" }]);
+    // A record copy written earlier must not shadow the new bundle value.
+    expect(recordCalls).toEqual([{ GH_TOKEN: "pat-fake-1" }]);
+  });
+
+  it("writes the bundle only without a record service", async () => {
+    const { service, patchCalls } = patService(false);
+    expect((await service.startPatConnect(AGENT_ID, "pat-fake-1")).ok).toBe(
+      true,
+    );
+    expect(patchCalls).toEqual([{ GH_TOKEN: "pat-fake-1" }]);
+  });
+});

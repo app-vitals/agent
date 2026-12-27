@@ -12,6 +12,7 @@ import {
   setChildEnvBrokerRouting,
   setChildEnvGhRouting,
   setChildEnvPatHidden,
+  setRuntimeGhPat,
 } from "./child-env.ts";
 import { SECRET_ENV_VARS } from "./secret-env-vars.ts";
 
@@ -281,6 +282,33 @@ describe("gh routing", () => {
     });
   });
 
+  test("buildRuntimeGhEnv: unrouted uses the PAT held outside the env", () => {
+    setRuntimeGhPat(() => "held-pat");
+    try {
+      expect(buildRuntimeGhEnv({ PATH: "/bin" }, "Acme").GH_TOKEN).toBe(
+        "held-pat",
+      );
+      // The held PAT wins over a stale env copy.
+      expect(
+        buildRuntimeGhEnv({ PATH: "/bin", GH_TOKEN: "old" }, "Acme").GH_TOKEN,
+      ).toBe("held-pat");
+    } finally {
+      setRuntimeGhPat(null);
+    }
+  });
+
+  test("buildRuntimeGhEnv: routed ignores the held PAT", () => {
+    setRuntimeGhPat(() => "held-pat");
+    setChildEnvGhRouting({ configDir: "/c" });
+    try {
+      expect(buildRuntimeGhEnv({ PATH: "/bin" }, "Acme").GH_TOKEN).toBe(
+        "broker-managed:acme",
+      );
+    } finally {
+      setRuntimeGhPat(null);
+    }
+  });
+
   test("buildRuntimeGhEnv: routed names the org in the placeholder, never process.env", () => {
     setChildEnvGhRouting({ configDir: "/c" });
     const out = buildRuntimeGhEnv(env, "Acme");
@@ -322,9 +350,24 @@ describe("routed PAT agent", () => {
     expect(out.GH_CONFIG_DIR).toBe("/data/gh-config");
   });
 
-  test("adds no GH_TOKEN when the runtime has none", () => {
+  test("sets the placeholder when the PAT is held outside the runtime's env", () => {
     setChildEnvPatHidden(true);
-    expect(buildChildEnv({ PATH: "/bin" }).GH_TOKEN).toBeUndefined();
+    expect(buildChildEnv({ PATH: "/bin" }).GH_TOKEN).toBe(
+      BROKER_PLACEHOLDER_TOKEN,
+    );
+  });
+
+  test("a child env never reads the PAT held outside the runtime's env", () => {
+    setRuntimeGhPat(() => "held-pat");
+    try {
+      expect(buildChildEnv({ PATH: "/bin" }).GH_TOKEN).toBeUndefined();
+      setChildEnvPatHidden(true);
+      expect(JSON.stringify(buildChildEnv({ PATH: "/bin" }))).not.toContain(
+        "held-pat",
+      );
+    } finally {
+      setRuntimeGhPat(null);
+    }
   });
 
   test("an unhidden PAT is passed through as before", () => {

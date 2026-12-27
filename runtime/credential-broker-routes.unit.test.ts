@@ -5,6 +5,7 @@ import {
   fetchEnabledHttpCredentialRoutes,
   hasEnabledCredentialRoutes,
   listEnabledCredentialRoutes,
+  listEnabledCredentialRoutesOrNull,
   type ResolvedCredentialRoute,
   refreshChildEnvRouting,
   toBrokerRoutes,
@@ -258,6 +259,66 @@ describe("listEnabledCredentialRoutes", () => {
         fetch: f.fn,
       }),
     ).toEqual([{ name: "git", kind: "git" }]);
+  });
+});
+
+describe("listEnabledCredentialRoutesOrNull", () => {
+  const base = { apiUrl: "http://admin.test", agentId: "a1", apiKey: KEY };
+
+  it("lists enabled routes by name and kind", async () => {
+    const f = fakeFetch(() =>
+      Response.json({ routes: [{ name: "g", kind: "gh", enabled: true }] }),
+    );
+    expect(
+      await listEnabledCredentialRoutesOrNull({ ...base, fetch: f.fn }),
+    ).toEqual([{ name: "g", kind: "gh" }]);
+  });
+
+  it("is empty when the admin has no routes (404) or says none are configured (503)", async () => {
+    for (const respond of [
+      () => new Response("", { status: 404 }),
+      () =>
+        Response.json(
+          { error: "Credential routes are not configured" },
+          { status: 503 },
+        ),
+    ]) {
+      const f = fakeFetch(respond);
+      expect(
+        await listEnabledCredentialRoutesOrNull({ ...base, fetch: f.fn }),
+      ).toEqual([]);
+    }
+  });
+
+  it("is null on a 503 that is not the admin's not-configured answer", async () => {
+    for (const respond of [
+      () => new Response("", { status: 503 }),
+      () => new Response("<html>unavailable</html>", { status: 503 }),
+      () => Response.json({ error: "Service Unavailable" }, { status: 503 }),
+    ]) {
+      const f = fakeFetch(respond);
+      expect(
+        await listEnabledCredentialRoutesOrNull({ ...base, fetch: f.fn }),
+      ).toBeNull();
+    }
+  });
+
+  it("is null on a failed lookup, unlike listEnabledCredentialRoutes", async () => {
+    const failing = [
+      fakeFetch(() => new Response("", { status: 500 })),
+      fakeFetch(() => {
+        throw new Error("unreachable");
+      }),
+      fakeFetch(() => Response.json({ nope: true })),
+    ];
+    for (const f of failing) {
+      expect(
+        await listEnabledCredentialRoutesOrNull({ ...base, fetch: f.fn }),
+      ).toBeNull();
+      expect(
+        await listEnabledCredentialRoutes({ ...base, fetch: f.fn }),
+      ).toEqual([]);
+    }
   });
 });
 

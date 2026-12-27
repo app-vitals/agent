@@ -68,6 +68,24 @@ describe("createIgnoredBundleCredentialWarner", () => {
 });
 
 describe("withRuntimeCredentials", () => {
+  it("keeps a record GH_TOKEN and the bundle copy it replaces out of the env", () => {
+    expect(
+      withRuntimeCredentials(
+        { GH_TOKEN: "bundle-pat", OTHER: "o" },
+        { GH_TOKEN: "record-pat" },
+      ),
+    ).toEqual({ OTHER: "o" });
+  });
+
+  it("keeps the bundle GH_TOKEN as the fallback without a record value", () => {
+    expect(withRuntimeCredentials({ GH_TOKEN: "bundle-pat" }, {})).toEqual({
+      GH_TOKEN: "bundle-pat",
+    });
+    expect(
+      withRuntimeCredentials({ GH_TOKEN: "bundle-pat" }, { GH_TOKEN: "" }),
+    ).toEqual({ GH_TOKEN: "bundle-pat" });
+  });
+
   it("uses the record value and ignores a bundle value under a record name", () => {
     expect(
       withRuntimeCredentials(

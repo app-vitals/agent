@@ -252,6 +252,34 @@ describeOrSkip("deleteAgentFully (integration)", () => {
     expect(await countFixtureRows(prisma, agentId)).toEqual(ALL_ONE);
   });
 
+  it("lists a PAT held only in the runtime credential record as a manual step", async () => {
+    const agentId = await createAgent(prisma);
+    const otherAgentId = await createAgent(prisma, "Other Agent");
+    // No AgentEnv row: the PAT lives in the record only.
+    await prisma.agentRuntimeCredential.create({
+      data: { agentId, name: "GH_TOKEN", valueEncrypted: "encrypted-value" },
+    });
+    // Another agent's record row must not reach this agent's checklist.
+    await prisma.agentRuntimeCredential.create({
+      data: {
+        agentId: otherAgentId,
+        name: "OTHER_AGENT_SECRET",
+        valueEncrypted: "encrypted-value",
+      },
+    });
+
+    const result = await deleteAgentFully(agentId, makeSucceedingDeps(prisma));
+
+    expect(result.agentDeleted).toBe(true);
+    const keys = result.manualStepsRequired.map((s) => s.key);
+    expect(keys).toContain("GH_TOKEN");
+    expect(keys).not.toContain("OTHER_AGENT_SECRET");
+    // The record row went with the Agent row, so it was read beforehand.
+    expect(
+      await prisma.agentRuntimeCredential.count({ where: { agentId } }),
+    ).toBe(0);
+  });
+
   it("cascades AgentCronRun via its parent AgentCronJob on success, but leaves it intact on failure", async () => {
     // Targeted check on the trickiest FK path — the two-hop
     // Agent -> AgentCronJob -> AgentCronRun cascade — in isolation from the
