@@ -11,6 +11,7 @@ import {
   BROKER_PLACEHOLDER_TOKEN,
   buildChildEnv,
   buildRuntimeGhEnv,
+  setChildEnvGhRouting,
   setChildEnvPatHidden,
   setRuntimeGhPat,
 } from "@app-vitals/agent-lib/child-env";
@@ -39,6 +40,7 @@ import {
   syncBrokerPatHiding,
 } from "./github-auth-deps.ts";
 import { GitHubPatHolder } from "./github-pat.ts";
+import { makeCloneRepo } from "./sync-config-clone.ts";
 
 const PAT = "it-fake-pat-only-token-4d2b";
 
@@ -239,6 +241,17 @@ function patRuntime(initialEnv: Record<string, string | undefined> = {}) {
   return { env, holder, store, state, tick, sessionEnv };
 }
 
+/** The env the runtime's own repo clone hands `gh`, captured from the spawn. */
+async function cloneEnv(): Promise<Record<string, string | undefined>> {
+  let captured: Record<string, string | undefined> = {};
+  const spawn = ((_cmd: string[], opts: { env: Record<string, string> }) => {
+    captured = opts.env;
+    return { exited: Promise.resolve(0) };
+  }) as unknown as typeof Bun.spawn;
+  await makeCloneRepo(spawn)("acme/app", join(root, "dest"));
+  return captured;
+}
+
 const gitOnlyPlan: BrokerRoutePlan = {
   ghRouteEnabled: false,
   ghRouteName: null,
@@ -252,8 +265,47 @@ const noRoutePlan: BrokerRoutePlan = {
 
 describe("a PAT from the runtime credential record", () => {
   afterEach(() => {
+    setChildEnvGhRouting(null);
     setChildEnvPatHidden(false);
     setRuntimeGhPat(null);
+  });
+
+  test("serves gh over the socket, and the runtime clone works whether or not gh is routed", async () => {
+    const rt = patRuntime();
+    rt.state.plan = gitOnlyPlan;
+    await rt.tick({}, { GH_TOKEN: RECORD_PAT });
+    // gh not routed: the runtime's own clone carries the PAT itself.
+    expect((await cloneEnv()).GH_TOKEN).toBe(RECORD_PAT);
+
+    const sockPath = join(root, "run", "gh.sock");
+    socket = serveGhSocket({
+      path: sockPath,
+      credentials: appTokenGhCredentialSource(rt.store),
+      resolveUpstream: () => `http://127.0.0.1:${upstream.port}`,
+      write: () => {},
+    });
+    const res = await fetch("http://api.github.com/repos/acme/app/issues", {
+      unix: sockPath,
+      headers: { authorization: "token broker-managed" },
+    } as RequestInit);
+    expect(res.status).toBe(200);
+    expect(seen.map((x) => x.auth)).toEqual([`token ${RECORD_PAT}`]);
+
+    // gh routed: the clone goes through the socket with the placeholder.
+    setChildEnvGhRouting({ configDir: join(root, "gh-config") });
+    const routed = await cloneEnv();
+    expect(routed.GH_TOKEN).toBe(`${BROKER_PLACEHOLDER_TOKEN}:acme`);
+    expect(JSON.stringify(routed)).not.toContain(RECORD_PAT);
+  });
+
+  test("a routed bundle-only agent keeps the bundle PAT in the env and the placeholder in sessions", async () => {
+    const rt = patRuntime();
+    rt.state.plan = gitOnlyPlan;
+    await rt.tick({ GH_TOKEN: BUNDLE_PAT }, {});
+    expect(rt.env.GH_TOKEN).toBe(BUNDLE_PAT);
+    expect(rt.sessionEnv().GH_TOKEN).toBe(BROKER_PLACEHOLDER_TOKEN);
+    expect(rt.store.tokenFor(null)).toBe(BUNDLE_PAT);
+    expect((await cloneEnv()).GH_TOKEN).toBe(BUNDLE_PAT);
   });
 
   test("reaches the broker, which serves git with it, while the env and sessions never hold it", async () => {

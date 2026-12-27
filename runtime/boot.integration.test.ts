@@ -861,9 +861,12 @@ describe("startAgent — startup sequencing (admin wired)", () => {
     );
   });
 
-  it(
-    "the first tick clones repos only after the PAT publish and the broker route sync",
-    async () => {
+  it.each([
+    ["no route", []],
+    ["a brokered git route", [{ name: "git", kind: "git", enabled: true }]],
+  ])(
+    "with %s, the first tick clones repos only after the PAT publish and the broker route sync",
+    async (_label, routes) => {
       const events = join(tmpRoot, "events.log");
       const stubBin = join(tmpRoot, "stub-gh-bin");
       mkdirSync(stubBin, { recursive: true });
@@ -887,7 +890,7 @@ exit 1
           }),
         [`GET /agents/${AGENT_ID}/credential-routes`]: () => {
           writeFileSync(events, "routes\n", { flag: "a" });
-          return Response.json({ routes: [] });
+          return Response.json({ routes });
         },
       });
       const b = bootAgent({
@@ -900,7 +903,7 @@ exit 1
         const firstClone = lines.findIndex((l) => l.startsWith("clone"));
         expect(firstClone).toBeGreaterThan(lines.indexOf("routes"));
         expect(lines.indexOf("routes")).toBeGreaterThanOrEqual(0);
-        // The runtime's own clone gets the record PAT (it is not routed).
+        // The runtime's own clone gets the record PAT (gh is not routed).
         expect(lines[firstClone]).toBe("clone GH_TOKEN=it-fake-clone-pat-5d3b");
       } finally {
         b.proc.kill("SIGKILL");
