@@ -3,7 +3,8 @@
  *
  * Content-layer tests for the platform halves of the docs split out of the
  * shipwright repo: docs/agent-key-files.md (an index plus one file per topic,
- * docs/agent-key-files-<topic>.md) and docs/configuration-agent.md.
+ * docs/agent-key-files-<topic>.md) and docs/configuration-agent.md (an index)
+ * with its per-topic docs/configuration-agent-*.md files.
  * Pure file reads, no I/O boundary beyond the repo checkout.
  *
  * Acceptance criteria covered:
@@ -11,15 +12,19 @@
  *      repo.
  *   2. The docs mention neither the removed owner hint (SHIPWRIGHT_GH_OWNER)
  *      nor the nonexistent resolve-gh-owner.ts.
- *   3. The configuration doc lists each platform var once and no coding-only
+ *   3. The configuration docs list each platform var once and no coding-only
  *      var (those stay in the shipwright repo's configuration-agent.md).
  *   4. The key-files index links each topic file, and the index and every topic
  *      file stay under the 200-line docs threshold.
+ *   5. configuration-agent.md is a short index that links to the per-topic docs
+ *      and keeps the section anchors; every one of these docs is under 200
+ *      lines.
  */
 
 import { describe, expect, it } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { CONFIG_DOC_FILES } from "../scripts/check-config-docs.ts";
 
 const DOCS_DIR = import.meta.dir;
 const REPO_ROOT = join(DOCS_DIR, "..");
@@ -37,10 +42,31 @@ const keyFileDocs = [KEY_FILES_INDEX, ...KEY_FILES_TOPICS].map((name) => ({
 }));
 const keyFilesIndex = keyFileDocs[0]?.markdown ?? "";
 const keyFiles = keyFileDocs.map((doc) => doc.markdown).join("\n");
-const configuration = readFileSync(
-  join(DOCS_DIR, "configuration-agent.md"),
-  "utf-8",
-);
+const CONFIG_INDEX = "configuration-agent.md";
+
+/** Per-topic docs and the sections each one holds, in the index's order. */
+const CONFIG_SECTIONS: Record<string, string> = {
+  "Per-agent fields": "configuration-agent-core.md#per-agent-fields",
+  "Claude / Anthropic": "configuration-agent-core.md#claude--anthropic",
+  Slack: "configuration-agent-integrations.md#slack",
+  GitHub: "configuration-agent-integrations.md#github",
+  Platform: "configuration-agent-platform.md#platform",
+  Server: "configuration-agent-platform.md#server",
+  "Admin and chat services":
+    "configuration-agent-services.md#admin-and-chat-services",
+  "Agent provisioning (admin service)":
+    "configuration-agent-services.md#agent-provisioning-admin-service",
+  "Workspace and tooling":
+    "configuration-agent-platform.md#workspace-and-tooling",
+  Voice: "configuration-agent-integrations.md#voice",
+  "Stored Slack App Configuration Token":
+    "configuration-agent-integrations.md#stored-slack-app-configuration-token",
+  "Dev-only": "configuration-agent-platform.md#dev-only",
+};
+
+function readDoc(name: string): string {
+  return readFileSync(join(DOCS_DIR, name), "utf-8");
+}
 
 /** First-column backticked cells of every markdown table row. */
 function firstColumnCells(markdown: string): string[] {
@@ -161,21 +187,51 @@ describe("docs/agent-key-files.md", () => {
   });
 });
 
-describe("docs/configuration-agent.md", () => {
-  const names = firstColumnCells(configuration);
+describe("docs/configuration-agent*.md", () => {
+  const union = () => CONFIG_DOC_FILES.map(readDoc).join("\n");
 
   it("has config rows", () => {
-    expect(names.length).toBeGreaterThan(50);
+    expect(firstColumnCells(union()).length).toBeGreaterThan(50);
   });
 
-  it("lists each variable once", () => {
+  it("lists each variable once across all the docs", () => {
+    const names = firstColumnCells(union());
     const duplicates = names.filter((n, i) => names.indexOf(n) !== i);
     expect(duplicates).toEqual([]);
   });
 
   it("lists no coding-only variables", () => {
+    const configuration = union();
     const leaked = CODING_ONLY_NAMES.filter((n) => mentions(configuration, n));
     expect(leaked).toEqual([]);
+  });
+
+  for (const doc of CONFIG_DOC_FILES) {
+    it(`${doc} is under 200 lines`, () => {
+      expect(readDoc(doc).trimEnd().split("\n").length).toBeLessThan(200);
+    });
+  }
+
+  it("keeps every section heading in the index, each linking to its doc", () => {
+    const sections = readDoc(CONFIG_INDEX)
+      .split(/^### /m)
+      .slice(1)
+      .map((block) => {
+        const [heading = "", ...body] = block.trim().split("\n");
+        const links = [...body.join("\n").matchAll(/\]\(([^)]+)\)/g)];
+        return [heading, links.map((m) => m[1]).join(" ")];
+      });
+    expect(sections).toEqual(Object.entries(CONFIG_SECTIONS));
+  });
+
+  it("holds each section in the doc the index links to", () => {
+    const missing = Object.entries(CONFIG_SECTIONS).filter(
+      ([heading, link]) => {
+        const [doc = ""] = link.split("#");
+        return !readDoc(doc).split("\n").includes(`## ${heading}`);
+      },
+    );
+    expect(missing).toEqual([]);
   });
 });
 
