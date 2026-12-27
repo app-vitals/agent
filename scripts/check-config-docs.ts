@@ -2,12 +2,14 @@
  * scripts/check-config-docs.ts
  *
  * CI validation script — checks that every process.env.* reference in
- * runtime/ and admin/ is documented in docs/configuration-agent.md.
+ * runtime/ and admin/ is documented in docs/configuration-agent.md or one of
+ * its per-topic docs/configuration-agent-*.md files (CONFIG_DOC_FILES).
  *
  * Usage (CLI):
  *   bun scripts/check-config-docs.ts
  *
  * Exports:
+ *   CONFIG_DOC_FILES: readonly string[]                     — doc file names in docs/ that are scanned
  *   extractEnvVarNames(sourceCode: string): string[]        — pure string-parsing, no I/O
  *   extractDocumentedVars(markdownContent: string): string[] — pure string-parsing, no I/O
  *   collectTsFiles(dir: string, out: string[]): void         — real filesystem walk, exported for testing
@@ -58,6 +60,18 @@ const ALLOWLIST: Set<string> = new Set([
   "KUBERNETES_SERVICE_HOST",
   "KUBERNETES_SERVICE_PORT",
 ]);
+
+// ---------------------------------------------------------------------------
+// Config docs — the index and its per-topic files, all in docs/.
+// ---------------------------------------------------------------------------
+
+export const CONFIG_DOC_FILES: readonly string[] = [
+  "configuration-agent.md",
+  "configuration-agent-core.md",
+  "configuration-agent-integrations.md",
+  "configuration-agent-platform.md",
+  "configuration-agent-services.md",
+];
 
 // ---------------------------------------------------------------------------
 // Pure string-parsing functions (exported for unit tests)
@@ -204,7 +218,7 @@ function main(): void {
   // scripts/ → project root
   const projectRoot = join(scriptDir, "..");
 
-  const docsPaths = [join(projectRoot, "docs", "configuration-agent.md")];
+  const docsPaths = CONFIG_DOC_FILES.map((f) => join(projectRoot, "docs", f));
 
   // 1. Read and parse documented vars
   let documentedVars: Set<string>;
@@ -266,7 +280,7 @@ function main(): void {
     console.error(`  ${v}`);
   }
   console.error(
-    "\nAdd these vars to docs/configuration-agent.md or the ALLOWLIST in scripts/check-config-docs.ts.",
+    "\nAdd these vars to the matching docs/configuration-agent-*.md file or the ALLOWLIST in scripts/check-config-docs.ts.",
   );
   process.exit(1);
 }
