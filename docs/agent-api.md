@@ -102,7 +102,8 @@ they are members of, the read routes (`GET`/`HEAD`) and the chat routes
 `POST /agents/{id}/ask` and `POST /agents/{id}/asks`. Every other method or
 path under `/agents/{id}/**` is agent configuration (settings, members,
 credentials, tools, crons, tokens, MCP servers) and is allowed to platform
-admins, to the owner of the agent's own account, and to members of the agent
+admins, to the owner of the agent's own account, and to members of the agent whose
+account is the agent's own account
 (`scopeCanConfigureAgent` in `admin/src/caller-scope.ts`). `DELETE
 /agents/{id}` is stricter: only platform admins and the owner of the agent's
 own account (`scopeCanAdministerAgent`). Anyone else gets 403.
