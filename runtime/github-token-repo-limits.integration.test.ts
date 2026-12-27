@@ -12,6 +12,7 @@ import { AppTokenStore } from "./credential-broker-app-tokens.ts";
 import fixtures from "./fixtures/github-installations/access-tokens.json" with {
   type: "json",
 };
+import { createGitHubTokenManager } from "./github-app-auth.ts";
 import {
   createGitHubInstallationsManagerRef,
   reconcileGitHubInstallations,
@@ -162,6 +163,19 @@ describe("routed repo limit against the token endpoint", () => {
     await manager.reconcile(["acme"]);
     await manager.getToken(11);
     expect(requests[0]?.body).toBeNull();
+  });
+});
+
+describe("pinned token manager repo limit against the token endpoint", () => {
+  it("mints with the names its provider returns", async () => {
+    const manager = createGitHubTokenManager(
+      { appId: "123", privateKey, pinnedId: 11 },
+      () => ["api"],
+    );
+    await manager.getToken();
+    expect(requests).toEqual([
+      { installationId: 11, body: { repositories: ["api"] } },
+    ]);
   });
 });
 

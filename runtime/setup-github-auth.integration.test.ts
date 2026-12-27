@@ -20,7 +20,7 @@ import type {
 } from "./agent-github-apps-ref.ts";
 import { createAgentReposRef } from "./agent-repos-ref.ts";
 import { AppTokenStore } from "./credential-broker-app-tokens.ts";
-import type { BotIdentity } from "./github-app-auth.ts";
+import { type BotIdentity, GitHubTokenManager } from "./github-app-auth.ts";
 import {
   createGitHubAuthActiveRef,
   createGitHubAuthStartGuard,
@@ -29,6 +29,10 @@ import {
   startGitHubAuthIfPossible,
 } from "./github-auth-startup.ts";
 import { GitHubInstallationsManager } from "./github-installations.ts";
+import {
+  buildRepoLimits,
+  type RepoLimits,
+} from "./github-token-repo-limits.ts";
 import {
   type GitHubAuthDeps,
   type GitHubInstallationsDeps,
@@ -88,6 +92,118 @@ function makePublishToken() {
   return mock((_token: string) => {});
 }
 
+function unlimitedTokenManager() {
+  return mock((): never => {
+    throw new Error("should not be called");
+  });
+}
+
+/** What the pinned path needs to mint: a limit-aware manager and its limit. */
+function pinnedDeps(factory: () => ReturnType<typeof makeTokenManager>) {
+  return {
+    createTokenManager: unlimitedTokenManager(),
+    createLimitedTokenManager: mock(factory),
+    getRepoLimits: () => buildRepoLimits(["acme/api"], []),
+    getInstallationOwner: async () => "acme",
+  };
+}
+
+interface MintParams {
+  installationId?: number;
+  repositoryNames?: string[];
+}
+
+/**
+ * The pinned path on a real GitHubTokenManager: `mints` records the params of
+ * every installation mint, tokens go to `store`, and `refresh` runs the
+ * background refresh once. `state` is mutable between calls.
+ */
+function makePinnedPath(store: AppTokenStore = new AppTokenStore()) {
+  const state = {
+    repos: ["acme/api", "acme/web", "other/lib"],
+    mintError: null as Error | null,
+    ownerError: null as Error | null,
+  };
+  const mints: MintParams[] = [];
+  const refreshers: (() => Promise<void>)[] = [];
+  const clearToken = mock(() => store.apply({ clearDefault: true }));
+  const makeManager = (
+    source: GitHubAppSource,
+    getRepositoryNames?: () => string[],
+  ) =>
+    new GitHubTokenManager({
+      installationId: source.pinnedId as number,
+      getRepositoryNames,
+      auth: async (params) => {
+        if (state.mintError) throw state.mintError;
+        mints.push({
+          installationId: params?.installationId,
+          repositoryNames: params?.repositoryNames,
+        });
+        return {
+          token: `ghs_pinned_${mints.length}`,
+          expiresAt: "2099-01-01T00:00:00Z",
+          type: "token",
+          tokenType: "installation",
+        };
+      },
+      setIntervalFn: ((fn: () => Promise<void>) => {
+        refreshers.push(fn);
+        return refreshers.length;
+      }) as unknown as typeof setInterval,
+    });
+  const deps = {
+    // A manager with no limit: a mint through it records no names.
+    createTokenManager: mock((source: GitHubAppSource) => makeManager(source)),
+    createLimitedTokenManager: makeManager,
+    getRepoLimits: (): RepoLimits | null => buildRepoLimits(state.repos, []),
+    getInstallationOwner: async () => {
+      if (state.ownerError) throw state.ownerError;
+      return "Acme";
+    },
+    publishToken: (token: string) => store.apply({ defaultToken: token }),
+    clearToken,
+  };
+  return {
+    store,
+    state,
+    mints,
+    refreshers,
+    clearToken,
+    deps,
+    refresh: async () => {
+      for (const run of refreshers) await run();
+    },
+  };
+}
+
+/** One config-sync tick's start attempt, sharing `guard` across ticks. */
+function makeStartTick(run: () => Promise<boolean>) {
+  let active = false;
+  const guard = createGitHubAuthStartGuard();
+  return () =>
+    startGitHubAuthIfPossible({
+      getApps: () => [
+        {
+          id: "row-1",
+          appId: "123",
+          slug: null,
+          clientId: null,
+          installationId: "456",
+          priority: 1,
+          privateKey: "fake-private-key",
+          clientSecret: null,
+        },
+      ],
+      isActive: () => active,
+      markActive: () => {
+        active = true;
+      },
+      setupGitHubAuth: run,
+      guard,
+    });
+}
+
 // ─── Tests: App path ──────────────────────────────────────────────────────────
 
 describe("setupGitHubAuth — App path", () => {
@@ -105,7 +221,7 @@ describe("setupGitHubAuth — App path", () => {
     const deps: GitHubAuthDeps = {
       env: {},
       getApps: () => [appSource(456)],
-      createTokenManager: mock(() => ({ getToken, startBackgroundRefresh })),
+      ...pinnedDeps(() => ({ getToken, startBackgroundRefresh })),
       getBotIdentity,
       spawnSync,
       publishToken,
@@ -113,7 +229,7 @@ describe("setupGitHubAuth — App path", () => {
 
     await setupGitHubAuth(deps);
 
-    expect(deps.createTokenManager).toHaveBeenCalledTimes(1);
+    expect(deps.createLimitedTokenManager).toHaveBeenCalledTimes(1);
     expect(getToken).toHaveBeenCalledTimes(1);
 
     // The App path never puts a token or a token file path in the env.
@@ -164,7 +280,7 @@ describe("setupGitHubAuth — App path", () => {
     await setupGitHubAuth({
       env: {},
       getApps: () => [appSource(456)],
-      createTokenManager: mock(() => ({ getToken, startBackgroundRefresh })),
+      ...pinnedDeps(() => ({ getToken, startBackgroundRefresh })),
       getBotIdentity: makeBotIdentity(),
       spawnSync,
       publishToken: makePublishToken(),
@@ -211,7 +327,7 @@ describe("setupGitHubAuth — App path", () => {
     const deps: GitHubAuthDeps = {
       env: {},
       getApps: () => [appSource(456)],
-      createTokenManager: mock(() => ({ getToken, startBackgroundRefresh })),
+      ...pinnedDeps(() => ({ getToken, startBackgroundRefresh })),
       getBotIdentity: makeBotIdentity(),
       spawnSync,
       publishToken,
@@ -343,6 +459,7 @@ function makeInstallationsHarness(
     suspended?: number[];
     /** Installation ids whose mint is rejected with 403 (suspended at mint). */
     rejectMint?: number[];
+    getRepoLimits?: () => RepoLimits | null;
   } = {},
 ) {
   const store = new AppTokenStore();
@@ -357,7 +474,12 @@ function makeInstallationsHarness(
   const suspendedIds = new Set(opts.suspended ?? []);
   const rejectMintIds = new Set(opts.rejectMint ?? []);
 
-  const auth = async (p?: { type: string; installationId?: number }) => {
+  const mints: MintParams[] = [];
+  const auth = async (p?: {
+    type: string;
+    installationId?: number;
+    repositoryNames?: string[];
+  }) => {
     if (p?.type === "app")
       return { token: "jwt", expiresAt: "", type: "app", tokenType: "app" };
     if (p?.installationId !== undefined && rejectMintIds.has(p.installationId))
@@ -366,6 +488,10 @@ function makeInstallationsHarness(
       });
     if (p?.installationId !== undefined && failMintIds.has(p.installationId))
       throw new Error("mint failed");
+    mints.push({
+      installationId: p?.installationId,
+      repositoryNames: p?.repositoryNames,
+    });
     return {
       token: `ghs_inst_${p?.installationId}${nowYear > 2029 ? `_r${nowYear}` : ""}`,
       expiresAt: new Date(Date.UTC(nowYear + 1, 0, 1)).toISOString(),
@@ -402,6 +528,7 @@ function makeInstallationsHarness(
         setIntervalFn,
         clearIntervalFn,
         pinnedId: opts.pin ?? null,
+        getRepoLimits: opts.getRepoLimits,
         onEvent: (e) => {
           if (e.type === "minted") onTokensChanged();
         },
@@ -445,6 +572,7 @@ function makeInstallationsHarness(
     intervals,
     created,
     activated,
+    mints,
     /** Expires every cached token and makes the given installations fail to re-mint. */
     expireTokens: (failIds: number[] = []) => {
       nowYear += 2;
@@ -494,7 +622,7 @@ describe("setupGitHubAuth — installations manager", () => {
     const legacyActivated = await setupGitHubAuth({
       env: { ...legacy.env },
       getApps: () => legacy.apps,
-      createTokenManager: mock(() => legacyTm),
+      ...pinnedDeps(() => legacyTm),
       getBotIdentity: makeBotIdentity(),
       spawnSync: legacySpawn,
       publishToken: legacyPublish,
@@ -707,25 +835,67 @@ describe("setupGitHubAuth — installations manager", () => {
     expect(h.intervals).toHaveLength(0);
   });
 
-  test("a pin whose discovery fails falls back to the legacy pinned token manager", async () => {
+  test("a pin whose discovery fails uses the pinned token manager with the repo limit", async () => {
     const h = harness({ pin: 456, discoveryStatus: 503 });
-    const tm = makeTokenManager("ghs_legacy_456");
-    const publishToken = makePublishToken();
+    const pinned = makePinnedPath(h.store);
     const activated = await setupGitHubAuth({
       env: h.env,
       getApps: () => h.apps,
-      createTokenManager: mock(() => tm),
       getBotIdentity: makeBotIdentity(),
       spawnSync: makeSpawnSync(),
-      publishToken,
       installations: h.installations,
+      ...pinned.deps,
     });
 
     expect(activated).toBe(true);
-    expect(publishToken).toHaveBeenCalledWith("ghs_legacy_456");
-    expect(tm.startBackgroundRefresh).toHaveBeenCalledTimes(1);
+    expect(pinned.mints).toEqual([
+      { installationId: 456, repositoryNames: ["api", "web"] },
+    ]);
+    expect(h.held().defaultToken).toBe("ghs_pinned_1");
+    expect(pinned.refreshers).toHaveLength(1);
     expect(h.intervals).toHaveLength(0);
     expect(h.activated).toHaveLength(0);
+  });
+
+  test("with a pin and no listed repos, no token is published until repos are listed", async () => {
+    let repos: string[] = [];
+    const getRepoLimits = () => buildRepoLimits(repos, []);
+    const h = harness({
+      pin: 456,
+      installs: [{ id: 456, owner: "acme" }],
+      scopeOwners: ["acme"],
+      getRepoLimits,
+    });
+    const pinned = makePinnedPath(h.store);
+    const errSpy = spyOn(console, "error").mockImplementation(() => {});
+    const tick = makeStartTick(() =>
+      setupGitHubAuth({
+        env: h.env,
+        getApps: () => h.apps,
+        getBotIdentity: makeBotIdentity(),
+        spawnSync: makeSpawnSync(),
+        installations: h.installations,
+        ...pinned.deps,
+        getRepoLimits,
+      }),
+    );
+
+    expect(await tick()).toBe(false);
+    expect(await tick()).toBe(false);
+    errSpy.mockRestore();
+    expect(pinned.mints).toEqual([]);
+    expect(h.mints).toEqual([]);
+    expect(h.store.isEmpty).toBe(true);
+    expect(pinned.refreshers).toHaveLength(0);
+    expect(h.intervals).toHaveLength(0);
+
+    repos = ["acme/api"];
+    expect(await tick()).toBe(true);
+    expect(h.mints).toEqual([
+      { installationId: 456, repositoryNames: ["api"] },
+    ]);
+    expect(pinned.mints).toEqual([]);
+    expect(h.held().defaultToken).toBe("ghs_inst_456");
   });
 
   test("boot with one suspended and one healthy installation activates with the healthy token and reports the suspended one broken", async () => {
@@ -799,7 +969,7 @@ describe("setupGitHubAuth — installations manager", () => {
       setupGitHubAuth({
         env: h.env,
         getApps: () => h.apps,
-        createTokenManager: mock(() => failingLegacy),
+        ...pinnedDeps(() => failingLegacy),
         getBotIdentity: makeBotIdentity(),
         spawnSync: makeSpawnSync(),
         publishToken: makePublishToken(),
@@ -897,5 +1067,191 @@ describe("setupGitHubAuth — installations manager", () => {
     expect(h.intervals).toHaveLength(1);
     expect(h.held().defaultToken).toBe("ghs_inst_11");
     expect(h.held().ownerTokens.other).toBe("ghs_inst_22");
+  });
+});
+
+// ─── Tests: pinned path repo limit ───────────────────────────────────────────
+
+describe("setupGitHubAuth — pinned path repo limit", () => {
+  let spies: Array<{ mockRestore: () => void }> = [];
+  beforeEach(() => {
+    spies = [
+      spyOn(console, "log").mockImplementation(() => {}),
+      spyOn(console, "error").mockImplementation(() => {}),
+    ];
+  });
+  afterEach(() => {
+    for (const s of spies) s.mockRestore();
+  });
+
+  type PinnedPath = ReturnType<typeof makePinnedPath>;
+  function depsFor(
+    pinned: PinnedPath,
+    over: Partial<GitHubAuthDeps> = {},
+  ): GitHubAuthDeps {
+    return {
+      env: {},
+      getApps: () => [appSource(456)],
+      getBotIdentity: makeBotIdentity(),
+      spawnSync: makeSpawnSync(),
+      ...pinned.deps,
+      ...over,
+    };
+  }
+
+  test("a failed owner lookup publishes no token and succeeds on a later tick", async () => {
+    const pinned = makePinnedPath();
+    pinned.state.ownerError = new Error("lookup failed");
+    const tick = makeStartTick(() => setupGitHubAuth(depsFor(pinned)));
+
+    expect(await tick()).toBe(false);
+    expect(pinned.mints).toEqual([]);
+    expect(pinned.store.isEmpty).toBe(true);
+
+    pinned.state.ownerError = null;
+    expect(await tick()).toBe(true);
+    expect(pinned.mints).toEqual([
+      { installationId: 456, repositoryNames: ["api", "web"] },
+    ]);
+    expect(pinned.store.tokenFor(null)).toBe("ghs_pinned_1");
+  });
+
+  test.each([
+    ["no limited token manager", { createLimitedTokenManager: undefined }],
+    ["no owner resolver", { getInstallationOwner: undefined }],
+    ["no limit provider", { getRepoLimits: undefined }],
+    ["a null limit", { getRepoLimits: () => null }],
+  ])("with %s nothing is minted or published", async (_name, over) => {
+    const pinned = makePinnedPath();
+    expect(await setupGitHubAuth(depsFor(pinned, over))).toBe(false);
+    expect(pinned.mints).toEqual([]);
+    expect(pinned.store.isEmpty).toBe(true);
+    expect(pinned.refreshers).toHaveLength(0);
+    expect(pinned.deps.createTokenManager).not.toHaveBeenCalled();
+  });
+
+  test("a refusal before anything was published leaves the held default token alone", async () => {
+    const pinned = makePinnedPath(
+      new AppTokenStore({ defaultToken: "unit-pat", ownerTokens: {} }),
+    );
+    pinned.state.repos = ["other/lib"];
+
+    expect(await setupGitHubAuth(depsFor(pinned))).toBe(false);
+    expect(pinned.clearToken).not.toHaveBeenCalled();
+    expect(pinned.store.tokenFor(null)).toBe("unit-pat");
+  });
+
+  test("a setup that fails part-way publishes no token", async () => {
+    const pinned = makePinnedPath();
+    const getBotIdentity = async (): Promise<BotIdentity> => {
+      throw new Error("identity lookup failed");
+    };
+
+    expect(await setupGitHubAuth(depsFor(pinned, { getBotIdentity }))).toBe(
+      false,
+    );
+    expect(pinned.store.isEmpty).toBe(true);
+    expect(pinned.refreshers).toHaveLength(0);
+  });
+
+  test("a limit refused at refresh clears the published token, and a later refresh republishes", async () => {
+    const pinned = makePinnedPath();
+    await setupGitHubAuth(depsFor(pinned));
+    expect(pinned.store.tokenFor(null)).toBe("ghs_pinned_1");
+
+    pinned.state.repos = ["other/lib"];
+    await pinned.refresh();
+    expect(pinned.clearToken).toHaveBeenCalledTimes(1);
+    expect(pinned.store.isEmpty).toBe(true);
+    expect(pinned.mints).toHaveLength(1);
+
+    pinned.state.repos = ["acme/api"];
+    await pinned.refresh();
+    expect(pinned.mints.at(-1)?.repositoryNames).toEqual(["api"]);
+    expect(pinned.store.tokenFor(null)).toBe("ghs_pinned_2");
+  });
+
+  /** Activates the pinned path; `tick` runs one config-sync reconcile. */
+  async function activateWithTick(pinned: PinnedPath) {
+    const managerRef = createGitHubInstallationsManagerRef();
+    expect(
+      await setupGitHubAuth(
+        depsFor(pinned, { onPinnedActivated: (h) => managerRef.set(h) }),
+      ),
+    ).toBe(true);
+    const reposRef = createAgentReposRef();
+    reposRef.set(pinned.state.repos);
+    return () => reconcileGitHubInstallations(managerRef, reposRef);
+  }
+
+  test("a narrowed repo list applies on the next config-sync tick, not the refresh timer", async () => {
+    const pinned = makePinnedPath();
+    const tick = await activateWithTick(pinned);
+    expect(pinned.store.tokenFor(null)).toBe("ghs_pinned_1");
+
+    // Unchanged limit: the cached token is reused, nothing re-minted.
+    expect(await tick()).toBe(true);
+    expect(pinned.mints).toHaveLength(1);
+    expect(pinned.store.tokenFor(null)).toBe("ghs_pinned_1");
+
+    pinned.state.repos = ["acme/api"];
+    await tick();
+    expect(pinned.mints.at(-1)?.repositoryNames).toEqual(["api"]);
+    expect(pinned.store.tokenFor(null)).toBe("ghs_pinned_2");
+  });
+
+  test("a refusal on the tick clears the token, and a later tick republishes", async () => {
+    const pinned = makePinnedPath();
+    const tick = await activateWithTick(pinned);
+
+    pinned.state.repos = ["other/lib"];
+    await tick();
+    expect(pinned.clearToken).toHaveBeenCalledTimes(1);
+    expect(pinned.store.isEmpty).toBe(true);
+
+    // A second refused tick does not clear again.
+    await tick();
+    expect(pinned.clearToken).toHaveBeenCalledTimes(1);
+
+    pinned.state.repos = ["acme/web"];
+    await tick();
+    expect(pinned.mints.at(-1)?.repositoryNames).toEqual(["web"]);
+    expect(pinned.store.tokenFor(null)).toBe("ghs_pinned_2");
+  });
+
+  test("a refusal at refresh recovers on the next tick", async () => {
+    const pinned = makePinnedPath();
+    const tick = await activateWithTick(pinned);
+
+    pinned.state.repos = ["other/lib"];
+    await pinned.refresh();
+    expect(pinned.store.isEmpty).toBe(true);
+
+    pinned.state.repos = ["acme/api"];
+    await tick();
+    expect(pinned.store.tokenFor(null)).toBe("ghs_pinned_2");
+  });
+
+  test("a transient mint error on the tick keeps the last good token", async () => {
+    const pinned = makePinnedPath();
+    const tick = await activateWithTick(pinned);
+
+    pinned.state.repos = ["acme/api"];
+    pinned.state.mintError = new Error("socket hang up");
+    await tick();
+
+    expect(pinned.clearToken).not.toHaveBeenCalled();
+    expect(pinned.store.tokenFor(null)).toBe("ghs_pinned_1");
+  });
+
+  test("a transient mint error at refresh keeps the last good token", async () => {
+    const pinned = makePinnedPath();
+    await setupGitHubAuth(depsFor(pinned));
+
+    pinned.state.mintError = new Error("socket hang up");
+    await pinned.refresh();
+
+    expect(pinned.clearToken).not.toHaveBeenCalled();
+    expect(pinned.store.tokenFor(null)).toBe("ghs_pinned_1");
   });
 });

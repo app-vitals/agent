@@ -5,11 +5,14 @@
  * last error), an "Add another org" link built from the App's slug, and, when
  * the enterprise installer App is configured, install/uninstall and
  * edit/remove controls that name the App. An agent with one App (or none)
- * keeps today's single "Install on org" block. Every dynamic value is escaped.
+ * keeps today's single "Install on org" block. Each App also gets a
+ * placeholder that an inline script fills with its GitHub check
+ * (renderGithubAppGaps). Every dynamic value is escaped.
  */
 
 import { renderGithubInstallCard } from "./admin-ui-github-identity-pages.ts";
 import { escapeHtml } from "./admin-ui-styles.ts";
+import type { GithubAppGap } from "./github-app-checks.ts";
 import type { GithubAppsState } from "./github-apps-state.ts";
 
 /** One App row, as listed by GET /agents/:id/github-apps (no secrets). */
@@ -87,6 +90,81 @@ const ORGS_LOADER_JS = `<script>
         })();
       </script>`;
 
+/**
+ * Fills each check placeholder after the page has loaded, so rendering never
+ * waits on GitHub. A redirect (the login page) or an error status is a failed
+ * check, not a fragment.
+ */
+const CHECKS_LOADER_JS = `<script>
+        (function() {
+          document.querySelectorAll('[data-github-app-checks]').forEach(function(out) {
+            fetch(out.getAttribute('data-url'), { credentials: 'same-origin' })
+              .then(function(r) {
+                if (!r.ok || r.redirected) throw new Error('check failed');
+                return r.text();
+              })
+              .then(function(t) { out.innerHTML = t; })
+              .catch(function() { out.textContent = 'Could not check this App. Reload the page to try again.'; });
+          });
+        })();
+      </script>`;
+
+function checksPlaceholder(agentId: string, app: GithubAppCardApp): string {
+  const url = `/admin/agents/${escapeHtml(agentId)}/github-apps/${escapeHtml(encodeURIComponent(app.id))}/checks`;
+  return `<div data-github-app-checks data-url="${url}" style="margin-top:8px;font-size:12px;color:var(--vos-text-muted)">Checking this App on GitHub...</div>`;
+}
+
+const PERMISSION_LABELS: Record<string, string> = {
+  actions: "Actions",
+  contents: "Contents",
+  metadata: "Metadata",
+  pull_requests: "Pull requests",
+};
+
+export interface RenderGithubAppGapsOptions {
+  /** The agent has other Apps, any of which may cover an uncovered repo. */
+  severalApps?: boolean;
+}
+
+/** What to change on GitHub for one gap, as plain (unescaped) text. */
+function gapFix(gap: GithubAppGap, opts: RenderGithubAppGapsOptions): string {
+  switch (gap.kind) {
+    case "bad_key":
+      return "GitHub did not accept this App ID and private key. Check the App ID, then generate a new private key in the App's settings on GitHub and update the key saved for this agent.";
+    case "missing_permission": {
+      const name = PERMISSION_LABELS[gap.permission] ?? gap.permission;
+      const level = gap.required === "write" ? "Read and write" : "Read-only";
+      return `In the App's settings on GitHub, under Permissions & events, set the repository permission ${name} to ${level}, then approve the change on each installation.`;
+    }
+    case "uncovered_repo": {
+      const owner = gap.repo.split("/")[0] ?? gap.repo;
+      const fix = `On GitHub, add ${gap.repo} under Repository access of the App's installation on ${owner} (install the App there first if needed).`;
+      return opts.severalApps
+        ? `${fix} You can ignore this if another App on this agent covers the repo.`
+        : fix;
+    }
+    case "not_installed":
+      return "Install the App on GitHub, or unsuspend it. If it is already installed, the saved installation ID does not match an active installation.";
+    case "could_not_check":
+      return "Could not check all of this App on GitHub. Reload the page to try again.";
+  }
+}
+
+/** One warning listing each gap with its fix; "" when there are no gaps. */
+export function renderGithubAppGaps(
+  gaps: readonly GithubAppGap[],
+  opts: RenderGithubAppGapsOptions = {},
+): string {
+  if (gaps.length === 0) return "";
+  const items = gaps
+    .map(
+      (gap) =>
+        `<li data-gap="${escapeHtml(gap.kind)}">${escapeHtml(gapFix(gap, opts))}</li>`,
+    )
+    .join("");
+  return `<div class="alert alert-warning" style="margin-bottom:0"><ul style="margin:0;padding-left:18px">${items}</ul></div>`;
+}
+
 function appControls(agentId: string, app: GithubAppCardApp): string {
   const base = `/admin/agents/${escapeHtml(agentId)}/github-apps/${escapeHtml(encodeURIComponent(app.id))}`;
   const orgs = `/admin/agents/${escapeHtml(agentId)}/github-orgs?appId=${escapeHtml(encodeURIComponent(app.id))}`;
@@ -110,7 +188,8 @@ function appControls(agentId: string, app: GithubAppCardApp): string {
 /**
  * Add-an-App controls (multi-github-apps 1.10): create a new App from a
  * manifest (private by default) or paste an existing one. Both append the App
- * last in priority; the pasted key is validated against GitHub before saving.
+ * last in priority; a pasted App is checked against GitHub after saving, and
+ * gaps never block the add.
  */
 export function renderAddGithubAppForms(agentId: string): string {
   const base = `/admin/agents/${escapeHtml(agentId)}/github-apps`;
@@ -150,8 +229,12 @@ export function renderGithubAppsCard(
   appsState: GithubAppsState = "both",
 ): string {
   if (apps.length <= 1) {
-    const link = addOrgLink(apps[0]?.slug ?? null);
-    return `${renderGithubInstallCard(agentId, appsState)}${link ? `<div style="margin-top:8px">${link}</div>` : ""}${renderAddGithubAppForms(agentId)}`;
+    const app = apps[0];
+    const link = addOrgLink(app?.slug ?? null);
+    const checks = app
+      ? `${checksPlaceholder(agentId, app)}${CHECKS_LOADER_JS}`
+      : "";
+    return `${renderGithubInstallCard(agentId, appsState)}${link ? `<div style="margin-top:8px">${link}</div>` : ""}${checks}${renderAddGithubAppForms(agentId)}`;
   }
   const controls = appsState === "both";
   const sections = apps
@@ -161,6 +244,7 @@ export function renderGithubAppsCard(
       return `<div class="github-app-section" data-app-id="${escapeHtml(app.appId)}" style="border:1px solid var(--vos-border, #ddd);border-radius:6px;padding:12px;margin-top:12px">
       <div style="font-weight:600;margin-bottom:8px">${escapeHtml(label)} <span class="mono" style="color:var(--vos-text-muted);font-size:12px;font-weight:400">App ${escapeHtml(app.appId)} &middot; priority ${escapeHtml(String(app.priority))}</span></div>
       ${installationRows(installationsForApp(app, apps, installations))}
+      ${checksPlaceholder(agentId, app)}
       ${link ? `<div style="margin-top:8px">${link}</div>` : ""}
       ${controls ? appControls(agentId, app) : ""}
     </div>`;
@@ -172,5 +256,6 @@ export function renderGithubAppsCard(
       ${sections}
       ${renderAddGithubAppForms(agentId)}
       ${controls ? ORGS_LOADER_JS : ""}
+      ${CHECKS_LOADER_JS}
     </div>`;
 }

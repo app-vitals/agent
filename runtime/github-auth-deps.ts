@@ -26,6 +26,7 @@ import { agentReposRef } from "./agent-repos-ref.ts";
 import type { AppTokenUpdate } from "./credential-broker-app-tokens.ts";
 import {
   createGitHubTokenManager,
+  fetchInstallationOwner,
   type GitHubTokenManager,
   getBotIdentity,
 } from "./github-app-auth.ts";
@@ -50,6 +51,7 @@ import {
 import type {
   GitHubAuthDeps,
   GitHubInstallationsDeps,
+  PinnedTokenRecheck,
 } from "./setup-github-auth.ts";
 
 type InstallationAuthFn = ConstructorParameters<
@@ -94,6 +96,14 @@ export function createManagedAppsProvider(
   };
 }
 
+/** Tokens are limited to the agent's repos and its plugin marketplace repos. */
+function agentRepoLimits(): RepoLimits {
+  return buildRepoLimits(agentReposRef.get(), agentMarketplaceSourcesRef.get());
+}
+
+/** Each setup attempt builds a new manager; only the newest one heartbeats. */
+let stopHeartbeat: (() => void) | undefined;
+
 /**
  * Production installations manager. Apps come from the config bundle
  * (agentGitHubAppsRef).
@@ -101,7 +111,7 @@ export function createManagedAppsProvider(
 function createInstallationsManager(
   onTokensChanged: () => void,
   reporter: GitHubInstallationsReporter,
-  getRepoLimits?: () => RepoLimits | null,
+  getRepoLimits: () => RepoLimits | null,
 ): GitHubInstallationsManager {
   const manager: GitHubInstallationsManager = new GitHubInstallationsManager({
     getApps: createManagedAppsProvider(agentGitHubAppsRef),
@@ -119,7 +129,10 @@ function createInstallationsManager(
       void reporter.report(state);
     },
   });
-  startInstallationsHeartbeat(reporter, () => manager.getState());
+  stopHeartbeat?.();
+  stopHeartbeat = startInstallationsHeartbeat(reporter, () =>
+    manager.getState(),
+  );
   return manager;
 }
 
@@ -317,13 +330,7 @@ export function buildGitHubAuthDeps(
               onTokensChanged,
               opts.installationsReporter ??
                 new NoopGitHubInstallationsReporter(),
-              // Tokens limited to the agent's repos and its plugin
-              // marketplace repos.
-              () =>
-                buildRepoLimits(
-                  agentReposRef.get(),
-                  agentMarketplaceSourcesRef.get(),
-                ),
+              agentRepoLimits,
             ),
           getScopeOwners: () => scopeOwnersOf(agentReposRef),
           publishTokens: (input) => sink.publish(input),
@@ -334,7 +341,18 @@ export function buildGitHubAuthDeps(
   return {
     env: process.env as Record<string, string | undefined>,
     getApps: () => resolveGitHubAppSources(agentGitHubAppsRef.get()),
-    createTokenManager: createGitHubTokenManager,
+    // Production has no token manager without a repo limit.
+    createTokenManager: () => {
+      throw new Error("no repo limit: use createLimitedTokenManager");
+    },
+    createLimitedTokenManager: createGitHubTokenManager,
+    getRepoLimits: agentRepoLimits,
+    getInstallationOwner: async ({ appId, privateKey, pinnedId }) => {
+      if (pinnedId === null) {
+        throw new Error("GitHub App has no pinned installation id");
+      }
+      return fetchInstallationOwner(appId, privateKey, pinnedId);
+    },
     getBotIdentity,
     spawnSync: (cmd, args, opts) => {
       const proc = Bun.spawnSync([cmd, ...args], {
@@ -353,6 +371,10 @@ export function buildGitHubAuthDeps(
       ? {
           publishToken: (token: string) =>
             sink.publish({ defaultToken: token }),
+          clearToken: () => sink.publish({ clearDefault: true }),
+          // The config-sync tick re-checks the pinned token's repo limit.
+          onPinnedActivated: (handle: PinnedTokenRecheck) =>
+            githubInstallationsManagerRef.set(handle),
         }
       : {}),
     installations,

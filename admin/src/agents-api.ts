@@ -162,6 +162,7 @@ import {
   NotFoundError,
   UnprocessableEntityError,
 } from "./errors.ts";
+import { createGithubAppChecker } from "./github-app-checks.ts";
 import type { GithubSyncService } from "./github-sync.ts";
 import { normalizeGithubUsername } from "./github-username.ts";
 import type { InstallationReposService } from "./installation-repos-service.ts";
@@ -198,6 +199,7 @@ import {
   CreateAgentCronJobBodySchema,
   CreateAgentCronRunBodySchema,
   CreateAgentGitHubAppBodySchema,
+  GithubAppGapSchema,
   CreateAgentMcpServerBodySchema,
   CreateAgentPluginBodySchema,
   CreateAgentTokenBodySchema,
@@ -332,6 +334,8 @@ export interface AdminDeps {
     AgentGitHubAppService,
     "list" | "create" | "update" | "delete"
   >;
+  /** Test seam for the GitHub App check on add (default: global fetch). */
+  githubFetchFn?: typeof fetch;
   /**
    * Per-agent MCP servers. Optional (additive); absent means the
    * /agents/{id}/mcp-servers routes answer 503.
@@ -1355,6 +1359,13 @@ const GitHubAppsWrapperSchema = z
   .object({ apps: z.array(AgentGitHubAppSchema) })
   .openapi("AgentGitHubAppsWrapper");
 
+const GitHubAppCreatedSchema = z
+  .object({
+    app: AgentGitHubAppSchema,
+    gaps: z.array(GithubAppGapSchema).optional(),
+  })
+  .openapi("AgentGitHubAppCreated");
+
 const listGitHubAppsRoute = createRoute({
   method: "get",
   path: "/agents/{id}/github-apps",
@@ -1376,7 +1387,7 @@ const createGitHubAppRoute = createRoute({
   path: "/agents/{id}/github-apps",
   summary: "Add a GitHub App",
   description:
-    "Adds a GitHub App to the agent. The private key and client secret are encrypted and never returned. 409 when the agent already has this `appId`; 422 on an invalid field.",
+    "Adds a GitHub App to the agent. The private key and client secret are encrypted and never returned. The stored App is then checked against GitHub and any `gaps` (rejected key, missing permission, uncovered repo, not installed, could not check) are returned as warnings; they never refuse the add. 409 when the agent already has this `appId`; 422 on an invalid field.",
   request: {
     params: AgentIdParamSchema,
     body: {
@@ -1388,7 +1399,7 @@ const createGitHubAppRoute = createRoute({
   responses: {
     201: {
       description: "GitHub App added",
-      content: { "application/json": { schema: GitHubAppWrapperSchema } },
+      content: { "application/json": { schema: GitHubAppCreatedSchema } },
     },
     400: { description: "Bad request", ...jsonError },
     409: { description: "App already added", ...jsonError },
@@ -4579,10 +4590,18 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
     return c.json({ apps: rows.map(serializeAgentGitHubApp) }, 200);
   });
 
+  const checkGithubApp = createGithubAppChecker({
+    agentService,
+    agentMarketplaceService,
+    fetchFn: deps.githubFetchFn,
+  });
+
   app.openapi(createGitHubAppRoute, async (c) => {
     const { id: agentId } = c.req.valid("param");
-    const row = await gitHubAppService().create(agentId, c.req.valid("json"));
-    return c.json({ app: serializeAgentGitHubApp(row) }, 201);
+    const body = c.req.valid("json");
+    const row = await gitHubAppService().create(agentId, body);
+    const gaps = await checkGithubApp(agentId, body);
+    return c.json({ app: serializeAgentGitHubApp(row), gaps }, 201);
   });
 
   app.openapi(updateGitHubAppRoute, async (c) => {

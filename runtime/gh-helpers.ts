@@ -7,6 +7,7 @@
  */
 
 import { buildRuntimeGhEnv } from "@app-vitals/agent-lib/child-env";
+import { githubRepoSlugOfSource as slugOfSource } from "@app-vitals/agent-lib/org-repo";
 
 /**
  * Spawn env for a gh call. The agent process has no ambient org, so every
@@ -32,19 +33,9 @@ export function ownerOfRepo(repo: string): string {
   return repo.slice(0, idx);
 }
 
-/**
- * The `owner/repo` slug of a GitHub marketplace source, or null for any other
- * host or unparseable source. Accepts `owner/repo` and
- * `https://github.com/owner/repo` (optional `.git` / trailing slash).
- */
+/** The `owner/repo` slug of a GitHub marketplace source (see agent-lib). */
 export function githubRepoSlugOfSource(source: string): string | null {
-  const slug = source
-    .trim()
-    .replace(/^https:\/\/github\.com\//i, "")
-    .replace(/\/+$/, "")
-    .replace(/\.git$/i, "");
-  if (!/^[\w.-]+\/[\w.-]+$/.test(slug) || slug.startsWith(".")) return null;
-  return slug;
+  return slugOfSource(source);
 }
 
 /** The GitHub owner of a marketplace source, or null (see githubRepoSlugOfSource). */

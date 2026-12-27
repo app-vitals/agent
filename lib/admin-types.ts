@@ -2582,7 +2582,7 @@ export interface paths {
         put?: never;
         /**
          * Add a GitHub App
-         * @description Adds a GitHub App to the agent. The private key and client secret are encrypted and never returned. 409 when the agent already has this `appId`; 422 on an invalid field.
+         * @description Adds a GitHub App to the agent. The private key and client secret are encrypted and never returned. The stored App is then checked against GitHub and any `gaps` (rejected key, missing permission, uncovered repo, not installed, could not check) are returned as warnings; they never refuse the add. 409 when the agent already has this `appId`; 422 on an invalid field.
          */
         post: {
             parameters: {
@@ -2605,7 +2605,7 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content: {
-                        "application/json": components["schemas"]["AgentGitHubAppWrapper"];
+                        "application/json": components["schemas"]["AgentGitHubAppCreated"];
                     };
                 };
                 /** @description Bad request */
@@ -9562,8 +9562,31 @@ export interface components {
              */
             updatedAt: string;
         };
-        AgentGitHubAppWrapper: {
+        AgentGitHubAppCreated: {
             app: components["schemas"]["AgentGitHubApp"];
+            gaps?: components["schemas"]["GithubAppGap"][];
+        };
+        GithubAppGap: {
+            /** @enum {string} */
+            kind: "bad_key";
+        } | {
+            /** @enum {string} */
+            kind: "missing_permission";
+            /** @example contents */
+            permission: string;
+            /** @enum {string} */
+            required: "read" | "write";
+        } | {
+            /** @enum {string} */
+            kind: "uncovered_repo";
+            /** @example example-org/example-repo */
+            repo: string;
+        } | {
+            /** @enum {string} */
+            kind: "not_installed";
+        } | {
+            /** @enum {string} */
+            kind: "could_not_check";
         };
         CreateAgentGitHubAppBody: {
             /** @example 12345 */
@@ -9583,6 +9606,9 @@ export interface components {
              * @example 0
              */
             priority?: number;
+        };
+        AgentGitHubAppWrapper: {
+            app: components["schemas"]["AgentGitHubApp"];
         };
         UpdateAgentGitHubAppBody: {
             slug?: string | null;
