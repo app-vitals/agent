@@ -1523,6 +1523,16 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     agentService,
     agentEnvService,
     agentRuntimeCredentialService,
+    // Both decide whether a connected PAT still needs an env copy.
+    agentCredentialRouteService,
+    ...(accountImageService
+      ? {
+          readImageBaseVersion: async ({ accountId, imageId }) =>
+            (await accountImageService.list(accountId)).find(
+              (image) => image.id === imageId,
+            )?.platformBaseVersion ?? null,
+        }
+      : {}),
     agentGitHubAppService: deps.agentGitHubAppService,
     agentMarketplaceService,
     fetchFn: deps.githubFetchFn,

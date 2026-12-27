@@ -1389,6 +1389,62 @@ describe("admin UI — authenticated pages", () => {
       expect(html).not.toContain("Add GitHub PAT");
     });
 
+    it("GH_TOKEN in the record only: GitHub shows as connected and the PAT can be removed", async () => {
+      const app = createAdminUIApp(
+        makeMockDeps({
+          agentRuntimeCredentialService: makeFakeRuntimeCredentials([
+            "GH_TOKEN",
+          ]),
+          agentEnvService: {
+            getByAgentId: async () => ({ env: {}, secretKeys: [] }),
+            upsert: async () => {},
+            patch: async () => {},
+            deleteKey: async () => {},
+            getConfigBundle: async () => null,
+          },
+        }),
+      );
+      const headers = { Cookie: `admin_session=${cookie}` };
+      const access = await (
+        await app.request(`/admin/agents/${AGENT_ID}/access`, { headers })
+      ).text();
+      expect(access).not.toContain("Add GitHub PAT");
+      expect(access).toContain('id="github-pat-record"');
+      expect(access).toContain(
+        `action="/admin/agents/${AGENT_ID}/envs/delete"`,
+      );
+      expect(access).toContain("Remove GitHub PAT");
+
+      const setup = await (
+        await app.request(`/admin/agents/${AGENT_ID}/setup`, { headers })
+      ).text();
+      expect(setup).toContain('data-step="github" data-connected="true"');
+    });
+
+    it("GH_TOKEN held in the env: no record PAT notice (the env editor lists it)", async () => {
+      const app = createAdminUIApp(
+        makeMockDeps({
+          agentRuntimeCredentialService: makeFakeRuntimeCredentials([
+            "GH_TOKEN",
+          ]),
+          agentEnvService: {
+            getByAgentId: async () => ({
+              env: { GH_TOKEN: "***" },
+              secretKeys: ["GH_TOKEN"],
+            }),
+            upsert: async () => {},
+            patch: async () => {},
+            deleteKey: async () => {},
+            getConfigBundle: async () => null,
+          },
+        }),
+      );
+      const res = await app.request(`/admin/agents/${AGENT_ID}/access`, {
+        headers: { Cookie: `admin_session=${cookie}` },
+      });
+      expect(await res.text()).not.toContain('id="github-pat-record"');
+    });
+
     it("Add GitHub PAT form posts ghAuthMode=pat to the connect-github route", async () => {
       const app = createAdminUIApp(
         makeMockDeps({
@@ -5213,26 +5269,37 @@ describe("admin UI — POST /admin/agents/:id/connect-github (mode=pat)", () => 
     adminCookie = await makeSessionCookie();
   });
 
-  it("valid PAT → 200 completion page, GH_TOKEN stored, no GitHub call", async () => {
-    const patchCalls: Array<{ env: Record<string, string> }> = [];
+  const PAT = "ghp_faketokenfortesting1234567890";
+
+  async function connectPat(routed: boolean) {
+    const patchCalls: Array<Record<string, string>> = [];
+    const envDeletes: string[] = [];
+    const record = makeFakeRuntimeCredentials();
     const app = createAdminUIApp(
       makeMockDeps({
+        agentRuntimeCredentialService: record,
+        ...(routed
+          ? {
+              agentCredentialRouteService: {
+                list: async () => [{ kind: "gh", enabled: true } as never],
+              },
+            }
+          : {}),
         agentEnvService: {
           getByAgentId: async () => ({ env: {}, secretKeys: [] }),
           upsert: async () => {},
           patch: async (_agentId: string, env: Record<string, string>) => {
-            patchCalls.push({ env });
+            patchCalls.push(env);
           },
-          deleteKey: async () => {},
+          deleteKey: async (_agentId: string, key: string) => {
+            envDeletes.push(key);
+          },
           getConfigBundle: async () => null,
         },
       }),
     );
 
-    const body = new URLSearchParams({
-      ghAuthMode: "pat",
-      ghPat: "ghp_faketokenfortesting1234567890",
-    });
+    const body = new URLSearchParams({ ghAuthMode: "pat", ghPat: PAT });
     const res = await app.request(`/admin/agents/${AGENT_ID}/connect-github`, {
       method: "POST",
       body: body.toString(),
@@ -5241,13 +5308,26 @@ describe("admin UI — POST /admin/agents/:id/connect-github (mode=pat)", () => 
         Cookie: `admin_session=${adminCookie}`,
       },
     });
+    return { res, record, patchCalls, envDeletes };
+  }
+
+  it("valid PAT → 200 completion page, stored in the runtime credential record, not the env", async () => {
+    const { res, record, patchCalls, envDeletes } = await connectPat(true);
 
     expect(res.status).toBe(200);
-    expect(
-      patchCalls.some(
-        (c) => c.env.GH_TOKEN === "ghp_faketokenfortesting1234567890",
-      ),
-    ).toBe(true);
+    expect(await res.text()).not.toContain(PAT);
+    expect(record.setCalls).toEqual([{ GH_TOKEN: PAT }]);
+    expect(patchCalls).toEqual([]);
+    expect(envDeletes).toEqual(["GH_TOKEN"]);
+  });
+
+  it("agent without a brokered route → the record and an env copy of the new PAT", async () => {
+    const { res, record, patchCalls, envDeletes } = await connectPat(false);
+
+    expect(res.status).toBe(200);
+    expect(record.setCalls).toEqual([{ GH_TOKEN: PAT }]);
+    expect(patchCalls).toEqual([{ GH_TOKEN: PAT }]);
+    expect(envDeletes).toEqual([]);
   });
 
   it("missing ghPat → error, no env write", async () => {

@@ -378,52 +378,144 @@ describe("GithubProvisioningService.startAppAutoConnect workflows setting", () =
 });
 
 describe("GithubProvisioningService.startPatConnect", () => {
-  function patService(withRecord: boolean) {
+  interface PatServiceOptions {
+    record?: boolean;
+    recordFails?: boolean;
+    /** Kinds of the agent's enabled routes; null leaves the service out. */
+    routes?: string[] | null;
+    routeLookupFails?: boolean;
+    agent?: {
+      selfHosted?: boolean;
+      imageId?: string | null;
+      accountId?: string;
+    };
+    imageBaseVersion?: string | null;
+    withoutDeleteKey?: boolean;
+  }
+
+  function patService(opts: PatServiceOptions = {}) {
     const patchCalls: Array<Record<string, string>> = [];
+    const envDeletes: string[] = [];
     const recordCalls: Array<Record<string, string>> = [];
+    const recordDeletes: string[] = [];
+    const routes = opts.routes === undefined ? ["gh"] : opts.routes;
     const service = new GithubProvisioningService({
       githubAppClient: {} as never,
-      agentService: { getDetail: async () => ({ id: AGENT_ID }) } as never,
+      agentService: {
+        getDetail: async () => ({ id: AGENT_ID, ...opts.agent }),
+      } as never,
       agentEnvService: {
         patch: async (_id: string, env: Record<string, string>) => {
           patchCalls.push(env);
         },
+        ...(opts.withoutDeleteKey
+          ? {}
+          : {
+              deleteKey: async (_id: string, key: string) => {
+                envDeletes.push(key);
+              },
+            }),
       } as never,
-      ...(withRecord
+      ...((opts.record ?? true)
         ? {
             agentRuntimeCredentialService: {
               set: async (_id: string, values: Record<string, string>) => {
+                if (opts.recordFails) throw new Error("record unavailable");
                 recordCalls.push(values);
                 return [];
               },
-              delete: async () => 0,
+              delete: async (_id: string, names: readonly string[]) => {
+                recordDeletes.push(...names);
+                return names.length;
+              },
             },
           }
         : {}),
+      ...(routes === null
+        ? {}
+        : {
+            agentCredentialRouteService: {
+              list: async () => {
+                if (opts.routeLookupFails) throw new Error("routes down");
+                return routes.map((kind) => ({ kind, enabled: true })) as never;
+              },
+            },
+          }),
+      readImageBaseVersion: async () => opts.imageBaseVersion ?? null,
       agentGitHubAppService: {} as never,
       agentCronJobService: {} as never,
       sessionSecret: SESSION_SECRET,
       appBaseUrl: "https://example.com",
       secretEnvVars: new Set(),
     });
-    return { service, patchCalls, recordCalls };
+    return { service, patchCalls, envDeletes, recordCalls, recordDeletes };
   }
 
-  it("writes the PAT to the bundle and mirrors it into the record", async () => {
-    const { service, patchCalls, recordCalls } = patService(true);
-    expect((await service.startPatConnect(AGENT_ID, "pat-fake-1")).ok).toBe(
+  const connect = async (s: ReturnType<typeof patService>) =>
+    expect((await s.service.startPatConnect(AGENT_ID, "pat-fake-1")).ok).toBe(
       true,
     );
-    expect(patchCalls).toEqual([{ GH_TOKEN: "pat-fake-1" }]);
-    // A record copy written earlier must not shadow the new bundle value.
-    expect(recordCalls).toEqual([{ GH_TOKEN: "pat-fake-1" }]);
+
+  it("writes the record and removes the env copy, not the record value", async () => {
+    const s = patService();
+    await connect(s);
+    expect(s.recordCalls).toEqual([{ GH_TOKEN: "pat-fake-1" }]);
+    expect(s.envDeletes).toEqual(["GH_TOKEN"]);
+    expect(s.patchCalls).toEqual([]);
+    expect(s.recordDeletes).toEqual([]);
+  });
+
+  const keepsEnvCopy: Array<[string, PatServiceOptions]> = [
+    ["no brokered gh or git route", { routes: ["http"] }],
+    ["no credential route service", { routes: null }],
+    ["a failed route lookup", { routeLookupFails: true }],
+    ["a self-hosted agent", { agent: { selfHosted: true } }],
+    [
+      "an account image of unknown version",
+      { agent: { imageId: "img-1", accountId: "acct-1" } },
+    ],
+    [
+      "an account image too old to read the record",
+      {
+        agent: { imageId: "img-1", accountId: "acct-1" },
+        imageBaseVersion: "5.31.0",
+      },
+    ],
+    ["an env service that cannot delete", { withoutDeleteKey: true }],
+  ];
+  for (const [name, options] of keepsEnvCopy) {
+    it(`keeps the env copy, holding the new token, for ${name}`, async () => {
+      const s = patService(options);
+      await connect(s);
+      expect(s.recordCalls).toEqual([{ GH_TOKEN: "pat-fake-1" }]);
+      expect(s.patchCalls).toEqual([{ GH_TOKEN: "pat-fake-1" }]);
+      expect(s.envDeletes).toEqual([]);
+    });
+  }
+
+  it("removes the env copy for an account image that reads the record", async () => {
+    const s = patService({
+      agent: { imageId: "img-1", accountId: "acct-1" },
+      imageBaseVersion: "15.12.0",
+    });
+    await connect(s);
+    expect(s.envDeletes).toEqual(["GH_TOKEN"]);
+    expect(s.patchCalls).toEqual([]);
+  });
+
+  it("leaves the env alone when the record write fails", async () => {
+    const s = patService({ recordFails: true });
+    await expect(
+      s.service.startPatConnect(AGENT_ID, "pat-fake-1"),
+    ).rejects.toThrow("record unavailable");
+    expect(s.envDeletes).toEqual([]);
+    expect(s.patchCalls).toEqual([]);
   });
 
   it("writes the bundle only without a record service", async () => {
-    const { service, patchCalls } = patService(false);
-    expect((await service.startPatConnect(AGENT_ID, "pat-fake-1")).ok).toBe(
-      true,
-    );
-    expect(patchCalls).toEqual([{ GH_TOKEN: "pat-fake-1" }]);
+    const s = patService({ record: false });
+    await connect(s);
+    expect(s.patchCalls).toEqual([{ GH_TOKEN: "pat-fake-1" }]);
+    expect(s.envDeletes).toEqual([]);
   });
 });

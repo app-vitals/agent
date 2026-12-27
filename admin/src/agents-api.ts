@@ -89,7 +89,7 @@ import {
 import {
   type AgentRuntimeCredentialService,
   mirrorEnvWriteToRuntimeCredentials,
-  RUNTIME_CREDENTIAL_NAMES,
+  runtimeCredentialsRemovedByReplace,
 } from "./agent-runtime-credentials.ts";
 import { runtimeEnvFieldsDescription } from "./agent-runtime-fields.ts";
 import type { AgentServicesPreparer } from "./agent-services-preparer.ts";
@@ -3884,12 +3884,16 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
     await agentEnvService.upsert(agentId, body);
     // A replace drops omitted keys from the bundle, so drop them from the
     // runtime credential record too (it would otherwise shadow the bundle).
+    // A PAT the env did not hold stays in the record.
     await mirrorEnvWriteToRuntimeCredentials(
       deps.agentRuntimeCredentialService,
       agentId,
       {
         set: body,
-        removed: RUNTIME_CREDENTIAL_NAMES.filter((name) => !(name in body)),
+        removed: runtimeCredentialsRemovedByReplace(
+          body,
+          Object.keys(before?.env ?? {}),
+        ),
       },
     );
     auditDetail(

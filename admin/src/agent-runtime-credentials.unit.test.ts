@@ -14,6 +14,7 @@ import {
   PLATFORM_MINTED_RUNTIME_CREDENTIAL_NAMES,
   RUNTIME_CREDENTIAL_NAMES,
   resolveRuntimeCredentialsOrEmpty,
+  runtimeCredentialsRemovedByReplace,
   SLACK_RUNTIME_CREDENTIAL_NAMES,
   TASK_STORE_ADMIN_TOKEN_CREDENTIAL_NAMES,
   TOOLS_TOKEN_CREDENTIAL_NAMES,
@@ -322,5 +323,37 @@ describe("GitHub PAT credential name", () => {
       removed: ["GH_TOKEN"],
     });
     expect(calls).toEqual(["set:GH_TOKEN", "delete:GH_TOKEN"]);
+  });
+});
+
+describe("runtimeCredentialsRemovedByReplace", () => {
+  it("removes an omitted PAT only when the env held it", () => {
+    expect(runtimeCredentialsRemovedByReplace({}, [])).not.toContain(
+      "GH_TOKEN",
+    );
+    expect(runtimeCredentialsRemovedByReplace({}, ["OTHER"])).not.toContain(
+      "GH_TOKEN",
+    );
+    expect(runtimeCredentialsRemovedByReplace({}, ["GH_TOKEN"])).toContain(
+      "GH_TOKEN",
+    );
+  });
+
+  it("keeps a PAT the new env supplies", () => {
+    expect(
+      runtimeCredentialsRemovedByReplace({ GH_TOKEN: "pat-fake" }, [
+        "GH_TOKEN",
+      ]),
+    ).not.toContain("GH_TOKEN");
+  });
+
+  it("removes every other omitted record name, held or not", () => {
+    const removed = runtimeCredentialsRemovedByReplace(
+      { GROQ_API_KEY: "groq-fake" },
+      [],
+    );
+    expect(removed).toContain("SLACK_BOT_TOKEN");
+    expect(removed).toContain("ELEVENLABS_API_KEY");
+    expect(removed).not.toContain("GROQ_API_KEY");
   });
 });

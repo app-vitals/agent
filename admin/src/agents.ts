@@ -595,6 +595,20 @@ export class AgentService {
       }
     }
 
+    // A connected GitHub PAT is in the runtime credential record, not the env.
+    const needsPat = entries.some((entry) =>
+      typeof entry === "string"
+        ? entry === "GH_TOKEN"
+        : entry.anyOf.includes("GH_TOKEN"),
+    );
+    if (needsPat && !presentKeys.has("GH_TOKEN")) {
+      const stored = await client.agentRuntimeCredential.findFirst({
+        where: { agentId, name: "GH_TOKEN" },
+        select: { name: true },
+      });
+      if (stored) presentKeys.add("GH_TOKEN");
+    }
+
     const missing: string[] = [];
     for (const entry of entries) {
       if (typeof entry === "string") {
