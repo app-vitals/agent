@@ -27,11 +27,16 @@ function make(opts: { githubStatus?: number } = {}) {
       url,
       auth: new Headers(init?.headers).get("Authorization"),
     });
+    if (opts.githubStatus && opts.githubStatus !== 200) {
+      return Response.json(
+        { message: "Bad credentials" },
+        { status: opts.githubStatus },
+      );
+    }
     return Response.json(
-      opts.githubStatus && opts.githubStatus !== 200
-        ? { message: "Bad credentials" }
+      url.includes("/app/installations")
+        ? []
         : { permissions: { contents: "write" } },
-      { status: opts.githubStatus ?? 200 },
     );
   }) as unknown as typeof fetch;
   const service = new GithubProvisioningService({
@@ -56,7 +61,8 @@ function make(opts: { githubStatus?: number } = {}) {
       applyAppPatch: async () => null,
       create: async (_id: string, input: Record<string, unknown>) => {
         created.push(input);
-        return { id: "row", ...input };
+        // Like the real service's view: never the key material.
+        return { id: "row", appId: input.appId, slug: input.slug };
       },
     } as never,
     agentCronJobService: {} as never,
@@ -92,7 +98,7 @@ describe("addExistingApp", () => {
       installationId: "9",
     });
     expect(res.ok).toBe(true);
-    expect(requests).toHaveLength(1);
+    expect(requests).toHaveLength(2);
     expect(requests[0]?.url).toEndWith("/app");
     expect(requests[0]?.auth).toMatch(/^Bearer [\w-]+\.[\w-]+\.[\w-]+$/);
     expect(created).toEqual([
@@ -106,16 +112,16 @@ describe("addExistingApp", () => {
     expect(envPatches).toEqual([]);
   });
 
-  it("saves nothing and never echoes the key when GitHub rejects it", async () => {
+  it("saves the App with a bad_key gap and never echoes the key when GitHub rejects it", async () => {
     const { service, created } = make({ githubStatus: 401 });
     const res = await service.addExistingApp(AGENT_ID, {
       appId: "42",
       slug: "my-app",
       privateKey: PEM,
     });
-    expect(res.ok).toBe(false);
+    expect(res).toMatchObject({ ok: true, gaps: [{ kind: "bad_key" }] });
     expect(JSON.stringify(res)).not.toContain("PRIVATE KEY");
-    expect(created).toEqual([]);
+    expect(created).toHaveLength(1);
   });
 
   it("rejects a PEM that is not a usable RSA key without calling GitHub", async () => {
