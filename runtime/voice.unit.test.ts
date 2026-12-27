@@ -19,11 +19,7 @@
 
 import { describe, expect, mock, test } from "bun:test";
 import { withRuntimeCredentials } from "./runtime-credentials.ts";
-import {
-  buildVoiceConfig,
-  makeWhisperSvcClient,
-  revertRemovedVoiceEnv,
-} from "./voice.ts";
+import { buildVoiceConfig, makeWhisperSvcClient } from "./voice.ts";
 
 describe("makeWhisperSvcClient — onerahmet /asr contract", () => {
   test("POSTs to the /asr endpoint of the service URL", async () => {
@@ -159,69 +155,5 @@ describe("voice keys: record only, a bundle value is ignored", () => {
       expect(cfg.elevenLabsApiKey).toBeUndefined();
       expect(cfg.voiceId).toBe("voice-1");
     }
-  });
-
-  test("a record-only key (bundle copy removed) is not reverted", () => {
-    const merged = withRuntimeCredentials(
-      { ELEVENLABS_VOICE_ID: "voice-1" },
-      { GROQ_API_KEY: "groq-record" },
-    );
-    const processEnv: Record<string, string | undefined> = { ...merged };
-    const reverted = revertRemovedVoiceEnv(
-      new Set(["GROQ_API_KEY", "ELEVENLABS_VOICE_ID"]),
-      merged,
-      {},
-      processEnv,
-    );
-    expect(reverted).toEqual([]);
-    expect(buildVoiceConfig(processEnv).groqApiKey).toBe("groq-record");
-  });
-});
-
-describe("revertRemovedVoiceEnv", () => {
-  test("deletes a removed per-agent key with no pod baseline", () => {
-    const proc: Record<string, string | undefined> = {
-      ELEVENLABS_API_KEY: "k",
-      ELEVENLABS_VOICE_ID: "v",
-    };
-    const reverted = revertRemovedVoiceEnv(
-      new Set(["ELEVENLABS_API_KEY", "ELEVENLABS_VOICE_ID"]),
-      {},
-      {},
-      proc,
-    );
-    expect(reverted.sort()).toEqual([
-      "ELEVENLABS_API_KEY",
-      "ELEVENLABS_VOICE_ID",
-    ]);
-    expect(proc.ELEVENLABS_API_KEY).toBeUndefined();
-  });
-
-  test("restores the fleet/pod value when the per-agent override is removed", () => {
-    const proc: Record<string, string | undefined> = {
-      ELEVENLABS_API_KEY: "agent",
-    };
-    revertRemovedVoiceEnv(
-      new Set(["ELEVENLABS_API_KEY"]),
-      {},
-      { ELEVENLABS_API_KEY: "fleet" },
-      proc,
-    );
-    expect(proc.ELEVENLABS_API_KEY).toBe("fleet");
-  });
-
-  test("leaves keys alone that are still in the bundle or never came from it", () => {
-    const proc: Record<string, string | undefined> = {
-      ELEVENLABS_API_KEY: "a",
-      GROQ_API_KEY: "pod",
-    };
-    const reverted = revertRemovedVoiceEnv(
-      new Set(["ELEVENLABS_API_KEY"]),
-      { ELEVENLABS_API_KEY: "a" },
-      {},
-      proc,
-    );
-    expect(reverted).toEqual([]);
-    expect(proc.GROQ_API_KEY).toBe("pod");
   });
 });

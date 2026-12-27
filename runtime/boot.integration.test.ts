@@ -20,6 +20,11 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { DEFAULT_ANTHROPIC_MODEL } from "@app-vitals/agent-lib/default-agent-env";
+import {
+  BUNDLE_ENV_HANDOFF_VAR,
+  encodeBundleEnvHandoff,
+} from "./bundle-env.ts";
 
 // ─── Fixtures ──────────────────────────────────────────────────────────────────
 
@@ -128,6 +133,30 @@ interface BootOptions {
   fakePluginManagers?: boolean;
 }
 
+/** Vars the bundle-env removal tests record on every config-sync tick. */
+const WATCHED_VARS = [
+  "BOOT_TEST_REMOVED_VAR",
+  "BOOT_TEST_SHADOWED_VAR",
+  "GH_TOKEN",
+  BUNDLE_ENV_HANDOFF_VAR,
+];
+
+type WatchedTick = Record<string, string | null>;
+
+/** The first `count` recorded ticks of the watched vars. */
+async function watchedTicks(count: number): Promise<WatchedTick[]> {
+  const logPath = join(tmpRoot, "bundle-env.log");
+  const read = () =>
+    existsSync(logPath)
+      ? readFileSync(logPath, "utf8").split("\n").filter(Boolean)
+      : [];
+  const deadline = Date.now() + 15_000;
+  while (read().length < count && Date.now() < deadline) {
+    await Bun.sleep(50);
+  }
+  return read().map((line) => JSON.parse(line) as WatchedTick);
+}
+
 function bootAgent(
   env: Record<string, string>,
   options: BootOptions = {},
@@ -140,9 +169,11 @@ function bootAgent(
   // the synced SLACK_BOT_TOKEN (slack-env.log) and GROQ_API_KEY
   // (voice-env.log) to observe the real merge on every tick, and the
   // SHIPWRIGHT_AGENT_API_KEY a model child would get (tools-token-env.log).
+  // bundle-env.log records the vars the removal tests watch, per tick.
   const driver = join(tmpRoot, "driver.ts");
   const bootPath = join(import.meta.dir, "boot.ts");
   const childEnvPath = join(import.meta.dir, "..", "lib", "child-env.ts");
+  const claudePath = join(import.meta.dir, "claude.ts");
   // The interval override lives in the child only; this process is untouched.
   const intervalPatch =
     options.syncIntervalMs === undefined
@@ -172,6 +203,7 @@ globalThis.setInterval = ((fn: () => void, ms?: number, ...rest: unknown[]) =>
     `import { appendFileSync } from "node:fs";
 import { buildChildEnv } from ${JSON.stringify(childEnvPath)};
 import { startAgent } from ${JSON.stringify(bootPath)};
+import { liveClaudeConfig } from ${JSON.stringify(claudePath)};
 ${intervalPatch}${fakeMgrPatch}await startAgent([
   (ctx) => ({
     onConfigSync: (bundle: { specialty: string }) => {
@@ -188,6 +220,7 @@ ${intervalPatch}${fakeMgrPatch}await startAgent([
       appendFileSync(${JSON.stringify(join(tmpRoot, "voice-env.log"))}, "GROQ_API_KEY=" + (process.env.GROQ_API_KEY ?? "") + "\\n");
       appendFileSync(${JSON.stringify(join(tmpRoot, "admin-token-env.log"))}, "TOKEN=" + (process.env.SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN ?? "") + "\\n");
       appendFileSync(${JSON.stringify(join(tmpRoot, "tools-token-env.log"))}, "CHILD_AGENT_KEY=" + (buildChildEnv({ ...process.env }).SHIPWRIGHT_AGENT_API_KEY ?? "") + "\\n");
+      appendFileSync(${JSON.stringify(join(tmpRoot, "bundle-env.log"))}, JSON.stringify(Object.fromEntries(${JSON.stringify(WATCHED_VARS)}.map((k) => [k, process.env[k] ?? null]).concat([["liveModel", liveClaudeConfig.model]]))) + "\\n");
     },
   }),
 ]${options.fakePluginManagers ? ", { pluginManagerFactory }" : ""});
@@ -255,6 +288,22 @@ ${intervalPatch}${fakeMgrPatch}await startAgent([
           reject(new Error(`exited ${code} before "${needle}"\n${buf}`)),
         );
       }),
+  };
+}
+
+/** The server's env as the entrypoint leaves it after applying `bundle`. */
+function entrypointEnv(
+  deployment: Record<string, string>,
+  bundle: Record<string, string>,
+): Record<string, string> {
+  const after = { ...deployment, ...bundle };
+  return {
+    ...after,
+    [BUNDLE_ENV_HANDOFF_VAR]: encodeBundleEnvHandoff({
+      before: deployment,
+      bundleEnv: bundle,
+      after,
+    }),
   };
 }
 
@@ -568,7 +617,7 @@ describe("startAgent — startup sequencing (admin wired)", () => {
     async () => {
       // Migration path: tick 1 serves GROQ_API_KEY in the bundle; from tick 2
       // the bundle omits it and only the runtime credential record has it. The
-      // voice revert must look at the merged env, or tick 2 deletes the key.
+      // bundle-env sync must look at the merged env, or tick 2 deletes the key.
       let configCalls = 0;
       const admin = startFakeAdmin({
         [`GET /agents/${AGENT_ID}/config`]: () => {
@@ -612,8 +661,8 @@ describe("startAgent — startup sequencing (admin wired)", () => {
     "config sync reverts a voice key the record supplied and then dropped",
     async () => {
       // The bundle never has GROQ_API_KEY. The record supplies it on tick 1
-      // and drops it from tick 2. applyEnvToProcess never deletes, so only the
-      // voice revert (tracking keys from the merged env) can clear it.
+      // and drops it from tick 2. The bundle-env sync tracks keys from the
+      // merged env, so it clears a key only the record supplied.
       let credentialCalls = 0;
       const admin = startFakeAdmin({
         [`GET /agents/${AGENT_ID}/config`]: () => Response.json(BUNDLE),
@@ -652,12 +701,105 @@ describe("startAgent — startup sequencing (admin wired)", () => {
   );
 
   it(
+    "config sync removes a var applied at boot once the bundle omits it",
+    async () => {
+      const applied = {
+        ANTHROPIC_MODEL: "boot-test-model",
+        BOOT_TEST_REMOVED_VAR: "from-bundle",
+        GH_TOKEN: "boot-test-made-up-pat",
+      };
+      let configCalls = 0;
+      const admin = startFakeAdmin({
+        [`GET /agents/${AGENT_ID}/config`]: () => {
+          configCalls++;
+          return Response.json(
+            configCalls === 1
+              ? { ...BUNDLE, env: { ...BUNDLE.env, ...applied } }
+              : BUNDLE,
+          );
+        },
+      });
+      const b = bootAgent(
+        { ...adminEnv(admin), ...entrypointEnv({}, applied) },
+        { syncIntervalMs: 200 },
+      );
+      try {
+        const [first, ...rest] = await watchedTicks(3);
+        expect(first).toEqual({
+          BOOT_TEST_REMOVED_VAR: applied.BOOT_TEST_REMOVED_VAR,
+          GH_TOKEN: applied.GH_TOKEN,
+          BOOT_TEST_SHADOWED_VAR: null,
+          [BUNDLE_ENV_HANDOFF_VAR]: null,
+          liveModel: applied.ANTHROPIC_MODEL,
+        });
+        expect(rest.length).toBeGreaterThanOrEqual(2);
+        for (const tick of rest) {
+          expect(tick.BOOT_TEST_REMOVED_VAR).toBeNull();
+          expect(tick.GH_TOKEN).toBeNull();
+          // Not the boot-time snapshot of the removed model.
+          expect(tick.liveModel).toBe(DEFAULT_ANTHROPIC_MODEL);
+        }
+        expect(b.output()).toContain(
+          "[config-sync] updated: ANTHROPIC_MODEL, BOOT_TEST_REMOVED_VAR, GH_TOKEN",
+        );
+        expect(b.output()).not.toContain(applied.GH_TOKEN);
+      } finally {
+        b.proc.kill("SIGKILL");
+        await b.exited;
+        admin.stop();
+      }
+    },
+    BOOT_TIMEOUT_MS,
+  );
+
+  it(
+    "config sync restores a deployment value the bundle shadowed at boot",
+    async () => {
+      const applied = { BOOT_TEST_SHADOWED_VAR: "from-bundle" };
+      let configCalls = 0;
+      const admin = startFakeAdmin({
+        [`GET /agents/${AGENT_ID}/config`]: () => {
+          configCalls++;
+          return Response.json(
+            configCalls === 1
+              ? { ...BUNDLE, env: { ...BUNDLE.env, ...applied } }
+              : BUNDLE,
+          );
+        },
+      });
+      const b = bootAgent(
+        {
+          ...adminEnv(admin),
+          ...entrypointEnv(
+            { BOOT_TEST_SHADOWED_VAR: "from-deployment" },
+            applied,
+          ),
+        },
+        { syncIntervalMs: 200 },
+      );
+      try {
+        const [first, ...rest] = await watchedTicks(3);
+        expect(first?.BOOT_TEST_SHADOWED_VAR).toBe("from-bundle");
+        expect(rest.length).toBeGreaterThanOrEqual(2);
+        for (const tick of rest) {
+          expect(tick.BOOT_TEST_SHADOWED_VAR).toBe("from-deployment");
+        }
+      } finally {
+        b.proc.kill("SIGKILL");
+        await b.exited;
+        admin.stop();
+      }
+    },
+    BOOT_TIMEOUT_MS,
+  );
+
+  it(
     "config sync deletes the runtime selector once the bundle omits it, even when it was set at boot",
     async () => {
       // The entrypoint applies the bundle before spawning the server, so the
-      // server starts with codex already in its env (passed here as the pod
-      // env). Tick 1 serves codex; later ticks omit it. The removal must
-      // unset the key, not restore the boot-time codex.
+      // server starts with codex already in its env and the handoff names it
+      // as bundle-applied. Tick 1 serves codex; later ticks omit it. The
+      // removal must unset the key, not restore the boot-time codex.
       let configCalls = 0;
       const admin = startFakeAdmin({
         [`GET /agents/${AGENT_ID}/config`]: () => {
@@ -675,7 +817,7 @@ describe("startAgent — startup sequencing (admin wired)", () => {
       const b = bootAgent(
         {
           ...adminEnv(admin),
-          SHIPWRIGHT_AGENT_RUNTIME: "codex",
+          ...entrypointEnv({}, { SHIPWRIGHT_AGENT_RUNTIME: "codex" }),
           CODEX_MODEL: "stub-model",
           PATH: stubCodexPath(),
         },

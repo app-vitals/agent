@@ -45,25 +45,6 @@ export function resolveRuntime(
   return DEFAULT_RUNTIME;
 }
 
-/**
- * applyEnvToProcess only ever sets keys, so a runtime setting removed from the
- * bundle would linger in process.env until restart. The bundle is the only
- * source of this setting: the entrypoint applies the bundle to process.env
- * before the server starts, so no pre-bundle (pod) value can be told apart
- * from a bundle value. When the bundle omits the key, delete it (unset runs
- * claude). Returns the key when it was removed.
- */
-export function revertRemovedRuntimeEnv(
-  bundleEnv: Record<string, string>,
-  processEnv: Record<string, string | undefined> = process.env,
-): string[] {
-  if (RUNTIME_ENV_KEY in bundleEnv || !(RUNTIME_ENV_KEY in processEnv)) {
-    return [];
-  }
-  delete processEnv[RUNTIME_ENV_KEY];
-  return [RUNTIME_ENV_KEY];
-}
-
 export interface DispatchingRunnerOptions {
   /** Adapter runners by runtime. A runtime with no entry fails when selected. */
   runners: Partial<Record<RuntimeKind, DispatchableRunner>>;

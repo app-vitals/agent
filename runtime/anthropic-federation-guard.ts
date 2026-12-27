@@ -55,8 +55,9 @@ export function filterAnthropicCredentials(
 
 /**
  * Apply a config-bundle env to process.env, honoring the federation guard.
- * Used by both the entrypoint and syncConfig(). Returns the keys whose value
- * changed (names only, for logging).
+ * Used by the entrypoint and by syncConfig() (through bundle-env.ts, which
+ * also handles removals). Returns the keys whose value changed (names only, for
+ * logging).
  */
 export function applyEnvToProcess(
   env: Record<string, string>,

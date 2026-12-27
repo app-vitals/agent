@@ -24,6 +24,7 @@ import {
   setChildEnvBrokerRouting,
   setChildEnvPatHidden,
 } from "@app-vitals/agent-lib/child-env";
+import { DEFAULT_ANTHROPIC_MODEL } from "@app-vitals/agent-lib/default-agent-env";
 import { initSentry } from "@app-vitals/agent-lib/sentry";
 import * as Sentry from "@sentry/bun";
 import { WebClient } from "@slack/web-api";
@@ -45,8 +46,8 @@ import {
   resolveSlackMembership,
 } from "./agent-slack-membership-ref.ts";
 import { agentTrialExpiryRef } from "./agent-trial-expiry-ref.ts";
-import { applyEnvToProcess } from "./anthropic-federation-guard.ts";
 import { reportBakedMarketplaces } from "./baked-marketplaces-reporter.ts";
+import { createBundleEnvSync } from "./bundle-env.ts";
 import { createChatPoller } from "./chat-poller.ts";
 import {
   HttpChatTokenReporter,
@@ -90,7 +91,6 @@ import { reconcileCronTasks, type ScheduledEntry } from "./cron-sync.ts";
 import {
   createDispatchingRunner,
   resolveRuntime,
-  revertRemovedRuntimeEnv,
 } from "./dispatching-runner.ts";
 import { markdownToSlack } from "./format.ts";
 import { applyGhRouting } from "./gh-routing.ts";
@@ -177,10 +177,8 @@ import { runToolCacheStartup } from "./tool-cache-env.ts";
 import { resolveDisplayName, resolveUserEmail } from "./users.ts";
 import {
   buildVoiceConfig,
-  revertRemovedVoiceEnv,
   synthesizeSpeech as synthesizeSpeechStatic,
   transcribeAudio as transcribeAudioStatic,
-  VOICE_ENV_KEYS,
 } from "./voice.ts";
 import {
   buildProductionDeps as buildWorktreeReaperDeps,
@@ -204,6 +202,12 @@ export async function startAgent(
   // prctl fails, aborting startup rather than running exposed.
   makeProcessNonDumpable(options.prctl, options.platform);
   const agentHome = process.env.AGENT_HOME ?? "/data/agent-home";
+  // Before anything spawns a child: this takes the entrypoint's handoff out of
+  // process.env. A removed override of a tool cache var goes back to the
+  // runtime default.
+  const applyBundleEnv = createBundleEnvSync({
+    afterRemoval: () => runToolCacheStartup(agentHome),
+  });
   const { config } = createConfig(agentHome);
 
   // Discovery-based startup validation: fail loudly now (log) rather than
@@ -262,7 +266,7 @@ export async function startAgent(
   // buildSlackAppConfig() reads live process.env rather than the static
   // `config` snapshot taken above at module-load time — SLK-1.1: credentials
   // saved to the admin DB after boot only reach this process via syncConfig()'s
-  // `applyEnvToProcess(bundle.env)`, so re-reading `config.slack.*`
+  // bundle env sync (bundle-env.ts), so re-reading `config.slack.*`
   // here would keep seeing the boot-time (absent) values forever.
   // COS-62.1: voice settings are likewise resolved from live process.env at
   // call time (per-agent ELEVENLABS_* arrive via syncConfig after boot). The
@@ -599,10 +603,6 @@ export async function startAgent(
 
   if (runtimeClient && agentId) {
     let configNotFoundLogged = false;
-    const voiceEnvBaseline: Record<string, string | undefined> = {
-      ...process.env,
-    };
-    let bundleVoiceKeys = new Set<string>();
     // Runtime-only credentials (Slack tokens, voice keys, the tools token):
     // read from the record only; a bundle value
     // under these names is ignored.
@@ -626,27 +626,15 @@ export async function startAgent(
         // Apply env vars — log changed keys (mask values). WIF-2.1: under
         // federation the Anthropic credential keys never reach process.env,
         // even if a stale admin still serves them. Runtime-only credentials
-        // from the record are laid over the bundle (record first).
-        // The voice revert works on the merged env too: a voice key that only
-        // the record supplies (bundle copy removed) must not be reverted.
+        // from the record are laid over the bundle (record first), and vars
+        // the merged env stops supplying are restored or deleted.
         const runtimeCredentials = await runtimeCredentialSource.refresh();
         warnIgnoredBundleCredentials(bundle.env, runtimeCredentials);
         const effectiveEnv = withRuntimeCredentials(
           bundle.env,
           runtimeCredentials,
         );
-        const changed = applyEnvToProcess(effectiveEnv);
-        changed.push(
-          ...revertRemovedVoiceEnv(
-            bundleVoiceKeys,
-            effectiveEnv,
-            voiceEnvBaseline,
-          ),
-        );
-        bundleVoiceKeys = new Set(
-          VOICE_ENV_KEYS.filter((k) => k in effectiveEnv),
-        );
-        changed.push(...revertRemovedRuntimeEnv(effectiveEnv));
+        const changed = applyBundleEnv(effectiveEnv);
         if (changed.length > 0) {
           console.log(`[config-sync] updated: ${changed.join(", ")}`);
         }
@@ -661,7 +649,9 @@ export async function startAgent(
 
         // Push new config into the live claude runner
         setLiveClaudeConfig({
-          model: process.env.ANTHROPIC_MODEL ?? config.claude.model,
+          // Not config.claude.model: that boot snapshot may hold a bundle
+          // value that has since been removed.
+          model: process.env.ANTHROPIC_MODEL ?? DEFAULT_ANTHROPIC_MODEL,
           fallbackModel: process.env.ANTHROPIC_FALLBACK_MODEL,
           effortLevel: process.env.ANTHROPIC_EFFORT_LEVEL,
           allowedTools,

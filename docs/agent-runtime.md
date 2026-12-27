@@ -55,7 +55,9 @@ tests pass doubles and production wires real ones in `entrypoint-main.ts`.
 3. Apply the bundle's `env` to `process.env` through `applyEnvToProcess`
    (`anthropic-federation-guard.ts` skips the Anthropic credential keys when
    workload-identity federation is active). `SHIPWRIGHT_AGENT_TYPE` is set from
-   the bundle's `specialty`.
+   the bundle's `specialty`. Just before step 8 the applied var names, and the
+   deployment values they replaced, are handed to the server
+   (see [removed env vars](#removed-env-vars)).
 4. Symlink `~/.claude` to `$AGENT_HOME/dot-claude` (`ensureDotClaudeSymlink`).
 5. GitHub auth (`setup-github-auth.ts`, below).
 6. `runToolCacheStartup` (`tool-cache-env.ts`): pin tool caches and data directories to the volume. Then `runMiseStartup`: put the shims on `PATH`, activate mise in bash and log declared-but-missing tools. Startup never runs `mise install`; a declared tool installs on first use (`mise exec`, or the shell's not-found handler) or with `mise install`.
@@ -72,6 +74,24 @@ in `admin/src/agent-manifest.ts`.
 
 See [extending-the-agent-image.md](extending-the-agent-image.md) for what the image provides and how to add tools.
 
+### Removed env vars
+
+Each config sync applies the whole bundle env (with the runtime credential
+record laid over it) through `createBundleEnvSync` (`runtime/bundle-env.ts`). A
+var that the bundle or record stops supplying is restored to the value it had
+before they first set it, or deleted when it had none, so no restart is needed.
+A var they never supplied is left alone.
+
+The entrypoint applies the bundle before the server starts, so it passes the
+applied names and replaced values in `SHIPWRIGHT_BUNDLE_ENV_HANDOFF`; the server
+reads that once and deletes it. Without it, a var present at server start is
+never deleted.
+
+Removing `GH_TOKEN` also clears the credential broker's copy on the same tick.
+Removing an override of a tool cache var puts the runtime default back. Settings
+read only at boot (timeouts, chat service, alert channel, owner) still need a
+restart to change.
+
 ## Boot order (`boot.ts`)
 
 `startAgent(extensions)` runs these in order. The health server comes first so
@@ -85,7 +105,7 @@ kubelet probes stay green during setup.
 3. `runToolCacheStartup`, `runMiseStartup` and `installPlugins` (baked marketplaces and any default plugins
    from specialty templates).
 4. First config sync (awaited), then repeated every 60 s: fetch the bundle,
-   re-apply env, update the live Claude config, repos and policy refs, reconcile
+   re-apply env ([removing what the bundle dropped](#removed-env-vars)), update the live Claude config, repos and policy refs, reconcile
    remote marketplaces from the bundle, install agent plugins through the plugin
    sync gate (runs on a bundle change, a failed run, or every 10 min; and uninstall
    ones removed or disabled since, ledger-scoped; see
