@@ -13,6 +13,7 @@ import type { AgentConfigResponse } from "@app-vitals/agent-admin";
 import { RECORD_ONLY_CREDENTIAL_NAMES } from "@app-vitals/agent-lib/credential-source";
 import type { AgentConfigClient } from "./agent-config-client.ts";
 import { RecordedAgentConfigClient } from "./agent-config-client.ts";
+import { BUNDLE_ENV_HANDOFF_VAR } from "./bundle-env.ts";
 import type { EntrypointDeps } from "./entrypoint.ts";
 import { runEntrypoint } from "./entrypoint.ts";
 
@@ -285,6 +286,77 @@ describe("runEntrypoint — happy path", () => {
     await runEntrypoint(deps);
 
     expect(exitCodes.length).toBe(0);
+  });
+});
+
+describe("runEntrypoint — bundle env handoff", () => {
+  /** Deps whose applyEnv writes into a private process env, as production does. */
+  function handoffDeps(
+    env: Record<string, string>,
+    processEnv: Record<string, string | undefined>,
+  ) {
+    const handoffSeenByInstall: Array<string | undefined> = [];
+    let handoffAtSpawn: string | undefined;
+    const { deps } = makeDeps(
+      new RecordedAgentConfigClient({ ...SAMPLE_CONFIG, env }),
+      {
+        processEnv,
+        applyEnv: (applied) => {
+          Object.assign(processEnv, applied);
+        },
+        symlinkDotCodex: () => {},
+        installPlugins: async () => {
+          handoffSeenByInstall.push(processEnv[BUNDLE_ENV_HANDOFF_VAR]);
+        },
+        spawnAgentServer: () => {
+          handoffAtSpawn = processEnv[BUNDLE_ENV_HANDOFF_VAR];
+        },
+      },
+    );
+    return {
+      deps,
+      handoffSeenByInstall,
+      handoff: () => JSON.parse(handoffAtSpawn ?? "null"),
+    };
+  }
+
+  it("hands the server the bundle-applied key names and the values they shadowed", async () => {
+    const h = handoffDeps(
+      { CUSTOM_VAR: "bundle-value", ADDED_VAR: "added" },
+      { CUSTOM_VAR: "deployment-value", POD_ONLY: "pod" },
+    );
+
+    await runEntrypoint(h.deps);
+
+    expect(h.handoff()).toEqual({
+      keys: ["CUSTOM_VAR", "ADDED_VAR"],
+      shadowed: { CUSTOM_VAR: "deployment-value" },
+    });
+  });
+
+  it("does not list values set by the entrypoint itself or record-only names", async () => {
+    const h = handoffDeps(
+      {
+        SHIPWRIGHT_AGENT_TYPE: "coding",
+        ...Object.fromEntries(
+          RECORD_ONLY_CREDENTIAL_NAMES.map((n) => [n, "bundle-leftover"]),
+        ),
+      },
+      {},
+    );
+
+    await runEntrypoint(h.deps);
+
+    expect(h.handoff()).toEqual({ keys: [], shadowed: {} });
+  });
+
+  it("keeps the handoff out of the startup steps' environment", async () => {
+    const h = handoffDeps({ CUSTOM_VAR: "bundle-value" }, {});
+
+    await runEntrypoint(h.deps);
+
+    expect(h.handoffSeenByInstall).toEqual([undefined]);
+    expect(h.handoff().keys).toEqual(["CUSTOM_VAR"]);
   });
 });
 

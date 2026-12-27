@@ -144,9 +144,11 @@ export class RuntimeCredentialSource {
   }
 
   /**
-   * Fetches the record and returns the values to use. A 404 or 503 (an admin
-   * without the record) means no record: `{}`. Any other failure keeps the
-   * last good values. Never throws.
+   * Fetches the record and returns the values to use. Only a 200 replaces
+   * them. A 404 or 503 (an admin without the record, or a proxy error) and
+   * any other failure keep the last good values, so the config sync never
+   * removes a record value it has applied on such a tick (`{}` before the
+   * first good fetch). Never throws.
    */
   async refresh(): Promise<RuntimeCredentialValues> {
     const next = await this.fetchValues();
@@ -170,8 +172,9 @@ export class RuntimeCredentialSource {
       return null;
     }
     if (response.status === 404 || response.status === 503) {
+      // Expected from an admin without the record: no log line.
       await response.body?.cancel().catch(() => {});
-      return {};
+      return null;
     }
     if (!response.ok) {
       await response.body?.cancel().catch(() => {});
