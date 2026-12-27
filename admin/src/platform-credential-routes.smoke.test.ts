@@ -11,6 +11,7 @@
  */
 
 import { describe, expect, it } from "bun:test";
+import { CREDENTIAL_ROUTES_NOT_CONFIGURED_MESSAGE } from "@app-vitals/agent-lib/credential-source";
 import { AgentCredentialRouteService } from "./agent-credential-routes.ts";
 import {
   type AdminDeps,
@@ -200,5 +201,29 @@ describe("credential routes 403 matrix with generated platform routes", () => {
       routes: Array<{ name: string }>;
     };
     expect(routes.map((r) => r.name)).toEqual(NAMES);
+  });
+});
+
+describe("credential routes on an admin that serves none", () => {
+  // No agentCredentialRouteService. The runtime reads "no routes" only from
+  // this exact 503 body (runtime/credential-broker-routes.ts), so a change to
+  // the admin's error shape must fail here.
+  const app = createAdminApp({
+    agentService: { exists: async () => true },
+    agentTokenService,
+    agentMemberService: {
+      listByEmail: async () => [],
+      exists: async () => false,
+    },
+    sessionSecret: "s".repeat(32),
+    adminApiKeys: parseAdminApiKeys(`admin:${ADMIN}:*`),
+  } as unknown as AdminDeps);
+
+  it("the masked list answers the runtime token with the not-configured 503", async () => {
+    const res = await send(app, RUNTIME, "GET", base);
+    expect(res.status).toBe(503);
+    expect(await res.json()).toEqual({
+      error: CREDENTIAL_ROUTES_NOT_CONFIGURED_MESSAGE,
+    });
   });
 });
