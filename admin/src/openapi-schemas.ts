@@ -1039,6 +1039,24 @@ export const AgentGitHubAppSchema = z
   .openapi("AgentGitHubApp");
 
 /** Field formats are validated by AgentGitHubAppService (422), not here. */
+/** A gap found when checking a GitHub App on add. A warning, never a refusal. */
+export const GithubAppGapSchema = z
+  .discriminatedUnion("kind", [
+    z.object({ kind: z.literal("bad_key") }),
+    z.object({
+      kind: z.literal("missing_permission"),
+      permission: z.string().openapi({ example: "contents" }),
+      required: z.enum(["read", "write"]),
+    }),
+    z.object({
+      kind: z.literal("uncovered_repo"),
+      repo: z.string().openapi({ example: "example-org/example-repo" }),
+    }),
+    z.object({ kind: z.literal("not_installed") }),
+    z.object({ kind: z.literal("could_not_check") }),
+  ])
+  .openapi("GithubAppGap");
+
 export const CreateAgentGitHubAppBodySchema = z
   .object({
     appId: z.string().openapi({ example: "12345" }),

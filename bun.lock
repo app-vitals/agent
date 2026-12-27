@@ -43,6 +43,7 @@
       "dependencies": {
         "@anthropic-ai/sdk": "0.137.0",
         "@app-vitals/agent-lib": "workspace:*",
+        "@app-vitals/agent-runtime": "workspace:*",
         "@hono/bun": "^1.0.3",
         "@hono/zod-openapi": "^1.0.0",
         "@prisma/adapter-pg": "^7.10.0",

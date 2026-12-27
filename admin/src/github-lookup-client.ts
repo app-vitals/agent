@@ -87,6 +87,14 @@ export interface LookupInstallation {
   login: string;
 }
 
+/** An installation on any account type, suspended ones included. */
+export interface LookupAccountInstallation {
+  id: number;
+  login: string;
+  accountType: string;
+  suspended: boolean;
+}
+
 /** Rate-limit state GitHub reported on a response; null when a header was absent. */
 export interface LookupRateLimit {
   /** X-RateLimit-Remaining. */
@@ -191,21 +199,8 @@ export class GithubLookupClient {
         "GitHub org installation lookup: response missing id",
       );
     }
-    const minted = await this.request<{ token?: string; expires_at?: string }>(
-      "POST",
-      `/app/installations/${inst.data.id}/access_tokens`,
-      jwt,
-      "GitHub installation access token",
-    );
-    if (!minted.data?.token || !minted.data.expires_at) {
-      throw new GithubEnterpriseError(
-        "unexpected",
-        "GitHub installation access token: response missing token or expires_at",
-      );
-    }
     const token: LookupToken = {
-      token: minted.data.token,
-      expiresAt: minted.data.expires_at,
+      ...(await this.mintInstallationToken(inst.data.id, jwt)),
       installationId: inst.data.id,
     };
     const selection = inst.data.repository_selection;
@@ -222,12 +217,19 @@ export class GithubLookupClient {
    * dropped: the per-org read path only works for organizations.
    */
   async listInstallations(): Promise<LookupInstallation[]> {
+    return (await this.listAllInstallations())
+      .filter((i) => i.accountType === "Organization")
+      .map(({ id, login }) => ({ id, login }));
+  }
+
+  /** Every installation of the App, on any account type (paginated). */
+  async listAllInstallations(): Promise<LookupAccountInstallation[]> {
     const jwt = signGithubAppJwt({
       appId: this.appId,
       privateKey: this.privateKey,
       now: this.now(),
     });
-    const all: LookupInstallation[] = [];
+    const all: LookupAccountInstallation[] = [];
     for (let page = 1; page <= MAX_PAGES; page++) {
       const res = await this.request<RawInstallation[]>(
         "GET",
@@ -245,10 +247,15 @@ export class GithubLookupClient {
       for (const r of rows) {
         if (
           typeof r.id === "number" &&
-          r.account?.type === "Organization" &&
+          typeof r.account?.type === "string" &&
           typeof r.account.login === "string"
         ) {
-          all.push({ id: r.id, login: r.account.login });
+          all.push({
+            id: r.id,
+            login: r.account.login,
+            accountType: r.account.type,
+            suspended: Boolean(r.suspended_at),
+          });
         }
       }
       const link = res.headers.get("link");
@@ -262,6 +269,51 @@ export class GithubLookupClient {
   /** List every repository the lookup App can see on `org` (paginated). */
   async listInstallationRepositories(org: string): Promise<LookupRepository[]> {
     const { token } = await this.getOrgToken(org);
+    return this.listTokenRepositories(token);
+  }
+
+  /**
+   * List every repository one installation reaches, whatever its account type,
+   * with a token limited to metadata read (paginated).
+   */
+  async listRepositoriesForInstallation(
+    installationId: number,
+  ): Promise<LookupRepository[]> {
+    const jwt = signGithubAppJwt({
+      appId: this.appId,
+      privateKey: this.privateKey,
+      now: this.now(),
+    });
+    const { token } = await this.mintInstallationToken(installationId, jwt, {
+      permissions: { metadata: "read" },
+    });
+    return this.listTokenRepositories(token);
+  }
+
+  private async mintInstallationToken(
+    installationId: number,
+    jwt: string,
+    body?: Record<string, unknown>,
+  ): Promise<{ token: string; expiresAt: string }> {
+    const minted = await this.request<{ token?: string; expires_at?: string }>(
+      "POST",
+      `/app/installations/${installationId}/access_tokens`,
+      jwt,
+      "GitHub installation access token",
+      body,
+    );
+    if (!minted.data?.token || !minted.data.expires_at) {
+      throw new GithubEnterpriseError(
+        "unexpected",
+        "GitHub installation access token: response missing token or expires_at",
+      );
+    }
+    return { token: minted.data.token, expiresAt: minted.data.expires_at };
+  }
+
+  private async listTokenRepositories(
+    token: string,
+  ): Promise<LookupRepository[]> {
     const all: LookupRepository[] = [];
     for (let page = 1; page <= MAX_PAGES; page++) {
       const res = await this.request<{ repositories?: RawRepository[] }>(
@@ -428,6 +480,7 @@ export class GithubLookupClient {
     path: string,
     bearer: string,
     context: string,
+    body?: Record<string, unknown>,
   ): Promise<{ status: number; headers: Headers; data: T }> {
     let resp: Response;
     try {
@@ -439,7 +492,9 @@ export class GithubLookupClient {
           Accept: "application/vnd.github+json",
           Authorization: `Bearer ${bearer}`,
           "X-GitHub-Api-Version": "2022-11-28",
+          ...(body ? { "Content-Type": "application/json" } : {}),
         },
+        ...(body ? { body: JSON.stringify(body) } : {}),
       });
     } catch (err) {
       // The underlying error is dropped on purpose: it must never echo headers.
@@ -518,6 +573,7 @@ export function rateLimitResetAt(rl: LookupRateLimit, now: Date): Date {
 interface RawInstallation {
   id?: number;
   account?: { login?: string; type?: string } | null;
+  suspended_at?: string | null;
 }
 
 interface RawRepository {

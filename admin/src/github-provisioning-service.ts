@@ -31,8 +31,14 @@ import type {
   AgentGitHubAppService,
   AgentGitHubAppView,
 } from "./agent-github-apps.ts";
+import type { AgentMarketplaceService } from "./agent-marketplaces.ts";
 import type { AgentService } from "./agents.ts";
-import { fetchAuthenticatedApp } from "./github-app-api.ts";
+import {
+  createGithubAppChecker,
+  type GithubAppChecker,
+  type GithubAppGap,
+} from "./github-app-checks.ts";
+import { signGithubAppJwt } from "./github-app-jwt.ts";
 import { buildAgentAppManifest } from "./github-app-provisioning-client.ts";
 
 // ─── Constants ────────────────────────────────────────────────────────────────
@@ -60,7 +66,7 @@ interface GithubAppProvisionStatePayload {
 }
 
 type AddExistingAppResult =
-  | { ok: true; app: AgentGitHubAppView }
+  | { ok: true; app: AgentGitHubAppView; gaps?: GithubAppGap[] }
   | { ok: false; error: string };
 
 type StartPatConnectResult =
@@ -68,7 +74,7 @@ type StartPatConnectResult =
   | { ok: false; agentId: string; error: string };
 
 type StartAppManualConnectResult =
-  | { ok: true; agentId: string }
+  | { ok: true; agentId: string; gaps?: GithubAppGap[] }
   | { ok: false; agentId: string; error: string };
 
 type StartAppAutoConnectResult =
@@ -150,7 +156,12 @@ interface GithubProvisioningServiceDeps {
     AgentGitHubAppService,
     "getPrimary" | "applyAppPatch" | "create"
   >;
-  /** Test seams for validating a pasted App against GitHub (default: real API). */
+  /**
+   * Optional: the agent's marketplaces, whose GitHub sources a pasted App
+   * should reach. Absent, only the agent's repos are checked.
+   */
+  agentMarketplaceService?: Pick<AgentMarketplaceService, "list">;
+  /** Test seams for checking a pasted App against GitHub (default: real API). */
   fetchFn?: typeof fetch;
   githubApiBase?: string;
   agentCronJobService: Pick<AgentCronJobService, "reconcileSystemCrons">;
@@ -209,7 +220,17 @@ function isValidGithubAppPrivateKey(
 // ─── Service ──────────────────────────────────────────────────────────────────
 
 export class GithubProvisioningService {
-  constructor(private readonly deps: GithubProvisioningServiceDeps) {}
+  /** Warns about a pasted App's gaps; never throws. */
+  private readonly checkApp: GithubAppChecker;
+
+  constructor(private readonly deps: GithubProvisioningServiceDeps) {
+    this.checkApp = createGithubAppChecker({
+      agentService: deps.agentService,
+      agentMarketplaceService: deps.agentMarketplaceService,
+      fetchFn: deps.fetchFn,
+      apiBase: deps.githubApiBase,
+    });
+  }
 
   // ── PAT mode ────────────────────────────────────────────────────────────
 
@@ -267,9 +288,10 @@ export class GithubProvisioningService {
   // ── Add an existing App (multi-github-apps 1.10) ────────────────────────
 
   /**
-   * Adds an App the operator already created: validates the fields, proves the
-   * key by minting an app JWT and calling GET /app, then appends a table row
-   * (priority last). Nothing is written when GitHub rejects the credentials.
+   * Adds an App the operator already created: validates the fields (the key
+   * must be able to sign an app JWT), appends a table row (priority last),
+   * then checks the App against GitHub. Gaps, a rejected key included, are
+   * returned as warnings and never undo the add.
    */
   async addExistingApp(
     agentId: string,
@@ -312,38 +334,35 @@ export class GithubProvisioningService {
       return { ok: false, error: "Agent not found." };
     }
     try {
-      await fetchAuthenticatedApp({
-        appId,
-        privateKey,
-        ...(this.deps.fetchFn ? { fetchFn: this.deps.fetchFn } : {}),
-        ...(this.deps.githubApiBase
-          ? { apiBase: this.deps.githubApiBase }
-          : {}),
-      });
+      signGithubAppJwt({ appId, privateKey });
     } catch (err) {
-      return {
-        ok: false,
-        error: `GitHub rejected this App ID and key: ${errorMessage(err)}`,
-      };
+      return { ok: false, error: errorMessage(err) };
     }
+    let app: AgentGitHubAppView;
     try {
-      const app = await create(agentId, {
+      app = await create(agentId, {
         appId,
         privateKey,
         ...(slug !== undefined && { slug }),
         ...(installationId !== undefined && { installationId }),
       });
-      return { ok: true, app };
     } catch (err) {
       return { ok: false, error: errorMessage(err) };
     }
+    const gaps = await this.checkApp(agentId, {
+      appId,
+      privateKey,
+      installationId,
+    });
+    return { ok: true, app, gaps };
   }
 
   // ── App manual-paste mode ───────────────────────────────────────────────
 
   /**
    * Stores the App id / installation id / private key directly in the
-   * AgentGitHubApp table — no GitHub API call. Mirrors the ghAuthMode=app + ghAppMode=manual branch
+   * AgentGitHubApp table, then checks the App against GitHub and returns any
+   * gaps as warnings. Mirrors the ghAuthMode=app + ghAppMode=manual branch
    * of the legacy POST /admin/provision/start handler.
    */
   async startAppManualConnect(
@@ -386,8 +405,13 @@ export class GithubProvisioningService {
       installationId: fields.ghAppInstallationId,
       privateKey: fields.ghAppPrivateKey,
     });
+    const gaps = await this.checkApp(agentId, {
+      appId: fields.ghAppId,
+      privateKey: fields.ghAppPrivateKey,
+      installationId: fields.ghAppInstallationId,
+    });
 
-    return { ok: true, agentId };
+    return { ok: true, agentId, gaps };
   }
 
   // ── App auto-provision (manifest flow) mode ─────────────────────────────

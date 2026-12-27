@@ -720,6 +720,8 @@ export interface AdminUIDeps {
    * exchanges the manifest-flow code via exchangeManifestCode().
    */
   githubAppClient: AdminUIGithubAppClient;
+  /** Test seam for the GitHub App check on add (default: global fetch). */
+  githubFetchFn?: typeof fetch;
   appBaseUrl: string;
   /** Enable the /admin/dev-login route. Hard-blocked in production regardless of this value. */
   devAuthEnabled?: boolean;
@@ -1519,6 +1521,8 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     agentService,
     agentEnvService,
     agentGitHubAppService: deps.agentGitHubAppService,
+    agentMarketplaceService,
+    fetchFn: deps.githubFetchFn,
     agentCronJobService,
     sessionSecret,
     appBaseUrl,

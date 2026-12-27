@@ -32,6 +32,18 @@ An agent's GitHub Apps live in admin (the `AgentGitHubApp` table), not in enviro
 
 Then add each org's repos to the agent's repo scope.
 
+### Checks when adding an existing App
+
+Adding an existing App (from the card, the existing-App connect form or `POST /agents/{id}/github-apps`) checks it against GitHub after it is saved. Gaps are warnings and never refuse the add. The API returns them as `gaps`, each with a `kind`:
+
+| `kind` | Meaning |
+|--------|---------|
+| `bad_key` | GitHub rejects the App id and key, or the key cannot sign. |
+| `missing_permission` | The App lacks `permission` at the `required` level (contents write, pull requests write, actions read). Workflows is optional and not reported. |
+| `uncovered_repo` | No installation reaches `repo`: one of the agent's repos, or a GitHub marketplace source. |
+| `not_installed` | The App has no active installation, or the given installation id is not one of them. |
+| `could_not_check` | GitHub or a lookup was unavailable or too slow; other listed gaps still apply. |
+
 Older deployments stored the single App as `GH_APP_*` environment variables. At admin boot those rows are copied into the table and, once an agent has a matching table row, deleted (agents without one are skipped and logged; their rows are kept). Nothing reads `GH_APP_*` any more.
 
 ### Creating the App from admin

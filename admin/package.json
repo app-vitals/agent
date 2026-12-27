@@ -48,6 +48,7 @@
     "@sentry/bun": "^11.18.0",
     "@sentry/hono": "^11.18.0",
     "@app-vitals/agent-lib": "workspace:*",
+    "@app-vitals/agent-runtime": "workspace:*",
     "@slack/web-api": "^8.1.0",
     "hono": "^5.0.0",
     "pg": "^8.16.3",

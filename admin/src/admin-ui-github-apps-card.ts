@@ -110,7 +110,8 @@ function appControls(agentId: string, app: GithubAppCardApp): string {
 /**
  * Add-an-App controls (multi-github-apps 1.10): create a new App from a
  * manifest (private by default) or paste an existing one. Both append the App
- * last in priority; the pasted key is validated against GitHub before saving.
+ * last in priority; a pasted App is checked against GitHub after saving, and
+ * gaps never block the add.
  */
 export function renderAddGithubAppForms(agentId: string): string {
   const base = `/admin/agents/${escapeHtml(agentId)}/github-apps`;
