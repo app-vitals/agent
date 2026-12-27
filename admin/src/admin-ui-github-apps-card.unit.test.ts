@@ -229,9 +229,9 @@ describe("renderGithubAppGaps", () => {
     expect(html).toContain('data-gap="uncovered_repo"');
     expect(html).toContain("add example-org/web under Repository access");
     expect(html).toContain("installation on example-org");
-    expect(html).not.toContain("another of its Apps");
+    expect(html).not.toContain("another App on this agent");
     expect(renderGithubAppGaps(gaps, { severalApps: true })).toContain(
-      "another of its Apps",
+      "another App on this agent",
     );
   });
 

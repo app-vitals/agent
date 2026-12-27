@@ -186,9 +186,9 @@ describe("admin UI: GitHub App checks on the GitHub card", () => {
       const html = await fragment({ github });
       expect(html).toContain('data-gap="uncovered_repo"');
       expect(html).toContain("add example-org/api under Repository access");
-      expect(html).not.toContain("another of its Apps");
+      expect(html).not.toContain("another App on this agent");
       expect(await fragment({ github, apps: 2 })).toContain(
-        "another of its Apps",
+        "another App on this agent",
       );
     });
 

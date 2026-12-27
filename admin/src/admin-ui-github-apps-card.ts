@@ -140,7 +140,7 @@ function gapFix(gap: GithubAppGap, opts: RenderGithubAppGapsOptions): string {
       const owner = gap.repo.split("/")[0] ?? gap.repo;
       const fix = `On GitHub, add ${gap.repo} under Repository access of the App's installation on ${owner} (install the App there first if needed).`;
       return opts.severalApps
-        ? `${fix} You can ignore this if another of its Apps covers the repo.`
+        ? `${fix} You can ignore this if another App on this agent covers the repo.`
         : fix;
     }
     case "not_installed":
