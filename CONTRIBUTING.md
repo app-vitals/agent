@@ -108,6 +108,27 @@ Exported types list their members in a named interface rather than with a `Pick`
 
 Exported consts carry a declared type, since a const's declared type is its contract: an unannotated `export const A = 1` infers a narrow literal type that changes silently with the value. Annotate data consts with a wide type (`export const A: number = 1`, `export const B: readonly string[] = ["a"]`, or a named interface for object data). The `biome-plugins/forbid-literal-consts.grit` Biome plugin (error severity, same non-test file set as `named-option-types.grit`) flags an exported const with no type annotation whose initializer is a string, number, boolean or template literal, an array or object literal, or an `as const` / `satisfies` expression of one of those. Call initializers, annotated consts, non-exported consts and generated files pass. Keep a literal type only when another type is derived from the const (`typeof X[number]`), and exempt that declaration with a `// biome-ignore lint/plugin: <reason>` comment on the line above it, with a one-line reason.
 
+## Semgrep scan
+
+The `gates` CI job runs a Semgrep SAST scan with the public `p/default` ruleset. Registry rules are fetched at run time, so they are not version-pinned (the Semgrep version is). The full report, every finding at every severity, is uploaded as the SARIF artifact `semgrep-sarif`.
+
+A pull request fails when:
+
+- it adds a high-severity finding (compared against its base with `--baseline-commit`), or
+- an ignore comment that silences a finding has no rule id and reason. This check also fails a push.
+
+To ignore a finding, put this comment on the line before the match or on a line of the match, with the full rule id (comma-separate several):
+
+```ts
+// nosemgrep: <rule-id> -- <reason>
+```
+
+To run the scan locally:
+
+```bash
+uvx semgrep@1.190.0 scan --config p/default --metrics=off
+```
+
 ## Development workflow
 
 1. Branch from `main`; never commit to `main` directly.
