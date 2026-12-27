@@ -127,33 +127,35 @@ function makePinnedPath(store: AppTokenStore = new AppTokenStore()) {
   const mints: MintParams[] = [];
   const refreshers: (() => Promise<void>)[] = [];
   const clearToken = mock(() => store.apply({ clearDefault: true }));
+  const makeManager = (
+    source: GitHubAppSource,
+    getRepositoryNames?: () => string[],
+  ) =>
+    new GitHubTokenManager({
+      installationId: source.pinnedId as number,
+      getRepositoryNames,
+      auth: async (params) => {
+        if (state.mintError) throw state.mintError;
+        mints.push({
+          installationId: params?.installationId,
+          repositoryNames: params?.repositoryNames,
+        });
+        return {
+          token: `ghs_pinned_${mints.length}`,
+          expiresAt: "2099-01-01T00:00:00Z",
+          type: "token",
+          tokenType: "installation",
+        };
+      },
+      setIntervalFn: ((fn: () => Promise<void>) => {
+        refreshers.push(fn);
+        return refreshers.length;
+      }) as unknown as typeof setInterval,
+    });
   const deps = {
-    createTokenManager: unlimitedTokenManager(),
-    createLimitedTokenManager: (
-      source: GitHubAppSource,
-      getRepositoryNames: () => string[],
-    ) =>
-      new GitHubTokenManager({
-        installationId: source.pinnedId as number,
-        getRepositoryNames,
-        auth: async (params) => {
-          if (state.mintError) throw state.mintError;
-          mints.push({
-            installationId: params?.installationId,
-            repositoryNames: params?.repositoryNames,
-          });
-          return {
-            token: `ghs_pinned_${mints.length}`,
-            expiresAt: "2099-01-01T00:00:00Z",
-            type: "token",
-            tokenType: "installation",
-          };
-        },
-        setIntervalFn: ((fn: () => Promise<void>) => {
-          refreshers.push(fn);
-          return refreshers.length;
-        }) as unknown as typeof setInterval,
-      }),
+    // A manager with no limit: a mint through it records no names.
+    createTokenManager: mock((source: GitHubAppSource) => makeManager(source)),
+    createLimitedTokenManager: makeManager,
     getRepoLimits: (): RepoLimits | null => buildRepoLimits(state.repos, []),
     getInstallationOwner: async () => {
       if (state.ownerError) throw state.ownerError;

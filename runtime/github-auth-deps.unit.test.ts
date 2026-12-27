@@ -94,6 +94,17 @@ describe("buildGitHubAuthDeps repo limit (pinned single installation)", () => {
     }
   });
 
+  it("offers no token manager without a repo limit", () => {
+    expect(() =>
+      buildGitHubAuthDeps().createTokenManager({
+        appId: "100",
+        priority: 1,
+        privateKey: "key-one",
+        pinnedId: 1,
+      }),
+    ).toThrow(/no repo limit/);
+  });
+
   it("builds the pinned manager with the limit-aware factory", () => {
     expect(buildGitHubAuthDeps().createLimitedTokenManager).toBe(
       createGitHubTokenManager,

@@ -45,8 +45,8 @@ export interface GitHubAuthDeps {
   /** The synced GitHub Apps (config bundle), lowest priority first. */
   getApps: () => GitHubAppSource[];
   /**
-   * Token manager with no repo limit. The pinned path does not use it; see
-   * createLimitedTokenManager.
+   * Not called: the pinned path uses createLimitedTokenManager. Kept so the
+   * exported shape stays compatible.
    */
   createTokenManager: (source: GitHubAppSource) => TokenManagerLike;
   /**

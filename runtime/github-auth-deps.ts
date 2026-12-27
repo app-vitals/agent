@@ -294,7 +294,10 @@ export function buildGitHubAuthDeps(
   return {
     env: process.env as Record<string, string | undefined>,
     getApps: () => resolveGitHubAppSources(agentGitHubAppsRef.get()),
-    createTokenManager: createGitHubTokenManager,
+    // Production has no token manager without a repo limit.
+    createTokenManager: () => {
+      throw new Error("no repo limit: use createLimitedTokenManager");
+    },
     createLimitedTokenManager: createGitHubTokenManager,
     getRepoLimits: agentRepoLimits,
     getInstallationOwner: async ({ appId, privateKey, pinnedId }) => {
