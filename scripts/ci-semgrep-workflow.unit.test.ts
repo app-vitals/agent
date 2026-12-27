@@ -44,6 +44,22 @@ describe("Semgrep SAST CI wiring", () => {
     for (const line of scans) expect(line).toContain("--config p/default");
   });
 
+  test("checks ignore comments in the SARIF report right after the scan", () => {
+    const lines = step("Semgrep SAST scan")
+      .run.split("\n")
+      .map((line: string) => line.trim());
+    const scan = lines.findIndex((l: string) => l.includes("--sarif-output="));
+    expect(lines[scan + 1]).toBe(
+      'bun scripts/check-semgrep-ignores.ts "$out/semgrep.sarif"',
+    );
+    const { steps } = wf.jobs.gates;
+    const bun = steps.findIndex((s: Step) =>
+      s.uses?.startsWith("oven-sh/setup-bun@"),
+    );
+    expect(bun).toBeGreaterThanOrEqual(0);
+    expect(bun).toBeLessThan(steps.indexOf(step("Semgrep SAST scan")));
+  });
+
   test("gates a PR only on high-severity findings it adds", () => {
     const { run, env } = step("Semgrep SAST scan");
     expect(env.PR_HEAD_SHA).toBe("${{ github.event.pull_request.head.sha }}");
@@ -74,8 +90,6 @@ describe("Semgrep SAST CI wiring", () => {
     expect(upload.if).toBe("always() && steps.semgrep.outcome != 'skipped'");
     expect(upload.uses).toStartWith("actions/upload-artifact@");
     expect(upload.with.name).toBe("semgrep-sarif");
-    expect(upload.with.path).toBe(
-      "${{ runner.temp }}/semgrep/semgrep.sarif",
-    );
+    expect(upload.with.path).toBe("${{ runner.temp }}/semgrep/semgrep.sarif");
   });
 });
