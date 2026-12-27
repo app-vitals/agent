@@ -57,13 +57,16 @@ export class GitHubPatHolder {
       else this.env[GITHUB_PAT_NAME] = this.aside;
       this.aside = undefined;
     }
-    const result = apply();
-    this.recordPat = record[GITHUB_PAT_NAME] || undefined;
-    if (this.recordPat !== undefined) {
-      this.aside = this.env[GITHUB_PAT_NAME];
-      this.placeRecordPat();
+    try {
+      return apply();
+    } finally {
+      // Also when apply throws, so the env's own value is never lost.
+      this.recordPat = record[GITHUB_PAT_NAME] || undefined;
+      if (this.recordPat !== undefined) {
+        this.aside = this.env[GITHUB_PAT_NAME];
+        this.placeRecordPat();
+      }
     }
-    return result;
   }
 
   /** Records the broker's answer about the agent's gh and git routes. */
@@ -79,11 +82,6 @@ export class GitHubPatHolder {
   /** The agent's PAT: the record's, else the env's GH_TOKEN. */
   pat(): string | undefined {
     return this.recordPat ?? (this.env[GITHUB_PAT_NAME] || undefined);
-  }
-
-  /** True while the PAT comes from the runtime credential record. */
-  fromRecord(): boolean {
-    return this.recordPat !== undefined;
   }
 
   private placeRecordPat(): void {

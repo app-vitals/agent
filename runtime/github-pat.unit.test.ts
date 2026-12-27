@@ -13,11 +13,23 @@ function setup(initial: Record<string, string | undefined> = {}) {
 }
 
 describe("GitHubPatHolder source precedence", () => {
+  it("keeps the env's own value when an apply step throws", () => {
+    const { env, holder, sync } = setup({ GH_TOKEN: "deploy-pat" });
+    sync({}, { GH_TOKEN: "record-pat" });
+    expect(() =>
+      holder.applyEnv({ GH_TOKEN: "record-pat" }, () => {
+        throw new Error("apply failed");
+      }),
+    ).toThrow("apply failed");
+    expect("GH_TOKEN" in env).toBe(false);
+    sync({}, {});
+    expect(env.GH_TOKEN).toBe("deploy-pat");
+  });
+
   it("uses the env's GH_TOKEN (bundle or deployment) without a record value", () => {
     const { env, holder, sync } = setup();
     sync({ GH_TOKEN: "bundle-pat" });
     expect(holder.pat()).toBe("bundle-pat");
-    expect(holder.fromRecord()).toBe(false);
     expect(env.GH_TOKEN).toBe("bundle-pat");
   });
 
@@ -25,7 +37,6 @@ describe("GitHubPatHolder source precedence", () => {
     const { env, holder, sync } = setup({ GH_TOKEN: "bundle-pat" });
     sync({}, { GH_TOKEN: "record-pat" });
     expect(holder.pat()).toBe("record-pat");
-    expect(holder.fromRecord()).toBe(true);
     expect("GH_TOKEN" in env).toBe(false);
   });
 

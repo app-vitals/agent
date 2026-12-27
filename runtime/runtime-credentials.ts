@@ -28,6 +28,7 @@ import {
   RECORD_ONLY_CREDENTIAL_NAMES,
   withoutRecordOnlyCredentials,
 } from "@app-vitals/agent-lib/credential-source";
+import { GITHUB_PAT_NAME } from "./github-pat.ts";
 
 export type RuntimeCredentialValues = Record<string, string>;
 
@@ -36,8 +37,8 @@ export type RuntimeCredentialValues = Record<string, string>;
  * the record has a value, neither it nor the bundle copy goes into the env;
  * without one, the bundle copy is kept as the fallback.
  */
-export const RECORD_CREDENTIALS_HELD_OUTSIDE_ENV: readonly string[] = [
-  "GH_TOKEN",
+const RECORD_CREDENTIALS_HELD_OUTSIDE_ENV: readonly string[] = [
+  GITHUB_PAT_NAME,
 ];
 
 /**
