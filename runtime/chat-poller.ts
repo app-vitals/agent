@@ -114,7 +114,10 @@ interface ChatPollerOptions {
 interface ChatPoller {
   /** Start the poll interval. */
   start(): void;
-  /** Stop the poll interval. */
+  /**
+   * Stop the poll interval. A claim round already running claims nothing
+   * further; replies already started finish.
+   */
   stop(): void;
   /**
    * Run a single poll iteration and wait for the replies it started.
@@ -143,6 +146,8 @@ export function createChatPoller(opts: ChatPollerOptions): ChatPoller {
   let timer: ReturnType<typeof setInterval> | undefined;
   /** Guards against a slow poll overlapping the next interval tick. */
   let pollInFlight = false;
+  /** Set by stop(), cleared by start(): a running claim round claims no more. */
+  let stopped = false;
   const maxSlots = Math.max(1, Math.floor(maxConcurrentReplies));
   /** Replies currently running (the slot pool). */
   const slots = new Set<Promise<void>>();
@@ -423,7 +428,7 @@ export function createChatPoller(opts: ChatPollerOptions): ChatPoller {
    */
   async function claimNextRound(started: Promise<void>[]): Promise<boolean> {
     if (!client.claimNext) return false;
-    while (slots.size < maxSlots) {
+    while (!stopped && slots.size < maxSlots) {
       let result: Awaited<ReturnType<NonNullable<typeof client.claimNext>>>;
       try {
         result = await client.claimNext();
@@ -463,7 +468,7 @@ export function createChatPoller(opts: ChatPollerOptions): ChatPoller {
     // answered in order and never concurrently.
     const candidates = listResult.threads.filter((t) => !busyThreads.has(t.id));
     let next = 0;
-    while (next < candidates.length && slots.size < maxSlots) {
+    while (!stopped && next < candidates.length && slots.size < maxSlots) {
       const batch = candidates.slice(next, next + (maxSlots - slots.size));
       next += batch.length;
       // Claim the batch concurrently — errors on one thread must not block
@@ -506,6 +511,7 @@ export function createChatPoller(opts: ChatPollerOptions): ChatPoller {
 
   return {
     start() {
+      stopped = false;
       if (timer) return; // already running
       // Skip a tick when the previous claim round is still running, so slow
       // claims never stack. A tick does NOT wait for the replies it started —
@@ -526,6 +532,7 @@ export function createChatPoller(opts: ChatPollerOptions): ChatPoller {
       }, intervalMs);
     },
     stop() {
+      stopped = true;
       if (timer) {
         clearIntervalFn(timer);
         timer = undefined;

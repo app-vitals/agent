@@ -439,3 +439,75 @@ describe("chat poller claim-next: progress phase on heartbeat", () => {
     poller.stop();
   });
 });
+
+// ─── stop() ────────────────────────────────────────────────────────────────────
+
+describe("chat poller: stop() halts an in-flight claim round", () => {
+  it("claims nothing further on the claimNext path", async () => {
+    const queue = queueClaimNext(["a", "b", "c"]);
+    let poller: ReturnType<typeof createChatPoller> | undefined;
+    const claimNext = mock(async (): Promise<ClaimNextResult> => {
+      const result = await queue();
+      // stop() lands while the first claim request is in flight.
+      poller?.stop();
+      return result;
+    });
+    const client = makeFakeClient({ claimNext });
+    const runner = mock(async () => ({ result: "ok" }));
+    poller = createChatPoller({ client, runner });
+
+    await poller.pollOnce();
+
+    expect(claimNext).toHaveBeenCalledTimes(1);
+  });
+
+  it("claims nothing further on the per-thread path", async () => {
+    let poller: ReturnType<typeof createChatPoller> | undefined;
+    const claimMessage = mock(async (threadId: string) =>
+      makeMessage(threadId),
+    );
+    const client = makeFakeClient({
+      // stop() lands while the thread list is in flight.
+      listThreads: async () => {
+        poller?.stop();
+        return {
+          threads: [makeThread("a"), makeThread("b")],
+          total: 2,
+          limit: 50,
+          offset: 0,
+        };
+      },
+      claimMessage,
+    });
+    const runner = mock(async () => ({ result: "ok" }));
+    poller = createChatPoller({ client, runner });
+
+    await poller.pollOnce();
+
+    expect(claimMessage).not.toHaveBeenCalled();
+    expect(runner).not.toHaveBeenCalled();
+  });
+
+  it("claims again after start()", async () => {
+    const claimNext = queueClaimNext(["a"]);
+    const client = makeFakeClient({ claimNext });
+    const runner = mock(async () => ({ result: "ok" }));
+    const fake = makeFakeInterval();
+    const poller = createChatPoller({
+      client,
+      runner,
+      intervalMs: POLL_MS,
+      setIntervalFn: fake.setIntervalFn,
+      clearIntervalFn: fake.clearIntervalFn,
+    });
+    poller.stop();
+    poller.start();
+
+    fake.tick(POLL_MS);
+    await flush();
+
+    expect(claimNext).toHaveBeenCalled();
+    expect(runner).toHaveBeenCalledTimes(1);
+    poller.stop();
+  });
+});

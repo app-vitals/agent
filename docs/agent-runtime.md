@@ -176,7 +176,11 @@ off):
   `extension.dispatchLoop`.
 
 See `agent-key-files.md` for each module's contract.
-8. Graceful shutdown on `SIGTERM`/`SIGINT`.
+8. Graceful shutdown on `SIGTERM`/`SIGINT`. The entrypoint (PID 1) forwards the
+   signal to the agent server and exits with its status. The server
+   (`shutdown.ts`) starts no new run, stops crons, the chat poller and the Slack
+   socket, waits up to 30 s for active runs, then stops the MCP proxy and
+   credential broker.
 
 Slack is optional. With no `SLACK_BOT_TOKEN`/`SLACK_APP_TOKEN` the agent runs
 chat-only, and `slack-startup.ts` (`startSlackIfPossible`) starts Bolt exactly

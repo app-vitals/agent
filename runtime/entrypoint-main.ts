@@ -12,6 +12,7 @@
  * the agent on startup.
  */
 
+import { constants } from "node:os";
 import { join } from "node:path";
 import { agentGitHubAppsRef } from "@app-vitals/agent-runtime/agent-github-apps-ref";
 import { applyEnvToProcess } from "@app-vitals/agent-runtime/anthropic-federation-guard";
@@ -55,6 +56,18 @@ const configClient = {
   },
 };
 
+// This process is PID 1: a stop signal reaches only it, and one left at its
+// default disposition is ignored. Forward it to the agent server, which shuts
+// down and whose exit status is passed on below. Before the server exists
+// there is nothing to drain, so exit as a signal death would.
+let serverProc: ReturnType<typeof Bun.spawn> | undefined;
+for (const signal of ["SIGTERM", "SIGINT"] as const) {
+  process.on(signal, () => {
+    if (serverProc) serverProc.kill(signal);
+    else process.exit(128 + constants.signals[signal]);
+  });
+}
+
 await runEntrypoint({
   agentId,
   apiUrl,
@@ -77,6 +90,7 @@ await runEntrypoint({
       stdio: ["inherit", "inherit", "inherit"],
       env: process.env as Record<string, string>,
     });
+    serverProc = proc;
     // Transfer control — wait for the server process to exit
     proc.exited.then((code) => {
       process.exit(code ?? 0);
