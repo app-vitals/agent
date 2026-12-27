@@ -25,6 +25,7 @@ import { agentReposRef } from "./agent-repos-ref.ts";
 import type { AppTokenUpdate } from "./credential-broker-app-tokens.ts";
 import {
   createGitHubTokenManager,
+  fetchInstallationOwner,
   type GitHubTokenManager,
   getBotIdentity,
 } from "./github-app-auth.ts";
@@ -92,6 +93,11 @@ export function createManagedAppsProvider(
   };
 }
 
+/** Tokens are limited to the agent's repos and its plugin marketplace repos. */
+function agentRepoLimits(): RepoLimits {
+  return buildRepoLimits(agentReposRef.get(), agentMarketplaceSourcesRef.get());
+}
+
 /**
  * Production installations manager. Apps come from the config bundle
  * (agentGitHubAppsRef).
@@ -99,7 +105,7 @@ export function createManagedAppsProvider(
 function createInstallationsManager(
   onTokensChanged: () => void,
   reporter: GitHubInstallationsReporter,
-  getRepoLimits?: () => RepoLimits | null,
+  getRepoLimits: () => RepoLimits | null,
 ): GitHubInstallationsManager {
   const manager: GitHubInstallationsManager = new GitHubInstallationsManager({
     getApps: createManagedAppsProvider(agentGitHubAppsRef),
@@ -271,13 +277,7 @@ export function buildGitHubAuthDeps(
               onTokensChanged,
               opts.installationsReporter ??
                 new NoopGitHubInstallationsReporter(),
-              // Tokens limited to the agent's repos and its plugin
-              // marketplace repos.
-              () =>
-                buildRepoLimits(
-                  agentReposRef.get(),
-                  agentMarketplaceSourcesRef.get(),
-                ),
+              agentRepoLimits,
             ),
           getScopeOwners: () => scopeOwnersOf(agentReposRef),
           publishTokens: (input) => sink.publish(input),
@@ -289,6 +289,14 @@ export function buildGitHubAuthDeps(
     env: process.env as Record<string, string | undefined>,
     getApps: () => resolveGitHubAppSources(agentGitHubAppsRef.get()),
     createTokenManager: createGitHubTokenManager,
+    createLimitedTokenManager: createGitHubTokenManager,
+    getRepoLimits: agentRepoLimits,
+    getInstallationOwner: async ({ appId, privateKey, pinnedId }) => {
+      if (pinnedId === null) {
+        throw new Error("GitHub App has no pinned installation id");
+      }
+      return fetchInstallationOwner(appId, privateKey, pinnedId);
+    },
     getBotIdentity,
     spawnSync: (cmd, args, opts) => {
       const proc = Bun.spawnSync([cmd, ...args], {
@@ -307,6 +315,7 @@ export function buildGitHubAuthDeps(
       ? {
           publishToken: (token: string) =>
             sink.publish({ defaultToken: token }),
+          clearToken: () => sink.publish({ clearDefault: true }),
         }
       : {}),
     installations,

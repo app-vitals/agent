@@ -3,6 +3,8 @@ import {
   type AgentConfigGitHubApp,
   createAgentGitHubAppsRef,
 } from "./agent-github-apps-ref.ts";
+import { agentMarketplaceSourcesRef } from "./agent-marketplace-sources-ref.ts";
+import { createGitHubTokenManager } from "./github-app-auth.ts";
 import {
   buildGitHubAuthDeps,
   createManagedAppsProvider,
@@ -75,6 +77,47 @@ describe("buildGitHubAuthDeps publishToken (pinned single installation)", () => 
     const deps = buildGitHubAuthDeps();
     expect(deps.publishToken).toBeUndefined();
     expect(deps.installations).toBeUndefined();
+  });
+});
+
+describe("buildGitHubAuthDeps repo limit (pinned single installation)", () => {
+  it("reads the live repo limit on every call", () => {
+    const before = agentMarketplaceSourcesRef.get();
+    const deps = buildGitHubAuthDeps();
+    try {
+      agentMarketplaceSourcesRef.set(["acme/plugins"]);
+      expect(deps.getRepoLimits?.()?.byOwner.get("acme")).toContain("plugins");
+      agentMarketplaceSourcesRef.set(["acme/tools"]);
+      expect(deps.getRepoLimits?.()?.byOwner.get("acme")).toContain("tools");
+    } finally {
+      agentMarketplaceSourcesRef.set(before);
+    }
+  });
+
+  it("builds the pinned manager with the limit-aware factory", () => {
+    expect(buildGitHubAuthDeps().createLimitedTokenManager).toBe(
+      createGitHubTokenManager,
+    );
+  });
+
+  it("refuses to look up an owner without a pinned installation", async () => {
+    await expect(
+      buildGitHubAuthDeps().getInstallationOwner?.({
+        appId: "100",
+        priority: 1,
+        privateKey: "key-one",
+        pinnedId: null,
+      }),
+    ).rejects.toThrow(/pinned installation/);
+  });
+
+  it("clears the default token through the sink", () => {
+    const published: unknown[] = [];
+    buildGitHubAuthDeps({
+      appTokenSink: { publish: (i) => published.push(i) },
+    }).clearToken?.();
+    expect(published).toEqual([{ clearDefault: true }]);
+    expect(buildGitHubAuthDeps().clearToken).toBeUndefined();
   });
 });
 

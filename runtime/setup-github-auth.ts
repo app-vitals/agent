@@ -9,7 +9,9 @@
  *   default installation's token (plus one per usable installation, even a
  *   single one) and publishes them to the credential broker's memory (never
  *   to disk), configures the commit author identity, and starts exactly one
- *   background refresh.
+ *   background refresh. The single-installation (pinned) path mints with the
+ *   same per-owner repo limit; if the owner or limit can't be resolved, nothing
+ *   is minted or published and the next tick retries.
  * - Otherwise (a PAT agent, or no credentials): skips; the credential broker
  *   serves a PAT (createPatBrokerPublisher) and the caller retries App auth
  *   on its next tick.
@@ -23,7 +25,11 @@ import type { GitHubAppSource } from "./agent-github-apps-ref.ts";
 import type { AppTokenUpdate } from "./credential-broker-app-tokens.ts";
 import type { BotIdentity } from "./github-app-auth.ts";
 import type { InstallationsSnapshot } from "./github-installations.ts";
-import { RepoLimitError } from "./github-token-repo-limits.ts";
+import {
+  RepoLimitError,
+  type RepoLimits,
+  repositoryNamesFor,
+} from "./github-token-repo-limits.ts";
 
 interface TokenManagerLike {
   getToken(): Promise<string>;
@@ -38,8 +44,26 @@ export interface GitHubAuthDeps {
   env: Record<string, string | undefined>;
   /** The synced GitHub Apps (config bundle), lowest priority first. */
   getApps: () => GitHubAppSource[];
-  /** Token manager for one app's pinned installation. */
+  /**
+   * Token manager with no repo limit. The pinned path does not use it; see
+   * createLimitedTokenManager.
+   */
   createTokenManager: (source: GitHubAppSource) => TokenManagerLike;
+  /**
+   * Token manager for one app's pinned installation. It must limit every mint
+   * to the names `getRepositoryNames` returns, and not mint when it throws.
+   * Required for the pinned path to mint.
+   */
+  createLimitedTokenManager?: (
+    source: GitHubAppSource,
+    getRepositoryNames: () => string[],
+  ) => TokenManagerLike;
+  /** The live repo limit. Required for the pinned path to mint. */
+  getRepoLimits?: () => RepoLimits | null;
+  /** The pinned installation's owner. Required for the pinned path to mint. */
+  getInstallationOwner?: (source: GitHubAppSource) => Promise<string>;
+  /** Drops the published default token. */
+  clearToken?: () => void;
   getBotIdentity: (source: GitHubAppSource) => Promise<BotIdentity>;
   spawnSync: (
     cmd: string,
@@ -201,13 +225,50 @@ async function setupPinnedTokenManager(
     logAppConfigured(await configureAppGit(deps, source));
     return;
   }
-  const manager = deps.createTokenManager(source);
-  publish(await manager.getToken());
+  const createManager = deps.createLimitedTokenManager;
+  if (!createManager) {
+    throw new Error("repo limit unavailable: no limited token manager");
+  }
+  const repositoryNames = await pinnedRepositoryNames(deps, source);
+  // Set once this setup owns the default token; before that it may hold another
+  // credential, which a refusal must leave in place.
+  let published = false;
+  const manager = createManager(source, () => {
+    try {
+      return repositoryNames();
+    } catch (err) {
+      if (published) deps.clearToken?.();
+      throw err;
+    }
+  });
+  const token = await manager.getToken();
   const identity = await configureAppGit(deps, source);
+  // Published only after every fallible step, so a failed setup leaves nothing.
+  publish(token);
+  published = true;
   manager.startBackgroundRefresh(async (refreshedToken) => {
     publish(refreshedToken);
   });
   logAppConfigured(identity);
+}
+
+/**
+ * A live reader of the pinned installation's repo limit. It throws whenever the
+ * limit can't be resolved; there is no unlimited fallback.
+ */
+async function pinnedRepositoryNames(
+  deps: GitHubAuthDeps,
+  source: GitHubAppSource,
+): Promise<() => string[]> {
+  if (!deps.getInstallationOwner) {
+    throw new Error("repo limit unavailable: no installation owner lookup");
+  }
+  const owner = await deps.getInstallationOwner(source);
+  return () => {
+    const limits = deps.getRepoLimits?.();
+    if (!limits) throw new Error("repo limit unavailable: no repo list");
+    return repositoryNamesFor(limits, owner);
+  };
 }
 
 /**

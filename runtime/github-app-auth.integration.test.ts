@@ -14,6 +14,7 @@ import {
   createGitHubTokenManager,
   type FetchFn,
   fetchBotIdentity,
+  fetchInstallationOwner,
   GitHubTokenManager,
   getBotIdentity,
 } from "./github-app-auth.ts";
@@ -422,4 +423,58 @@ describe("GitHubTokenManager repo limit", () => {
     await expect(manager.getToken()).rejects.toThrow("refused");
     expect(calls).toHaveLength(1);
   });
+});
+
+// ─── fetchInstallationOwner() (injected fetchFn) ─────────────────────────────
+
+describe("fetchInstallationOwner() (integration)", () => {
+  function fakeFetch(body: unknown, status = 200) {
+    const requests: { url: string; authorization: string }[] = [];
+    const fetchFn = (async (
+      url: string | URL | Request,
+      init?: RequestInit,
+    ) => {
+      requests.push({
+        url: url.toString(),
+        authorization:
+          new Headers(init?.headers).get("Authorization")?.split(" ")[0] ?? "",
+      });
+      return new Response(JSON.stringify(body), {
+        status,
+        statusText: status >= 400 ? "Error" : "OK",
+      });
+    }) as FetchFn;
+    return { fetchFn, requests };
+  }
+
+  it("resolves the installation's account login using an App JWT", async () => {
+    const { fetchFn, requests } = fakeFetch({ account: { login: "acme" } });
+
+    expect(
+      await fetchInstallationOwner("12345", TEST_PRIVATE_KEY, 456, fetchFn),
+    ).toBe("acme");
+    expect(requests).toEqual([
+      {
+        url: "https://api.github.com/app/installations/456",
+        authorization: "Bearer",
+      },
+    ]);
+  });
+
+  it("throws on a non-ok status", async () => {
+    const { fetchFn } = fakeFetch({}, 404);
+    await expect(
+      fetchInstallationOwner("12345", TEST_PRIVATE_KEY, 456, fetchFn),
+    ).rejects.toThrow("GET /app/installations/456 failed: 404");
+  });
+
+  it.each([[{}], [{ account: null }], [{ account: { login: "" } }]])(
+    "throws when the response names no account login (%p)",
+    async (body) => {
+      const { fetchFn } = fakeFetch(body);
+      await expect(
+        fetchInstallationOwner("12345", TEST_PRIVATE_KEY, 456, fetchFn),
+      ).rejects.toThrow(/no account login/);
+    },
+  );
 });
