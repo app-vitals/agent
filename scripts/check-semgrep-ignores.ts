@@ -24,7 +24,7 @@ export interface IgnoreViolation {
   ruleId: string;
 }
 
-export const EXPECTED_FORMAT: string = "nosemgrep: <rule-id> -- <reason>";
+const EXPECTED_FORMAT: string = "nosemgrep: <rule-id> -- <reason>";
 
 const COMMENT = /nosem(?:grep)?:\s*([^\s,]+(?:\s*,\s*[^\s,]+)*)\s+--(.*)$/i;
 const COMMENT_CLOSER = /(?:\*\/\}?|-->)\s*$/;
@@ -116,7 +116,7 @@ if (import.meta.main) {
     for (const v of violations) {
       console.error(`${v.path}:${v.line} ${v.ruleId}`);
     }
-    console.error(`expected: // ${EXPECTED_FORMAT}`);
+    console.error(`expected, as a comment: ${EXPECTED_FORMAT}`);
     process.exit(1);
   }
   console.log("Semgrep ignore comments: ok");

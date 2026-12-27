@@ -117,7 +117,7 @@ A pull request fails when:
 - it adds a high-severity finding (compared against its base with `--baseline-commit`), or
 - an ignore comment that silences a finding has no rule id and reason. This check also fails a push.
 
-To ignore a finding, put this comment on the line before the match or on a line of the match, with the full rule id (comma-separate several):
+To ignore a finding, put this comment on the line before the match or on a line of the match, with the full rule id (comma-separate several; use `#` in place of `//` in YAML and other `#`-comment files):
 
 ```ts
 // nosemgrep: <rule-id> -- <reason>
