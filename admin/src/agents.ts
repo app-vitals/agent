@@ -54,8 +54,8 @@ import {
   ensureAccountMember,
   type MemberCreator,
 } from "./ensure-account-member.ts";
-import { deleteAgentMembersOutsideAccount } from "./member-rows.ts";
 import { UnprocessableEntityError } from "./errors.ts";
+import { deleteAgentMembersOutsideAccount } from "./member-rows.ts";
 import type { PrismaTransactionClient } from "./prisma-tx.ts";
 import { normalizeStoredServices } from "./service-manifests.ts";
 import type { SpecialtyDefaultsResolver } from "./specialty-defaults.ts";

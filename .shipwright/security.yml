@@ -74,8 +74,9 @@ auth:
 custom_rules:
   - id: agent-access-confined
     description: >-
-      Account owners and agent members act only on their own account's agents.
-      Access checks cover both the caller's membership and the agent's account.
+      Account owners and agent members administer or configure only their own
+      account's agents. Those checks cover both the caller's membership and the
+      agent's account.
     severity: high
   - id: tools-token-default-deny
     description: >-
