@@ -46,7 +46,7 @@ path into another package.
 | `default-plugins` | `DEFAULT_PLATFORM_PLUGINS`, `AGENT_PLATFORM_PLUGIN` and `resolveDefaultPlugins()`: plugins seeded onto new agents. |
 | `secret-env-vars` | `SECRET_ENV_VARS`: canonical list of secret-shaped env var names. Sentry scrubbing and admin's env storage (masks these keys in `GET /agents/:id/envs`) both read it. Add new secret names here. |
 | `clone-plan` | `computeMissingClones(repos, reposDir, exists)` lists repos not yet cloned under `repos/<basename>`. `findRepoNameCollisions(repos)` flags a later repo whose basename matches an earlier one under a different owner (case-insensitive), since the folder is keyed by basename alone. Both are pure. |
-| `org-repo` | `isOrgRepo(s)`: exactly one `/` with non-empty org and repo parts. |
+| `org-repo` | `isOrgRepo(s)`: exactly one `/` with non-empty org and repo parts. `githubRepoSlugOfSource(s)`: the `owner/repo` slug of a GitHub marketplace source (`owner/repo` or `https://github.com/owner/repo`, optional `.git` and trailing slash), or `null` for any other host or an unparseable source. |
 | `github-login` | `isGithubLogin(s)`: GitHub username rules (alphanumeric plus single hyphens, no leading/trailing hyphen, max 39), plus one optional `_<alphanumeric>` managed-user suffix (e.g. `dev-user_abc`, counted in the 39), also accepting `app/<slug>` bot logins. |
 | `request-context` | `Caller` (`{name, scope}`; scope `"*"` is unrestricted) and `callerLabel(caller, scopeKind?)` for log lines (`"anonymous"` when absent). Auth semantics live in `docs/agent-api.md`. |
 
