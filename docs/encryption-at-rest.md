@@ -44,7 +44,7 @@ The runtime reads the PAT from the record only. **A PAT left only in the agent's
 **Writes.**
 
 - The "Add GitHub PAT" connect action stores the PAT in the record. It removes an older env copy when the agent no longer needs one, and otherwise writes the new token to the env too, so an env copy is never stale.
-- Env writes of `GH_TOKEN` (env routes and the env editor) are mirrored into the record, removals included, so a rotate or removal made there reaches the runtime. Removing an env copy this way removes both. An `env` value given when an agent is created is not mirrored, so a `GH_TOKEN` there is ignored.
+- Env writes of `GH_TOKEN` (env routes, the env editor and the env lines of the new-agent form) are mirrored into the record, removals included, so a rotate or removal made there reaches the runtime. Removing an env copy this way removes both.
 - A bulk replace (`POST /agents/{id}/envs`) that omits `GH_TOKEN` removes the record value only if the env held a copy. A PAT held only in the record is kept.
 - A PAT held only in the record is removed with `DELETE /agents/{id}/runtime-credentials/GH_TOKEN`, or with **Remove GitHub PAT** on the agent's GitHub card. To replace it, remove it and add the new one.
 

@@ -2620,6 +2620,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         agentPluginService,
         agentMemberService,
         agentEnvService,
+        agentRuntimeCredentialService,
         agentCronJobService,
         provisioner,
         specialtyRegistry,
