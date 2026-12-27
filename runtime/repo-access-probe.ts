@@ -176,12 +176,15 @@ interface InstallationTokenSource {
 
 /**
  * Builds `tokenFor`: the healthy installation whose owner matches (case
- * insensitive), else the PAT from GH_TOKEN, else null. The manager is read
- * lazily because App auth may activate after boot.
+ * insensitive), else the agent's PAT, else null. The PAT is read from
+ * `getPat` when set (GitHubPatHolder.pat: the runtime credential record
+ * first), else from GH_TOKEN in `env`. The manager is read lazily because App
+ * auth may activate after boot.
  */
 export function createRepoAccessTokenFor(
   getManager: () => InstallationTokenSource | null | undefined,
   env: Readonly<Record<string, string | undefined>>,
+  getPat?: () => string | undefined,
 ): (owner: string) => Promise<string | null> {
   return async (owner) => {
     const manager = getManager();
@@ -194,6 +197,6 @@ export function createRepoAccessTokenFor(
           !i.shadowed,
       );
     if (manager?.getToken && match) return manager.getToken(match.id);
-    return env.GH_TOKEN || null;
+    return (getPat ? getPat() : env.GH_TOKEN) || null;
   };
 }

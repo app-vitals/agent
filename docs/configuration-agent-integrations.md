@@ -26,7 +26,7 @@ GitHub Apps are not configured through environment variables. An agent's apps (A
 
 | Name | Type | Default | Description |
 |---|---|---|---|
-| `GH_TOKEN` | `string` | — | Personal Access Token. Settable via the admin UI agent detail page's "Add GitHub PAT" action (Access & identity section) or as an env var. Used only when the agent has no GitHub App. Env-var-only (secret). |
+| `GH_TOKEN` | `string` | — | Personal Access Token. Settable via the admin UI agent detail page's "Add GitHub PAT" action (Access & identity section), as an env var, or in the runtime credential record (`PUT /agents/{id}/runtime-credentials`), which the runtime reads first; the env value is the fallback. Used only when the agent has no GitHub App. Secret: with brokered gh or git routes, sessions get a placeholder and a record value never enters the runtime's process env. |
 
 ## Voice
 

@@ -22,7 +22,8 @@
  * and re-runs the remaining cleanup; once it's deleted, the operation is done.
  *
  * Steps, in order:
- *   1. Read the Agent row + its AgentEnv rows.
+ *   1. Read the Agent row, its AgentEnv rows and its runtime credential
+ *      record names.
  *   2. K8s deprovision (Deployment + Secret + PVC).
  *      Then, only for an agent with a per-agent Anthropic identity, remove it:
  *      archive the federation rule, then the Anthropic service account, then
@@ -32,7 +33,9 @@
  *   3. Revoke task-store token(s).
  *   4. Revoke chat-service token(s) + delete chat threads.
  *   5. (Optional) Delete the Slack app, gated on a supplied user token.
- *   6. Build the secret checklist (always included, never blocks).
+ *   6. Build the secret checklist (always included, never blocks). A secret
+ *      stored only in the runtime credential record (e.g. a GitHub PAT set
+ *      through /agents/:id/runtime-credentials) is listed too.
  *   7. If every automatable step succeeded → delete the Agent row.
  *   8. Otherwise → leave the Agent row in place so the caller can retry.
  *
@@ -46,6 +49,7 @@ import {
   type ManualStep,
 } from "./agent-deletion-checklist.ts";
 import type { AgentProvisioner } from "./agent-provisioner.ts";
+import { PLATFORM_MINTED_RUNTIME_CREDENTIAL_NAMES } from "./agent-runtime-credentials.ts";
 import type { ChatServiceProvisioningClient } from "./chat-service-provisioning-client.ts";
 import { NotFoundError } from "./errors.ts";
 import type { DeletionServiceIntegration } from "./service-integration.ts";
@@ -142,6 +146,16 @@ interface DeleteAgentPrisma {
       select: { key: true; value: true; secret: true };
     }): Promise<{ key: string; value: string; secret: boolean }[]>;
   };
+  /**
+   * The runtime credential record (names only). Optional: a double without it
+   * contributes no record names to the checklist.
+   */
+  agentRuntimeCredential?: {
+    findMany(args: {
+      where: { agentId: string };
+      select: { name: true };
+    }): Promise<{ name: string }[]>;
+  };
 }
 
 export interface DeleteAgentFullyDeps {
@@ -194,6 +208,27 @@ const errMessage = (err: unknown): string =>
   err instanceof Error ? err.message : String(err);
 
 /**
+ * The env rows plus one secret row per runtime credential record name that no
+ * secret env row already covers, so a secret stored only in the record (a GitHub PAT
+ * set through the runtime-credentials route) still gets a revoke reminder.
+ * Names the platform mints itself (the tools token) are left out.
+ */
+function withRecordSecrets(
+  envRows: readonly { key: string; secret: boolean }[],
+  recordRows: readonly { name: string }[],
+): { key: string; secret: boolean }[] {
+  const out = [...envRows];
+  const seen = new Set(envRows.filter((r) => r.secret).map((r) => r.key));
+  for (const { name } of recordRows) {
+    if (seen.has(name)) continue;
+    if (PLATFORM_MINTED_RUNTIME_CREDENTIAL_NAMES.includes(name)) continue;
+    seen.add(name);
+    out.push({ key: name, secret: true });
+  }
+  return out;
+}
+
+/**
  * Fully delete an agent: tear down its workload and external state, then delete
  * the Agent DB row LAST (only if every automatable step succeeded).
  *
@@ -231,6 +266,12 @@ export async function deleteAgentFully(
     where: { agentId, enabled: true },
     select: { key: true, value: true, secret: true },
   });
+  // Read before the Agent row (and its cascaded record rows) can go.
+  const recordRows =
+    (await deps.prisma.agentRuntimeCredential?.findMany({
+      where: { agentId },
+      select: { name: true },
+    })) ?? [];
 
   const completed: DeleteAgentStep[] = [];
   const failed: FailedStep[] = [];
@@ -366,7 +407,10 @@ export async function deleteAgentFully(
       })) ?? agent;
   }
   const manualStepsRequired = [
-    ...buildManualStepsChecklist(envRows, leftoverIdentity),
+    ...buildManualStepsChecklist(
+      withRecordSecrets(envRows, recordRows),
+      leftoverIdentity,
+    ),
     ...manualSlackSteps,
   ];
 

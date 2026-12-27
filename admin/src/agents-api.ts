@@ -22,6 +22,7 @@
  * Cookie name: admin_session.
  */
 
+import { CREDENTIAL_ROUTES_NOT_CONFIGURED_MESSAGE } from "@app-vitals/agent-lib/credential-source";
 import {
   isPoolTimeoutError,
   type PoolLike,
@@ -1467,7 +1468,7 @@ const SetRuntimeCredentialsBodySchema = z
   .object({
     values: z.record(z.string(), z.string()).openapi({
       description:
-        "Values by name. Only `SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN`, `GROQ_API_KEY`, `ELEVENLABS_API_KEY`, `SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN` and `SHIPWRIGHT_AGENT_TOOLS_API_KEY` are accepted. Never returned.",
+        "Values by name. Only `SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN`, `GROQ_API_KEY`, `ELEVENLABS_API_KEY`, `SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN`, `SHIPWRIGHT_AGENT_TOOLS_API_KEY` and `GH_TOKEN` are accepted. Never returned.",
       example: { SLACK_BOT_TOKEN: "xoxb-..." },
     }),
   })
@@ -4766,7 +4767,7 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
 
   const credentialRouteService = () => {
     if (!deps.agentCredentialRouteService) {
-      throw new ApiError(503, "Credential routes are not configured");
+      throw new ApiError(503, CREDENTIAL_ROUTES_NOT_CONFIGURED_MESSAGE);
     }
     return deps.agentCredentialRouteService;
   };

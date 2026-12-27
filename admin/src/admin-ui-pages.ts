@@ -1238,7 +1238,8 @@ export interface AgentSetupStep {
  * The env keys a connect signal checks: the env bundle minus the record-only
  * credential names (a leftover bundle copy the runtime ignores), plus the
  * runtime credential record's names (masked). So SLACK_APP_TOKEN counts only
- * when the record holds it, while GH_TOKEN still comes from the bundle.
+ * when the record holds it, while GH_TOKEN counts in either (the runtime reads
+ * the record first and the bundle as the fallback).
  */
 function withRuntimeCredentialNames<T>(
   envVars: Record<string, T>,

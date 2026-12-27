@@ -65,9 +65,13 @@ export function toCredentialRouteItem(
 ): CredentialRouteItem {
   const source = view.credentialSource;
   let available: boolean;
-  // The broker holds a token for an App agent and for a PAT agent alike.
+  // The broker holds a token for an App agent and for a PAT agent alike; the
+  // PAT may be in the runtime credential record or the env bundle.
   if (source === "github-app")
-    available = input.hasGithubApp || input.envKeys.has("GH_TOKEN");
+    available =
+      input.hasGithubApp ||
+      input.envKeys.has("GH_TOKEN") ||
+      input.runtimeCredentialNames?.has("GH_TOKEN") === true;
   else if (source === "literal") available = view.hasLiteral;
   else {
     // `platform:NAME`: a record-backed source (slack-bot, groq, elevenlabs,

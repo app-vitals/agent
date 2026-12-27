@@ -221,6 +221,7 @@ ${intervalPatch}${fakeMgrPatch}await startAgent([
       appendFileSync(${JSON.stringify(join(tmpRoot, "voice-env.log"))}, "GROQ_API_KEY=" + (process.env.GROQ_API_KEY ?? "") + "\\n");
       appendFileSync(${JSON.stringify(join(tmpRoot, "admin-token-env.log"))}, "TOKEN=" + (process.env.SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN ?? "") + "\\n");
       appendFileSync(${JSON.stringify(join(tmpRoot, "tools-token-env.log"))}, "CHILD_AGENT_KEY=" + (buildChildEnv({ ...process.env }).SHIPWRIGHT_AGENT_API_KEY ?? "") + "\\n");
+      appendFileSync(${JSON.stringify(join(tmpRoot, "gh-env.log"))}, "ENV=" + (process.env.GH_TOKEN ?? "") + " CHILD=" + (buildChildEnv({ ...process.env }).GH_TOKEN ?? "") + "\\n");
       appendFileSync(${JSON.stringify(join(tmpRoot, "bundle-env.log"))}, JSON.stringify(Object.fromEntries(${JSON.stringify(WATCHED_VARS)}.map((k) => [k, process.env[k] ?? null]).concat([["liveModel", liveClaudeConfig.model]]))) + "\\n");
     },
   }),
@@ -980,6 +981,160 @@ describe("startAgent — startup sequencing (admin wired)", () => {
         expect(seen[0]).toBe("MGR=claude");
         expect(seen.filter((l) => l === "MGR=claude").length).toBe(2);
         expect(seen.filter((l) => l === "MGR=codex").length).toBe(1);
+      } finally {
+        b.proc.kill("SIGKILL");
+        await b.exited;
+        admin.stop();
+      }
+    },
+    BOOT_TIMEOUT_MS,
+  );
+
+  describe("GitHub PAT from the runtime credential record", () => {
+    const RECORD_PAT = "it-fake-record-pat-7c1e";
+    const BUNDLE_PAT = "it-fake-bundle-pat-2f9a";
+
+    /** Boots with a bundle PAT and a record PAT; returns gh-env.log lines. */
+    async function bootWithRecordPat(
+      routes: Route,
+      ticksWanted: number,
+    ): Promise<string[]> {
+      const admin = startFakeAdmin({
+        [`GET /agents/${AGENT_ID}/config`]: () =>
+          Response.json({
+            ...BUNDLE,
+            env: { ...BUNDLE.env, GH_TOKEN: BUNDLE_PAT },
+          }),
+        [`GET /agents/${AGENT_ID}/runtime-credentials/resolved`]: () =>
+          Response.json({ credentials: { GH_TOKEN: RECORD_PAT } }),
+        [`GET /agents/${AGENT_ID}/credential-routes`]: routes,
+      });
+      // The deployment env already holds the bundle copy, as the entrypoint
+      // applies the bundle before it spawns the server.
+      const b = bootAgent(
+        { ...adminEnv(admin), GH_TOKEN: BUNDLE_PAT },
+        { syncIntervalMs: 200 },
+      );
+      const logPath = join(tmpRoot, "gh-env.log");
+      const ticks = () =>
+        existsSync(logPath)
+          ? readFileSync(logPath, "utf8").split("\n").filter(Boolean)
+          : [];
+      try {
+        const deadline = Date.now() + 15_000;
+        while (ticks().length < ticksWanted && Date.now() < deadline) {
+          await Bun.sleep(50);
+        }
+        return ticks();
+      } finally {
+        b.proc.kill("SIGKILL");
+        await b.exited;
+        admin.stop();
+      }
+    }
+
+    it(
+      "keeps the PAT out of the env and sessions while the route state is unknown",
+      async () => {
+        const lines = await bootWithRecordPat(
+          () => new Response("down", { status: 500 }),
+          3,
+        );
+        expect(lines.length).toBeGreaterThanOrEqual(3);
+        // Tick 1 runs before the first publish; later ticks have it hidden.
+        expect(lines.slice(1)).toEqual(
+          lines.slice(1).map(() => "ENV= CHILD=broker-managed"),
+        );
+        expect(lines.join("\n")).not.toContain(RECORD_PAT);
+        expect(lines.join("\n")).not.toContain(BUNDLE_PAT);
+      },
+      BOOT_TIMEOUT_MS,
+    );
+
+    it(
+      "keeps the PAT out of the env and sessions for an agent with brokered routes",
+      async () => {
+        const lines = await bootWithRecordPat(
+          () =>
+            Response.json({
+              routes: [
+                { name: "gh", kind: "gh", enabled: true },
+                { name: "git", kind: "git", enabled: true },
+              ],
+            }),
+          3,
+        );
+        expect(lines.length).toBeGreaterThanOrEqual(3);
+        expect(lines.slice(1)).toEqual(
+          lines.slice(1).map(() => "ENV= CHILD=broker-managed"),
+        );
+        expect(lines.join("\n")).not.toContain(RECORD_PAT);
+        expect(lines.join("\n")).not.toContain(BUNDLE_PAT);
+      },
+      BOOT_TIMEOUT_MS,
+    );
+
+    it(
+      "gives sessions the record PAT once the agent is known to have no route",
+      async () => {
+        const lines = await bootWithRecordPat(
+          () => Response.json({ routes: [] }),
+          3,
+        );
+        expect(lines.length).toBeGreaterThanOrEqual(3);
+        // The bundle copy never comes back; the record PAT is used.
+        expect(lines[0]).toBe("ENV= CHILD=");
+        expect(lines.at(-1)).toBe(`ENV=${RECORD_PAT} CHILD=${RECORD_PAT}`);
+        expect(lines.join("\n")).not.toContain(BUNDLE_PAT);
+      },
+      BOOT_TIMEOUT_MS,
+    );
+  });
+
+  it.each([
+    ["no route", []],
+    ["a brokered git route", [{ name: "git", kind: "git", enabled: true }]],
+  ])(
+    "with %s, the first tick clones repos only after the PAT publish and the broker route sync",
+    async (_label, routes) => {
+      const events = join(tmpRoot, "events.log");
+      const stubBin = join(tmpRoot, "stub-gh-bin");
+      mkdirSync(stubBin, { recursive: true });
+      const ghStub = join(stubBin, "gh");
+      writeFileSync(
+        ghStub,
+        `#!/bin/sh
+if [ "$1" = "repo" ] && [ "$2" = "clone" ]; then
+  echo "clone GH_TOKEN=$GH_TOKEN" >> ${JSON.stringify(events)}
+fi
+exit 1
+`,
+      );
+      chmodSync(ghStub, 0o755);
+      const admin = startFakeAdmin({
+        [`GET /agents/${AGENT_ID}/config`]: () =>
+          Response.json({ ...BUNDLE, repos: ["acme/widget"] }),
+        [`GET /agents/${AGENT_ID}/runtime-credentials/resolved`]: () =>
+          Response.json({
+            credentials: { GH_TOKEN: "it-fake-clone-pat-5d3b" },
+          }),
+        [`GET /agents/${AGENT_ID}/credential-routes`]: () => {
+          writeFileSync(events, "routes\n", { flag: "a" });
+          return Response.json({ routes });
+        },
+      });
+      const b = bootAgent({
+        ...adminEnv(admin),
+        PATH: `${stubBin}:${process.env.PATH ?? ""}`,
+      });
+      try {
+        await b.waitFor("[agent] cron sync started");
+        const lines = readFileSync(events, "utf8").split("\n").filter(Boolean);
+        const firstClone = lines.findIndex((l) => l.startsWith("clone"));
+        expect(firstClone).toBeGreaterThan(lines.indexOf("routes"));
+        expect(lines.indexOf("routes")).toBeGreaterThanOrEqual(0);
+        // The runtime's own clone gets the record PAT (gh is not routed).
+        expect(lines[firstClone]).toBe("clone GH_TOKEN=it-fake-clone-pat-5d3b");
       } finally {
         b.proc.kill("SIGKILL");
         await b.exited;

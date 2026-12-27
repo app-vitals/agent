@@ -2,7 +2,7 @@
  * admin/src/agent-runtime-credentials.ts
  * AgentRuntimeCredentialService — per-agent secrets that only the agent's
  * runtime reads (the Slack bot and app tokens, the Groq and ElevenLabs API keys,
- * the task-store admin token, the tools token).
+ * the task-store admin token, the tools token, the GitHub PAT).
  *
  * One row per (agent, name). Values are encrypted with the same TokenCrypto
  * (AES-256-GCM via SHIPWRIGHT_ENCRYPTION_KEY) as AgentEnvService. The record is
@@ -12,8 +12,10 @@
  * must be on RUNTIME_CREDENTIAL_NAMES. Values never appear in an error message
  * or log line.
  *
- * The record is the only source for these names: the runtime and admin ignore
- * a bundle value under them (runtime/runtime-credentials.ts).
+ * The record is the only source for the record-only names
+ * (RECORD_ONLY_CREDENTIAL_NAMES): the runtime and admin ignore a bundle value
+ * under them (runtime/runtime-credentials.ts). The GitHub PAT is read from the
+ * record first and from the env bundle as the fallback while agents migrate.
  */
 
 import { withoutRecordOnlyCredentials } from "@app-vitals/agent-lib/credential-source";
@@ -60,6 +62,16 @@ export const TOOLS_TOKEN_CREDENTIAL_NAMES: readonly string[] = [
 ];
 
 /**
+ * The agent's GitHub PAT. The runtime reads the record value first and the
+ * env bundle copy as the fallback, and hands it to the credential broker
+ * without placing it in its process env. Not record-only yet: an agent whose
+ * record has no value keeps using the bundle copy.
+ */
+export const GITHUB_PAT_RUNTIME_CREDENTIAL_NAMES: readonly string[] = [
+  "GH_TOKEN",
+];
+
+/**
  * Names the platform mints itself. An env bundle write never mirrors into the
  * record for these (a bulk env replace that omits one must not delete the
  * minted value); only the minting service writes them.
@@ -74,6 +86,7 @@ export const RUNTIME_CREDENTIAL_NAMES: readonly string[] = [
   ...VOICE_RUNTIME_CREDENTIAL_NAMES,
   ...TASK_STORE_ADMIN_TOKEN_CREDENTIAL_NAMES,
   ...TOOLS_TOKEN_CREDENTIAL_NAMES,
+  ...GITHUB_PAT_RUNTIME_CREDENTIAL_NAMES,
 ];
 
 /** A stored runtime credential as operators see it: no value. */
@@ -164,8 +177,8 @@ function isMirroredName(name: string): boolean {
 }
 
 /**
- * Mirrors an env bundle write of a record name (the Slack tokens) into the
- * record, so a rotate or disconnect through the env routes is not shadowed by
+ * Mirrors an env bundle write of a record name (the Slack tokens, the GitHub
+ * PAT) into the record, so a rotate or disconnect through the env routes is not shadowed by
  * a stale record value (the record wins over the bundle). A set with a
  * non-empty value upserts the row; a removal or an empty value deletes it.
  * Other keys, and the names the platform mints (the tools token), are
