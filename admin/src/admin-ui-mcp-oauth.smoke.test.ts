@@ -109,8 +109,13 @@ function setup(probe: McpProbeResult | Error) {
         expiresAt: new Date(),
       };
     },
-    callback: async (a: string, s: string, p: URLSearchParams) => {
-      calls.push({ fn: "callback", args: [a, s, p.get("state")] });
+    callback: async (
+      a: string,
+      s: string,
+      p: URLSearchParams,
+      completer?: unknown,
+    ) => {
+      calls.push({ fn: "callback", args: [a, s, p.get("state"), completer] });
       if (p.get("error")) throw new ApiError(400, "authorization was denied");
       statuses.set(s, "connected");
       return {
@@ -306,6 +311,9 @@ describe("admin UI: MCP OAuth connect", () => {
       `/admin/agents/${AGENT_ID}/integrations?success=mcp_connected`,
     );
     expect(t.authorized).toHaveLength(1);
+    // The completing identity is the signed-in user, as createdBy is at start.
+    const callback = t.calls.find((c) => c.fn === "callback");
+    expect(callback?.args[3]).toMatchObject({ email: expect.any(String) });
     const { html } = await t.page("?success=mcp_connected");
     expect(html).toContain("MCP server connected.");
     expect(html).toContain('data-oauth-status="connected"');

@@ -4670,6 +4670,11 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
     (c.get("caller") as { name: string } | undefined)?.name ??
     null;
 
+  // The signed-in user behind an OAuth sign-in; null for API-key callers.
+  const mcpOAuthUser = (c: {
+    get: (k: "callerEmail") => unknown;
+  }): string | null => (c.get("callerEmail") as string | undefined) ?? null;
+
   app.openapi(createMcpServerRoute, async (c) => {
     const { id: agentId } = c.req.valid("param");
     await assertCanManageMcp(c, agentId);
@@ -4913,7 +4918,7 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
     const out = await mcpOAuthService().start(agentId, serverId, {
       clientId: body.clientId,
       clientSecret: body.clientSecret,
-      createdBy: mcpAuthorizer(c),
+      createdBy: mcpOAuthUser(c),
     });
     return c.json(
       {
@@ -4928,7 +4933,10 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
     const { id: agentId, serverId } = c.req.valid("param");
     await assertCanManageMcp(c, agentId);
     const params = new URL(c.req.url).searchParams;
-    const out = await mcpOAuthService().callback(agentId, serverId, params);
+    const out = await mcpOAuthService().callback(agentId, serverId, params, {
+      email: mcpOAuthUser(c),
+      isAdmin: c.get("isAdmin") === true,
+    });
     return c.json(
       {
         serverId: out.serverId,

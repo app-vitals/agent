@@ -103,7 +103,15 @@ export interface McpProbeResult {
 export interface StartMcpOAuthInput {
   clientId?: string | null;
   clientSecret?: string | null;
+  /** Email of the signed-in user starting it; null for a non-user caller. */
   createdBy: string | null;
+}
+
+/** Who is finishing a sign-in, from the server-side session or API key. */
+export interface McpOAuthCompleter {
+  /** Signed-in user's email; null or absent for a non-user caller. */
+  email?: string | null;
+  isAdmin?: boolean;
 }
 
 export interface StartMcpOAuthResult {
@@ -156,6 +164,18 @@ export function toConnectError(err: unknown): ApiError {
     return new ApiError(422, `server URL is not allowed: ${err.message}`);
   }
   return new ApiError(502, "could not reach the server");
+}
+
+/**
+ * A user's sign-in is finished only by that user. One with no recorded user
+ * (started with an admin API key) is finished only by a platform admin.
+ */
+function mayComplete(
+  createdBy: string | null,
+  completer: McpOAuthCompleter | undefined,
+): boolean {
+  if (createdBy === null) return completer?.isAdmin === true;
+  return completer?.email?.toLowerCase() === createdBy.toLowerCase();
 }
 
 function revokeMessage(err: unknown): string {
@@ -331,14 +351,17 @@ export class McpOAuthConnectService {
   /**
    * Finishes a sign-in. The request is consumed by state first (single use;
    * a state started for another server is rejected without consuming it),
-   * then iss and error are checked, then the code is exchanged with the stored
-   * PKCE verifier and the request's client. Only after all of that passes are
-   * the connection and tokens saved and the server switched to oauth.
+   * then the completer is matched against whoever started it, then iss and
+   * error are checked, then the code is exchanged with the stored PKCE verifier
+   * and the request's client. Only after all of that passes are the connection
+   * and tokens saved and the server switched to oauth. With no completer the
+   * sign-in is refused.
    */
   async callback(
     agentId: string,
     serverId: string,
     params: URLSearchParams,
+    completer?: McpOAuthCompleter,
   ): Promise<McpOAuthCallbackResult> {
     await this.findServer(agentId, serverId);
     const state = params.get("state") ?? "";
@@ -355,6 +378,9 @@ export class McpOAuthConnectService {
       throw toConnectError(
         new McpOAuthError("invalid_state", "state is missing or invalid"),
       );
+    }
+    if (!mayComplete(request.createdBy, completer)) {
+      throw new ApiError(403, "sign-in was started by a different caller");
     }
     try {
       const verified = this.flow.verifyAuthorizationResponse({

@@ -5685,6 +5685,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
           agentId,
           serverId,
           new URL(c.req.url).searchParams,
+          { email: c.var.userEmail, isAdmin: c.var.isAdmin },
         );
         if (c.var.userEmail) {
           await mcpServerAuthorizer?.markAuthorized(

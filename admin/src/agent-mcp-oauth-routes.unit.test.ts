@@ -236,6 +236,25 @@ describe("MCP OAuth connect routes: behaviour", () => {
     ]);
   });
 
+  it("callback passes the caller's identity to the service", async () => {
+    const { req, calls } = build();
+    await req(
+      { email: "owner@example.com" },
+      "GET",
+      `${servers}/callback?state=s1&code=c1`,
+    );
+    expect(calls[0]?.args[3]).toEqual({
+      email: "owner@example.com",
+      isAdmin: false,
+    });
+  });
+
+  it("a non-user caller starts with no createdBy", async () => {
+    const { req, calls } = build();
+    await req({ bearer: "tok-admin" }, "POST", `${servers}/start`, {});
+    expect(calls[0]?.args[2]).toMatchObject({ createdBy: null });
+  });
+
   it("callback never echoes the code, state or a token", async () => {
     const { req, calls } = build();
     const res = await req(
