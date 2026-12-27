@@ -131,6 +131,8 @@ interface BootOptions {
   syncIntervalMs?: number;
   /** Injects fake plugin managers that log each factory call to plugin-mgr.log. */
   fakePluginManagers?: boolean;
+  /** Asks the main runner for a new run shortly after SIGTERM arrives. */
+  runOnSigterm?: boolean;
 }
 
 /** Vars the bundle-env removal tests record on every config-sync tick. */
@@ -199,6 +201,14 @@ globalThis.setInterval = ((fn: () => void, ms?: number, ...rest: unknown[]) =>
 };
 `
     : "";
+  // The delay lets boot's own SIGTERM handler run first.
+  const lateRunPatch = options.runOnSigterm
+    ? `process.on("SIGTERM", () => setTimeout(() => {
+      console.log("[boot-test] late run requested");
+      void ctx.runner("late").then(() => console.log("[boot-test] late run settled"));
+    }, 200));
+    `
+    : "";
   writeFileSync(
     driver,
     `import { appendFileSync } from "node:fs";
@@ -206,7 +216,8 @@ import { buildChildEnv } from ${JSON.stringify(childEnvPath)};
 import { startAgent } from ${JSON.stringify(bootPath)};
 import { liveClaudeConfig } from ${JSON.stringify(claudePath)};
 ${intervalPatch}${fakeMgrPatch}await startAgent([
-  (ctx) => ({
+  (ctx) => {
+    ${lateRunPatch}return {
     onConfigSync: (bundle: { specialty: string }) => {
       appendFileSync(${JSON.stringify(join(tmpRoot, "ext.log"))}, "onConfigSync:" + bundle.specialty + "\\n");
       appendFileSync(${JSON.stringify(join(tmpRoot, "runtime-env.log"))}, "RUNTIME=" + (process.env.SHIPWRIGHT_AGENT_RUNTIME ?? "") + "\\n");
@@ -223,7 +234,8 @@ ${intervalPatch}${fakeMgrPatch}await startAgent([
       appendFileSync(${JSON.stringify(join(tmpRoot, "tools-token-env.log"))}, "CHILD_AGENT_KEY=" + (buildChildEnv({ ...process.env }).SHIPWRIGHT_AGENT_API_KEY ?? "") + "\\n");
       appendFileSync(${JSON.stringify(join(tmpRoot, "bundle-env.log"))}, JSON.stringify(Object.fromEntries(${JSON.stringify(WATCHED_VARS)}.map((k) => [k, process.env[k] ?? null]).concat([["liveModel", liveClaudeConfig.model]]))) + "\\n");
     },
-  }),
+    };
+  },
 ]${options.fakePluginManagers ? ", { pluginManagerFactory }" : ""});
 `,
   );
@@ -1531,6 +1543,186 @@ describe("startAgent — graceful shutdown (Step 8)", () => {
           "[agent] cron unscheduled on shutdown: job-1",
         );
       } finally {
+        admin.stop();
+      }
+    },
+    BOOT_TIMEOUT_MS,
+  );
+});
+
+describe("startAgent — graceful shutdown with work in flight", () => {
+  /**
+   * A codex stub whose runs (`exec`) stay active until `release` exists. It
+   * logs each run it starts to runs.log.
+   */
+  function slowCodexStub(release: string): string {
+    const stubBin = join(tmpRoot, "slow-codex-bin");
+    mkdirSync(stubBin, { recursive: true });
+    const stub = join(stubBin, "codex");
+    const lines = [
+      { type: "thread.started", thread_id: "stub-thread-1" },
+      {
+        type: "item.completed",
+        item: { id: "i0", type: "agent_message", text: STUB_CODEX_TEXT },
+      },
+      { type: "turn.completed", usage: { input_tokens: 1, output_tokens: 1 } },
+    ]
+      .map((l) => `echo '${JSON.stringify(l)}'`)
+      .join("\n");
+    writeFileSync(
+      stub,
+      `#!/bin/sh
+if [ "$1" = "--version" ]; then echo "codex-cli 9.9.9"; exit 0; fi
+if [ "$1" != "exec" ]; then echo '{}'; exit 0; fi
+echo run >> ${JSON.stringify(join(tmpRoot, "runs.log"))}
+cat > /dev/null
+while [ ! -f ${JSON.stringify(release)} ] && [ -d ${JSON.stringify(tmpRoot)} ]; do sleep 0.1; done
+${lines}
+`,
+    );
+    chmodSync(stub, 0o755);
+    return `${stubBin}:${process.env.PATH ?? ""}`;
+  }
+
+  async function waitUntil(done: () => boolean) {
+    const deadline = Date.now() + 15_000;
+    while (!done() && Date.now() < deadline) {
+      await Bun.sleep(50);
+    }
+    expect(done()).toBe(true);
+  }
+
+  const runs = () => {
+    const path = join(tmpRoot, "runs.log");
+    return existsSync(path)
+      ? readFileSync(path, "utf8").split("\n").filter(Boolean)
+      : [];
+  };
+
+  it(
+    "keeps the MCP proxy up until the active run finishes, and starts no new run",
+    async () => {
+      const release = join(tmpRoot, "release");
+      const admin = startFakeAdmin({
+        [`GET /agents/${AGENT_ID}/config`]: () =>
+          Response.json({
+            ...BUNDLE,
+            env: { ...BUNDLE.env, SHIPWRIGHT_AGENT_RUNTIME: "codex" },
+          }),
+      });
+      const b = bootAgent(
+        {
+          ...adminEnv(admin),
+          CODEX_MODEL: "stub-model",
+          PATH: slowCodexStub(release),
+        },
+        { runOnSigterm: true },
+      );
+      try {
+        await b.waitFor("[agent] ready");
+        await waitUntil(() => runs().length === 1);
+        const port = /\[mcp-proxy\] proxy started on 127\.0\.0\.1:(\d+)/.exec(
+          b.output(),
+        )?.[1];
+        expect(port).toBeDefined();
+
+        b.proc.kill("SIGTERM");
+        await b.waitFor("[boot-test] late run requested");
+        await b.waitFor("[agent] shutting down: run not started");
+
+        // Well past the settle window: only the active run holds the exit.
+        await Bun.sleep(4_000);
+        expect(b.proc.exitCode).toBeNull();
+        const res = await fetch(`http://127.0.0.1:${port}/mcp`);
+        expect(res.status).toBeGreaterThan(0);
+
+        writeFileSync(release, "");
+        expect(await b.exited).toBe(0);
+        const out = b.output();
+        expect(at(out, "[boot-test] main runner result")).toBeLessThan(
+          at(out, "[agent] shutdown complete"),
+        );
+        expect(out).not.toContain("drain limit");
+        expect(out).not.toContain("[boot-test] late run settled");
+        expect(runs()).toHaveLength(1);
+      } finally {
+        writeFileSync(release, "");
+        b.proc.kill("SIGKILL");
+        await b.exited;
+        admin.stop();
+      }
+    },
+    BOOT_TIMEOUT_MS,
+  );
+
+  it(
+    "a signal during the first config sync shuts down cleanly and that sync starts nothing",
+    async () => {
+      const config = Promise.withResolvers<Response>();
+      const admin = startFakeAdmin({
+        [`GET /agents/${AGENT_ID}/config`]: () => config.promise,
+      });
+      const b = bootAgent(adminEnv(admin));
+      try {
+        await waitForRequest(admin, `GET /agents/${AGENT_ID}/config`);
+        b.proc.kill("SIGTERM");
+        await b.waitFor("beginning graceful shutdown");
+        config.resolve(Response.json(BUNDLE));
+
+        expect(await b.exited).toBe(0);
+        const out = b.output();
+        expect(out).toContain("[agent] shutdown complete");
+        // The in-flight sync did run on, but (re)started nothing.
+        expect(out).toContain("[config-sync] updated: BOOT_TEST_SYNCED_VAR");
+        expect(out).not.toContain("[mcp-proxy] proxy started");
+        expect(out).not.toContain("config sync started");
+        expect(out).not.toContain("cron sync started");
+        expect(out).not.toContain("[agent] ready");
+      } finally {
+        b.proc.kill("SIGKILL");
+        await b.exited;
+        admin.stop();
+      }
+    },
+    BOOT_TIMEOUT_MS,
+  );
+
+  it(
+    "a cron sync in flight at shutdown schedules nothing",
+    async () => {
+      const crons = Promise.withResolvers<Response>();
+      const admin = startFakeAdmin({
+        [`GET /agents/${AGENT_ID}/crons`]: () => crons.promise,
+      });
+      const b = bootAgent(adminEnv(admin));
+      try {
+        await b.waitFor("[agent] ready");
+        await waitForRequest(admin, `GET /agents/${AGENT_ID}/crons`);
+        b.proc.kill("SIGTERM");
+        await b.waitFor("beginning graceful shutdown");
+        crons.resolve(
+          Response.json([
+            {
+              id: "job-1",
+              name: "nightly",
+              enabled: true,
+              parentCronId: null,
+              schedule: "0 3 * * *",
+              prompt: "hello",
+              channel: null,
+              user: null,
+              silent: false,
+              preCheck: null,
+            },
+          ]),
+        );
+
+        expect(await b.exited).toBe(0);
+        expect(b.output()).toContain("[agent] shutdown complete");
+        expect(b.output()).not.toContain("[cron-sync] scheduled job-1");
+      } finally {
+        b.proc.kill("SIGKILL");
+        await b.exited;
         admin.stop();
       }
     },

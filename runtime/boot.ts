@@ -15,7 +15,11 @@
  *  5. reconcileTemplate + reconcileSystemCrons — best-effort, non-fatal
  *  6. Cron sync loop (60s)
  *  7. Slack Bolt Socket Mode app
- *  8. Graceful SIGTERM/SIGINT shutdown
+ *  8. Ready
+ *
+ * Graceful SIGTERM/SIGINT shutdown is registered before Step 3 (Slack can
+ * start at Step 4): no new run starts, intake stops, active runs get up to
+ * 30s, then the MCP proxy and credential broker stop (shutdown.ts).
  */
 
 import { homedir } from "node:os";
@@ -147,6 +151,7 @@ import {
   withRuntimeCredentials,
 } from "./runtime-credentials.ts";
 import { threadSessionHooks } from "./runtime-sessions.ts";
+import { sessionActivity } from "./session-activity.ts";
 import {
   createFileSessionStore,
   startSessionPruner,
@@ -160,6 +165,11 @@ import {
 } from "./setup.ts";
 import { setupGitHubAuth } from "./setup-github-auth.ts";
 import { HttpShipwrightRuntimeClient } from "./shipwright-runtime-client.ts";
+import {
+  createRunGate,
+  runShutdownSequence,
+  type ShutdownStep,
+} from "./shutdown.ts";
 import { singleFlight } from "./single-flight.ts";
 import { createSlackApp, hasSlackCredentials } from "./slack.ts";
 import {
@@ -278,6 +288,8 @@ export async function startAgent(
   ) => synthesizeSpeechStatic(text, buildVoiceConfig(), ...rest);
   const transcribeAudio: typeof transcribeAudioStatic = (path, _cfg, ...rest) =>
     transcribeAudioStatic(path, buildVoiceConfig(), ...rest);
+  // Closed first on shutdown: no run starts after it (see shutdown() below).
+  const runGate = createRunGate();
   function buildSlackAppConfig() {
     return {
       botToken: process.env.SLACK_BOT_TOKEN ?? "",
@@ -285,29 +297,31 @@ export async function startAgent(
       signingSecret: process.env.SLACK_SIGNING_SECRET ?? "",
     };
   }
-  const runner = createDispatchingRunner({
-    runners: {
-      claude: createRunClaude(
-        Bun.spawn,
-        sessions,
-        undefined,
-        config.paths.workspace,
-        process.env.SENTRY_DSN ? Sentry : undefined,
-        undefined,
-        undefined,
-        undefined,
-        config.claude.timeoutMs,
-        config.claude.idleTimeoutMs,
-      ),
-      codex: createRunCodex({
-        sessions,
-        workspace: config.paths.workspace,
-        sentryClient: process.env.SENTRY_DSN ? Sentry : undefined,
-        timeoutMs: config.claude.timeoutMs,
-        idleTimeoutMs: config.claude.idleTimeoutMs,
-      }),
-    },
-  });
+  const runner = runGate.guard(
+    createDispatchingRunner({
+      runners: {
+        claude: createRunClaude(
+          Bun.spawn,
+          sessions,
+          undefined,
+          config.paths.workspace,
+          process.env.SENTRY_DSN ? Sentry : undefined,
+          undefined,
+          undefined,
+          undefined,
+          config.claude.timeoutMs,
+          config.claude.idleTimeoutMs,
+        ),
+        codex: createRunCodex({
+          sessions,
+          workspace: config.paths.workspace,
+          sentryClient: process.env.SENTRY_DSN ? Sentry : undefined,
+          timeoutMs: config.claude.timeoutMs,
+          idleTimeoutMs: config.claude.idleTimeoutMs,
+        }),
+      },
+    }),
+  );
 
   const cronRunReporter =
     config.shipwright.apiUrl &&
@@ -484,12 +498,26 @@ export async function startAgent(
     createSlackApp: buildSlackApp,
     setApp: (started: StartableSlackApp) => {
       app = started as ReturnType<typeof createSlackApp>;
+      // A start that resolved after shutdown began: close the socket again
+      // (shutdown() had no app to stop yet).
+      if (runGate.isClosed()) {
+        void app.stop().catch((err: unknown) => {
+          console.error(
+            "[agent] app.stop() failed:",
+            err instanceof Error ? err.message : String(err),
+          );
+        });
+      }
     },
     createSlackClient: () => new WebClient(buildSlackAppConfig().botToken),
     setSlackClient: slackClientRef.set,
-    markSlackConnected,
-    sendBackOnlineDm: (client: WebClient) =>
-      sendBackOnlineDm(client, config.owner.user),
+    markSlackConnected: () => {
+      if (!runGate.isClosed()) markSlackConnected();
+    },
+    sendBackOnlineDm: async (client: WebClient) => {
+      if (runGate.isClosed()) return;
+      await sendBackOnlineDm(client, config.owner.user);
+    },
   };
 
   // ABF-2.1: shared GitHub-App-auth-start deps, built once so syncConfig()'s
@@ -537,6 +565,76 @@ export async function startAgent(
     reposDir: join(config.paths.workspace, "repos"),
   });
 
+  // ─── Graceful shutdown ────────────────────────────────────────────────────────
+  // Registered before the slow steps: Slack can start at Step 4, so a signal
+  // during boot must drain too. Everything shutdown() stops is declared here
+  // and filled in by the steps below.
+
+  // MCP proxy (mcp-proxy-supervisor.ts): a non-dumpable child that fetches its
+  // backend registry and credentials from the admin API with the runtime key
+  // (handed over stdin, never env or argv) and is the one MCP server written
+  // into ~/.claude.json. Started and refreshed by every config-sync tick.
+  let mcpProxy: McpProxySupervisor | undefined;
+  // Credential broker (credential-broker-supervisor.ts): a second non-dumpable
+  // child, a loopback forwarder that injects route credentials. Opt-in: it is
+  // only started once the agent has an enabled http credential route in
+  // admin, so agents without routes see no change.
+  let credentialBroker: CredentialBrokerSupervisor | undefined;
+  let chatPoller: ReturnType<typeof createChatPoller> | undefined;
+  const cronTasks = new Map<
+    string,
+    ScheduledEntry<ReturnType<typeof nodeCron.schedule>>
+  >();
+  /** The config-sync, cron-sync and periodic-pass intervals. */
+  const syncTimers: ReturnType<typeof setInterval>[] = [];
+
+  async function shutdown(signal: string) {
+    if (runGate.isClosed()) return;
+    runGate.close();
+    console.log(`[agent] received ${signal}, beginning graceful shutdown`);
+    markSlackDisconnected(slackClock);
+    for (const timer of syncTimers) clearInterval(timer);
+
+    // Intake first, so no new work arrives during the drain.
+    const stopIntake: ShutdownStep[] = [...cronTasks].map(([id, { task }]) => ({
+      name: `cron ${id}`,
+      run: async () => {
+        await task.stop();
+        console.log(`[agent] cron unscheduled on shutdown: ${id}`);
+      },
+    }));
+    cronTasks.clear();
+    stopIntake.push({ name: "chat poller", run: () => chatPoller?.stop() });
+    // Skipped when Slack never started (offline mode).
+    const slackApp = app;
+    if (slackApp) {
+      stopIntake.push({
+        name: "slack",
+        run: async () => {
+          await slackApp.stop();
+          console.log("[agent] Slack app stopped");
+        },
+      });
+    }
+
+    await runShutdownSequence({
+      stopIntake,
+      activeCount: () => sessionActivity.activeCount(),
+      // Active runs call tools through these, so they stop after the drain.
+      // Each child would also exit once our end of its stdin closes.
+      stopServices: [
+        { name: "mcp proxy", run: () => mcpProxy?.stop() },
+        { name: "credential broker", run: () => credentialBroker?.stop() },
+      ],
+    });
+
+    console.log("[agent] shutdown complete");
+    process.exit(0);
+  }
+
+  process.on("SIGTERM", () => void shutdown("SIGTERM"));
+  process.on("SIGINT", () => void shutdown("SIGINT"));
+
   const healthPort = Number(
     process.env.SHIPWRIGHT_HEALTH_PORT ?? DEFAULT_HEALTH_PORT,
   );
@@ -548,6 +646,8 @@ export async function startAgent(
   claudeVersionState.version = cliVersions.claude;
   console.log(`[agent] claude code version: ${cliVersions.claude}`);
   console.log(`[agent] codex cli version: ${cliVersions.codex}`);
+  // Every await below may outlast a stop signal; boot goes no further then.
+  if (runGate.isClosed()) return;
   startHealthServer(healthPort, slackClock);
   console.log(`[agent] health server on port ${healthPort}`);
 
@@ -557,6 +657,7 @@ export async function startAgent(
   console.log("[agent] tool caches pinned to the persistent volume");
   await runMiseStartup(config.paths.home);
   console.log("[agent] mise startup complete");
+  if (runGate.isClosed()) return;
 
   await installPlugins(
     undefined,
@@ -577,6 +678,7 @@ export async function startAgent(
   // /health and plugin lookups see what was installed (Codex holds it in memory).
   await activePlugins.refresh?.();
   console.log("[agent] default plugin install complete");
+  if (runGate.isClosed()) return;
 
   // ─── Runtime client ───────────────────────────────────────────────────────────
 
@@ -589,17 +691,6 @@ export async function startAgent(
       : null;
 
   // ─── Step 4: Config sync ──────────────────────────────────────────────────────
-
-  // MCP proxy (mcp-proxy-supervisor.ts): a non-dumpable child that fetches its
-  // backend registry and credentials from the admin API with the runtime key
-  // (handed over stdin, never env or argv) and is the one MCP server written
-  // into ~/.claude.json. Started and refreshed by every config-sync tick.
-  let mcpProxy: McpProxySupervisor | undefined;
-  // Credential broker (credential-broker-supervisor.ts): a second non-dumpable
-  // child, a loopback forwarder that injects route credentials. Opt-in: it is
-  // only started once the agent has an enabled http credential route in
-  // admin, so agents without routes see no change.
-  let credentialBroker: CredentialBrokerSupervisor | undefined;
 
   if (runtimeClient && agentId) {
     let configNotFoundLogged = false;
@@ -793,6 +884,9 @@ export async function startAgent(
         return;
       }
 
+      // A tick still in flight at shutdown starts nothing.
+      if (runGate.isClosed()) return;
+
       // SLK-1.1: retry Slack startup on every successful tick — a no-op unless
       // credentials are newly complete against live process.env AND Bolt
       // hasn't already started (see startSlackIfPossible's own guards). Kept
@@ -849,6 +943,7 @@ export async function startAgent(
     // Independent of the bundle fetch: a failed or 404 config tick still
     // starts/refreshes the proxy. Never throws.
     async function syncMcpProxy() {
+      if (runGate.isClosed()) return;
       try {
         await proxy.refresh();
       } catch (err) {
@@ -874,7 +969,10 @@ export async function startAgent(
         process.env.SHIPWRIGHT_CREDENTIAL_BROKER_PORT,
       ),
       ghSocketPath,
-      shouldRun: () => hasEnabledCredentialRoutes(brokerOptions),
+      // Checked after the route fetch: no broker start once shutting down.
+      shouldRun: async () =>
+        (await hasEnabledCredentialRoutes(brokerOptions)) &&
+        !runGate.isClosed(),
     });
     const broker = credentialBroker;
     gitHubTokenRouting.broker = broker;
@@ -886,6 +984,7 @@ export async function startAgent(
     // once the sync below confirms the broker serves their routes.
     let patPublished = false;
     async function syncCredentialBroker() {
+      if (runGate.isClosed()) return;
       // The broker port read once per tick, after the refresh.
       let port: number | null = null;
       await syncBrokerPatHiding({
@@ -966,6 +1065,7 @@ export async function startAgent(
     // Await first sync so ANTHROPIC_API_KEY is set before Slack starts (and
     // the proxy is registered before the first Claude run).
     await syncConfigAndProxy();
+    if (runGate.isClosed()) return;
     // A tick installs plugins by spawning `claude plugin …` subprocesses, so
     // one that outlasts the 60s interval must not overlap the next: the
     // overlapping ticks starve each other until the health probe times out.
@@ -975,7 +1075,7 @@ export async function startAgent(
           `[config-sync] tick skipped: the previous sync has been running for ${inFlightMs}ms`,
         ),
     });
-    setInterval(() => void syncConfigTick(), 60_000);
+    syncTimers.push(setInterval(() => void syncConfigTick(), 60_000));
     console.log("[agent] config sync started (60s interval)");
   }
 
@@ -994,6 +1094,7 @@ export async function startAgent(
         err instanceof Error ? err.message : String(err),
       );
     }
+    if (runGate.isClosed()) return;
     try {
       await runtimeClient.reconcileSystemCrons(agentId);
       console.log("[agent] system crons reconciled");
@@ -1003,6 +1104,7 @@ export async function startAgent(
         err instanceof Error ? err.message : String(err),
       );
     }
+    if (runGate.isClosed()) return;
   }
 
   // ─── Step 5b: Periodic passes — self-heal stale state ─────────────────────────
@@ -1054,18 +1156,15 @@ export async function startAgent(
     const reconcilerIntervalMs = Number(
       process.env.SHIPWRIGHT_PR_STATE_RECONCILER_INTERVAL_MS ?? 45 * 60_000,
     );
-    setInterval(() => void runPeriodicTick(), reconcilerIntervalMs);
+    syncTimers.push(
+      setInterval(() => void runPeriodicTick(), reconcilerIntervalMs),
+    );
     console.log(
       `[agent] PR state reconciler started (${reconcilerIntervalMs}ms interval)`,
     );
   }
 
   // ─── Step 6: Cron sync loop ───────────────────────────────────────────────────
-
-  const cronTasks = new Map<
-    string,
-    ScheduledEntry<ReturnType<typeof nodeCron.schedule>>
-  >();
 
   if (runtimeClient && agentId) {
     // Run-now requests (COS-42.1): honoured at most once each, in memory.
@@ -1075,6 +1174,8 @@ export async function startAgent(
     const honourRunNow = createRunNowHonourer({
       clock: SystemClock(),
       dispatch: async (req) => {
+        // Not run: the request's stamp stays for the next instance.
+        if (runGate.isClosed()) return;
         if (dispatchKinds.get(req.jobId) === "loop") {
           if (!extension.dispatchLoop) {
             throw new Error(
@@ -1128,6 +1229,8 @@ export async function startAgent(
         );
         return;
       }
+      // Shutdown began during the fetch: schedule nothing.
+      if (runGate.isClosed()) return;
 
       // Hand the extension the fresh job list (every tick, regardless of whether
       // any job gets (re)scheduled below — the coding extension keeps its live
@@ -1151,6 +1254,7 @@ export async function startAgent(
       reconcileCronTasks(cronTasks, scheduled, (job, dispatch) => {
         const id = job.id;
         return nodeCron.schedule(job.schedule, async () => {
+          if (runGate.isClosed()) return;
           console.log(`[cron] firing job ${id}`);
           try {
             if (dispatch === "loop") {
@@ -1185,7 +1289,7 @@ export async function startAgent(
     }
 
     void syncCrons();
-    setInterval(() => void syncCrons(), 60_000);
+    syncTimers.push(setInterval(() => void syncCrons(), 60_000));
     console.log("[agent] cron sync started (60s interval)");
   }
 
@@ -1196,34 +1300,36 @@ export async function startAgent(
 
   if (config.chat.serviceUrl && config.chat.serviceToken) {
     const chatSessions = createFileSessionStore(config.paths.chatSessions);
-    const chatRunner = createDispatchingRunner({
-      runners: {
-        claude: createRunClaude(
-          Bun.spawn,
-          chatSessions,
-          undefined,
-          config.paths.workspace,
-          process.env.SENTRY_DSN ? Sentry : undefined,
-          undefined,
-          undefined,
-          undefined,
-          config.claude.timeoutMs,
-          config.claude.idleTimeoutMs,
-        ),
-        codex: createRunCodex({
-          sessions: chatSessions,
-          workspace: config.paths.workspace,
-          sentryClient: process.env.SENTRY_DSN ? Sentry : undefined,
-          timeoutMs: config.claude.timeoutMs,
-          idleTimeoutMs: config.claude.idleTimeoutMs,
-        }),
-      },
-    });
+    const chatRunner = runGate.guard(
+      createDispatchingRunner({
+        runners: {
+          claude: createRunClaude(
+            Bun.spawn,
+            chatSessions,
+            undefined,
+            config.paths.workspace,
+            process.env.SENTRY_DSN ? Sentry : undefined,
+            undefined,
+            undefined,
+            undefined,
+            config.claude.timeoutMs,
+            config.claude.idleTimeoutMs,
+          ),
+          codex: createRunCodex({
+            sessions: chatSessions,
+            workspace: config.paths.workspace,
+            sentryClient: process.env.SENTRY_DSN ? Sentry : undefined,
+            timeoutMs: config.claude.timeoutMs,
+            idleTimeoutMs: config.claude.idleTimeoutMs,
+          }),
+        },
+      }),
+    );
     const chatClient = new HttpChatServiceClient({
       baseUrl: config.chat.serviceUrl,
       token: config.chat.serviceToken,
     });
-    const chatPoller = createChatPoller({
+    chatPoller = createChatPoller({
       client: chatClient,
       runner: chatRunner,
       intervalMs: config.chat.pollIntervalMs ?? 5_000,
@@ -1267,50 +1373,8 @@ export async function startAgent(
     );
   }
 
-  // ─── Step 8: Graceful shutdown ────────────────────────────────────────────────
+  // ─── Step 8: Ready ────────────────────────────────────────────────────────────
 
-  let shuttingDown = false;
-
-  async function shutdown(signal: string) {
-    if (shuttingDown) return;
-    shuttingDown = true;
-    console.log(`[agent] received ${signal}, beginning graceful shutdown`);
-    markSlackDisconnected(slackClock);
-
-    // Stop cron tasks so no new Claude work fires during drain
-    for (const [id, { task }] of cronTasks) {
-      task.stop();
-      console.log(`[agent] cron unscheduled on shutdown: ${id}`);
-    }
-    cronTasks.clear();
-
-    // Stop the MCP proxy child (it would also exit on its own once our end of
-    // its stdin closes).
-    await mcpProxy?.stop().catch(() => {});
-    await credentialBroker?.stop().catch(() => {});
-
-    // Close the Slack socket (bounded — don't let Bolt hang indefinitely).
-    // Skipped entirely when Slack never started (offline mode).
-    if (app) {
-      try {
-        await Promise.race([
-          app.stop(),
-          new Promise<void>((resolve) => setTimeout(resolve, 15_000)),
-        ]);
-        console.log("[agent] Slack app stopped");
-      } catch (err) {
-        console.error(
-          "[agent] app.stop() failed:",
-          err instanceof Error ? err.message : String(err),
-        );
-      }
-    }
-
-    console.log("[agent] shutdown complete");
-    process.exit(0);
-  }
-
-  process.on("SIGTERM", () => void shutdown("SIGTERM"));
-  process.on("SIGINT", () => void shutdown("SIGINT"));
+  if (runGate.isClosed()) return;
   console.log("[agent] ready");
 }
