@@ -1,10 +1,11 @@
 // A PAT agent's token reaches the broker as the default token of its token
 // store (no per-owner tokens). gh (the socket), git (the loopback route) and a
 // signed push are all served with that PAT for every repo it covers, with no
-// org selection or override, against fake upstreams. The PAT may come from the
-// runtime credential record (held outside the env by GitHubPatHolder) or the
-// env bundle; sessions get the placeholder unless the agent is known to have
-// no brokered gh or git route, also when the broker fails.
+// org selection or override, against fake upstreams. The PAT comes from the
+// runtime credential record (held outside the env by GitHubPatHolder) or a
+// GH_TOKEN the deployment sets itself, never the env bundle; sessions get the
+// placeholder unless the agent is known to have no brokered gh or git route,
+// also when the broker fails.
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import {
@@ -40,6 +41,7 @@ import {
   syncBrokerPatHiding,
 } from "./github-auth-deps.ts";
 import { GitHubPatHolder } from "./github-pat.ts";
+import { withRuntimeCredentials } from "./runtime-credentials.ts";
 import { makeCloneRepo } from "./sync-config-clone.ts";
 
 const PAT = "it-fake-pat-only-token-4d2b";
@@ -195,6 +197,7 @@ describe("a PAT-only token store", () => {
 const RECORD_PAT = "it-fake-record-pat-91c3";
 const RECORD_PAT_2 = "it-fake-record-pat-rotated-55e0";
 const BUNDLE_PAT = "it-fake-bundle-pat-a7d4";
+const DEPLOY_PAT = "it-fake-deploy-pat-3b18";
 
 /**
  * The runtime's PAT path as boot.ts wires it, against a real token store and
@@ -221,7 +224,9 @@ function patRuntime(initialEnv: Record<string, string | undefined> = {}) {
     bundleEnv: Record<string, string>,
     record: Record<string, string>,
   ) => {
-    holder.applyEnv(record, () => Object.assign(env, bundleEnv));
+    holder.applyEnv(record, () =>
+      Object.assign(env, withRuntimeCredentials(bundleEnv, record)),
+    );
     published = publish();
     setChildEnvPatHidden(patHiddenFor(published, holder.routeState()));
     await syncBrokerPatHiding({
@@ -298,14 +303,14 @@ describe("a PAT from the runtime credential record", () => {
     expect(JSON.stringify(routed)).not.toContain(RECORD_PAT);
   });
 
-  test("a routed bundle-only agent keeps the bundle PAT in the env and the placeholder in sessions", async () => {
+  test("a bundle PAT is ignored: nothing reaches the env, the broker or the clone", async () => {
     const rt = patRuntime();
     rt.state.plan = gitOnlyPlan;
     await rt.tick({ GH_TOKEN: BUNDLE_PAT }, {});
-    expect(rt.env.GH_TOKEN).toBe(BUNDLE_PAT);
-    expect(rt.sessionEnv().GH_TOKEN).toBe(BROKER_PLACEHOLDER_TOKEN);
-    expect(rt.store.tokenFor(null)).toBe(BUNDLE_PAT);
-    expect((await cloneEnv()).GH_TOKEN).toBe(BUNDLE_PAT);
+    expect("GH_TOKEN" in rt.env).toBe(false);
+    expect(rt.sessionEnv().GH_TOKEN).toBeUndefined();
+    expect(rt.store.tokenFor(null)).toBeNull();
+    expect(buildRuntimeGhEnv({ ...rt.env }, "acme").GH_TOKEN).toBeUndefined();
   });
 
   test("reaches the broker, which serves git with it, while the env and sessions never hold it", async () => {
@@ -327,7 +332,7 @@ describe("a PAT from the runtime credential record", () => {
     expect(seen.map((x) => x.auth)).toEqual([gitBasicAuth(RECORD_PAT)]);
   });
 
-  test("a rotated record PAT replaces the broker's token; a removed one falls back to the bundle", async () => {
+  test("a rotated record PAT replaces the broker's token; a removed one does not fall back to the bundle", async () => {
     const rt = patRuntime();
     rt.state.plan = gitOnlyPlan;
     await rt.tick({ GH_TOKEN: BUNDLE_PAT }, { GH_TOKEN: RECORD_PAT });
@@ -335,10 +340,9 @@ describe("a PAT from the runtime credential record", () => {
     await rt.tick({ GH_TOKEN: BUNDLE_PAT }, { GH_TOKEN: RECORD_PAT_2 });
     expect(rt.store.tokenFor(null)).toBe(RECORD_PAT_2);
     await rt.tick({ GH_TOKEN: BUNDLE_PAT }, {});
-    expect(rt.store.tokenFor(null)).toBe(BUNDLE_PAT);
-    expect(rt.env.GH_TOKEN).toBe(BUNDLE_PAT);
-    // Still routed: sessions keep the placeholder over the bundle copy.
-    expect(rt.sessionEnv().GH_TOKEN).toBe(BROKER_PLACEHOLDER_TOKEN);
+    expect(rt.store.tokenFor(null)).toBeNull();
+    expect("GH_TOKEN" in rt.env).toBe(false);
+    expect(rt.sessionEnv().GH_TOKEN).toBeUndefined();
   });
 
   test("is cleared from the broker when neither source has a PAT", async () => {
@@ -368,11 +372,11 @@ describe("a PAT from the runtime credential record", () => {
     expect(buildRuntimeGhEnv({ ...rt.env }, "acme").GH_TOKEN).toBe(RECORD_PAT);
   });
 
-  test("a bundle PAT is hidden on broker error too, rather than restored", async () => {
-    const rt = patRuntime();
+  test("a deployment PAT is hidden from sessions on broker error", async () => {
+    const rt = patRuntime({ GH_TOKEN: DEPLOY_PAT });
     rt.state.fail = true;
-    await rt.tick({ GH_TOKEN: BUNDLE_PAT }, {});
-    expect(rt.env.GH_TOKEN).toBe(BUNDLE_PAT);
+    await rt.tick({}, {});
+    expect(rt.env.GH_TOKEN).toBe(DEPLOY_PAT);
     expect(rt.sessionEnv().GH_TOKEN).toBe(BROKER_PLACEHOLDER_TOKEN);
   });
 
@@ -394,14 +398,14 @@ describe("a PAT from the runtime credential record", () => {
   });
 
   test("a deployment GH_TOKEN keeps working for an unrouted agent and comes back after a record PAT is removed", async () => {
-    const rt = patRuntime({ GH_TOKEN: "it-fake-deploy-pat-3b18" });
+    const rt = patRuntime({ GH_TOKEN: DEPLOY_PAT });
     rt.state.plan = noRoutePlan;
-    await rt.tick({}, {});
-    expect(rt.sessionEnv().GH_TOKEN).toBe("it-fake-deploy-pat-3b18");
+    await rt.tick({ GH_TOKEN: BUNDLE_PAT }, {});
+    expect(rt.sessionEnv().GH_TOKEN).toBe(DEPLOY_PAT);
     await rt.tick({}, { GH_TOKEN: RECORD_PAT });
     expect(rt.sessionEnv().GH_TOKEN).toBe(RECORD_PAT);
     await rt.tick({}, {});
-    expect(rt.env.GH_TOKEN).toBe("it-fake-deploy-pat-3b18");
-    expect(rt.store.tokenFor(null)).toBe("it-fake-deploy-pat-3b18");
+    expect(rt.env.GH_TOKEN).toBe(DEPLOY_PAT);
+    expect(rt.store.tokenFor(null)).toBe(DEPLOY_PAT);
   });
 });

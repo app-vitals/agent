@@ -72,16 +72,15 @@ interface State {
 
 function build(state: State = {}, viewer: Viewer = "admin") {
   const b = makeMockDeps();
-  const env: Record<string, string> = {
-    ...(state.github === false ? {} : { GH_TOKEN: "t" }),
-    ...(state.env ?? {}),
-  };
+  const env: Record<string, string> = { ...(state.env ?? {}) };
   const deps = makeMockDeps({
     agentsApi: (async () => Response.json({ ok: true })) as never,
-    // Slack is connected when the runtime credential record holds the app token.
-    agentRuntimeCredentialService: makeFakeRuntimeCredentials(
-      state.slack === false ? [] : ["SLACK_APP_TOKEN"],
-    ),
+    // Slack and GitHub are connected when the runtime credential record holds
+    // the app token and the PAT.
+    agentRuntimeCredentialService: makeFakeRuntimeCredentials([
+      ...(state.slack === false ? [] : ["SLACK_APP_TOKEN"]),
+      ...(state.github === false ? [] : ["GH_TOKEN"]),
+    ]),
     templateReconcile: {
       reconcile: async () => {},
       resolveSettings: async () =>

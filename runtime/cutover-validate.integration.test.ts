@@ -124,25 +124,22 @@ describe("validateCutover", () => {
     expect(results.every((r) => r.passed)).toBe(true);
   });
 
-  it("returns all passing when SLACK_BOT_TOKEN + GH_TOKEN (PAT) + crons present", async () => {
+  it("returns all passing when SLACK_BOT_TOKEN + a record GH_TOKEN (PAT) + crons present", async () => {
+    const client = new RecordedAgentConfigClient(makeConfig(makeAppAuthEnv()), [
+      makeCron("cron-1"),
+    ]);
+    const results = await validateCutover(client, AGENT_ID, {
+      runtimeCredentialNames: ["GH_TOKEN"],
+    });
+    expect(results.every((r) => r.passed)).toBe(true);
+  });
+
+  it("does not count a GH_TOKEN in the env bundle as PAT auth", async () => {
     const client = new RecordedAgentConfigClient(makeConfig(makePatEnv()), [
       makeCron("cron-1"),
     ]);
     const results = await validateCutover(client, AGENT_ID);
-    expect(results.every((r) => r.passed)).toBe(true);
-  });
-
-  it("counts a GH_TOKEN in the runtime credential record as PAT auth", async () => {
-    const { GH_TOKEN: _g, ...env } = makePatEnv();
-    const client = new RecordedAgentConfigClient(makeConfig(env), [
-      makeCron("cron-1"),
-    ]);
-    const without = await validateCutover(client, AGENT_ID);
-    expect(without.find((r) => r.name === "github_auth")?.passed).toBe(false);
-    const withRecord = await validateCutover(client, AGENT_ID, {
-      runtimeCredentialNames: ["GH_TOKEN"],
-    });
-    expect(withRecord.find((r) => r.name === "github_auth")?.passed).toBe(true);
+    expect(results.find((r) => r.name === "github_auth")?.passed).toBe(false);
   });
 
   it("does NOT fail when SLACK_BOT_TOKEN is missing — a chat-only agent is a supported configuration", async () => {

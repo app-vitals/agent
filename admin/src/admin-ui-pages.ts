@@ -1237,9 +1237,8 @@ export interface AgentSetupStep {
 /**
  * The env keys a connect signal checks: the env bundle minus the record-only
  * credential names (a leftover bundle copy the runtime ignores), plus the
- * runtime credential record's names (masked). So SLACK_APP_TOKEN counts only
- * when the record holds it, while GH_TOKEN counts in either (the runtime reads
- * the record first and the bundle as the fallback).
+ * runtime credential record's names (masked). So SLACK_APP_TOKEN and GH_TOKEN
+ * count only when the record holds them.
  */
 function withRuntimeCredentialNames<T>(
   envVars: Record<string, T>,
@@ -1254,8 +1253,8 @@ function withRuntimeCredentialNames<T>(
 /**
  * Setup steps derived from the agent's env keys and GitHub App, the same
  * signals the agent page connect cards hide on: SLACK_APP_TOKEN in the runtime
- * credential record for Slack (a bundle copy does not count), a GitHub App row
- * or GH_TOKEN for GitHub. Pure and stateless.
+ * credential record for Slack, a GitHub App row or GH_TOKEN in the record for
+ * GitHub (a bundle copy of either token does not count). Pure and stateless.
  */
 export function deriveAgentSetupSteps(
   agentId: string,
@@ -3076,12 +3075,11 @@ export function renderAgentDetailPage(
   // with its reason when the App is missing), the Apps list and add forms, and
   // a link to the repo list on the Environment & repos tab.
   const reposLinkHtml = `<div style="margin-top:16px"><a id="github-repos-link" href="${escapeHtml(agentSectionPath(agent.id, "environment"))}#agent-repos">Manage this agent's repos on the Environment &amp; repos tab</a></div>`;
-  // A PAT held only in the runtime credential record has no row in the env
-  // editor, so it is named and removed here. The env delete route removes the
-  // record value too.
+  // The PAT in the runtime credential record is named and removed here, also
+  // when the env still holds a copy (which the runtime ignores). The env delete
+  // route removes the record value too.
   const recordPatHtml =
-    (opts?.runtimeCredentialNames?.includes("GH_TOKEN") ?? false) &&
-    !("GH_TOKEN" in envVars)
+    (opts?.runtimeCredentialNames?.includes("GH_TOKEN") ?? false)
       ? `<form id="github-pat-record" method="POST" action="/admin/agents/${escapeHtml(agent.id)}/envs/delete" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:16px">
         <input type="hidden" name="key" value="GH_TOKEN" />
         <span style="font-size:13px">A GitHub personal access token is stored for this agent.</span>

@@ -24,10 +24,12 @@ describe("deriveAgentSetupSteps", () => {
     // A bundle-only SLACK_APP_TOKEN is ignored by the runtime, so not connected.
     [{ SLACK_APP_TOKEN: "x" }, false, [], false, false],
     [{}, true, [], false, true],
-    [{ GH_TOKEN: "t" }, false, [], false, true],
+    // A bundle-only GH_TOKEN is ignored by the runtime, so not connected.
+    [{ GH_TOKEN: "t" }, false, [], false, false],
     [{ GH_TOKEN: "t" }, true, [], false, true],
+    [{}, false, ["GH_TOKEN"], false, true],
     [{}, true, ["SLACK_APP_TOKEN"], true, true],
-    [{ GH_TOKEN: "t" }, false, ["SLACK_APP_TOKEN"], true, true],
+    [{}, false, ["SLACK_APP_TOKEN", "GH_TOKEN"], true, true],
   ])(
     "env %j app=%p record=%j -> slack=%p github=%p",
     (env, hasApp, record, slack, github) => {
@@ -48,7 +50,7 @@ describe("renderAgentSetupPage", () => {
     const html = renderAgentSetupPage(
       "u@x.com",
       agent,
-      deriveAgentSetupSteps("a1", { GH_TOKEN: "t" }),
+      deriveAgentSetupSteps("a1", {}, null, ["GH_TOKEN"]),
     );
     expect(html).toContain("Slack: not connected");
     expect(html).toContain("GitHub: connected");
@@ -60,7 +62,7 @@ describe("renderAgentSetupPage", () => {
     const html = renderAgentSetupPage(
       "u@x.com",
       agent,
-      deriveAgentSetupSteps("a1", { GH_TOKEN: "t" }, null, ["SLACK_APP_TOKEN"]),
+      deriveAgentSetupSteps("a1", {}, null, ["SLACK_APP_TOKEN", "GH_TOKEN"]),
     );
     expect(html).toContain("All set");
     expect(html).toContain('href="/admin/agents/a1"');

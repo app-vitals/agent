@@ -3883,7 +3883,7 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
     const before = await snapshotEnv(agentEnvService, agentId);
     await agentEnvService.upsert(agentId, body);
     // A replace drops omitted keys from the bundle, so drop them from the
-    // runtime credential record too (it would otherwise shadow the bundle).
+    // runtime credential record too (the runtime reads it from there).
     // A PAT the env did not hold stays in the record.
     await mirrorEnvWriteToRuntimeCredentials(
       deps.agentRuntimeCredentialService,

@@ -101,19 +101,30 @@ describe("record-backed platform sources", () => {
 
 describe("record-only credential names", () => {
   test("a leftover bundle copy is stripped from a child env by the denylist or the mapping", () => {
-    const env = Object.fromEntries(
-      RECORD_ONLY_CREDENTIAL_NAMES.map((n) => [n, "leftover"]),
-    );
+    // GH_TOKEN is the exception: see the next test.
+    const names = RECORD_ONLY_CREDENTIAL_NAMES.filter((n) => n !== "GH_TOKEN");
+    const env = Object.fromEntries(names.map((n) => [n, "leftover"]));
     const child = buildChildEnv({ ...env, OPERATOR_VAR: "kept" });
-    for (const name of RECORD_ONLY_CREDENTIAL_NAMES) {
+    for (const name of names) {
       expect(name in child).toBe(false);
     }
     expect(child.OPERATOR_VAR).toBe("kept");
   });
 
+  test("a GH_TOKEN in the runtime's env still reaches a child, so the name is not on the denylist", () => {
+    expect(RECORD_ONLY_CREDENTIAL_NAMES).toContain("GH_TOKEN");
+    expect(buildChildEnv({ GH_TOKEN: "deploy-pat" }).GH_TOKEN).toBe(
+      "deploy-pat",
+    );
+  });
+
   test("withoutRecordOnlyCredentials drops those names and keeps the rest", () => {
-    const input = { SLACK_BOT_TOKEN: "x", OTHER: "o" };
+    const input = { SLACK_BOT_TOKEN: "x", GH_TOKEN: "p", OTHER: "o" };
     expect(withoutRecordOnlyCredentials(input)).toEqual({ OTHER: "o" });
-    expect(input).toEqual({ SLACK_BOT_TOKEN: "x", OTHER: "o" });
+    expect(input).toEqual({
+      SLACK_BOT_TOKEN: "x",
+      GH_TOKEN: "p",
+      OTHER: "o",
+    });
   });
 });

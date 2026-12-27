@@ -12,11 +12,10 @@
  * must be on RUNTIME_CREDENTIAL_NAMES. Values never appear in an error message
  * or log line.
  *
- * The record is the only source for the record-only names
+ * The record is the only source for these names
  * (RECORD_ONLY_CREDENTIAL_NAMES): the runtime and admin ignore a bundle value
- * under them (runtime/runtime-credentials.ts). The GitHub PAT is read from the
- * record first and from the env bundle as the fallback while agents migrate;
- * connecting a PAT stores it here (github-provisioning-service.ts).
+ * under them (runtime/runtime-credentials.ts). Connecting a GitHub PAT stores
+ * it here (github-provisioning-service.ts).
  */
 
 import { withoutRecordOnlyCredentials } from "@app-vitals/agent-lib/credential-source";
@@ -63,10 +62,9 @@ export const TOOLS_TOKEN_CREDENTIAL_NAMES: readonly string[] = [
 ];
 
 /**
- * The agent's GitHub PAT. The runtime reads the record value first and the
- * env bundle copy as the fallback, and hands it to the credential broker
- * without placing it in its process env. Not record-only yet: an agent whose
- * record has no value keeps using the bundle copy.
+ * The agent's GitHub PAT. The runtime reads it from the record only (an env
+ * bundle copy is ignored) and hands it to the credential broker without placing
+ * it in its process env.
  */
 export const GITHUB_PAT_RUNTIME_CREDENTIAL_NAMES: readonly string[] = [
   "GH_TOKEN",
@@ -179,8 +177,8 @@ function isMirroredName(name: string): boolean {
 
 /**
  * Mirrors an env bundle write of a record name (the Slack tokens, the GitHub
- * PAT) into the record, so a rotate or disconnect through the env routes is not shadowed by
- * a stale record value (the record wins over the bundle). PAT connect writes
+ * PAT) into the record, so a rotate or disconnect through the env routes reaches
+ * the record, the only copy the runtime reads. PAT connect writes
  * both stores itself and does not use this. A set with a
  * non-empty value upserts the row; a removal or an empty value deletes it.
  * Other keys, and the names the platform mints (the tools token), are

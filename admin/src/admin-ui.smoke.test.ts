@@ -1306,14 +1306,14 @@ describe("admin UI — authenticated pages", () => {
       expect(html).toContain("Add GitHub PAT");
     });
 
-    it("GH_TOKEN present: hides Add GitHub PAT but still shows Connect Slack and Set up GitHub App", async () => {
+    it("GH_TOKEN in the record: hides Add GitHub PAT but still shows Connect Slack and Set up GitHub App", async () => {
       const app = createAdminUIApp(
         makeMockDeps({
+          agentRuntimeCredentialService: makeFakeRuntimeCredentials([
+            "GH_TOKEN",
+          ]),
           agentEnvService: {
-            getByAgentId: async () => ({
-              env: { GH_TOKEN: "ghp_abc" },
-              secretKeys: ["GH_TOKEN"],
-            }),
+            getByAgentId: async () => ({ env: {}, secretKeys: [] }),
             upsert: async () => {},
             patch: async () => {},
             deleteKey: async () => {},
@@ -1335,11 +1335,11 @@ describe("admin UI — authenticated pages", () => {
     it("GitHub App row and GH_TOKEN both present (independent signals): hides both GitHub actions but still shows Connect Slack", async () => {
       const app = createAdminUIApp(
         makeMockDeps({
+          agentRuntimeCredentialService: makeFakeRuntimeCredentials([
+            "GH_TOKEN",
+          ]),
           agentEnvService: {
-            getByAgentId: async () => ({
-              env: { GH_TOKEN: "ghp_abc" },
-              secretKeys: ["GH_TOKEN"],
-            }),
+            getByAgentId: async () => ({ env: {}, secretKeys: [] }),
             upsert: async () => {},
             patch: async () => {},
             deleteKey: async () => {},
@@ -1359,17 +1359,15 @@ describe("admin UI — authenticated pages", () => {
       expect(html).not.toContain("Add GitHub PAT");
     });
 
-    it("all three env vars set: none of the connect-later actions render", async () => {
+    it("Slack token and PAT in the record plus an App: none of the connect-later actions render", async () => {
       const app = createAdminUIApp(
         makeMockDeps({
+          agentRuntimeCredentialService: makeFakeRuntimeCredentials([
+            "SLACK_APP_TOKEN",
+            "GH_TOKEN",
+          ]),
           agentEnvService: {
-            getByAgentId: async () => ({
-              env: {
-                SLACK_APP_TOKEN: "xapp-1-abc",
-                GH_TOKEN: "ghp_abc",
-              },
-              secretKeys: ["SLACK_APP_TOKEN", "GH_TOKEN"],
-            }),
+            getByAgentId: async () => ({ env: {}, secretKeys: [] }),
             upsert: async () => {},
             patch: async () => {},
             deleteKey: async () => {},
@@ -1421,7 +1419,7 @@ describe("admin UI — authenticated pages", () => {
       expect(setup).toContain('data-step="github" data-connected="true"');
     });
 
-    it("GH_TOKEN held in the env: no record PAT notice (the env editor lists it)", async () => {
+    it("GH_TOKEN held in the env and the record: the record PAT can still be removed", async () => {
       const app = createAdminUIApp(
         makeMockDeps({
           agentRuntimeCredentialService: makeFakeRuntimeCredentials([
@@ -1442,7 +1440,36 @@ describe("admin UI — authenticated pages", () => {
       const res = await app.request(`/admin/agents/${AGENT_ID}/access`, {
         headers: { Cookie: `admin_session=${cookie}` },
       });
-      expect(await res.text()).not.toContain('id="github-pat-record"');
+      expect(await res.text()).toContain('id="github-pat-record"');
+    });
+
+    it("GH_TOKEN held only in the env: GitHub is not connected and there is no record PAT notice", async () => {
+      const app = createAdminUIApp(
+        makeMockDeps({
+          agentRuntimeCredentialService: makeFakeRuntimeCredentials([]),
+          agentEnvService: {
+            getByAgentId: async () => ({
+              env: { GH_TOKEN: "***" },
+              secretKeys: ["GH_TOKEN"],
+            }),
+            upsert: async () => {},
+            patch: async () => {},
+            deleteKey: async () => {},
+            getConfigBundle: async () => null,
+          },
+        }),
+      );
+      const headers = { Cookie: `admin_session=${cookie}` };
+      const access = await (
+        await app.request(`/admin/agents/${AGENT_ID}/access`, { headers })
+      ).text();
+      expect(access).toContain("Add GitHub PAT");
+      expect(access).not.toContain('id="github-pat-record"');
+
+      const setup = await (
+        await app.request(`/admin/agents/${AGENT_ID}/setup`, { headers })
+      ).text();
+      expect(setup).toContain('data-step="github" data-connected="false"');
     });
 
     it("Add GitHub PAT form posts ghAuthMode=pat to the connect-github route", async () => {

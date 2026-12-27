@@ -806,7 +806,6 @@ describe("startAgent — startup sequencing (admin wired)", () => {
       const applied = {
         ANTHROPIC_MODEL: "boot-test-model",
         BOOT_TEST_REMOVED_VAR: "from-bundle",
-        GH_TOKEN: "boot-test-made-up-pat",
       };
       let configCalls = 0;
       const admin = startFakeAdmin({
@@ -827,7 +826,7 @@ describe("startAgent — startup sequencing (admin wired)", () => {
         const [first, ...rest] = await watchedTicks(3);
         expect(first).toEqual({
           BOOT_TEST_REMOVED_VAR: applied.BOOT_TEST_REMOVED_VAR,
-          GH_TOKEN: applied.GH_TOKEN,
+          GH_TOKEN: null,
           BOOT_TEST_SHADOWED_VAR: null,
           CARGO_HOME: join(tmpRoot, "agent-home", "cargo"),
           [BUNDLE_ENV_HANDOFF_VAR]: null,
@@ -836,14 +835,12 @@ describe("startAgent — startup sequencing (admin wired)", () => {
         expect(rest.length).toBeGreaterThanOrEqual(2);
         for (const tick of rest) {
           expect(tick.BOOT_TEST_REMOVED_VAR).toBeNull();
-          expect(tick.GH_TOKEN).toBeNull();
           // Not the boot-time snapshot of the removed model.
           expect(tick.liveModel).toBe(DEFAULT_ANTHROPIC_MODEL);
         }
         expect(b.output()).toContain(
-          "[config-sync] updated: ANTHROPIC_MODEL, BOOT_TEST_REMOVED_VAR, GH_TOKEN",
+          "[config-sync] updated: ANTHROPIC_MODEL, BOOT_TEST_REMOVED_VAR",
         );
-        expect(b.output()).not.toContain(applied.GH_TOKEN);
       } finally {
         b.proc.kill("SIGKILL");
         await b.exited;
@@ -1006,6 +1003,50 @@ describe("startAgent — startup sequencing (admin wired)", () => {
     const RECORD_PAT = "it-fake-record-pat-7c1e";
     const BUNDLE_PAT = "it-fake-bundle-pat-2f9a";
 
+    it(
+      "ignores a bundle PAT with a warning and keeps a deployment PAT",
+      async () => {
+        const DEPLOY_PAT = "it-fake-deploy-pat-8a40";
+        const admin = startFakeAdmin({
+          [`GET /agents/${AGENT_ID}/config`]: () =>
+            Response.json({
+              ...BUNDLE,
+              env: { ...BUNDLE.env, GH_TOKEN: BUNDLE_PAT },
+            }),
+          [`GET /agents/${AGENT_ID}/credential-routes`]: () =>
+            Response.json({ routes: [] }),
+        });
+        const b = bootAgent(
+          { ...adminEnv(admin), GH_TOKEN: DEPLOY_PAT },
+          { syncIntervalMs: 200 },
+        );
+        const logPath = join(tmpRoot, "gh-env.log");
+        const ticks = () =>
+          existsSync(logPath)
+            ? readFileSync(logPath, "utf8").split("\n").filter(Boolean)
+            : [];
+        try {
+          const deadline = Date.now() + 15_000;
+          while (ticks().length < 3 && Date.now() < deadline) {
+            await Bun.sleep(50);
+          }
+          expect(ticks().length).toBeGreaterThanOrEqual(3);
+          expect(ticks().at(-1)).toBe(`ENV=${DEPLOY_PAT} CHILD=${DEPLOY_PAT}`);
+          expect(ticks().join("\n")).not.toContain(BUNDLE_PAT);
+          expect(b.output()).toContain(
+            "[runtime-credentials] ignoring env bundle value(s) with no runtime credential record value: GH_TOKEN.",
+          );
+          expect(b.output()).not.toContain(BUNDLE_PAT);
+          expect(b.output()).not.toContain(DEPLOY_PAT);
+        } finally {
+          b.proc.kill("SIGKILL");
+          await b.exited;
+          admin.stop();
+        }
+      },
+      BOOT_TIMEOUT_MS,
+    );
+
     /** Boots with a bundle PAT and a record PAT; returns gh-env.log lines. */
     async function bootWithRecordPat(
       routes: Route,
@@ -1021,12 +1062,7 @@ describe("startAgent — startup sequencing (admin wired)", () => {
           Response.json({ credentials: { GH_TOKEN: RECORD_PAT } }),
         [`GET /agents/${AGENT_ID}/credential-routes`]: routes,
       });
-      // The deployment env already holds the bundle copy, as the entrypoint
-      // applies the bundle before it spawns the server.
-      const b = bootAgent(
-        { ...adminEnv(admin), GH_TOKEN: BUNDLE_PAT },
-        { syncIntervalMs: 200 },
-      );
+      const b = bootAgent(adminEnv(admin), { syncIntervalMs: 200 });
       const logPath = join(tmpRoot, "gh-env.log");
       const ticks = () =>
         existsSync(logPath)
@@ -1094,7 +1130,7 @@ describe("startAgent — startup sequencing (admin wired)", () => {
           3,
         );
         expect(lines.length).toBeGreaterThanOrEqual(3);
-        // The bundle copy never comes back; the record PAT is used.
+        // The bundle copy is ignored; the record PAT is used.
         expect(lines[0]).toBe("ENV= CHILD=");
         expect(lines.at(-1)).toBe(`ENV=${RECORD_PAT} CHILD=${RECORD_PAT}`);
         expect(lines.join("\n")).not.toContain(BUNDLE_PAT);

@@ -350,8 +350,8 @@ export async function startAgent(
         })
       : new NoopChatTokenReporter();
 
-  // The agent's GitHub PAT: the runtime credential record first, else the
-  // env's GH_TOKEN (github-pat.ts). A record PAT stays out of process.env;
+  // The agent's GitHub PAT: the runtime credential record first, else a
+  // GH_TOKEN the deployment set (github-pat.ts). A record PAT stays out of process.env;
   // the runtime's own gh calls read it from here.
   const githubPat = new GitHubPatHolder();
   setRuntimeGhPat(() => githubPat.pat());
@@ -748,7 +748,7 @@ export async function startAgent(
         // Apply env vars — log changed keys (mask values). WIF-2.1: under
         // federation the Anthropic credential keys never reach process.env,
         // even if a stale admin still serves them. Runtime-only credentials
-        // from the record are laid over the bundle (record first), and vars
+        // come from the record only (a bundle copy is dropped), and vars
         // the merged env stops supplying are restored or deleted. A 404/503
         // from the record endpoint keeps the last good record values, so only
         // a successful record response can remove one.

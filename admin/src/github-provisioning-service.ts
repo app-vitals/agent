@@ -297,8 +297,8 @@ export class GithubProvisioningService {
     }
 
     const record = this.deps.agentRuntimeCredentialService;
-    // Record first: the runtime reads it before the env, so a failure below
-    // never leaves the previous token in force.
+    // Record first: it is what the runtime reads, so a failure below never
+    // leaves the previous token in force.
     await record?.set(agentId, { GH_TOKEN: ghPat });
 
     const env = this.deps.agentEnvService;

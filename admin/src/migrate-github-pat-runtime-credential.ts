@@ -66,6 +66,8 @@ anything. Output carries counts and agent ids only, never a value.
 Rollback writes the record value, which is the one the runtime uses, back into
 the env and deletes it from the record, also for a PAT connected after the
 migration. Without --agent it covers every agent with a PAT in the record.
+A runtime that reads the record only ignores the restored env copy, so roll the
+runtime back to a release that reads it as well.
 
 Writes need a valid SHIPWRIGHT_ENCRYPTION_KEY (64 hex characters).
 Reads DATABASE_URL_SHIPWRIGHT_ADMIN. See docs/encryption-at-rest.md.

@@ -595,13 +595,15 @@ export class AgentService {
       }
     }
 
-    // A connected GitHub PAT is in the runtime credential record, not the env.
+    // The GitHub PAT counts only from the runtime credential record: the
+    // runtime ignores an env bundle copy.
+    presentKeys.delete("GH_TOKEN");
     const needsPat = entries.some((entry) =>
       typeof entry === "string"
         ? entry === "GH_TOKEN"
         : entry.anyOf.includes("GH_TOKEN"),
     );
-    if (needsPat && !presentKeys.has("GH_TOKEN")) {
+    if (needsPat) {
       const stored = await client.agentRuntimeCredential.findFirst({
         where: { agentId, name: "GH_TOKEN" },
         select: { name: true },

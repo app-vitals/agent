@@ -1186,7 +1186,11 @@ describe("renderAgentDetailPage — connect-later actions", () => {
     clientId: null,
     installationId: null,
   };
-  function render(envVars: Record<string, string>, hasApp = false): string {
+  function render(
+    envVars: Record<string, string>,
+    hasApp = false,
+    runtimeCredentialNames: string[] = [],
+  ): string {
     return renderAgentDetailPage(
       AGENT,
       envVars,
@@ -1197,7 +1201,11 @@ describe("renderAgentDetailPage — connect-later actions", () => {
       [],
       USER_NAME,
       true,
-      { timezone: "UTC", ...(hasApp ? { githubApp: GITHUB_APP } : {}) },
+      {
+        timezone: "UTC",
+        runtimeCredentialNames,
+        ...(hasApp ? { githubApp: GITHUB_APP } : {}),
+      },
     );
   }
 
@@ -1385,7 +1393,9 @@ describe("renderAgentDetailPage — connect-later actions", () => {
 
   test("Set up GitHub App and Add GitHub PAT are both hidden once an App row/GH_TOKEN exist", () => {
     expect(render({}, true)).not.toContain("Set up GitHub App<");
-    expect(render({ GH_TOKEN: "ghp_abc" })).not.toContain("Add GitHub PAT<");
+    expect(render({}, false, ["GH_TOKEN"])).not.toContain("Add GitHub PAT<");
+    // A bundle-only GH_TOKEN is ignored by the runtime, so it can be connected.
+    expect(render({ GH_TOKEN: "ghp_abc" })).toContain("Add GitHub PAT<");
   });
 
   test("'Use existing GitHub App' action appears when the agent has no App", () => {

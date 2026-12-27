@@ -26,23 +26,23 @@ describe("GitHubPatHolder source precedence", () => {
     expect(env.GH_TOKEN).toBe("deploy-pat");
   });
 
-  it("uses the env's GH_TOKEN (bundle or deployment) without a record value", () => {
-    const { env, holder, sync } = setup();
-    sync({ GH_TOKEN: "bundle-pat" });
-    expect(holder.pat()).toBe("bundle-pat");
-    expect(env.GH_TOKEN).toBe("bundle-pat");
+  it("uses the deployment's GH_TOKEN without a record value", () => {
+    const { env, holder, sync } = setup({ GH_TOKEN: "deploy-pat" });
+    sync({});
+    expect(holder.pat()).toBe("deploy-pat");
+    expect(env.GH_TOKEN).toBe("deploy-pat");
   });
 
   it("prefers the record value and keeps it out of the env", () => {
-    const { env, holder, sync } = setup({ GH_TOKEN: "bundle-pat" });
+    const { env, holder, sync } = setup({ GH_TOKEN: "deploy-pat" });
     sync({}, { GH_TOKEN: "record-pat" });
     expect(holder.pat()).toBe("record-pat");
     expect("GH_TOKEN" in env).toBe(false);
   });
 
-  it("removes a bundle copy applied before the record had a value", () => {
-    const { env, holder, sync } = setup();
-    sync({ GH_TOKEN: "bundle-pat" });
+  it("removes a deployment copy seen before the record had a value", () => {
+    const { env, holder, sync } = setup({ GH_TOKEN: "deploy-pat" });
+    sync({});
     sync({}, { GH_TOKEN: "record-pat" });
     expect("GH_TOKEN" in env).toBe(false);
     expect(holder.pat()).toBe("record-pat");
@@ -57,15 +57,7 @@ describe("GitHubPatHolder source precedence", () => {
     expect(holder.pat()).toBe("deploy-pat");
   });
 
-  it("a fresh bundle value wins over the kept-aside one once the record is gone", () => {
-    const { env, holder, sync } = setup({ GH_TOKEN: "deploy-pat" });
-    sync({}, { GH_TOKEN: "record-pat" });
-    sync({ GH_TOKEN: "bundle-pat-2" }, {});
-    expect(env.GH_TOKEN).toBe("bundle-pat-2");
-    expect(holder.pat()).toBe("bundle-pat-2");
-  });
-
-  it("the apply step sees the env as the bundle and deployment left it", () => {
+  it("the apply step sees the env as the deployment left it", () => {
     const { env, holder } = setup({ GH_TOKEN: "deploy-pat" });
     holder.applyEnv({ GH_TOKEN: "record-pat" }, () => {});
     let seen: string | undefined;
@@ -110,7 +102,7 @@ describe("GitHubPatHolder route state", () => {
     expect("GH_TOKEN" in env).toBe(false);
   });
 
-  it("never moves an env PAT (bundle or deployment)", () => {
+  it("never moves a deployment PAT", () => {
     const { env, holder, sync } = setup({ GH_TOKEN: "deploy-pat" });
     sync({});
     holder.setRouteState("routed");

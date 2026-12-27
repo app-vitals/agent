@@ -2,20 +2,21 @@
  * runtime/github-pat.ts
  *
  * The agent's GitHub PAT, from one place. The runtime credential record's
- * GH_TOKEN comes first; without one, the PAT is the GH_TOKEN the env holds
- * (the env bundle's copy, or one set by the deployment itself).
+ * GH_TOKEN comes first; without one, the PAT is a GH_TOKEN the deployment set
+ * in the env itself. A config bundle GH_TOKEN is never applied to the env
+ * (runtime-credentials.ts).
  *
  * A record PAT is kept out of process.env, so no child the runtime spawns
  * inherits it. Every reader (the broker publisher, the runtime's own gh calls,
  * the repo access probe) asks this holder instead of reading GH_TOKEN. Only
  * while the agent is known to have no brokered gh or git route does the record
- * PAT go into process.env, as a bundle PAT always has: that agent's gh and git
- * have no other way to authenticate.
+ * PAT go into process.env: that agent's gh and git have no other way to
+ * authenticate.
  *
- * While the record supplies the PAT, the env's own GH_TOKEN (a bundle copy or
- * the deployment's value) is taken out of process.env and kept aside; it is
- * put back before each env apply, so the apply sees process.env as the bundle
- * and deployment left it, and it is the PAT again once the record has none.
+ * While the record supplies the PAT, the deployment's GH_TOKEN is taken out of
+ * process.env and kept aside; it is put back before each env apply, so the
+ * apply sees process.env as the deployment left it, and it is the PAT again
+ * once the record has none.
  *
  * Nothing here logs.
  */
@@ -38,7 +39,7 @@ export class GitHubPatHolder {
   private readonly env: Record<string, string | undefined>;
   /** The record's PAT, set by the last applyEnv. */
   private recordPat: string | undefined;
-  /** The env's own GH_TOKEN, kept aside while the record supplies the PAT. */
+  /** The deployment's GH_TOKEN, kept aside while the record supplies the PAT. */
   private aside: string | undefined;
   private routes: GitHubRouteState = "unknown";
 
@@ -79,7 +80,7 @@ export class GitHubPatHolder {
     return this.routes;
   }
 
-  /** The agent's PAT: the record's, else the env's GH_TOKEN. */
+  /** The agent's PAT: the record's, else the deployment's GH_TOKEN. */
   pat(): string | undefined {
     return this.recordPat ?? (this.env[GITHUB_PAT_NAME] || undefined);
   }

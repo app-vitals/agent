@@ -186,6 +186,28 @@ describe("runEntrypoint — happy path", () => {
     }
   });
 
+  it("keeps a deployment GH_TOKEN when the bundle holds one too", async () => {
+    const processEnv: Record<string, string | undefined> = {
+      GH_TOKEN: "deploy-pat",
+    };
+    const { deps } = makeDeps(
+      new RecordedAgentConfigClient({
+        ...SAMPLE_CONFIG,
+        env: { ...SAMPLE_CONFIG.env, GH_TOKEN: "bundle-pat" },
+      }),
+      {
+        processEnv,
+        applyEnv: (applied) => {
+          Object.assign(processEnv, applied);
+        },
+      },
+    );
+
+    await runEntrypoint(deps);
+
+    expect(processEnv.GH_TOKEN).toBe("deploy-pat");
+  });
+
   it("symlinks ~/.claude to $AGENT_HOME/dot-claude", async () => {
     const configClient = new RecordedAgentConfigClient(SAMPLE_CONFIG);
     const { deps, symlinkCalls } = makeDeps(configClient);
