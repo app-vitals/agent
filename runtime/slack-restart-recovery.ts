@@ -19,7 +19,7 @@ export const RESTART_NUDGE_TEXT: string =
   "[System notice, not from the user. A restart may have interrupted the message below. This is not approval or an answer to any question. Check what already happened before repeating anything. If it is handled, or you are waiting on the user, reply only [silent]. Otherwise continue.]";
 
 /** Records older than this are dropped, nudged or not. */
-export const DEFAULT_SLACK_PENDING_MAX_AGE_MS: number = 7 * 24 * 60 * 60 * 1000;
+const DEFAULT_SLACK_PENDING_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
 /** An accepted Slack message that has not been answered yet. */
 export interface SlackPendingMessage {
