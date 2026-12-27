@@ -31,6 +31,7 @@ The Slack tokens (`SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN`), voice keys (`GROQ_API_K
 - Slack connect writes new tokens to the record only. Env writes of the voice keys and the task-store admin token are mirrored into the record (an upsert, or a delete on removal) so a stale record value never shadows them.
 - Admin mints and rotates the tools token into the record only (at agent creation, admin startup and `POST /agents/reconcile`). Env writes of that name are not mirrored, so a bulk env replace that omits it does not drop the minted value.
 - Templates cannot carry the voice keys (template env denylist: a template write returns 422 and reconcile reports `denylisted_env_key`).
+- The record also accepts the GitHub PAT (`GH_TOKEN`). It is not record-only yet: the runtime reads the record value first and keeps the env bundle copy as the fallback, and never places a record value in its process env (it goes to the credential broker; see [agent-runtime.md](./agent-runtime.md)). Env writes of `GH_TOKEN` (env routes, the env editor, the "Add GitHub PAT" connect action) are mirrored into the record like the voice keys, so a rotated or removed bundle PAT is never shadowed by a stale record value. Templates cannot carry it.
 
 The one-shot migration scripts that copied bundle values into the record, and moved env-sourced credential routes to a literal, were removed. A deployment that is still on an older release uses the copy of those scripts shipped with that release, and must finish that migration before upgrading to this one.
 
