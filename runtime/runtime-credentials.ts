@@ -48,9 +48,8 @@ export function withRuntimeCredentials(
 ): Record<string, string> {
   const out = withoutRecordOnlyCredentials(bundleEnv);
   for (const [name, value] of Object.entries(record)) {
-    if (typeof value !== "string" || value === "") continue;
     if (RECORD_CREDENTIALS_HELD_OUTSIDE_ENV.includes(name)) continue;
-    out[name] = value;
+    if (typeof value === "string" && value !== "") out[name] = value;
   }
   return out;
 }

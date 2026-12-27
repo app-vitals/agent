@@ -351,8 +351,8 @@ export async function startAgent(
       : new NoopChatTokenReporter();
 
   // The agent's GitHub PAT: the runtime credential record first, else a
-  // GH_TOKEN the deployment set (github-pat.ts). A record PAT stays out of process.env;
-  // the runtime's own gh calls read it from here.
+  // GH_TOKEN the deployment set (github-pat.ts). A record PAT stays out of
+  // process.env; the runtime's own gh calls read it from here.
   const githubPat = new GitHubPatHolder();
   setRuntimeGhPat(() => githubPat.pat());
 
