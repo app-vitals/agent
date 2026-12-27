@@ -52,6 +52,11 @@ import { type Marker, parseMarkers } from "./markers.ts";
 import { safeFilename } from "./safe-filename.ts";
 import { threadKey as defaultThreadKey } from "./sessions.ts";
 import { SlackProgress } from "./slack-progress.ts";
+import {
+  buildNudgePrompt,
+  type SlackPendingMessage,
+  type SlackRestartRecovery,
+} from "./slack-restart-recovery.ts";
 import { ThreadStatusTracker } from "./slack-thread-status-tracker.ts";
 import type { VoiceConfig } from "./voice.ts";
 import { synthesizeSpeech, transcribeAudio } from "./voice.ts";
@@ -640,6 +645,13 @@ function unfetchedNotice(file: SlackFile): string {
   return `[attachment not fetched: ${safeFilename(file.name)}]`;
 }
 
+/** What a restart nudge shows for a message: attachments by name only. */
+function recordedText(text: string, files: SlackFile[] | undefined): string {
+  return [...(files ?? []).map(unfetchedNotice), text]
+    .filter(Boolean)
+    .join("\n");
+}
+
 async function buildPromptWithFiles(
   text: string,
   files: SlackFile[] | undefined,
@@ -713,6 +725,34 @@ async function finishProgress(
   });
 }
 
+interface ThreadReply {
+  text: string;
+  thread_ts: string;
+  blocks?: NonNullable<ReturnType<typeof markdownToBlocks>>["blocks"];
+}
+
+interface RunAndReplyOptions {
+  // biome-ignore lint/suspicious/noExplicitAny: Bolt client type is complex
+  client: any;
+  channel: string;
+  replyTs: string;
+  sessionKey: string;
+  prompt: string;
+  isDM: boolean;
+  /** Posts into the channel. */
+  say: (reply: ThreadReply) => Promise<unknown>;
+  signal: AbortSignal;
+  /** Absent for a run that must stay invisible unless it has a reply. */
+  progress?: SlackProgress;
+}
+
+interface RunAndReplyOutcome {
+  /** The reply or error was posted, or nothing was meant to be. */
+  answered: boolean;
+  /** The reply was suppressed by a [silent] marker. */
+  suppressed: boolean;
+}
+
 export function createSlackApp(
   runner: SlackRunner,
   formatter: (text: string) => string = markdownToSlack,
@@ -735,6 +775,7 @@ export function createSlackApp(
   trialExpiryRef: AgentTrialExpiryRef = agentTrialExpiryRef,
   accountStatusRef: AgentAccountStatusRef = agentAccountStatusRef,
   runErrorClassifier?: RunErrorClassifier,
+  restartRecovery?: SlackRestartRecovery,
 ): App {
   const app = appFactory({
     token: slackConfig.botToken,
@@ -758,15 +799,21 @@ export function createSlackApp(
   // as threadStatusTracker above — never module-level.
   const liveStreams = new Map<
     string,
-    { progress: SlackProgress; controller: AbortController }
+    {
+      progress: SlackProgress;
+      controller: AbortController;
+      /** Set when the run answers a recorded message. */
+      recordedTs?: string;
+    }
   >();
 
   function registerStream(
     progress: SlackProgress,
     controller: AbortController,
+    recordedTs?: string,
   ): void {
     const key = progress.streamKey();
-    if (key) liveStreams.set(key, { progress, controller });
+    if (key) liveStreams.set(key, { progress, controller, recordedTs });
   }
 
   function unregisterStream(progress: SlackProgress): void {
@@ -799,6 +846,232 @@ export function createSlackApp(
           },
         )
       : Promise.resolve(undefined);
+
+  /** False when the message is already recorded: a redelivery. */
+  async function recordAccepted(
+    message: SlackPendingMessage,
+  ): Promise<boolean> {
+    return (await restartRecovery?.store.add(message)) ?? true;
+  }
+
+  async function forget(channel: string, ts: string): Promise<void> {
+    await restartRecovery?.store.remove(channel, ts);
+  }
+
+  const isStopping = (): boolean => restartRecovery?.isStopping?.() ?? false;
+
+  /** Runs the prompt and posts the reply or the error into the thread. */
+  async function runAndReply({
+    client,
+    channel,
+    replyTs,
+    sessionKey,
+    prompt,
+    isDM,
+    say,
+    signal,
+    progress,
+  }: RunAndReplyOptions): Promise<RunAndReplyOutcome> {
+    // Hoisted so the caller can title the stream's completion card "Ack"
+    // rather than the generic "Done" when the reply was suppressed (STS2-3.1).
+    let suppressed = false;
+    try {
+      const runResult = await runner(
+        prompt,
+        sessionKey,
+        progress?.onProgress,
+        signal,
+        {
+          SLACK_CHANNEL_ID: channel,
+          SLACK_THREAD_TS: replyTs,
+        },
+      );
+      if (runResult.streamIncomplete) {
+        // Clean process exit, but the stream never emitted a terminal
+        // `result` event — treat this the same as a genuine failure rather
+        // than silently posting nothing and logging it as a normal
+        // markers-only response (see CSU-1.1 review).
+        throw new RunError(
+          "claude stream ended without a terminal result event",
+          undefined,
+          "stream incomplete — no terminal result event",
+          runResult.sessionId,
+          runResult.modelUsage,
+        );
+      }
+      const { result, usage, totalCostUsd, modelUsage } = runResult;
+      await chatTokenReporter.recordSession(usage, totalCostUsd, modelUsage);
+      const { cleaned, markers } = parseMarkers(result);
+
+      const isSilent = markers.some((m) => m.type === "silent");
+      const dmOverride = isSilent && isDM && cleaned.trim().length > 0;
+      const shouldSuppress = isSilent && !dmOverride;
+      suppressed = shouldSuppress;
+
+      if (dmOverride) {
+        console.log("[slack] ignoring [silent] marker in DM — posting reply");
+      }
+      if (shouldSuppress) {
+        console.log(
+          `[slack] silent response — not posting (cleaned: ${cleaned.length} chars)`,
+        );
+      }
+
+      let postedTs: string | undefined;
+      if (!shouldSuppress && cleaned.trim().length > 0) {
+        const delivered = await progress?.deliverContent(cleaned);
+        if (!delivered) {
+          const blocks = blocksConverter(cleaned);
+          let sayResult: unknown;
+          if (blocks) {
+            try {
+              sayResult = await say({
+                text: blocks.text,
+                blocks: blocks.blocks,
+                thread_ts: replyTs,
+              });
+            } catch (err: unknown) {
+              if (!isInvalidBlocksError(err)) throw err;
+              console.warn("[slack] invalid_blocks — retrying with plain text");
+              sayResult = await say({
+                text: blocks.text || formatter(cleaned),
+                thread_ts: replyTs,
+              });
+            }
+          } else {
+            sayResult = await say({
+              text: formatter(cleaned),
+              thread_ts: replyTs,
+            });
+          }
+          postedTs = (sayResult as { ts?: string } | undefined)?.ts;
+        }
+      } else if (!shouldSuppress) {
+        console.log("[slack] markers-only response — skipping text post");
+      }
+
+      await dispatchMarkers(markers, {
+        client,
+        channel,
+        postedTs,
+        threadTs: replyTs,
+        synthesizeSpeechFn,
+        voiceConfig,
+        postedText: shouldSuppress ? undefined : cleaned,
+      });
+    } catch (err) {
+      // A user-initiated Stop (agent_session_stopped aborts the signal) makes
+      // the runner reject with ClaudeAbortedError — a deliberate cancel, not a
+      // failure: no Sentry report and no error message in the thread.
+      if (err instanceof RunAbortedError) {
+        console.info("[slack] run aborted by user stop");
+        return { answered: true, suppressed };
+      }
+      console.error("[slack] error:", err);
+      reportClaudeError(sentryClient, err);
+      // Mark the Thinking Steps card status:"error" (STS2-4.1 AC #1) BEFORE the
+      // say() below — a UI-state signal only; reportClaudeError(sentryClient, err)
+      // above remains the single log point for this error. Ordering matters: if
+      // say() throws (rate limit, invalid_auth, channel_not_found), this must
+      // still run so finishProgress() doesn't send a "Done" card for a run that
+      // both errored and failed to notify the user (matches reaction_added).
+      progress?.reportError();
+      // Cut off by the process stopping: the restart nudge takes it from here.
+      if (isStopping()) return { answered: false, suppressed };
+      // Wrap the error notification in its own try/catch: a failed say()
+      // (rate limit, invalid_auth, channel_not_found) must not escape the
+      // handler and skip the caller's finishProgress().
+      try {
+        await say({
+          text: formatRunErrorForSlack(err, runErrorClassifier),
+          thread_ts: replyTs,
+        });
+      } catch (sayErr) {
+        console.error("[slack] failed to post error notification:", sayErr);
+        return { answered: false, suppressed };
+      }
+    }
+    return { answered: true, suppressed };
+  }
+
+  /** runAndReply() for an inbound message: clears its record and progress. */
+  async function replyAndSettle(
+    progress: SlackProgress,
+    recordedTs: string,
+    options: RunAndReplyOptions,
+  ): Promise<void> {
+    let suppressed = false;
+    try {
+      const outcome = await runAndReply(options);
+      suppressed = outcome.suppressed;
+      if (outcome.answered) await forget(options.channel, recordedTs);
+    } finally {
+      // exit() is ALWAYS called (matching the always-called enter() in the
+      // handlers) — see finishProgress()'s doc comment for what it gates.
+      await finishProgress(
+        progress,
+        threadStatusTracker.exit(options.sessionKey),
+        suppressed,
+      );
+      // Clears the registry entry unconditionally — success or failure —
+      // so it never leaks a stale instance for a run that's already done
+      // (AGS-1.1).
+      unregisterStream(progress);
+    }
+  }
+
+  /**
+   * One system run for a thread a restart interrupted. No progress stream or
+   * status: a [silent] reply must leave no trace.
+   */
+  async function nudgeThread(messages: SlackPendingMessage[]): Promise<void> {
+    // The sender may have lost access since the message was recorded.
+    const allowed: SlackPendingMessage[] = [];
+    for (const message of messages) {
+      if (isAllowedSlackSender(message.senderEmail, membershipRef)) {
+        allowed.push(message);
+      } else {
+        await forget(message.channel, message.ts);
+      }
+    }
+    const [first] = allowed;
+    if (!first) return;
+
+    const { channel, threadTs, isDM } = first;
+    const { answered } = await runAndReply({
+      client: app.client,
+      channel,
+      replyTs: threadTs,
+      sessionKey: getThreadKey(channel, threadTs),
+      prompt: buildNudgePrompt(allowed),
+      isDM,
+      say: (reply) => app.client.chat.postMessage({ channel, ...reply }),
+      signal: new AbortController().signal,
+    });
+    if (!answered) return;
+    for (const message of allowed) await forget(channel, message.ts);
+  }
+
+  async function nudgeInterruptedThreads(): Promise<void> {
+    if (!restartRecovery || isStopping()) return;
+    // A blocked agent keeps the records unclaimed and starts no run.
+    if (gateNotice(trialExpiryRef, accountStatusRef)) return;
+    const threads = await restartRecovery.store.claimInterrupted();
+    if (threads.length === 0) return;
+    console.log(`[slack] nudging ${threads.length} interrupted thread(s)`);
+    await Promise.all(
+      threads.map((messages) =>
+        nudgeThread(messages).catch((err: unknown) => {
+          console.error(
+            "[slack] restart nudge failed:",
+            err instanceof Error ? err.message : String(err),
+          );
+        }),
+      ),
+    );
+  }
+
+  restartRecovery?.bindNudge?.(nudgeInterruptedThreads);
 
   // DMs: respond to every message.
   // Channels: respond only if bot has already replied in this thread.
@@ -853,6 +1126,22 @@ export function createSlackApp(
     const sessionKey = getThreadKey(msg.channel, msg.thread_ts ?? msg.ts);
     const replyTs = msg.thread_ts ?? msg.ts;
 
+    const senderLine = msg.user
+      ? formatSenderPrefix(await resolveUserFn(msg.user, client), senderEmail)
+      : "";
+    const rawText =
+      msg.text || (hasRichText ? richTextToMarkdown(msg.blocks ?? []) : "");
+    const accepted = await recordAccepted({
+      channel: msg.channel,
+      ts: msg.ts,
+      threadTs: replyTs,
+      isDM,
+      sender: senderLine,
+      senderEmail,
+      text: recordedText(rawText, msg.files),
+    });
+    if (!accepted) return;
+
     // recipient_team_id is only meaningful (and only fetched) for non-DM
     // threads — see teamIdPromise's doc comment and SlackProgress.isDM
     // (STS-2.1).
@@ -873,10 +1162,7 @@ export function createSlackApp(
     // streamKey() is undefined either way) so agent_session_stopped can look
     // this instance up (AGS-1.1).
     const runController = new AbortController();
-    registerStream(progress, runController);
-
-    const rawText =
-      msg.text || (hasRichText ? richTextToMarkdown(msg.blocks ?? []) : "");
+    registerStream(progress, runController, msg.ts);
 
     let prompt = await buildPromptWithFiles(
       rawText,
@@ -887,144 +1173,23 @@ export function createSlackApp(
       voiceConfig,
     );
 
-    if (msg.user) {
-      const name = await resolveUserFn(msg.user, client);
-      prompt = `${formatSenderPrefix(name, senderEmail)}${prompt}`;
-    }
+    prompt = `${senderLine}${prompt}`;
 
     if (!isDM && msg.thread_ts) {
       prompt = `[Thread message — respond normally, or use [silent] if no response is needed]\n${prompt}`;
     }
 
-    // Set inside the try block below (STS2-3.1) — hoisted so finishProgress()
-    // in the finally block can title the stream's completion card "Ack"
-    // rather than the generic "Done" when the reply was suppressed.
-    let wasSuppressed = false;
-    try {
-      const runResult = await runner(
-        prompt,
-        sessionKey,
-        progress.onProgress,
-        runController.signal,
-        {
-          SLACK_CHANNEL_ID: msg.channel,
-          SLACK_THREAD_TS: replyTs,
-        },
-      );
-      if (runResult.streamIncomplete) {
-        // Clean process exit, but the stream never emitted a terminal
-        // `result` event — treat this the same as a genuine failure rather
-        // than silently posting nothing and logging it as a normal
-        // markers-only response (see CSU-1.1 review).
-        throw new RunError(
-          "claude stream ended without a terminal result event",
-          undefined,
-          "stream incomplete — no terminal result event",
-          runResult.sessionId,
-          runResult.modelUsage,
-        );
-      }
-      const { result, usage, totalCostUsd, modelUsage } = runResult;
-      await chatTokenReporter.recordSession(usage, totalCostUsd, modelUsage);
-      const { cleaned, markers } = parseMarkers(result);
-
-      const isSilent = markers.some((m) => m.type === "silent");
-      const dmOverride = isSilent && isDM && cleaned.trim().length > 0;
-      const shouldSuppress = isSilent && !dmOverride;
-      wasSuppressed = shouldSuppress;
-
-      if (dmOverride) {
-        console.log("[slack] ignoring [silent] marker in DM — posting reply");
-      }
-      if (shouldSuppress) {
-        console.log(
-          `[slack] silent response — not posting (cleaned: ${cleaned.length} chars)`,
-        );
-      }
-
-      let postedTs: string | undefined;
-      if (!shouldSuppress && cleaned.trim().length > 0) {
-        const delivered = await progress.deliverContent(cleaned);
-        if (!delivered) {
-          const blocks = blocksConverter(cleaned);
-          let sayResult: unknown;
-          if (blocks) {
-            try {
-              sayResult = await say({
-                text: blocks.text,
-                blocks: blocks.blocks,
-                thread_ts: msg.thread_ts ?? msg.ts,
-              });
-            } catch (err: unknown) {
-              if (!isInvalidBlocksError(err)) throw err;
-              console.warn("[slack] invalid_blocks — retrying with plain text");
-              sayResult = await say({
-                text: blocks.text || formatter(cleaned),
-                thread_ts: msg.thread_ts ?? msg.ts,
-              });
-            }
-          } else {
-            sayResult = await say({
-              text: formatter(cleaned),
-              thread_ts: msg.thread_ts ?? msg.ts,
-            });
-          }
-          postedTs = (sayResult as { ts?: string } | undefined)?.ts;
-        }
-      } else if (!shouldSuppress) {
-        console.log("[slack] markers-only response — skipping text post");
-      }
-
-      await dispatchMarkers(markers, {
-        client,
-        channel: msg.channel,
-        postedTs,
-        threadTs: msg.thread_ts ?? msg.ts,
-        synthesizeSpeechFn,
-        voiceConfig,
-        postedText: shouldSuppress ? undefined : cleaned,
-      });
-    } catch (err) {
-      // A user-initiated Stop (agent_session_stopped aborts runController) makes
-      // the runner reject with ClaudeAbortedError — a deliberate cancel, not a
-      // failure: no Sentry report and no error message in the thread.
-      if (err instanceof RunAbortedError) {
-        console.info("[slack] run aborted by user stop");
-        return;
-      }
-      console.error("[slack] error:", err);
-      reportClaudeError(sentryClient, err);
-      // Mark the Thinking Steps card status:"error" (STS2-4.1 AC #1) BEFORE the
-      // say() below — a UI-state signal only; reportClaudeError(sentryClient, err)
-      // above remains the single log point for this error. Ordering matters: if
-      // say() throws (rate limit, invalid_auth, channel_not_found), this must
-      // still run so finishProgress() doesn't send a "Done" card for a run that
-      // both errored and failed to notify the user (matches reaction_added).
-      progress.reportError();
-      // Wrap the error notification in its own try/catch: a failed say()
-      // (rate limit, invalid_auth, channel_not_found) must not escape the
-      // handler and skip the finally block's finishProgress().
-      try {
-        await say({
-          text: formatRunErrorForSlack(err, runErrorClassifier),
-          thread_ts: msg.thread_ts ?? msg.ts,
-        });
-      } catch (sayErr) {
-        console.error("[slack] failed to post error notification:", sayErr);
-      }
-    } finally {
-      // exit() is ALWAYS called (matching the always-called enter() above)
-      // — see finishProgress()'s doc comment for what it gates.
-      await finishProgress(
-        progress,
-        threadStatusTracker.exit(sessionKey),
-        wasSuppressed,
-      );
-      // Clears the registry entry unconditionally — success or failure —
-      // so it never leaks a stale instance for a run that's already done
-      // (AGS-1.1).
-      unregisterStream(progress);
-    }
+    await replyAndSettle(progress, msg.ts, {
+      client,
+      channel: msg.channel,
+      replyTs,
+      sessionKey,
+      prompt,
+      isDM,
+      say,
+      signal: runController.signal,
+      progress,
+    });
   });
 
   // biome-ignore lint/suspicious/noExplicitAny: Bolt callback params
@@ -1064,6 +1229,20 @@ export function createSlackApp(
       return;
     }
 
+    const senderLine = ev.user
+      ? formatSenderPrefix(await resolveUserFn(ev.user, client), senderEmail)
+      : "";
+    const accepted = await recordAccepted({
+      channel: ev.channel,
+      ts: ev.ts,
+      threadTs: replyTs,
+      isDM: false,
+      sender: senderLine,
+      senderEmail,
+      text: recordedText(ev.text, ev.files),
+    });
+    if (!accepted) return;
+
     // app_mention never fires for a DM (mentions in a DM arrive as a plain
     // message event, handled above) — always a channel/group thread, so
     // recipient_team_id is always fetched here (STS-2.1).
@@ -1081,7 +1260,7 @@ export function createSlackApp(
     // Registers the stream so agent_session_stopped can look this instance
     // up (AGS-1.1) — see the app.message handler's identical comment above.
     const runController = new AbortController();
-    registerStream(progress, runController);
+    registerStream(progress, runController, ev.ts);
 
     let prompt = await buildPromptWithFiles(
       ev.text,
@@ -1092,10 +1271,7 @@ export function createSlackApp(
       voiceConfig,
     );
 
-    if (ev.user) {
-      const name = await resolveUserFn(ev.user as string, client);
-      prompt = `${formatSenderPrefix(name, senderEmail)}${prompt}`;
-    }
+    prompt = `${senderLine}${prompt}`;
 
     if (event.thread_ts && !(await getSessionFn(sessionKey))) {
       try {
@@ -1156,125 +1332,17 @@ export function createSlackApp(
       }
     }
 
-    // Set inside the try block below (STS2-3.1) — hoisted so finishProgress()
-    // in the finally block can title the stream's completion card "Ack"
-    // rather than the generic "Done" when the reply was suppressed.
-    let wasSuppressed = false;
-    try {
-      const runResult = await runner(
-        prompt,
-        sessionKey,
-        progress.onProgress,
-        runController.signal,
-        {
-          SLACK_CHANNEL_ID: ev.channel,
-          SLACK_THREAD_TS: replyTs,
-        },
-      );
-      if (runResult.streamIncomplete) {
-        // Clean process exit, but the stream never emitted a terminal
-        // `result` event — treat this the same as a genuine failure rather
-        // than silently posting nothing and logging it as a normal
-        // markers-only response (see CSU-1.1 review).
-        throw new RunError(
-          "claude stream ended without a terminal result event",
-          undefined,
-          "stream incomplete — no terminal result event",
-          runResult.sessionId,
-          runResult.modelUsage,
-        );
-      }
-      const { result, usage, totalCostUsd, modelUsage } = runResult;
-      await chatTokenReporter.recordSession(usage, totalCostUsd, modelUsage);
-      const { cleaned, markers } = parseMarkers(result);
-
-      const isSilent = markers.some((m) => m.type === "silent");
-      wasSuppressed = isSilent;
-      if (isSilent) {
-        console.log(
-          `[slack] silent response — not posting (channel mention, cleaned: ${cleaned.length} chars)`,
-        );
-      }
-
-      let postedMentionTs: string | undefined;
-      if (!isSilent && cleaned.trim().length > 0) {
-        const delivered = await progress.deliverContent(cleaned);
-        if (!delivered) {
-          const blocks = blocksConverter(cleaned);
-          let sayResult: unknown;
-          if (blocks) {
-            try {
-              sayResult = await say({
-                text: blocks.text,
-                blocks: blocks.blocks,
-                thread_ts: replyTs,
-              });
-            } catch (err: unknown) {
-              if (!isInvalidBlocksError(err)) throw err;
-              console.warn("[slack] invalid_blocks — retrying with plain text");
-              sayResult = await say({
-                text: blocks.text || formatter(cleaned),
-                thread_ts: replyTs,
-              });
-            }
-          } else {
-            sayResult = await say({
-              text: formatter(cleaned),
-              thread_ts: replyTs,
-            });
-          }
-          postedMentionTs = (sayResult as { ts?: string } | undefined)?.ts;
-        }
-      } else if (!isSilent) {
-        console.log("[slack] markers-only response — skipping text post");
-      }
-
-      await dispatchMarkers(markers, {
-        client,
-        channel: ev.channel,
-        postedTs: postedMentionTs,
-        threadTs: replyTs,
-        synthesizeSpeechFn,
-        voiceConfig,
-        postedText: isSilent ? undefined : cleaned,
-      });
-    } catch (err) {
-      // A user-initiated Stop (agent_session_stopped aborts runController) makes
-      // the runner reject with ClaudeAbortedError — a deliberate cancel, not a
-      // failure: no Sentry report and no error message in the thread.
-      if (err instanceof RunAbortedError) {
-        console.info("[slack] run aborted by user stop");
-        return;
-      }
-      console.error("[slack] error:", err);
-      reportClaudeError(sentryClient, err);
-      // Mark the Thinking Steps card status:"error" (STS2-4.1 AC #1) BEFORE the
-      // say() below — a UI-state signal only; reportClaudeError(sentryClient, err)
-      // above remains the single log point for this error. Ordering matters: if
-      // say() throws (rate limit, invalid_auth, channel_not_found), this must
-      // still run so finishProgress() doesn't send a "Done" card for a run that
-      // both errored and failed to notify the user (matches reaction_added).
-      progress.reportError();
-      // Wrap the error notification in its own try/catch: a failed say()
-      // (rate limit, invalid_auth, channel_not_found) must not escape the
-      // handler and skip the finally block's finishProgress().
-      try {
-        await say({
-          text: formatRunErrorForSlack(err, runErrorClassifier),
-          thread_ts: replyTs,
-        });
-      } catch (sayErr) {
-        console.error("[slack] failed to post error notification:", sayErr);
-      }
-    } finally {
-      // See finishProgress()'s doc comment.
-      await finishProgress(
-        progress,
-        threadStatusTracker.exit(sessionKey),
-        wasSuppressed,
-      );
-      unregisterStream(progress);
-    }
+    await replyAndSettle(progress, ev.ts, {
+      client,
+      channel: ev.channel,
+      replyTs,
+      sessionKey,
+      prompt,
+      isDM: false,
+      say,
+      signal: runController.signal,
+      progress,
+    });
   });
 
   // biome-ignore lint/suspicious/noExplicitAny: Bolt callback params
@@ -1478,12 +1546,14 @@ export function createSlackApp(
       const key = `${ev.channel}:${ev.streaming_message_ts}`;
       const live = liveStreams.get(key);
       if (live) {
-        const { progress, controller } = live;
+        const { progress, controller, recordedTs } = live;
         threadTs = progress.getThreadTs();
         progress.markExternallyStopped();
         // SSC-1.1: cancel the in-flight Claude run, not just the stream.
         controller.abort();
         liveStreams.delete(key);
+        // Now, not when the run ends: a queued run may not end before a restart.
+        if (recordedTs) await forget(ev.channel, recordedTs);
       }
     }
 
