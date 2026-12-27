@@ -8,6 +8,7 @@ import {
   type GithubAppCardApp,
   githubAppInstallUrl,
   installationsForApp,
+  renderGithubAppGaps,
   renderGithubAppsCard,
 } from "./admin-ui-github-apps-card.ts";
 import { renderGithubInstallCard } from "./admin-ui-github-identity-pages.ts";
@@ -187,4 +188,177 @@ describe("add-App forms (multi-github-apps 1.10)", () => {
     expect(html).toContain('name="public" value="true"');
     expect(html).not.toContain('name="public" value="true" checked');
   });
+});
+
+describe("renderGithubAppGaps", () => {
+  test("no gaps renders nothing at all", () => {
+    expect(renderGithubAppGaps([])).toBe("");
+  });
+
+  test("bad_key says to check the App ID and generate a new key", () => {
+    const html = renderGithubAppGaps([{ kind: "bad_key" }]);
+    expect(html).toContain('data-gap="bad_key"');
+    expect(html).toContain("alert alert-warning");
+    expect(html).toContain("Check the App ID");
+    expect(html).toContain("generate a new private key");
+  });
+
+  test("missing_permission names the GitHub setting and level", () => {
+    const html = renderGithubAppGaps([
+      {
+        kind: "missing_permission",
+        permission: "pull_requests",
+        required: "write",
+      },
+      { kind: "missing_permission", permission: "actions", required: "read" },
+      { kind: "missing_permission", permission: "contents", required: "write" },
+      { kind: "missing_permission", permission: "metadata", required: "read" },
+    ]);
+    expect(html.match(/data-gap="missing_permission"/g)?.length).toBe(4);
+    expect(html).toContain("Permissions &amp; events");
+    expect(html).toContain("Pull requests to Read and write");
+    expect(html).toContain("Actions to Read-only");
+    expect(html).toContain("Contents to Read and write");
+    expect(html).toContain("Metadata to Read-only");
+    expect(html).toContain("approve the change on each installation");
+  });
+
+  test("uncovered_repo names the repo and the owner's installation", () => {
+    const gaps = [{ kind: "uncovered_repo", repo: "example-org/web" }] as const;
+    const html = renderGithubAppGaps(gaps);
+    expect(html).toContain('data-gap="uncovered_repo"');
+    expect(html).toContain("add example-org/web under Repository access");
+    expect(html).toContain("installation on example-org");
+    expect(html).not.toContain("another of its Apps");
+    expect(renderGithubAppGaps(gaps, { severalApps: true })).toContain(
+      "another of its Apps",
+    );
+  });
+
+  test("not_installed says to install or unsuspend", () => {
+    const html = renderGithubAppGaps([{ kind: "not_installed" }]);
+    expect(html).toContain('data-gap="not_installed"');
+    expect(html).toContain("Install the App on GitHub, or unsuspend it");
+    expect(html).toContain("installation ID");
+  });
+
+  test("could_not_check can appear alongside other gaps", () => {
+    const html = renderGithubAppGaps([
+      { kind: "not_installed" },
+      { kind: "could_not_check" },
+    ]);
+    expect(html).toContain('data-gap="not_installed"');
+    expect(html).toContain('data-gap="could_not_check"');
+    expect(html).toContain("Could not check");
+  });
+
+  test("escapes repo and permission names", () => {
+    const html = renderGithubAppGaps([
+      { kind: "uncovered_repo", repo: "<b>o</b>/<i>r</i>" },
+      {
+        kind: "missing_permission",
+        permission: "<u>p</u>",
+        required: "write",
+      },
+    ]);
+    expect(html).not.toContain("<b>");
+    expect(html).not.toContain("<i>");
+    expect(html).not.toContain("<u>");
+    expect(html).toContain("&lt;u&gt;p&lt;/u&gt;");
+  });
+});
+
+describe("GitHub App check placeholders", () => {
+  const count = (html: string) =>
+    html.match(/<div data-github-app-checks /g)?.length ?? 0;
+
+  for (const state of ["both", "lookup_only", "lookup_missing"] as const) {
+    test(`${state}: one placeholder per App, with the loader`, () => {
+      const one = renderGithubAppsCard("agent-1", [appA], [], state);
+      expect(count(one)).toBe(1);
+      expect(one).toContain(
+        'data-url="/admin/agents/agent-1/github-apps/row-a/checks"',
+      );
+      expect(one).toContain("querySelectorAll('[data-github-app-checks]')");
+
+      const two = renderGithubAppsCard("agent-1", [appA, appB], [], state);
+      expect(count(two)).toBe(2);
+      expect(two).toContain("/github-apps/row-b/checks");
+      expect(two).toContain("querySelectorAll('[data-github-app-checks]')");
+    });
+  }
+
+  test("no Apps: no placeholder and no loader", () => {
+    const html = renderGithubAppsCard("agent-1", [], []);
+    expect(html).not.toContain("data-github-app-checks");
+  });
+
+  test("escapes the agent and row ids in the check URL", () => {
+    const html = renderGithubAppsCard(
+      'a"b',
+      [{ ...appA, id: 'r"/<x>' }],
+      [],
+      "lookup_only",
+    );
+    expect(html).toContain("/github-apps/r%22%2F%3Cx%3E/checks");
+    expect(html).not.toContain('a"b/github-apps');
+  });
+});
+
+describe("GitHub App check loader", () => {
+  interface FakeResponse {
+    ok: boolean;
+    redirected: boolean;
+    text: () => Promise<string>;
+  }
+
+  /** Runs the card's inline loader against one fake placeholder. */
+  async function load(respond: () => Promise<FakeResponse>) {
+    const card = renderGithubAppsCard("agent-1", [appA], [], "lookup_only");
+    const script = [...card.matchAll(/<script>([\s\S]*?)<\/script>/g)]
+      .map((m) => m[1] ?? "")
+      .find((body) => body.includes("data-github-app-checks"));
+    const placeholder = {
+      innerHTML: "",
+      textContent: "",
+      getAttribute: () => "/checks",
+    };
+    new Function("document", "fetch", script ?? "")(
+      { querySelectorAll: () => [placeholder] },
+      respond,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    return placeholder;
+  }
+
+  const response = (over: Partial<FakeResponse>) => async () => ({
+    ok: true,
+    redirected: false,
+    text: async () => "<p>fragment</p>",
+    ...over,
+  });
+
+  test("fills the placeholder with the fragment", async () => {
+    const out = await load(response({}));
+    expect(out.innerHTML).toBe("<p>fragment</p>");
+    expect(out.textContent).toBe("");
+  });
+
+  const failures: [string, () => Promise<FakeResponse>][] = [
+    ["a non-OK response", response({ ok: false })],
+    ["a redirected response", response({ redirected: true })],
+    [
+      "a network error",
+      async () => {
+        throw new TypeError("offline");
+      },
+    ],
+  ];
+  for (const [name, respond] of failures) {
+    test(`${name} reads as could not check`, async () => {
+      const out = await load(respond);
+      expect(out.innerHTML).toBe("");
+      expect(out.textContent).toContain("Could not check this App");
+    });
+  }
 });

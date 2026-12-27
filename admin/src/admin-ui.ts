@@ -74,9 +74,10 @@ import {
   readCredentialRouteForm,
   toCredentialRouteItem,
 } from "./admin-ui-credential-routes.ts";
-import type {
-  GithubAppCardApp,
-  GithubAppCardInstallation,
+import {
+  type GithubAppCardApp,
+  type GithubAppCardInstallation,
+  renderGithubAppGaps,
 } from "./admin-ui-github-apps-card.ts";
 import { registerAdminGithubEnterpriseRoutes } from "./admin-ui-github-enterprise.ts";
 import type { GheOrgs } from "./admin-ui-github-enterprise-pages.ts";
@@ -249,6 +250,7 @@ import {
   NotFoundError,
   UnprocessableEntityError,
 } from "./errors.ts";
+import { createGithubAppChecker } from "./github-app-checks.ts";
 import type {
   GithubAppsState,
   GithubAppsStateFn,
@@ -3107,6 +3109,46 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       renderGithubOrgsFragment(agentId, orgsData, choices, orgsAppId),
     );
   });
+
+  // admin-boot passes the full service; `listCredentials` is read as optional
+  // here to keep the exported dep type unchanged. Absent reads as "could not
+  // check".
+  const githubAppCredentials =
+    deps.agentGitHubAppService as AdminUIDeps["agentGitHubAppService"] &
+      Partial<Pick<AgentGitHubAppService, "listCredentials">>;
+
+  // The card's App check, re-run from the stored App. Platform admins only, like
+  // the card. The fragment holds fix text and repo names, never anything from
+  // the credentials or from a GitHub or storage error, and nothing is logged.
+  const checkGithubAppGaps = createGithubAppChecker({
+    agentService,
+    agentMarketplaceService,
+    fetchFn: deps.githubFetchFn,
+  });
+  app.get(
+    "/admin/agents/:id/github-apps/:rowId/checks",
+    requireAuth,
+    async (c) => {
+      if (!c.var.isAdmin) {
+        return new Response("Forbidden", { status: 403 });
+      }
+      const agentId = c.req.param("id");
+      const couldNotCheck = () =>
+        html(renderGithubAppGaps([{ kind: "could_not_check" }]));
+      if (!githubAppCredentials.listCredentials) return couldNotCheck();
+      try {
+        const apps = await githubAppCredentials.listCredentials(agentId);
+        const stored = apps.find((a) => a.id === c.req.param("rowId"));
+        if (!stored) return new Response("Not found", { status: 404 });
+        const gaps = await checkGithubAppGaps(agentId, stored);
+        return html(
+          renderGithubAppGaps(gaps, { severalApps: apps.length > 1 }),
+        );
+      } catch {
+        return couldNotCheck();
+      }
+    },
+  );
 
   // multi-github-apps 1.10: add an existing App (paste, validated against
   // GitHub) or create a new one from a manifest; both append a table row.

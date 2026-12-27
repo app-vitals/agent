@@ -44,6 +44,8 @@ Adding an existing App (from the card, the existing-App connect form or `POST /a
 | `not_installed` | The App has no active installation, or the given installation id is not one of them. |
 | `could_not_check` | GitHub or a lookup was unavailable or too slow; other listed gaps still apply. |
 
+Results are not stored. For platform admins, the GitHub card re-runs the check for each App after the page loads and lists any gaps with what to change on GitHub. An App with no gaps shows nothing; a check that cannot run shows "Could not check".
+
 Older deployments stored the single App as `GH_APP_*` environment variables. At admin boot those rows are copied into the table and, once an agent has a matching table row, deleted (agents without one are skipped and logged; their rows are kept). Nothing reads `GH_APP_*` any more.
 
 ### Creating the App from admin
