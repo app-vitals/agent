@@ -1518,6 +1518,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     githubAppClient,
     agentService,
     agentEnvService,
+    agentRuntimeCredentialService,
     agentGitHubAppService: deps.agentGitHubAppService,
     agentCronJobService,
     sessionSecret,

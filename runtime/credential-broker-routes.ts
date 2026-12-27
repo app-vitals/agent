@@ -288,6 +288,7 @@ interface MaskedEnabledRoute extends EnabledCredentialRoute {
  */
 async function fetchEnabledCredentialRoutes(
   options: HasEnabledCredentialRoutesOptions,
+  notConfiguredIsEmpty = false,
 ): Promise<MaskedEnabledRoute[] | null> {
   try {
     const response = await (options.fetch ?? fetch)(
@@ -299,7 +300,10 @@ async function fetchEnabledCredentialRoutes(
         },
       },
     );
-    if (response.status === 404) {
+    if (
+      response.status === 404 ||
+      (notConfiguredIsEmpty && response.status === 503)
+    ) {
       await response.body?.cancel().catch(() => {});
       return [];
     }
@@ -344,6 +348,20 @@ export async function listEnabledCredentialRoutes(
 ): Promise<EnabledCredentialRoute[]> {
   const routes = (await fetchEnabledCredentialRoutes(options)) ?? [];
   return routes.map((r) => ({ name: r.name, kind: r.kind }));
+}
+
+/**
+ * The agent's enabled routes (any kind): empty on 404 (older admin) or 503
+ * (routes not configured), null on any other error, so a caller can tell an
+ * agent known to have no route from a failed lookup.
+ */
+export async function listEnabledCredentialRoutesOrNull(
+  options: HasEnabledCredentialRoutesOptions,
+): Promise<EnabledCredentialRoute[] | null> {
+  const routes = await fetchEnabledCredentialRoutes(options, true);
+  return routes === null
+    ? null
+    : routes.map((r) => ({ name: r.name, kind: r.kind }));
 }
 
 /**

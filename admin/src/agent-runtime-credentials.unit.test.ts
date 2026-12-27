@@ -8,6 +8,7 @@
 import { describe, expect, it } from "bun:test";
 import { RECORD_ONLY_CREDENTIAL_NAMES } from "@app-vitals/agent-lib/credential-source";
 import {
+  GITHUB_PAT_RUNTIME_CREDENTIAL_NAMES,
   isRuntimeCredentialName,
   mirrorEnvWriteToRuntimeCredentials,
   PLATFORM_MINTED_RUNTIME_CREDENTIAL_NAMES,
@@ -274,9 +275,52 @@ describe("mirrorEnvWriteToRuntimeCredentials", () => {
 });
 
 describe("record-only names", () => {
-  it("match the record allowlist, so the runtime and admin ignore the same bundle names", () => {
+  it("match the record allowlist minus the GitHub PAT, which keeps its bundle fallback", () => {
     expect([...RECORD_ONLY_CREDENTIAL_NAMES].sort()).toEqual(
-      [...RUNTIME_CREDENTIAL_NAMES].sort(),
+      RUNTIME_CREDENTIAL_NAMES.filter(
+        (n) => !GITHUB_PAT_RUNTIME_CREDENTIAL_NAMES.includes(n),
+      ).sort(),
     );
+    expect(RECORD_ONLY_CREDENTIAL_NAMES).not.toContain("GH_TOKEN");
+  });
+});
+
+describe("GitHub PAT credential name", () => {
+  it("is accepted by the record", () => {
+    expect([...GITHUB_PAT_RUNTIME_CREDENTIAL_NAMES]).toEqual(["GH_TOKEN"]);
+    expect(isRuntimeCredentialName("GH_TOKEN")).toBe(true);
+    expect(validateRuntimeCredentialValues({ GH_TOKEN: "pat-fake" })).toEqual({
+      GH_TOKEN: "pat-fake",
+    });
+    expect(PLATFORM_MINTED_RUNTIME_CREDENTIAL_NAMES).not.toContain("GH_TOKEN");
+  });
+
+  it("prefers the record value and keeps the bundle value as the fallback", () => {
+    const bundle = { GH_TOKEN: "bundle-pat" };
+    expect(
+      withRuntimeCredentials(bundle, { GH_TOKEN: "record-pat" }).GH_TOKEN,
+    ).toBe("record-pat");
+    expect(withRuntimeCredentials(bundle, {}).GH_TOKEN).toBe("bundle-pat");
+  });
+
+  it("mirrors env writes into the record, so a rotated bundle PAT is never shadowed", async () => {
+    const calls: string[] = [];
+    const service = {
+      set: async (_a: string, v: Record<string, string>) => {
+        calls.push(`set:${Object.keys(v).join(",")}`);
+        return [];
+      },
+      delete: async (_a: string, n: readonly string[]) => {
+        calls.push(`delete:${n.join(",")}`);
+        return 1;
+      },
+    };
+    await mirrorEnvWriteToRuntimeCredentials(service, "a", {
+      set: { GH_TOKEN: "pat-rotated" },
+    });
+    await mirrorEnvWriteToRuntimeCredentials(service, "a", {
+      removed: ["GH_TOKEN"],
+    });
+    expect(calls).toEqual(["set:GH_TOKEN", "delete:GH_TOKEN"]);
   });
 });

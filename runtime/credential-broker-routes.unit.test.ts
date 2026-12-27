@@ -5,6 +5,7 @@ import {
   fetchEnabledHttpCredentialRoutes,
   hasEnabledCredentialRoutes,
   listEnabledCredentialRoutes,
+  listEnabledCredentialRoutesOrNull,
   type ResolvedCredentialRoute,
   refreshChildEnvRouting,
   toBrokerRoutes,
@@ -258,6 +259,46 @@ describe("listEnabledCredentialRoutes", () => {
         fetch: f.fn,
       }),
     ).toEqual([{ name: "git", kind: "git" }]);
+  });
+});
+
+describe("listEnabledCredentialRoutesOrNull", () => {
+  const base = { apiUrl: "http://admin.test", agentId: "a1", apiKey: KEY };
+
+  it("lists enabled routes by name and kind", async () => {
+    const f = fakeFetch(() =>
+      Response.json({ routes: [{ name: "g", kind: "gh", enabled: true }] }),
+    );
+    expect(
+      await listEnabledCredentialRoutesOrNull({ ...base, fetch: f.fn }),
+    ).toEqual([{ name: "g", kind: "gh" }]);
+  });
+
+  it("is empty when the admin has no routes (404) or none configured (503)", async () => {
+    for (const status of [404, 503]) {
+      const f = fakeFetch(() => new Response("", { status }));
+      expect(
+        await listEnabledCredentialRoutesOrNull({ ...base, fetch: f.fn }),
+      ).toEqual([]);
+    }
+  });
+
+  it("is null on a failed lookup, unlike listEnabledCredentialRoutes", async () => {
+    const failing = [
+      fakeFetch(() => new Response("", { status: 500 })),
+      fakeFetch(() => {
+        throw new Error("unreachable");
+      }),
+      fakeFetch(() => Response.json({ nope: true })),
+    ];
+    for (const f of failing) {
+      expect(
+        await listEnabledCredentialRoutesOrNull({ ...base, fetch: f.fn }),
+      ).toBeNull();
+      expect(
+        await listEnabledCredentialRoutes({ ...base, fetch: f.fn }),
+      ).toEqual([]);
+    }
   });
 });
 

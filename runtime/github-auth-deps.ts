@@ -13,6 +13,7 @@
  * entrypoint process has no broker, so it only configures git (identity).
  */
 
+import { secretsEqual } from "@app-vitals/agent-lib/secrets-equal";
 import { createAppAuth } from "@octokit/auth-app";
 import {
   type AgentGitHubAppsRef,
@@ -32,6 +33,7 @@ import {
   githubInstallationsManagerRef,
   scopeOwnersOf,
 } from "./github-auth-startup.ts";
+import type { GitHubRouteState } from "./github-pat.ts";
 import {
   GitHubInstallationsManager,
   type ManagedGitHubApp,
@@ -131,20 +133,34 @@ export interface AppTokenSink {
 
 export interface PatBrokerPublisherOptions {
   sink: AppTokenSink;
-  /** The runtime's env; GH_TOKEN is the agent's PAT. Read at each call. */
+  /**
+   * The runtime's env; its GH_TOKEN is the agent's PAT when `getPat` is not
+   * set. Read at each call.
+   */
   env: Record<string, string | undefined>;
   /** True once App auth runs: the App tokens then own the broker's store. */
   isAppActive: () => boolean;
+  /**
+   * Reads the agent's PAT wherever it is held (GitHubPatHolder.pat: the
+   * runtime credential record first, else the env). Replaces `env` when set.
+   */
+  getPat?: () => string | undefined;
+}
+
+/** Whether two optional secrets differ, compared in constant time. */
+function patChanged(a: string | undefined, b: string | undefined): boolean {
+  if (a === undefined || b === undefined) return a !== b;
+  return !secretsEqual(a, b);
 }
 
 /**
  * Publishes a PAT agent's token to the broker as its default token,
  * the same sink App tokens use, so the broker serves git, gh and signed push
- * with it for every repo the PAT covers. The runtime keeps its own copy in
- * env. Call once per config-sync tick, after the env is applied; it publishes
- * only on change. Returns true while the broker holds the PAT; the caller
- * hides it from model sessions (setChildEnvPatHidden) once the broker serves
- * the session's routes (shouldHidePat).
+ * with it for every repo the PAT covers. Call once per config-sync tick, after
+ * the env is applied; it publishes only on change (a removed PAT clears the
+ * default). Returns true while the broker holds the PAT; the caller then gives
+ * model sessions the placeholder (setChildEnvPatHidden) unless the agent is
+ * known to have no brokered gh or git route (patHiddenFor).
  */
 export function createPatBrokerPublisher(
   opts: PatBrokerPublisherOptions,
@@ -156,8 +172,8 @@ export function createPatBrokerPublisher(
       published = undefined;
       return false;
     }
-    const pat = opts.env.GH_TOKEN || undefined;
-    if (pat !== published) {
+    const pat = (opts.getPat ? opts.getPat() : opts.env.GH_TOKEN) || undefined;
+    if (patChanged(pat, published)) {
       opts.sink.publish(
         pat === undefined ? { clearDefault: true } : { defaultToken: pat },
       );
@@ -165,6 +181,21 @@ export function createPatBrokerPublisher(
     }
     return pat !== undefined;
   };
+}
+
+/**
+ * Whether model sessions get the placeholder instead of the PAT
+ * (setChildEnvPatHidden), given the broker holds it: always, unless the
+ * agent is known to have no brokered gh or git route. An unknown route state
+ * (no answer yet, or the broker or admin unreachable) hides it too, so gh and
+ * git fail in sessions during a broker outage rather than the PAT reaching
+ * them.
+ */
+export function patHiddenFor(
+  patPublished: boolean,
+  routes: GitHubRouteState,
+): boolean {
+  return patPublished && routes !== "unrouted";
 }
 
 export interface PatHiddenInput {
@@ -176,19 +207,28 @@ export interface PatHiddenInput {
   ghRouted: boolean;
   /** git's broker rewrite is in place (applyGitBrokerRewrite). */
   gitRouted: boolean;
+  /**
+   * The agent has an enabled git route (served or not). When absent,
+   * `gitRouted` stands in for it.
+   */
+  gitRouteEnabled?: boolean;
 }
 
 /**
- * Whether model sessions get the placeholder instead of the PAT
- * (setChildEnvPatHidden). Only while the broker serves what the session
- * needs: gh through the socket when the agent has a gh route, otherwise git
- * through the rewrite (direct gh then fails by design until the gh group is
- * on). A gh route the broker is not serving yet (broker down, socket not
- * ready) keeps the real PAT, so gh never calls GitHub with the placeholder.
+ * Whether model sessions get the placeholder instead of the PAT for one known
+ * route answer: while the broker holds the PAT and the agent has an enabled gh
+ * or git route, whether or not the broker serves it yet. A route the broker
+ * does not serve (broker down, socket not ready) keeps the PAT hidden: gh or
+ * git then fail in sessions until it serves, but never see the PAT.
  */
 export function shouldHidePat(input: PatHiddenInput): boolean {
-  if (!input.patPublished) return false;
-  return input.ghRouteEnabled ? input.ghRouted : input.gitRouted;
+  return patHiddenFor(input.patPublished, routeStateOf(input));
+}
+
+function routeStateOf(input: PatHiddenInput): GitHubRouteState {
+  const routed =
+    input.ghRouteEnabled || (input.gitRouteEnabled ?? input.gitRouted);
+  return routed ? "routed" : "unrouted";
 }
 
 /** The broker's served routes for one sync tick (see syncBrokerPatHiding). */
@@ -218,13 +258,19 @@ export interface BrokerPatHidingOptions {
   setPatHidden: (hidden: boolean) => void;
   /** Logs a failed sync; it is retried next tick. */
   onError: (err: unknown) => void;
+  /**
+   * Receives the route state of each known answer (GitHubPatHolder
+   * .setRouteState), so the caller keeps the last known state across ticks.
+   */
+  setRouteState?: (state: GitHubRouteState) => void;
 }
 
 /**
  * One credential-broker sync tick: refresh the broker, route gh then git
- * through it, and hide the PAT from sessions only once shouldHidePat confirms
- * the broker serves their routes. Never throws: any failure gives sessions
- * the real PAT back until a later sync confirms the broker serves again.
+ * through it, and decide PAT hiding from the answer (shouldHidePat). Never
+ * throws. An unknown answer or a failed sync changes nothing: the PAT stays
+ * hidden if it was, so a broker error never hands sessions the real PAT; a
+ * later served tick decides again.
  */
 export async function syncBrokerPatHiding(
   opts: BrokerPatHidingOptions,
@@ -234,17 +280,17 @@ export async function syncBrokerPatHiding(
     if (plan === null) return;
     const ghRouted = opts.applyGhRouting(plan.ghRouteName);
     const gitRouted = opts.applyGitRouting(plan.gitRouteName);
-    opts.setPatHidden(
-      shouldHidePat({
-        patPublished: opts.isPatPublished(),
-        ghRouteEnabled: plan.ghRouteEnabled,
-        ghRouted,
-        gitRouted,
-      }),
-    );
+    const input: PatHiddenInput = {
+      patPublished: opts.isPatPublished(),
+      ghRouteEnabled: plan.ghRouteEnabled,
+      ghRouted,
+      gitRouted,
+      gitRouteEnabled: plan.gitRouteName !== null,
+    };
+    opts.setRouteState?.(routeStateOf(input));
+    opts.setPatHidden(shouldHidePat(input));
   } catch (err) {
-    // Sessions keep the real PAT until a sync confirms the broker serves.
-    opts.setPatHidden(false);
+    // The current hiding is kept: sessions never get the PAT back on error.
     opts.onError(err);
   }
 }

@@ -31,6 +31,10 @@ import type {
   AgentGitHubAppService,
   AgentGitHubAppView,
 } from "./agent-github-apps.ts";
+import {
+  type AgentRuntimeCredentialService,
+  mirrorEnvWriteToRuntimeCredentials,
+} from "./agent-runtime-credentials.ts";
 import type { AgentService } from "./agents.ts";
 import { fetchAuthenticatedApp } from "./github-app-api.ts";
 import { buildAgentAppManifest } from "./github-app-provisioning-client.ts";
@@ -143,6 +147,15 @@ interface GithubProvisioningServiceDeps {
   agentService: Pick<AgentService, "getDetail">;
   agentEnvService: Pick<AgentEnvService, "patch">;
   /**
+   * The runtime credential record. Optional: when present a stored PAT is
+   * mirrored into it, so a record copy written earlier never shadows the new
+   * bundle value (the runtime reads the record first).
+   */
+  agentRuntimeCredentialService?: Pick<
+    AgentRuntimeCredentialService,
+    "set" | "delete"
+  >;
+  /**
    * The AgentGitHubApp table: App credentials are written here, and the
    * stored installation id / slug are read from it.
    */
@@ -238,6 +251,11 @@ export class GithubProvisioningService {
       agentId,
       { GH_TOKEN: ghPat },
       this.deps.secretEnvVars,
+    );
+    await mirrorEnvWriteToRuntimeCredentials(
+      this.deps.agentRuntimeCredentialService,
+      agentId,
+      { set: { GH_TOKEN: ghPat } },
     );
 
     return { ok: true, agentId };

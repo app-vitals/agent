@@ -23,6 +23,7 @@ import { join } from "node:path";
 import {
   setChildEnvBrokerRouting,
   setChildEnvPatHidden,
+  setRuntimeGhPat,
 } from "@app-vitals/agent-lib/child-env";
 import { initSentry } from "@app-vitals/agent-lib/sentry";
 import * as Sentry from "@sentry/bun";
@@ -71,7 +72,7 @@ import {
 } from "./credential-broker-git.ts";
 import {
   hasEnabledCredentialRoutes,
-  listEnabledCredentialRoutes,
+  listEnabledCredentialRoutesOrNull,
   refreshChildEnvRouting,
 } from "./credential-broker-routes.ts";
 import {
@@ -94,10 +95,12 @@ import {
 } from "./dispatching-runner.ts";
 import { markdownToSlack } from "./format.ts";
 import { applyGhRouting } from "./gh-routing.ts";
+import { GitHubPatHolder } from "./github-pat.ts";
 import {
   type AppTokenSink,
   buildGitHubAuthDeps,
   createPatBrokerPublisher,
+  patHiddenFor,
   syncBrokerPatHiding,
 } from "./github-auth-deps.ts";
 import {
@@ -327,6 +330,12 @@ export async function startAgent(
         })
       : new NoopChatTokenReporter();
 
+  // The agent's GitHub PAT: the runtime credential record first, else the
+  // env's GH_TOKEN (github-pat.ts). A record PAT stays out of process.env;
+  // the runtime's own gh calls read it from here.
+  const githubPat = new GitHubPatHolder();
+  setRuntimeGhPat(() => githubPat.pat());
+
   const githubInstallationsReporter =
     config.shipwright.apiUrl &&
     config.shipwright.apiKey &&
@@ -344,6 +353,7 @@ export async function startAgent(
             tokenFor: createRepoAccessTokenFor(
               () => githubInstallationsManagerRef.get(),
               process.env,
+              () => githubPat.pat(),
             ),
           }),
         })
@@ -508,6 +518,7 @@ export async function startAgent(
     sink: appTokenSink,
     env: process.env as Record<string, string | undefined>,
     isAppActive: githubAuthActiveRef.isActive,
+    getPat: () => githubPat.pat(),
   });
   const githubAuthStartDeps = {
     getApps: agentGitHubAppsRef.get,
@@ -617,8 +628,9 @@ export async function startAgent(
     // or admin calls are missing.
     const warnIgnoredBundleCredentials = createIgnoredBundleCredentialWarner();
     const pluginSyncGate = createPluginSyncGate();
-    async function syncConfig() {
-      if (!runtimeClient || !agentId) return;
+    /** One bundle sync; true when the bundle was fetched and applied. */
+    async function syncConfig(): Promise<boolean> {
+      if (!runtimeClient || !agentId) return false;
       try {
         const bundle = await runtimeClient.getAgentConfigBundle(agentId);
         configNotFoundLogged = false;
@@ -629,13 +641,16 @@ export async function startAgent(
         // from the record are laid over the bundle (record first).
         // The voice revert works on the merged env too: a voice key that only
         // the record supplies (bundle copy removed) must not be reverted.
+        // A record GH_TOKEN is held by githubPat, never applied to the env.
         const runtimeCredentials = await runtimeCredentialSource.refresh();
         warnIgnoredBundleCredentials(bundle.env, runtimeCredentials);
         const effectiveEnv = withRuntimeCredentials(
           bundle.env,
           runtimeCredentials,
         );
-        const changed = applyEnvToProcess(effectiveEnv);
+        const changed = githubPat.applyEnv(runtimeCredentials, () =>
+          applyEnvToProcess(effectiveEnv),
+        );
         changed.push(
           ...revertRemovedVoiceEnv(
             bundleVoiceKeys,
@@ -728,30 +743,6 @@ export async function startAgent(
           agentReposRef,
         );
 
-        // RSF-4.1: auto-clone any repo that's newly configured but not yet on
-        // disk — reuses computeMissingClones()'s existing skip-if-exists plan
-        // (the same planner the manual agent-workspace-pull CLI and hitl.ts
-        // already use) against the real repos/ dir. Awaited within this tick
-        // (not backgrounded) per explicit product decision — but the `gh`
-        // child process itself is spawned asynchronously, so the clone never
-        // blocks this process's event loop (and therefore never stalls the
-        // health-probe server sharing it).
-        // syncClonedRepos() itself catches and logs each repo's clone failure
-        // without throwing; this try/catch is defense-in-depth against an
-        // unexpected failure in the plan computation itself (e.g. a bad
-        // exists() call), so one bad tick's repo-clone step can never prevent
-        // the rest of this tick's config sync (or crash the process) — a
-        // repo that fails to clone simply stays missing and is retried next
-        // tick.
-        try {
-          await syncClonedRepos(syncConfigCloneDeps);
-        } catch (err) {
-          console.error(
-            "[config-sync] repo clone sync failed (non-fatal):",
-            err instanceof Error ? err.message : String(err),
-          );
-        }
-
         // Specialty extension: the coding extension syncs the PR-policy refs
         // (review/patch author allowlists, allow-self-review, cleanup-merged-
         // worktrees) here.
@@ -792,13 +783,13 @@ export async function startAgent(
             "[config-sync] no config bundle found — skipping env sync",
           );
           configNotFoundLogged = true;
-          return;
+          return false;
         }
         console.error(
           "[config-sync] failed to fetch config bundle:",
           err instanceof Error ? err.message : String(err),
         );
-        return;
+        return false;
       }
 
       // SLK-1.1: retry Slack startup on every successful tick — a no-op unless
@@ -840,6 +831,7 @@ export async function startAgent(
           err instanceof Error ? err.message : String(err),
         );
       }
+      return true;
     }
 
     mcpProxy = new McpProxySupervisor({
@@ -890,8 +882,9 @@ export async function startAgent(
     // Same contract as syncMcpProxy: independent of the bundle fetch, never
     // throws, and a no-op until the agent has credential routes.
     const gitRewriteState: GitRewriteState = { applied: null };
-    // The publisher's result this tick; the PAT is hidden from sessions only
-    // once the sync below confirms the broker serves their routes.
+    // The publisher's result this tick. While the broker holds the PAT,
+    // sessions get the placeholder unless the agent is known to have no
+    // brokered gh or git route (patHiddenFor).
     let patPublished = false;
     async function syncCredentialBroker() {
       // The broker port read once per tick, after the refresh.
@@ -914,10 +907,17 @@ export async function startAgent(
           }
           // Re-asserted every sync; with no running broker git is left direct.
           port = broker.port;
+          // Fetched also while the broker is not running: a failed lookup is
+          // an unknown answer (null), never "no routes", so it cannot hand
+          // sessions the PAT.
           const enabled =
-            port === null
-              ? []
-              : await listEnabledCredentialRoutes(brokerOptions);
+            await listEnabledCredentialRoutesOrNull(brokerOptions);
+          if (enabled === null) {
+            console.warn(
+              "[credential-broker] route list fetch failed; keeping current gh/git routing",
+            );
+            return null;
+          }
           const routeOf = (kind: string) =>
             enabled.find((r) => r.kind === kind);
           return {
@@ -951,6 +951,7 @@ export async function startAgent(
         },
         isPatPublished: () => patPublished,
         setPatHidden: setChildEnvPatHidden,
+        setRouteState: (state) => githubPat.setRouteState(state),
         onError: (err) =>
           console.error(
             "[credential-broker] start/refresh failed (non-fatal, retried next sync):",
@@ -960,15 +961,45 @@ export async function startAgent(
     }
 
     async function syncConfigAndProxy() {
-      await syncConfig();
-      // After the env sync (the PAT is read from it), before the broker
-      // refresh reports which routes it holds a credential for. A PAT the
-      // broker no longer holds is unhidden at once; hiding waits for
-      // syncCredentialBroker to confirm the routes are served.
+      const synced = await syncConfig();
+      // After the env sync (the PAT is read from it and the record), before
+      // the broker refresh reports which routes it holds a credential for.
+      // A PAT the broker no longer holds is unhidden at once; a newly held
+      // one is hidden at once unless the agent is known to have no brokered
+      // gh or git route.
       patPublished = publishPatToBroker();
-      if (!patPublished) setChildEnvPatHidden(false);
+      setChildEnvPatHidden(patHiddenFor(patPublished, githubPat.routeState()));
       await syncMcpProxy();
       await syncCredentialBroker();
+      // Only now, with the PAT published and gh/git routing in place, so the
+      // first tick never clones before routing is ready.
+      if (synced) await syncRepoClones();
+    }
+
+    async function syncRepoClones() {
+      // RSF-4.1: auto-clone any repo that's newly configured but not yet on
+      // disk — reuses computeMissingClones()'s existing skip-if-exists plan
+      // (the same planner the manual agent-workspace-pull CLI and hitl.ts
+      // already use) against the real repos/ dir. Awaited within this tick
+      // (not backgrounded) per explicit product decision — but the `gh`
+      // child process itself is spawned asynchronously, so the clone never
+      // blocks this process's event loop (and therefore never stalls the
+      // health-probe server sharing it).
+      // syncClonedRepos() itself catches and logs each repo's clone failure
+      // without throwing; this try/catch is defense-in-depth against an
+      // unexpected failure in the plan computation itself (e.g. a bad
+      // exists() call), so one bad tick's repo-clone step can never prevent
+      // the rest of this tick's config sync (or crash the process) — a
+      // repo that fails to clone simply stays missing and is retried next
+      // tick.
+      try {
+        await syncClonedRepos(syncConfigCloneDeps);
+      } catch (err) {
+        console.error(
+          "[config-sync] repo clone sync failed (non-fatal):",
+          err instanceof Error ? err.message : String(err),
+        );
+      }
     }
 
     // Await first sync so ANTHROPIC_API_KEY is set before Slack starts (and

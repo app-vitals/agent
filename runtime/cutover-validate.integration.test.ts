@@ -132,6 +132,19 @@ describe("validateCutover", () => {
     expect(results.every((r) => r.passed)).toBe(true);
   });
 
+  it("counts a GH_TOKEN in the runtime credential record as PAT auth", async () => {
+    const { GH_TOKEN: _g, ...env } = makePatEnv();
+    const client = new RecordedAgentConfigClient(makeConfig(env), [
+      makeCron("cron-1"),
+    ]);
+    const without = await validateCutover(client, AGENT_ID);
+    expect(without.find((r) => r.name === "github_auth")?.passed).toBe(false);
+    const withRecord = await validateCutover(client, AGENT_ID, {
+      runtimeCredentialNames: ["GH_TOKEN"],
+    });
+    expect(withRecord.find((r) => r.name === "github_auth")?.passed).toBe(true);
+  });
+
   it("does NOT fail when SLACK_BOT_TOKEN is missing — a chat-only agent is a supported configuration", async () => {
     const { SLACK_BOT_TOKEN: _s, ...env } = makeAppAuthEnv();
     const client = new RecordedAgentConfigClient(makeConfig(env, [makeApp()]), [

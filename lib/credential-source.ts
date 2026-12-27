@@ -15,7 +15,9 @@
  * Credentials that live only in the runtime credential record. The runtime and
  * admin ignore a bundle value under any of these names (the bundle fallback is
  * gone); a leftover bundle copy is stripped from a child env by the denylist
- * (child-env.ts). Admin's `RUNTIME_CREDENTIAL_NAMES` lists the same names.
+ * (child-env.ts). Admin's `RUNTIME_CREDENTIAL_NAMES` lists the same names
+ * plus the GitHub PAT (GH_TOKEN), which the runtime reads from the record
+ * first and keeps the bundle copy of as the fallback.
  */
 export const RECORD_ONLY_CREDENTIAL_NAMES: readonly string[] = [
   "SLACK_BOT_TOKEN",
