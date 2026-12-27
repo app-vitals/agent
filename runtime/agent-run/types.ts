@@ -43,7 +43,7 @@ export interface TokenUsage {
  * Per-model token usage entry, as emitted by the Claude CLI's `modelUsage`
  * map (camelCase) — distinct from the snake_case top-level `usage` shape.
  */
-interface ModelUsageEntry {
+export interface ModelUsageEntry {
   inputTokens: number;
   outputTokens: number;
   cacheReadInputTokens: number;
@@ -187,7 +187,7 @@ export class RunAbortedError extends Error {
 }
 
 /** Which timer fired: idle-reset (no stdout activity) or the hard ceiling. */
-type ClaudeTimeoutReason = "idle" | "ceiling";
+export type ClaudeTimeoutReason = "idle" | "ceiling";
 /** Neutral name for {@link ClaudeTimeoutReason}; the declared name stays the Claude one so the exported-surface gate sees no rename. */
 export type RunTimeoutReason = ClaudeTimeoutReason;
 
