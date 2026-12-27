@@ -49,6 +49,14 @@ describe("SECURITY.md", () => {
     }
   });
 
+  it("keeps persisting injected instructions through cron jobs in scope", () => {
+    const entry =
+      section("Not vulnerabilities")
+        .split("\n")
+        .find((line) => line.includes("cron jobs")) ?? "";
+    expect(entry).toContain("persist injected instructions is in scope");
+  });
+
   it("has only resolvable relative links", () => {
     const missing = [...POLICY.matchAll(/\]\(([^)\s]+)\)/g)]
       .map((m) => m[1] ?? "")

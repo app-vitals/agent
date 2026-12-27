@@ -61,5 +61,5 @@ These are documented design decisions. Each covers only what it says; anything b
 - The default unscoped `Bash`, `WebSearch` and `WebFetch` [tool rules](docs/admin-console-glossary.md#tools-pattern), Codex running unsandboxed, and no application-level [egress allow-list](docs/credential-broker.md#isolation-model-and-its-limits).
 - The exec-to-lockdown window in which a [stdio MCP backend](docs/mcp-proxy.md#isolation-model) is readable by same-user processes.
 - The broker token being unprotected from same-user processes on non-Linux hosts.
-- A `tools` token managing its own agent's cron jobs within the [documented limits](docs/admin-service.md#tools-kind-token-policy).
+- A `tools` token managing its own agent's cron jobs within the [documented limits](docs/admin-service.md#tools-kind-token-policy). Using that access to persist injected instructions is in scope.
 - A `chat`-scoped key acting as any person it names on the [chat API](docs/agent-api.md#chat-api). It is a trusted-service credential.
