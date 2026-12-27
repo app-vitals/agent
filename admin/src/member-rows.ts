@@ -22,3 +22,23 @@ export async function deleteMemberRows(
   ]);
   return results.reduce((n, r) => n + r.count, 0);
 }
+
+/**
+ * Deletes the agent's AgentMember rows held by anyone who is not a member of
+ * `accountId`; returns the rows deleted. Run it in the transaction that moves
+ * the agent to that account.
+ */
+export async function deleteAgentMembersOutsideAccount(
+  client: PrismaTransactionClient,
+  agentId: string,
+  accountId: string,
+): Promise<number> {
+  const insiders = await client.accountMember.findMany({
+    where: { accountId },
+    select: { id: true },
+  });
+  const { count } = await client.agentMember.deleteMany({
+    where: { agentId, memberId: { notIn: insiders.map((m) => m.id) } },
+  });
+  return count;
+}
