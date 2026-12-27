@@ -120,7 +120,7 @@ workspace.
 ### Dev Tools
 
 Your tools come from the agent image; check with `command -v`. If a repo pins a version or a tool is missing, install it with mise, which is kept between restarts. If you need it every time, ask for it to be added to the image. Database and cache URLs are set only when those services are configured.
-
+{% include scratch-cleanup %}
 ### Cron Jobs
 
 Cron jobs are managed via the accounts API and scheduled locally on startup.

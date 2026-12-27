@@ -124,6 +124,8 @@ workspace.
 
 Your tools come from the agent image; check with `command -v`. If a repo pins a version or a tool is missing, install it with mise, which is kept between restarts. If you need it every time, ask for it to be added to the image. Database and cache URLs are set only when those services are configured.
 
+Shell variables do not survive between Bash calls, so don't save a `mktemp -d` path to a file and clean up later with `rm -rf $(cat file)`. The harness refuses any rm whose target is a command substitution and rejects the whole Bash call, including any task-store or recorder call in it. Use a literal, run-specific scratch path (for example `/tmp/<task-id>-tools`), and remove it with that literal path in its own Bash call.
+
 ### Cron Jobs
 
 Cron jobs are managed via the accounts API and scheduled locally on startup.
