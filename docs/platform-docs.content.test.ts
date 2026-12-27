@@ -21,6 +21,7 @@
 import { describe, expect, it } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { CONFIG_DOC_FILES } from "../scripts/check-config-docs.ts";
 
 const DOCS_DIR = import.meta.dir;
 const REPO_ROOT = join(DOCS_DIR, "..");
@@ -47,13 +48,6 @@ const CONFIG_SECTIONS: Record<string, string> = {
     "configuration-agent-integrations.md#stored-slack-app-configuration-token",
   "Dev-only": "configuration-agent-platform.md#dev-only",
 };
-
-const CONFIG_TOPIC_DOCS = [
-  "configuration-agent-core.md",
-  "configuration-agent-integrations.md",
-  "configuration-agent-platform.md",
-  "configuration-agent-services.md",
-];
 
 function readDoc(name: string): string {
   return readFileSync(join(DOCS_DIR, name), "utf-8");
@@ -165,8 +159,7 @@ describe("docs/agent-key-files.md", () => {
 });
 
 describe("docs/configuration-agent*.md", () => {
-  const allDocs = [CONFIG_INDEX, ...CONFIG_TOPIC_DOCS];
-  const union = () => allDocs.map(readDoc).join("\n");
+  const union = () => CONFIG_DOC_FILES.map(readDoc).join("\n");
 
   it("has config rows", () => {
     expect(firstColumnCells(union()).length).toBeGreaterThan(50);
@@ -184,7 +177,7 @@ describe("docs/configuration-agent*.md", () => {
     expect(leaked).toEqual([]);
   });
 
-  for (const doc of allDocs) {
+  for (const doc of CONFIG_DOC_FILES) {
     it(`${doc} is under 200 lines`, () => {
       expect(readDoc(doc).trimEnd().split("\n").length).toBeLessThan(200);
     });
