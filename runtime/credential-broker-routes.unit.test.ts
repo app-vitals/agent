@@ -274,12 +274,32 @@ describe("listEnabledCredentialRoutesOrNull", () => {
     ).toEqual([{ name: "g", kind: "gh" }]);
   });
 
-  it("is empty when the admin has no routes (404) or none configured (503)", async () => {
-    for (const status of [404, 503]) {
-      const f = fakeFetch(() => new Response("", { status }));
+  it("is empty when the admin has no routes (404) or says none are configured (503)", async () => {
+    for (const respond of [
+      () => new Response("", { status: 404 }),
+      () =>
+        Response.json(
+          { error: "Credential routes are not configured" },
+          { status: 503 },
+        ),
+    ]) {
+      const f = fakeFetch(respond);
       expect(
         await listEnabledCredentialRoutesOrNull({ ...base, fetch: f.fn }),
       ).toEqual([]);
+    }
+  });
+
+  it("is null on a 503 that is not the admin's not-configured answer", async () => {
+    for (const respond of [
+      () => new Response("", { status: 503 }),
+      () => new Response("<html>unavailable</html>", { status: 503 }),
+      () => Response.json({ error: "Service Unavailable" }, { status: 503 }),
+    ]) {
+      const f = fakeFetch(respond);
+      expect(
+        await listEnabledCredentialRoutesOrNull({ ...base, fetch: f.fn }),
+      ).toBeNull();
     }
   });
 

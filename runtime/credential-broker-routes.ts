@@ -20,6 +20,7 @@
 import type { components } from "@app-vitals/agent-lib/admin-types";
 import type { ChildEnvBrokerRouting } from "@app-vitals/agent-lib/child-env";
 import {
+  CREDENTIAL_ROUTES_NOT_CONFIGURED_MESSAGE,
   credentialSourceTokenVar,
   PLATFORM_SOURCE_PREFIX,
   platformCredentialSource,
@@ -280,6 +281,14 @@ interface MaskedEnabledRoute extends EnabledCredentialRoute {
   credentialSource: string;
 }
 
+/** Whether a 503 is the admin's own "routes not configured" answer. */
+async function isRoutesNotConfigured(response: Response): Promise<boolean> {
+  const body = (await response.json().catch(() => null)) as {
+    error?: unknown;
+  } | null;
+  return body?.error === CREDENTIAL_ROUTES_NOT_CONFIGURED_MESSAGE;
+}
+
 /**
  * The agent's enabled routes (any kind) from the masked
  * `GET /agents/{id}/credential-routes`: empty on 404 (older admin), null on
@@ -300,12 +309,12 @@ async function fetchEnabledCredentialRoutes(
         },
       },
     );
-    if (
-      response.status === 404 ||
-      (notConfiguredIsEmpty && response.status === 503)
-    ) {
+    if (response.status === 404) {
       await response.body?.cancel().catch(() => {});
       return [];
+    }
+    if (notConfiguredIsEmpty && response.status === 503) {
+      return (await isRoutesNotConfigured(response)) ? [] : null;
     }
     if (!response.ok) {
       await response.body?.cancel().catch(() => {});
@@ -351,9 +360,10 @@ export async function listEnabledCredentialRoutes(
 }
 
 /**
- * The agent's enabled routes (any kind): empty on 404 (older admin) or 503
- * (routes not configured), null on any other error, so a caller can tell an
- * agent known to have no route from a failed lookup.
+ * The agent's enabled routes (any kind): empty on 404 (older admin) or the
+ * admin's "routes not configured" 503, null on any other error (any other 503
+ * included), so a caller can tell an agent known to have no route from a
+ * failed lookup.
  */
 export async function listEnabledCredentialRoutesOrNull(
   options: HasEnabledCredentialRoutesOptions,

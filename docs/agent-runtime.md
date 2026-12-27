@@ -231,7 +231,9 @@ import a specialty module; only `index.ts` wires one in.
   also when the runtime's env holds no `GH_TOKEN`, unless the agent is known
   to have no gh or git route. The route state starts unknown and only a
   successful route lookup changes it (`listEnabledCredentialRoutesOrNull()`:
-  a failed lookup is unknown, never "no routes"); an unknown state, a broker
+  a failed lookup is unknown, never "no routes". "No routes" is a successful
+  empty list, a 404 or the admin's own "Credential routes are not configured"
+  503; any other 503 is a failed lookup); an unknown state, a broker
   error or a route the broker does not serve yet keeps the PAT hidden, so
   sessions' `gh` and git fail during a broker outage instead of seeing the
   PAT. The runtime's own `gh` calls (`buildRuntimeGhEnv()`: repo clone, gh

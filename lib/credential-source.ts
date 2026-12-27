@@ -136,3 +136,11 @@ export function credentialSourceTokenVar(source: string): string | null {
   }
   return null;
 }
+
+/**
+ * The error message of the admin API's 503 on the credential-route routes when
+ * it serves none. The runtime tells that answer apart from a 503 sent by
+ * something in front of an unavailable admin.
+ */
+export const CREDENTIAL_ROUTES_NOT_CONFIGURED_MESSAGE: string =
+  "Credential routes are not configured";

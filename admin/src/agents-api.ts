@@ -22,6 +22,7 @@
  * Cookie name: admin_session.
  */
 
+import { CREDENTIAL_ROUTES_NOT_CONFIGURED_MESSAGE } from "@app-vitals/agent-lib/credential-source";
 import {
   isPoolTimeoutError,
   type PoolLike,
@@ -4747,7 +4748,7 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
 
   const credentialRouteService = () => {
     if (!deps.agentCredentialRouteService) {
-      throw new ApiError(503, "Credential routes are not configured");
+      throw new ApiError(503, CREDENTIAL_ROUTES_NOT_CONFIGURED_MESSAGE);
     }
     return deps.agentCredentialRouteService;
   };
