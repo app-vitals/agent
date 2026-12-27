@@ -80,7 +80,9 @@ Each config sync applies the whole bundle env (with the runtime credential
 record laid over it) through `createBundleEnvSync` (`runtime/bundle-env.ts`). A
 var that the bundle or record stops supplying is restored to the value it had
 before they first set it, or deleted when it had none, so no restart is needed.
-A var they never supplied is left alone.
+A var they never supplied is left alone. A record value is removed only when a
+successful record response omits it; a 404 or 503 from the record endpoint
+keeps it.
 
 The entrypoint applies the bundle before the server starts, so it passes the
 applied names and replaced values in `SHIPWRIGHT_BUNDLE_ENV_HANDOFF`; the server
@@ -183,8 +185,9 @@ also fetches the runtime-only credential record
 (`GET /agents/{id}/runtime-credentials/resolved`, runtime key,
 `runtime-credentials.ts`) and lays its non-empty values over the env bundle
 before applying it to `process.env`: the record wins, the bundle is the
-fallback. A failed fetch keeps the last good values; a 404 or 503 (an admin
-without the record) means no record. The Groq and ElevenLabs API keys
+fallback. Only a 200 replaces the record values: a failed fetch, a 404 or a
+503 (an admin without the record, or a proxy error) keeps the last good ones,
+which are empty before the first good fetch. The Groq and ElevenLabs API keys
 resolve the same way, so voice uses the record when present and the bundle
 otherwise.
 

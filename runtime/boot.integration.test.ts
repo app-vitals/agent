@@ -138,6 +138,7 @@ const WATCHED_VARS = [
   "BOOT_TEST_REMOVED_VAR",
   "BOOT_TEST_SHADOWED_VAR",
   "GH_TOKEN",
+  "CARGO_HOME",
   BUNDLE_ENV_HANDOFF_VAR,
 ];
 
@@ -701,6 +702,92 @@ describe("startAgent — startup sequencing (admin wired)", () => {
   );
 
   it(
+    "config sync keeps a record value when the record endpoint answers 404 or 503",
+    async () => {
+      // Tick 1: the record supplies GROQ_API_KEY. Later ticks: the bundle
+      // fetch succeeds but the record endpoint answers 503, then 404. The
+      // value stays until a 200 omits it.
+      let credentialCalls = 0;
+      const admin = startFakeAdmin({
+        [`GET /agents/${AGENT_ID}/runtime-credentials/resolved`]: () => {
+          credentialCalls++;
+          if (credentialCalls === 1) {
+            return Response.json({
+              credentials: { GROQ_API_KEY: "gsk-record" },
+            });
+          }
+          return Response.json(
+            { error: "unavailable" },
+            { status: credentialCalls === 2 ? 503 : 404 },
+          );
+        },
+      });
+      const b = bootAgent(adminEnv(admin), { syncIntervalMs: 200 });
+      const logPath = join(tmpRoot, "voice-env.log");
+      const ticks = () =>
+        existsSync(logPath)
+          ? readFileSync(logPath, "utf8").split("\n").filter(Boolean)
+          : [];
+      try {
+        await b.waitFor("[agent] config sync started");
+        const deadline = Date.now() + 15_000;
+        while (ticks().length < 3 && Date.now() < deadline) {
+          await Bun.sleep(50);
+        }
+        const seen = ticks();
+        expect(credentialCalls).toBeGreaterThanOrEqual(3);
+        expect(seen.length).toBeGreaterThanOrEqual(3);
+        expect(seen.every((l) => l === "GROQ_API_KEY=gsk-record")).toBe(true);
+        expect(b.output()).not.toContain("[config-sync] updated: GROQ_API_KEY");
+      } finally {
+        b.proc.kill("SIGKILL");
+        await b.exited;
+        admin.stop();
+      }
+    },
+    BOOT_TIMEOUT_MS,
+  );
+
+  it(
+    "config sync puts a tool cache default back once the bundle drops its override",
+    async () => {
+      // The entrypoint applied CARGO_HOME from the bundle, so the server's
+      // tool-cache startup keeps it (respectPreset) and the handoff names it
+      // with no deployment value. Removing it deletes the var; the removal
+      // hook must then pin the default under AGENT_HOME again.
+      const applied = { CARGO_HOME: join(tmpRoot, "custom-cargo") };
+      let configCalls = 0;
+      const admin = startFakeAdmin({
+        [`GET /agents/${AGENT_ID}/config`]: () => {
+          configCalls++;
+          return Response.json(
+            configCalls === 1
+              ? { ...BUNDLE, env: { ...BUNDLE.env, ...applied } }
+              : BUNDLE,
+          );
+        },
+      });
+      const b = bootAgent(
+        { ...adminEnv(admin), ...entrypointEnv({}, applied) },
+        { syncIntervalMs: 200 },
+      );
+      try {
+        const [first, ...rest] = await watchedTicks(3);
+        expect(first?.CARGO_HOME).toBe(applied.CARGO_HOME);
+        expect(rest.length).toBeGreaterThanOrEqual(2);
+        for (const tick of rest) {
+          expect(tick.CARGO_HOME).toBe(join(tmpRoot, "agent-home", "cargo"));
+        }
+      } finally {
+        b.proc.kill("SIGKILL");
+        await b.exited;
+        admin.stop();
+      }
+    },
+    BOOT_TIMEOUT_MS,
+  );
+
+  it(
     "config sync removes a var applied at boot once the bundle omits it",
     async () => {
       const applied = {
@@ -729,6 +816,7 @@ describe("startAgent — startup sequencing (admin wired)", () => {
           BOOT_TEST_REMOVED_VAR: applied.BOOT_TEST_REMOVED_VAR,
           GH_TOKEN: applied.GH_TOKEN,
           BOOT_TEST_SHADOWED_VAR: null,
+          CARGO_HOME: join(tmpRoot, "agent-home", "cargo"),
           [BUNDLE_ENV_HANDOFF_VAR]: null,
           liveModel: applied.ANTHROPIC_MODEL,
         });

@@ -627,7 +627,9 @@ export async function startAgent(
         // federation the Anthropic credential keys never reach process.env,
         // even if a stale admin still serves them. Runtime-only credentials
         // from the record are laid over the bundle (record first), and vars
-        // the merged env stops supplying are restored or deleted.
+        // the merged env stops supplying are restored or deleted. A 404/503
+        // from the record endpoint keeps the last good record values, so only
+        // a successful record response can remove one.
         const runtimeCredentials = await runtimeCredentialSource.refresh();
         warnIgnoredBundleCredentials(bundle.env, runtimeCredentials);
         const effectiveEnv = withRuntimeCredentials(
