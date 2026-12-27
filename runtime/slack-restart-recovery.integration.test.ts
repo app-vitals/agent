@@ -548,6 +548,27 @@ describe("nudging interrupted threads at startup", () => {
     );
   });
 
+  test("nudges a mention inside an existing thread back to that thread", async () => {
+    const first = fakeRunner(hang);
+    void startProcess(first.run).mention("2.5", "<@UBOT> hi", "2.0");
+    await until(() => first.calls.length === 1);
+    const runner = fakeRunner(() => "Hi.");
+    const app = startProcess(runner.run);
+
+    await app.nudge();
+
+    expect(runner.calls).toHaveLength(1);
+    expect(runner.calls[0]?.sessionKey).toBe("C1:2.0");
+    expect(runner.calls[0]?.env).toEqual({
+      SLACK_CHANNEL_ID: "C1",
+      SLACK_THREAD_TS: "2.0",
+    });
+    expect(app.client.chat.postMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ channel: "C1", thread_ts: "2.0", text: "Hi." }),
+    );
+    expect(records()).toEqual([]);
+  });
+
   test("posts nothing at all for a [silent] reply, in a DM too", async () => {
     await interrupt(["1.1", "water the plants"]);
     const app = startProcess(fakeRunner(() => "[silent]").run);
