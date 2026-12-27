@@ -141,10 +141,10 @@ export function scopeCanAdministerAgent(
 /**
  * "May configure this agent": everyone who may administer it, plus members
  * of the agent itself (the caller's scope lists the agent, i.e. they hold an
- * AgentMember row, and their AccountMember role is `member`). Fails closed
- * when the role is unknown, the caller has no account, the agent id is
- * unknown, or the agent has no account. A member of another agent, or an
- * owner of another account, is refused.
+ * AgentMember row, their AccountMember role is `member`, and their account is
+ * the agent's). Fails closed when the role is unknown, the caller has no
+ * account, the agent id is unknown, or the agent has no account. A member of
+ * another agent or account, or an owner of another account, is refused.
  */
 export function scopeCanConfigureAgent(
   scope: CallerScope,
@@ -155,9 +155,9 @@ export function scopeCanConfigureAgent(
   if (scope.kind === "all") return false;
   return (
     scope.role === "member" &&
-    scope.accountId !== null &&
     !!agentId &&
     !!agentAccountId &&
+    scope.accountId === agentAccountId &&
     scope.agentIds.includes(agentId)
   );
 }

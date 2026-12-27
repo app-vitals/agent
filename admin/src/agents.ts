@@ -59,6 +59,7 @@ import {
   type MemberCreator,
 } from "./ensure-account-member.ts";
 import { UnprocessableEntityError } from "./errors.ts";
+import { deleteAgentMembersOutsideAccount } from "./member-rows.ts";
 import type { PrismaTransactionClient } from "./prisma-tx.ts";
 import { normalizeStoredServices } from "./service-manifests.ts";
 import type { SpecialtyDefaultsResolver } from "./specialty-defaults.ts";
@@ -707,72 +708,107 @@ export class AgentService {
   }
 
   /**
+   * Runs an Agent row write. When it moves the agent to a different account,
+   * AgentMember rows of people outside the new account are removed in the same
+   * transaction (the caller's, when `client` is one).
+   */
+  private async withAccountMove<T>(
+    id: string,
+    accountId: string | undefined,
+    client: PrismaTransactionClient,
+    write: (client: PrismaTransactionClient) => Promise<T>,
+  ): Promise<T> {
+    if (accountId === undefined) return write(client);
+    const move = async (tx: PrismaTransactionClient): Promise<T> => {
+      const before = await tx.agent.findUnique({
+        where: { id },
+        select: { accountId: true },
+      });
+      const result = await write(tx);
+      if (before && before.accountId !== accountId) {
+        await deleteAgentMembersOutsideAccount(tx, id, accountId);
+      }
+      return result;
+    };
+    return client === this.prisma
+      ? this.prisma.$transaction(move)
+      : move(client);
+  }
+
+  /**
    * Update selfHosted (and optionally repos) for an agent. Returns the full
-   * updated record.
+   * updated record. Changing accountId also removes the old account's members.
    */
   async updateSelfHosted(
     id: string,
     input: UpdateSelfHostedInput,
   ): Promise<AgentDetail> {
     assertPolicyValues(input);
-    const row = await this.prisma.agent.update({
-      where: { id },
-      data: {
-        selfHosted: input.selfHosted,
-        ...(input.specialty !== undefined
-          ? { specialty: input.specialty }
-          : {}),
-        ...(input.accountId !== undefined
-          ? { accountId: input.accountId }
-          : {}),
-        ...(input.podServiceAccountName !== undefined
-          ? { podServiceAccountName: input.podServiceAccountName }
-          : {}),
-        ...(input.imageId !== undefined ? { imageId: input.imageId } : {}),
-        ...(input.repos !== undefined ? { repos: input.repos } : {}),
-        ...(input.reviewAuthorAllowlist !== undefined
-          ? { reviewAuthorAllowlist: input.reviewAuthorAllowlist }
-          : {}),
-        ...(input.patchAuthorAllowlist !== undefined
-          ? { patchAuthorAllowlist: input.patchAuthorAllowlist }
-          : {}),
-        ...(input.restrictSlackToMembers !== undefined
-          ? { restrictSlackToMembers: input.restrictSlackToMembers }
-          : {}),
-        ...(input.slackId !== undefined ? { slackId: input.slackId } : {}),
-        ...(input.trialExpiresAt !== undefined
-          ? { trialExpiresAt: input.trialExpiresAt }
-          : {}),
-        ...(input.githubUsername !== undefined
-          ? { githubUsername: input.githubUsername }
-          : {}),
-        ...(input.autoPostReviews !== undefined
-          ? { autoPostReviews: input.autoPostReviews }
-          : {}),
-        ...(input.allowSelfReview !== undefined
-          ? { allowSelfReview: input.allowSelfReview }
-          : {}),
-        ...(input.minConfidence !== undefined
-          ? { minConfidence: input.minConfidence }
-          : {}),
-        ...(input.maxFindings !== undefined
-          ? { maxFindings: input.maxFindings }
-          : {}),
-        ...(input.cleanupMergedWorktrees !== undefined
-          ? { cleanupMergedWorktrees: input.cleanupMergedWorktrees }
-          : {}),
-        ...(input.cleanupAfterDays !== undefined
-          ? { cleanupAfterDays: input.cleanupAfterDays }
-          : {}),
-        ...(input.reviewOnRequest !== undefined
-          ? { reviewOnRequest: input.reviewOnRequest }
-          : {}),
-        ...(input.reviewRetentionDays !== undefined
-          ? { reviewRetentionDays: input.reviewRetentionDays }
-          : {}),
-      },
-      select: DETAIL_SELECT,
-    });
+    const write = (client: PrismaTransactionClient) =>
+      client.agent.update({
+        where: { id },
+        data: {
+          selfHosted: input.selfHosted,
+          ...(input.specialty !== undefined
+            ? { specialty: input.specialty }
+            : {}),
+          ...(input.accountId !== undefined
+            ? { accountId: input.accountId }
+            : {}),
+          ...(input.podServiceAccountName !== undefined
+            ? { podServiceAccountName: input.podServiceAccountName }
+            : {}),
+          ...(input.imageId !== undefined ? { imageId: input.imageId } : {}),
+          ...(input.repos !== undefined ? { repos: input.repos } : {}),
+          ...(input.reviewAuthorAllowlist !== undefined
+            ? { reviewAuthorAllowlist: input.reviewAuthorAllowlist }
+            : {}),
+          ...(input.patchAuthorAllowlist !== undefined
+            ? { patchAuthorAllowlist: input.patchAuthorAllowlist }
+            : {}),
+          ...(input.restrictSlackToMembers !== undefined
+            ? { restrictSlackToMembers: input.restrictSlackToMembers }
+            : {}),
+          ...(input.slackId !== undefined ? { slackId: input.slackId } : {}),
+          ...(input.trialExpiresAt !== undefined
+            ? { trialExpiresAt: input.trialExpiresAt }
+            : {}),
+          ...(input.githubUsername !== undefined
+            ? { githubUsername: input.githubUsername }
+            : {}),
+          ...(input.autoPostReviews !== undefined
+            ? { autoPostReviews: input.autoPostReviews }
+            : {}),
+          ...(input.allowSelfReview !== undefined
+            ? { allowSelfReview: input.allowSelfReview }
+            : {}),
+          ...(input.minConfidence !== undefined
+            ? { minConfidence: input.minConfidence }
+            : {}),
+          ...(input.maxFindings !== undefined
+            ? { maxFindings: input.maxFindings }
+            : {}),
+          ...(input.cleanupMergedWorktrees !== undefined
+            ? { cleanupMergedWorktrees: input.cleanupMergedWorktrees }
+            : {}),
+          ...(input.cleanupAfterDays !== undefined
+            ? { cleanupAfterDays: input.cleanupAfterDays }
+            : {}),
+          ...(input.reviewOnRequest !== undefined
+            ? { reviewOnRequest: input.reviewOnRequest }
+            : {}),
+          ...(input.reviewRetentionDays !== undefined
+            ? { reviewRetentionDays: input.reviewRetentionDays }
+            : {}),
+        },
+        select: DETAIL_SELECT,
+      });
+    const row = await this.withAccountMove(
+      id,
+      input.accountId,
+      this.prisma,
+      write,
+    );
     const missingRequiredEnv = await this.computeMissingRequiredEnv(
       id,
       row.specialty,
@@ -878,58 +914,60 @@ export class AgentService {
     client: PrismaTransactionClient = this.prisma,
   ): Promise<AgentDetail> {
     assertPolicyValues(input);
-    const row = await client.agent.update({
-      where: { id },
-      data: {
-        ...(input.name !== undefined && { name: input.name }),
-        ...(input.accountId !== undefined && { accountId: input.accountId }),
-        ...(input.repos !== undefined && { repos: input.repos }),
-        ...(input.reviewAuthorAllowlist !== undefined && {
-          reviewAuthorAllowlist: input.reviewAuthorAllowlist,
-        }),
-        ...(input.patchAuthorAllowlist !== undefined && {
-          patchAuthorAllowlist: input.patchAuthorAllowlist,
-        }),
-        ...(input.restrictSlackToMembers !== undefined && {
-          restrictSlackToMembers: input.restrictSlackToMembers,
-        }),
-        ...(input.selfHosted !== undefined && {
-          selfHosted: input.selfHosted,
-        }),
-        ...(input.slackId !== undefined && { slackId: input.slackId }),
-        ...(input.slackTeamId !== undefined && {
-          slackTeamId: input.slackTeamId,
-        }),
-        ...(input.trialExpiryWarnedAt !== undefined && {
-          trialExpiryWarnedAt: input.trialExpiryWarnedAt,
-        }),
-        ...(input.autoPostReviews !== undefined && {
-          autoPostReviews: input.autoPostReviews,
-        }),
-        ...(input.allowSelfReview !== undefined && {
-          allowSelfReview: input.allowSelfReview,
-        }),
-        ...(input.minConfidence !== undefined && {
-          minConfidence: input.minConfidence,
-        }),
-        ...(input.maxFindings !== undefined && {
-          maxFindings: input.maxFindings,
-        }),
-        ...(input.cleanupMergedWorktrees !== undefined && {
-          cleanupMergedWorktrees: input.cleanupMergedWorktrees,
-        }),
-        ...(input.cleanupAfterDays !== undefined && {
-          cleanupAfterDays: input.cleanupAfterDays,
-        }),
-        ...(input.reviewOnRequest !== undefined && {
-          reviewOnRequest: input.reviewOnRequest,
-        }),
-        ...(input.reviewRetentionDays !== undefined && {
-          reviewRetentionDays: input.reviewRetentionDays,
-        }),
-      },
-      select: DETAIL_SELECT,
-    });
+    const write = (db: PrismaTransactionClient) =>
+      db.agent.update({
+        where: { id },
+        data: {
+          ...(input.name !== undefined && { name: input.name }),
+          ...(input.accountId !== undefined && { accountId: input.accountId }),
+          ...(input.repos !== undefined && { repos: input.repos }),
+          ...(input.reviewAuthorAllowlist !== undefined && {
+            reviewAuthorAllowlist: input.reviewAuthorAllowlist,
+          }),
+          ...(input.patchAuthorAllowlist !== undefined && {
+            patchAuthorAllowlist: input.patchAuthorAllowlist,
+          }),
+          ...(input.restrictSlackToMembers !== undefined && {
+            restrictSlackToMembers: input.restrictSlackToMembers,
+          }),
+          ...(input.selfHosted !== undefined && {
+            selfHosted: input.selfHosted,
+          }),
+          ...(input.slackId !== undefined && { slackId: input.slackId }),
+          ...(input.slackTeamId !== undefined && {
+            slackTeamId: input.slackTeamId,
+          }),
+          ...(input.trialExpiryWarnedAt !== undefined && {
+            trialExpiryWarnedAt: input.trialExpiryWarnedAt,
+          }),
+          ...(input.autoPostReviews !== undefined && {
+            autoPostReviews: input.autoPostReviews,
+          }),
+          ...(input.allowSelfReview !== undefined && {
+            allowSelfReview: input.allowSelfReview,
+          }),
+          ...(input.minConfidence !== undefined && {
+            minConfidence: input.minConfidence,
+          }),
+          ...(input.maxFindings !== undefined && {
+            maxFindings: input.maxFindings,
+          }),
+          ...(input.cleanupMergedWorktrees !== undefined && {
+            cleanupMergedWorktrees: input.cleanupMergedWorktrees,
+          }),
+          ...(input.cleanupAfterDays !== undefined && {
+            cleanupAfterDays: input.cleanupAfterDays,
+          }),
+          ...(input.reviewOnRequest !== undefined && {
+            reviewOnRequest: input.reviewOnRequest,
+          }),
+          ...(input.reviewRetentionDays !== undefined && {
+            reviewRetentionDays: input.reviewRetentionDays,
+          }),
+        },
+        select: DETAIL_SELECT,
+      });
+    const row = await this.withAccountMove(id, input.accountId, client, write);
     const missingRequiredEnv = await this.computeMissingRequiredEnv(
       id,
       row.specialty,

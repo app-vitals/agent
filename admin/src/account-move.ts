@@ -524,7 +524,8 @@ async function moveWarnings(
     }
   }
 
-  // Agent access a moved member keeps on agents outside their new account.
+  // Use access a moved member keeps on agents outside their new account
+  // (configuring an agent requires being in its account).
   for (const c of members) {
     if (c.from.accountId === c.to.accountId) continue;
     const grants = await db.agentMember.findMany({
@@ -539,7 +540,7 @@ async function moveWarnings(
     }).length;
     if (outside > 0) {
       warnings.push(
-        `member "${c.email}" keeps access to ${outside} agent(s) outside account "${c.to.accountId}"`,
+        `member "${c.email}" keeps use (not configure) access to ${outside} agent(s) outside account "${c.to.accountId}"`,
       );
     }
   }

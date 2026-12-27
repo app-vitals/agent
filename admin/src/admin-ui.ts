@@ -955,17 +955,25 @@ async function getSessionUser(
 
 // ─── Auth middleware ──────────────────────────────────────────────────────────
 
+/** Placeholder origin used only to check where a relative value resolves. */
+const RETURN_TO_BASE_ORIGIN = "http://return-to.invalid";
+
 /**
  * Accepts a `returnTo` value only when it is a same-origin relative path:
- * must start with a single "/", so protocol-relative (//evil.com), absolute
- * (https://evil.com) and backslash-smuggled (/\\evil.com) values are dropped.
+ * must start with a single "/", hold no backslash or control character (URL
+ * parsers drop some of them before resolving), and resolve to the same origin.
  */
 export function validateReturnTo(
   raw: string | undefined | null,
 ): string | undefined {
-  return raw?.startsWith("/") && !raw.startsWith("//") && !raw.includes("\\")
-    ? raw
-    : undefined;
+  if (!raw?.startsWith("/") || raw.startsWith("//")) return undefined;
+  if (raw.includes("\\") || /\p{Cc}/u.test(raw)) return undefined;
+  try {
+    const resolved = new URL(raw, RETURN_TO_BASE_ORIGIN);
+    return resolved.origin === RETURN_TO_BASE_ORIGIN ? raw : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** True for browser page navigations (as opposed to fetch/XHR calls). */
@@ -5688,6 +5696,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
           agentId,
           serverId,
           new URL(c.req.url).searchParams,
+          { email: c.var.userEmail, isAdmin: c.var.isAdmin },
         );
         if (c.var.userEmail) {
           await mcpServerAuthorizer?.markAuthorized(

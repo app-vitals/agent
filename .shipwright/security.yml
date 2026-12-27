@@ -1,0 +1,93 @@
+# Security contract for this repository. See SECURITY.md for the threat model and
+# the documented non-vulnerabilities.
+version: 1
+
+auth:
+  model: >-
+    Admin API: a bearer key (an operator key from the environment with a scope,
+    or a per-agent token stored hashed) or a session JWT cookie, with per-agent
+    checks. Admin web pages: a session cookie; platform admin status comes from
+    the admin email list, other users pass per-agent or per-account checks.
+    /chat-api: a chat-scoped key only. Chat service: a bearer token stored
+    hashed. Runtime credential broker and MCP proxy: loopback listeners with a
+    Host header check and no caller authentication; the broker's gh socket is
+    protected by file permissions.
+  default_policy: deny
+  public_routes:
+    - path: /health
+      reason: >-
+        Liveness probe of the admin, chat and runtime services. The runtime one
+        also reports connection state, versions and plugin sync status.
+    - path: /health/ready
+      reason: Admin readiness probe
+    - path: /
+      reason: Redirects to the admin login page
+    - path: /admin/login
+      reason: Admin login page
+    - path: /admin/auth/google
+      reason: Starts the Google sign-in flow
+    - path: /admin/auth/callback
+      reason: Completes the Google sign-in flow; checks the state cookie
+    - path: /admin/auth/okta
+      reason: Starts the Okta sign-in flow
+    - path: /admin/auth/okta/callback
+      reason: Completes the Okta sign-in flow; checks the state cookie
+    - path: /admin/logout
+      reason: Only clears the session cookie
+    - path: /admin/manifest.webmanifest
+      reason: Static PWA manifest, fetched without cookies
+    - path: /admin/sw.js
+      reason: PWA service worker, fetched without cookies
+    - path: /admin/offline.html
+      reason: Static PWA offline page
+    - path: /admin/icons/:filename
+      reason: Static PWA icons, limited to a fixed list of file names
+    - path: /admin/dev-login
+      reason: >-
+        Local development sign-in; returns 404 unless explicitly enabled, and is
+        always off in production
+    - path: /admin/push/notify
+      reason: >-
+        Service-to-service webhook with no session; guarded by a shared bearer
+        token, and refused when push is not configured
+  route_sources:
+    - "admin/src/admin-boot.ts"
+    - "admin/src/admin-extension.ts"
+    - "admin/src/admin-ui*.ts"
+    - "admin/src/*-api.ts"
+    - "admin/src/api.ts"
+    - "admin/src/agent-ask.ts"
+    - "admin/src/cron-run-now.ts"
+    - "admin/src/mcp-oauth-cimd.ts"
+    - "admin/src/platform-doc-route.ts"
+    - "admin/src/platform-routes.ts"
+    - "chat/src/app.ts"
+    - "chat/src/routes/*.ts"
+    - "runtime/health.ts"
+    - "runtime/credential-broker.ts"
+    - "runtime/credential-broker-gh-socket.ts"
+    - "runtime/credential-broker-signed-push.ts"
+    - "runtime/mcp-proxy-child.ts"
+  sweep_tests:
+    - "admin/src/*route-auth-sweep.smoke.test.ts"
+
+custom_rules:
+  - id: agent-access-confined
+    description: >-
+      Account owners and agent members administer or configure only their own
+      account's agents. Those checks cover both the caller's membership and the
+      agent's account.
+    severity: high
+  - id: tools-token-default-deny
+    description: >-
+      The model's tools token is limited by the default-deny route table in
+      admin/src/tools-token-policy.ts.
+    severity: high
+  - id: runtime-listeners-loopback-only
+    description: >-
+      The runtime credential broker and MCP proxy bind loopback only and check
+      the Host header.
+    severity: high
+  - id: stored-secrets-encrypted
+    description: Secrets stored by the admin service are encrypted at rest.
+    severity: high

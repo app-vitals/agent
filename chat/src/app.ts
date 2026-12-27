@@ -63,9 +63,10 @@ export function createChatServiceApp(deps: ChatServiceDeps): Hono<ChatAuthEnv> {
     if (err instanceof HTTPException && err.status < 500) {
       return c.json({ error: err.message }, err.status as 400 | 415);
     }
+    // The detail goes to the log only: it can name internals, and this runs
+    // for failures before authentication too.
     console.error("[chat] unhandled error:", err);
-    const message = err instanceof Error ? err.message : String(err);
-    return c.json({ error: message }, 500);
+    return c.json({ error: "Internal server error" }, 500);
   });
 
   // Health check — no auth.

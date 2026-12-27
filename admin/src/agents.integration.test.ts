@@ -968,3 +968,93 @@ describeOrSkip("Agent.specialty — final shape (AGR-6.3)", () => {
     expect(created.specialty).toBe("specialist");
   });
 });
+
+// ─── Moving an agent to another account ─────────────────────────────────────
+
+describeOrSkip("AgentService account move — member access", () => {
+  const FROM = "acct-move-from";
+  const TO = "acct-move-to";
+  let prisma: PrismaClient;
+
+  beforeEach(async () => {
+    prisma = makePrisma();
+    await prisma.agentMember.deleteMany();
+    await prisma.agent.deleteMany({
+      where: { accountId: { in: [FROM, TO] } },
+    });
+    await prisma.account.deleteMany({ where: { id: { in: [FROM, TO] } } });
+    for (const id of [FROM, TO]) {
+      await prisma.account.create({ data: { id, name: id, maxAgents: 10 } });
+    }
+  });
+
+  afterEach(async () => {
+    await prisma.agent.deleteMany({
+      where: { accountId: { in: [FROM, TO] } },
+    });
+    await prisma.account.deleteMany({ where: { id: { in: [FROM, TO] } } });
+    await prisma.$disconnect();
+  });
+
+  async function seed() {
+    const agent = await prisma.agent.create({
+      data: { accountId: FROM, name: "Mover" },
+    });
+    const bystander = await prisma.agent.create({
+      data: { accountId: FROM, name: "Bystander" },
+    });
+    const members = new AgentMemberService(prisma);
+    for (const [accountId, email] of [
+      [FROM, "old-member@example.com"],
+      [TO, "new-member@example.com"],
+    ] as const) {
+      await prisma.accountMember.create({
+        data: { accountId, email, role: "member" },
+      });
+      await members.add(agent.id, email);
+      await members.add(bystander.id, email);
+    }
+    const emailsOn = async (agentId: string) =>
+      (await members.listByAgentId(agentId)).map((m) => m.email).sort();
+    return { agent, bystander, emailsOn };
+  }
+
+  for (const method of ["updateSelfHosted", "updateFields"] as const) {
+    it(`${method} removes members outside the new account`, async () => {
+      const { agent, bystander, emailsOn } = await seed();
+
+      await new AgentService(prisma)[method](agent.id, { accountId: TO });
+
+      expect(await emailsOn(agent.id)).toEqual(["new-member@example.com"]);
+      expect(await emailsOn(bystander.id)).toEqual([
+        "new-member@example.com",
+        "old-member@example.com",
+      ]);
+    });
+
+    it(`${method} keeps members when the account is unchanged`, async () => {
+      const { agent, emailsOn } = await seed();
+
+      await new AgentService(prisma)[method](agent.id, { accountId: FROM });
+
+      expect(await emailsOn(agent.id)).toEqual([
+        "new-member@example.com",
+        "old-member@example.com",
+      ]);
+    });
+  }
+
+  it("rolls the removal back with the caller's transaction", async () => {
+    const { agent, emailsOn } = await seed();
+    const service = new AgentService(prisma);
+
+    await expect(
+      service.runTransaction(async (tx) => {
+        await service.updateFields(agent.id, { accountId: TO }, tx);
+        throw new Error("abort");
+      }),
+    ).rejects.toThrow("abort");
+
+    expect(await emailsOn(agent.id)).toHaveLength(2);
+  });
+});

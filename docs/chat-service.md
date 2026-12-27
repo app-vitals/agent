@@ -43,6 +43,10 @@ When configured with `SHIPWRIGHT_CHAT_PUSH_WEBHOOK_URL` + `SHIPWRIGHT_CHAT_PUSH_
 
 ---
 
+### Error responses
+
+Errors that the service raises deliberately (client errors such as `400`, `401`, `403`, `404`, `413` and `415`) return `{ "error": "<message>" }`. Any other unhandled failure returns `500` with the generic body `{ "error": "Internal server error" }`; the underlying error is written to the service log only, so the response does not expose internal details. This applies to failures before authentication as well.
+
 ## Data model
 
 Four Prisma models, defined in `chat/prisma/schema.prisma` and owned exclusively by this service — these describe the stored data, which is distinct from the API request/response shapes in `chat/openapi.json`.
