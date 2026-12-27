@@ -496,6 +496,43 @@ describe("nudging interrupted threads at startup", () => {
     });
   });
 
+  test("nudges each interrupted thread on its own session with its own messages", async () => {
+    const first = fakeRunner(hang);
+    const killed = startProcess(first.run);
+    void killed.dm("1.1", "water the plants", { thread_ts: "1.0" });
+    void killed.dm("2.1", "book the dentist", { thread_ts: "2.0" });
+    await until(() => records().length === 2);
+    await until(() => first.calls.length === 2);
+    const runner = fakeRunner((call) => `reply for ${call.sessionKey}`);
+    const app = startProcess(runner.run);
+
+    await app.nudge();
+
+    expect(runner.calls).toHaveLength(2);
+    const byKey = new Map(runner.calls.map((c) => [c.sessionKey, c]));
+    expect(byKey.get("D1:1.0")?.prompt).toBe(
+      `${RESTART_NUDGE_TEXT}\n\n${SENDER_LINE}water the plants`,
+    );
+    expect(byKey.get("D1:2.0")?.prompt).toBe(
+      `${RESTART_NUDGE_TEXT}\n\n${SENDER_LINE}book the dentist`,
+    );
+    expect(app.client.chat.postMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        channel: "D1",
+        thread_ts: "1.0",
+        text: "reply for D1:1.0",
+      }),
+    );
+    expect(app.client.chat.postMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        channel: "D1",
+        thread_ts: "2.0",
+        text: "reply for D1:2.0",
+      }),
+    );
+    expect(records()).toEqual([]);
+  });
+
   test("nudges a mention thread on its own session key", async () => {
     const first = fakeRunner(hang);
     void startProcess(first.run).mention("2.1", "<@UBOT> hello");
