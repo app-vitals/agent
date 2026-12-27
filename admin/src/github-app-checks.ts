@@ -7,7 +7,7 @@
  * from a stored App.
  */
 
-import { githubRepoSlugOfSource } from "@app-vitals/agent-runtime/gh-helpers";
+import { githubRepoSlugOfSource } from "@app-vitals/agent-lib/org-repo";
 import type { AgentMarketplaceService } from "./agent-marketplaces.ts";
 import type { AgentService } from "./agents.ts";
 import { fetchAuthenticatedApp } from "./github-app-api.ts";
@@ -81,7 +81,7 @@ export type GithubAppChecker = (
   app: GithubAppCredentialsToCheck,
 ) => Promise<GithubAppGap[]>;
 
-export const DEFAULT_GITHUB_APP_CHECK_TIMEOUT_MS: number = 15_000;
+const DEFAULT_GITHUB_APP_CHECK_TIMEOUT_MS: number = 15_000;
 
 // ─── Gap calculation ──────────────────────────────────────────────────────────
 

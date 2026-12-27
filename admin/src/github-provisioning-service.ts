@@ -210,6 +210,9 @@ function isValidGithubAppSlug(value: string | undefined): value is string {
   );
 }
 
+const INVALID_PRIVATE_KEY_ERROR =
+  "GitHub App Private Key must be a valid PEM-encoded key.";
+
 /** Validates a pasted GitHub App private key (PEM-encoded). */
 function isValidGithubAppPrivateKey(
   value: string | undefined,
@@ -327,7 +330,7 @@ export class GithubProvisioningService {
     if (!isValidGithubAppPrivateKey(privateKey)) {
       return {
         ok: false,
-        error: "GitHub App Private Key must be a valid PEM-encoded key.",
+        error: INVALID_PRIVATE_KEY_ERROR,
       };
     }
     if (!(await this.deps.agentService.getDetail(agentId))) {
@@ -335,8 +338,8 @@ export class GithubProvisioningService {
     }
     try {
       signGithubAppJwt({ appId, privateKey });
-    } catch (err) {
-      return { ok: false, error: errorMessage(err) };
+    } catch {
+      return { ok: false, error: INVALID_PRIVATE_KEY_ERROR };
     }
     let app: AgentGitHubAppView;
     try {
@@ -391,7 +394,7 @@ export class GithubProvisioningService {
       return {
         ok: false,
         agentId,
-        error: "GitHub App Private Key must be a valid PEM-encoded key.",
+        error: INVALID_PRIVATE_KEY_ERROR,
       };
     }
 
