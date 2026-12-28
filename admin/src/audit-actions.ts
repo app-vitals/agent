@@ -15,6 +15,7 @@ import { AUDIT_ACTIONS_ENVS } from "./audit-actions-envs.ts";
 import { AUDIT_ACTIONS_GITHUB } from "./audit-actions-github.ts";
 import { AUDIT_ACTIONS_MEMBERSHIP } from "./audit-actions-membership.ts";
 import { AUDIT_ACTIONS_OTHER } from "./audit-actions-other.ts";
+import { AUDIT_ACTIONS_SECRETS } from "./audit-actions-secrets.ts";
 import { AUDIT_ACTIONS_TOKENS } from "./audit-actions-tokens.ts";
 import type { AuditActionEntry } from "./audit-middleware.ts";
 
@@ -26,6 +27,7 @@ export const AUDIT_ACTIONS: readonly AuditActionEntry[] = [
   ...AUDIT_ACTIONS_GITHUB,
   ...AUDIT_ACTIONS_CONFIG,
   ...AUDIT_ACTIONS_CREDENTIAL_ROUTES,
+  ...AUDIT_ACTIONS_SECRETS,
   ...AUDIT_ACTIONS_OTHER,
   ...AUDIT_ACTIONS_CHAT,
 ];

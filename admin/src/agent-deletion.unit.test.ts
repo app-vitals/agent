@@ -301,6 +301,22 @@ describe("deleteAgentFully — runtime credential record in the checklist", () =
       "GROQ_API_KEY",
     ]);
   });
+
+  it("lists the agent's own secret-store names once, never a value", async () => {
+    const prisma = Object.assign(new FakePrisma(AGENT, [], ["GH_TOKEN"]), {
+      agentSecret: {
+        findMany: async () => [{ name: "WIDGET_TOKEN" }, { name: "GH_TOKEN" }],
+      },
+    });
+    const { deps } = makeDeps({ prisma });
+
+    const result = await deleteAgentFully(AGENT.id, deps);
+
+    expect(result.manualStepsRequired.map((s) => s.key).sort()).toEqual([
+      "GH_TOKEN",
+      "WIDGET_TOKEN",
+    ]);
+  });
 });
 
 describe("deleteAgentFully — partial failure", () => {

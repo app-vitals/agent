@@ -26,6 +26,7 @@ import { type ChatApiDeps, createChatApiApp } from "./chat-api.ts";
 import { createGithubEnterpriseApp } from "./github-enterprise-api.ts";
 import { mountPlatformDoc } from "./platform-doc-route.ts";
 import { createPrincipalsApp } from "./principals-api.ts";
+import { createSecretsApp } from "./secrets-api.ts";
 
 type AgentRuntimeDeps = Parameters<typeof createAgentRuntimeApp>[0];
 type AccountsDeps = Parameters<typeof createAccountsApp>[0];
@@ -38,6 +39,7 @@ type PrincipalsDeps = Parameters<typeof createPrincipalsApp>[0];
 type AuditEventsDeps = Parameters<typeof createAuditEventsApp>[0];
 type TemplatesDeps = Parameters<typeof createAgentTemplatesApp>[0];
 type GithubEnterpriseDeps = Parameters<typeof createGithubEnterpriseApp>[0];
+type SecretsDeps = Parameters<typeof createSecretsApp>[0];
 
 export interface PlatformApiDepsDoc {
   env: Record<string, string | undefined>;
@@ -66,6 +68,11 @@ export interface PlatformApiDeps {
    * existing callers need not change (additive); unmounted when absent.
    */
   chatApi?: ChatApiDeps;
+  /**
+   * Secret store API (account and agent secrets). Optional so existing
+   * callers need not change (additive); unmounted when absent.
+   */
+  secrets?: SecretsDeps;
 }
 
 export interface MountedPlatformApp {
@@ -124,6 +131,18 @@ export function mountPlatformApis(
   // Platform OpenAPI document — GET /doc (mounted when the host supplies doc deps).
   if (deps.doc) mountPlatformDoc(root, deps.doc);
 
+  // Secret store API — before the accounts app: that app's admin-only
+  // "/accounts/*" middleware would otherwise answer 403 to an account owner's
+  // session before the secrets middleware (owner-aware) runs. Its routes are
+  // disjoint from every other app's, so only the middleware order changes.
+  if (deps.secrets) {
+    mount({
+      name: "secrets",
+      prefix: "/",
+      app: createSecretsApp(deps.secrets),
+      inSpec: true,
+    });
+  }
   mount({
     name: "accounts",
     prefix: "/",

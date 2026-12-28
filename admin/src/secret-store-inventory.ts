@@ -154,6 +154,26 @@ export const SECRET_STORE_INVENTORY: readonly SecretStoreEntry[] = [
       "none: write-only; AccountRegistryService (account-images.ts) only reads the presence flag",
     writer: "AccountRegistryService (account-images.ts) crypto.encrypt",
   },
+  {
+    model: "AccountSecret",
+    column: "valueEncrypted",
+    storage: { kind: "string-column" },
+    plaintext: "string",
+    reader:
+      "SecretStoreService (secret-store.ts) crypto.decrypt, resolveAgentSecrets() only",
+    writer:
+      "SecretStoreService (secret-store.ts) crypto.encrypt (strict crypto; no key, no write)",
+  },
+  {
+    model: "AgentSecret",
+    column: "valueEncrypted",
+    storage: { kind: "string-column" },
+    plaintext: "string",
+    reader:
+      "SecretStoreService (secret-store.ts) crypto.decrypt, resolveAgentSecrets() only",
+    writer:
+      "SecretStoreService (secret-store.ts) crypto.encrypt (strict crypto; no key, no write)",
+  },
 ];
 
 /** Columns that hold encrypted values but do not use the shared TokenCrypto. */

@@ -192,6 +192,7 @@ import { resolveDigest } from "./registry-client.ts";
 import { parseRepoAccessConfig } from "./repo-access-config.ts";
 import { mountRequestMetrics } from "./request-metrics.ts";
 import { parseSelfServeConfig } from "./self-serve-config.ts";
+import { SecretStoreService } from "./secret-store.ts";
 import { SlackConfigTokenService } from "./slack-config-token.ts";
 import { HttpSlackProvisioningClient } from "./slack-provisioning-client.ts";
 import { SpecialtyTypes } from "./specialty-types.ts";
@@ -899,6 +900,19 @@ export async function startAdmin(
       // Registry credentials need the strict key: without it these routes stay
       // unmounted rather than storing a pull credential in plain text.
       ...(accountImagesDeps ? { accountImages: accountImagesDeps } : {}),
+      // Secret store: strict crypto; without a key, writes answer 503.
+      secrets: {
+        secrets: new SecretStoreService(prisma, makeStrictTokenCrypto()),
+        callerScopeResolver,
+        getAgentAccountId: async (id) =>
+          (await agentService.getDetail(id))?.accountId,
+        toolsTokenPolicy: resolvedExtensions.toolsTokenPolicy,
+        runtimeTokenPolicy: resolvedExtensions.runtimeTokenPolicy,
+        sessionSecret,
+        adminApiKeys,
+        isAdminSession: isAdminSessionFn,
+        agentTokenService,
+      },
       accountAllowedServices: {
         allowlist: accountServiceAllowlist,
         adder: allowedServiceAdder,

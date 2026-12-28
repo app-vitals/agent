@@ -35,7 +35,8 @@
  *   5. (Optional) Delete the Slack app, gated on a supplied user token.
  *   6. Build the secret checklist (always included, never blocks). A secret
  *      stored only in the runtime credential record (e.g. a GitHub PAT set
- *      through /agents/:id/runtime-credentials) is listed too.
+ *      through /agents/:id/runtime-credentials) is listed too, as is every
+ *      secret-store secret of the agent's own (names only).
  *   7. If every automatable step succeeded → delete the Agent row.
  *   8. Otherwise → leave the Agent row in place so the caller can retry.
  *
@@ -156,6 +157,16 @@ interface DeleteAgentPrisma {
       select: { name: true };
     }): Promise<{ name: string }[]>;
   };
+  /**
+   * The agent's own secret-store secrets (names only). Optional: a double
+   * without it contributes no names to the checklist.
+   */
+  agentSecret?: {
+    findMany(args: {
+      where: { agentId: string };
+      select: { name: true };
+    }): Promise<{ name: string }[]>;
+  };
 }
 
 export interface DeleteAgentFullyDeps {
@@ -267,11 +278,18 @@ export async function deleteAgentFully(
     select: { key: true, value: true, secret: true },
   });
   // Read before the Agent row (and its cascaded record rows) can go.
-  const recordRows =
-    (await deps.prisma.agentRuntimeCredential?.findMany({
+  // The agent's own secret-store names join the record names: the stored
+  // values go with the agent row, the external credentials need revoking.
+  const recordRows = [
+    ...((await deps.prisma.agentRuntimeCredential?.findMany({
       where: { agentId },
       select: { name: true },
-    })) ?? [];
+    })) ?? []),
+    ...((await deps.prisma.agentSecret?.findMany({
+      where: { agentId },
+      select: { name: true },
+    })) ?? []),
+  ];
 
   const completed: DeleteAgentStep[] = [];
   const failed: FailedStep[] = [];

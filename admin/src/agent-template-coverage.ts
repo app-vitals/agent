@@ -168,6 +168,22 @@ export const AGENT_TEMPLATE_COVERAGE: readonly TemplateCoverageEntry[] = [
     reason: "Per-agent secrets only the agent's runtime reads",
   },
   {
+    name: "secrets",
+    kind: "relation",
+    status: "excluded",
+    tab: "environment",
+    reason:
+      "The agent's own write-only secrets; a template never holds or copies a secret value",
+  },
+  {
+    name: "secretAttachments",
+    kind: "relation",
+    status: "excluded",
+    tab: "environment",
+    reason:
+      "Account secrets attached to this agent directly; a template attaches through its own attachment rows, not by copying",
+  },
+  {
     name: "credentialRoutes",
     kind: "relation",
     status: "template",

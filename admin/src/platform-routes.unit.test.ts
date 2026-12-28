@@ -9,6 +9,7 @@
 import { describe, expect, it } from "bun:test";
 import { Hono } from "hono";
 import { buildPlatformAdminSpec } from "./admin-spec.ts";
+import { makeSessionCookie } from "./admin-ui.fixtures.ts";
 import { mountPlatformApis, type PlatformApiDeps } from "./platform-routes.ts";
 
 // Capture the mounted list through the spec builder's own stub deps by
@@ -96,5 +97,78 @@ describe("mountPlatformApis", () => {
     for (const entry of excluded) {
       expect(entry.specExclusion?.length ?? 0).toBeGreaterThan(0);
     }
+  });
+});
+
+describe("mountPlatformApis: secrets API behind the real mount", () => {
+  const sessionSecret = "s".repeat(32);
+  const now = new Date();
+  const created: string[] = [];
+  const root = new Hono();
+  mountPlatformApis(root, {
+    runtime: {
+      sessionSecret,
+      agentTokenService: { validate: async () => null },
+    },
+    adminApi: {
+      sessionSecret,
+      agentTokenService: { validate: async () => null },
+      provisioner: undefined,
+    },
+    accounts: {
+      accountService: {},
+      accountLifecycle: {},
+      sessionSecret,
+      agentTokenService: { validate: async () => null },
+    },
+    principals: { lookup: {}, sessionSecret },
+    templates: {
+      templateService: {},
+      callerScopeResolver: async () => ({ kind: "all" }),
+      sessionSecret,
+    },
+    githubEnterprise: { appService: {}, sessionSecret },
+    secrets: {
+      sessionSecret,
+      agentTokenService: { validate: async () => null },
+      callerScopeResolver: async () => ({
+        kind: "scoped",
+        accountId: "acc-1",
+        agentIds: [],
+        role: "owner",
+      }),
+      secrets: {
+        createAccountSecret: async (
+          accountId: string,
+          input: { name: string },
+        ) => {
+          created.push(`${accountId}/${input.name}`);
+          return {
+            id: "sec-1",
+            accountId,
+            name: input.name,
+            createdAt: now,
+            updatedAt: now,
+            usage: { agents: [], templates: [] },
+          };
+        },
+      },
+    },
+  } as unknown as PlatformApiDeps);
+
+  it("an account owner's session reaches the secrets API; the admin-only accounts middleware does not shadow it", async () => {
+    const cookie = `admin_session=${await makeSessionCookie(sessionSecret, "u-owner", "owner@example.com", false)}`;
+    const res = await root.request("/accounts/acc-1/secrets", {
+      method: "POST",
+      headers: { Cookie: cookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "WIDGET_TOKEN", value: "made-up-value" }),
+    });
+    expect(res.status).toBe(201);
+    expect(created).toEqual(["acc-1/WIDGET_TOKEN"]);
+    // The accounts app stays admin-only for the same owner session.
+    const accounts = await root.request("/accounts", {
+      headers: { Cookie: cookie },
+    });
+    expect(accounts.status).toBe(403);
   });
 });
