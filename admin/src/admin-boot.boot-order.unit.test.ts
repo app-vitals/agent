@@ -130,6 +130,23 @@ describe("admin-boot.ts boot sequence", () => {
     );
   });
 
+  it("serves the CIMD client document on the root, ahead of every authenticated app", () => {
+    assertOrdered([
+      "const root = new Hono();",
+      "mountClientMetadataDocument(root,",
+      "mountPlatformApis(root,",
+      'root.route("/", adminUIApp)',
+    ]);
+  });
+
+  it("offers every client registration method to the connect service", () => {
+    const start = position("new McpOAuthConnectService({");
+    const call = source.slice(start, source.indexOf(": undefined;", start));
+    expect(call).toContain("cimdRedirectUri: mcpOAuthCimdRedirectUri,");
+    expect(call).toContain("storeDcrClientCache(mcpOAuthStore, serverId)");
+    expect(source).toContain("redirectUri: mcpOAuthCimdRedirectUri,");
+  });
+
   it("warns about retired security modes at boot, before the console origin check is mounted", () => {
     assertOrdered([
       "warnRetiredSecurityModes(process.env, console.warn);",

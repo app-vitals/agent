@@ -48,6 +48,10 @@ export interface DcrClientCache {
  * same redirect URI, so a manual or CIMD connection is never mistaken for a
  * registered client, and a changed callback URL triggers a fresh registration
  * instead of a redirect mismatch at the authorization endpoint.
+ *
+ * put() runs while a sign-in is only starting, and saving a connection clears
+ * its tokens, so it leaves a connection that holds tokens alone: the new client
+ * is saved with the rest of the connection when that sign-in succeeds.
  */
 export function storeDcrClientCache(
   store: McpOAuthStore,
@@ -73,6 +77,8 @@ export function storeDcrClientCache(
       };
     },
     async put(ctx, registration) {
+      const live = await store.getConnection(serverId);
+      if (live?.hasAccessToken || live?.hasRefreshToken) return;
       await store.saveConnection(serverId, {
         issuer: ctx.metadata.issuer,
         registration: "dcr",

@@ -6,9 +6,12 @@
  * client_id_metadata_document_supported.
  *
  * The document describes a public client: no secret, authorization_code and
- * refresh_token grants, the callback as the only redirect URI. When admin is
- * not reachable at a public https URL the strategy is simply not applicable,
- * so selection falls through to the next method instead of failing.
+ * refresh_token grants, one redirect URI. The document is static while the
+ * callback route is per server, so CIMD sign-ins use one shared callback
+ * (CIMD_CALLBACK_PATH) and name the agent and server in `state`; that route
+ * only forwards to the per-server callback. When admin is not reachable at a
+ * public https URL the strategy is simply not applicable, so selection falls
+ * through to the next method instead of failing.
  */
 
 import type { Hono } from "hono";
@@ -23,6 +26,38 @@ import type {
 export const CIMD_DOCUMENT_PATH: string = "/oauth/client-metadata.json";
 
 export const CIMD_CLIENT_NAME: string = "Shipwright Admin";
+
+/** The one redirect URI path every CIMD sign-in comes back to. */
+export const CIMD_CALLBACK_PATH: string = "/admin/mcp-oauth/callback";
+
+/** The server a CIMD sign-in was started for, as named in its `state`. */
+export interface CimdStateTarget {
+  agentId: string;
+  serverId: string;
+}
+
+/** The redirect URI of a CIMD sign-in: listed in the document and sent as is. */
+export function cimdRedirectUri(appBaseUrl: string): string {
+  return `${appBaseUrl.replace(/\/+$/, "")}${CIMD_CALLBACK_PATH}`;
+}
+
+/**
+ * `{random}.{agentId}.{serverId}`. The random part keeps the state unguessable
+ * (it is base64url, so it has no dots); the rest only routes the callback.
+ */
+export function buildCimdState(
+  random: string,
+  target: CimdStateTarget,
+): string {
+  return `${random}.${target.agentId}.${target.serverId}`;
+}
+
+/** The target named by a CIMD state, or null when it is not one. */
+export function parseCimdState(state: string): CimdStateTarget | null {
+  const [random, agentId, serverId, ...rest] = state.split(".");
+  if (!random || !agentId || !serverId || rest.length > 0) return null;
+  return { agentId, serverId };
+}
 
 export interface ClientMetadataDocument {
   client_id: string;
@@ -92,7 +127,11 @@ export interface CimdConfig {
   publicBaseUrl: string | null | undefined;
 }
 
-/** CIMD strategy: applicable only with server support and a public https admin. */
+/**
+ * CIMD strategy: applicable only with a public https admin and a server that
+ * supports the documents and accepts a public client (no token auth list, or one
+ * with "none"), so any other server falls through to the next method.
+ */
 export function cimdClientStrategy(
   config: CimdConfig,
 ): McpOAuthRegistrationStrategy {
@@ -101,7 +140,9 @@ export function cimdClientStrategy(
     kind: "cimd",
     isApplicable: (ctx: McpOAuthRegistrationContext) =>
       base !== null &&
-      ctx.metadata.client_id_metadata_document_supported === true,
+      ctx.metadata.client_id_metadata_document_supported === true &&
+      (ctx.metadata.token_endpoint_auth_methods_supported?.includes("none") ??
+        true),
     register: async (): Promise<McpOAuthClientRegistration> => {
       if (!base) {
         throw new McpOAuthError(

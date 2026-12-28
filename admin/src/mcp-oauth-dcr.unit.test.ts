@@ -372,6 +372,45 @@ describe("storeDcrClientCache", () => {
     ]);
   });
 
+  it.each([
+    { hasAccessToken: true, hasRefreshToken: false },
+    { hasAccessToken: false, hasRefreshToken: true },
+  ])("does not overwrite a live connection (%p)", async (tokens) => {
+    const saved: string[] = [];
+    const store = {
+      getConnection: async () => ({ registration: "manual", ...tokens }),
+      saveConnection: async (id: string) => {
+        saved.push(id);
+      },
+    } as unknown as McpOAuthStore;
+    await storeDcrClientCache(store, "srv-1").put(ctx(), {
+      kind: "dcr",
+      clientId: "dyn-6",
+      clientSecret: SECRET,
+    });
+    expect(saved).toEqual([]);
+  });
+
+  it("saves over a connection that holds no tokens", async () => {
+    const saved: string[] = [];
+    const store = {
+      getConnection: async () => ({
+        registration: "dcr",
+        hasAccessToken: false,
+        hasRefreshToken: false,
+      }),
+      saveConnection: async (id: string) => {
+        saved.push(id);
+      },
+    } as unknown as McpOAuthStore;
+    await storeDcrClientCache(store, "srv-1").put(ctx(), {
+      kind: "dcr",
+      clientId: "dyn-7",
+      clientSecret: null,
+    });
+    expect(saved).toEqual(["srv-1"]);
+  });
+
   it("ignores a manual or other-issuer connection", async () => {
     const { store, rows } = fakeStore();
     const cache = storeDcrClientCache(store, "srv-1");

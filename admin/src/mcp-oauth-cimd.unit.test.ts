@@ -6,10 +6,14 @@
 import { describe, expect, it } from "bun:test";
 import { Hono } from "hono";
 import {
+  buildCimdState,
   buildClientMetadataDocument,
+  CIMD_CALLBACK_PATH,
   CIMD_DOCUMENT_PATH,
   cimdClientStrategy,
+  cimdRedirectUri,
   mountClientMetadataDocument,
+  parseCimdState,
   resolvePublicHttpsBase,
 } from "./mcp-oauth-cimd.ts";
 import type { AuthorizationServerMetadata } from "./mcp-oauth-flow.ts";
@@ -84,6 +88,21 @@ describe("cimdClientStrategy", () => {
     });
   });
 
+  it("is skipped for a server that does not accept a public client", () => {
+    const s = cimdClientStrategy({ publicBaseUrl: BASE });
+    const withMethods = (methods: string[]) => ({
+      ...ctx(true),
+      metadata: {
+        ...ctx(true).metadata,
+        token_endpoint_auth_methods_supported: methods,
+      },
+    });
+    expect(s.isApplicable(withMethods(["client_secret_basic"]))).toBe(false);
+    expect(s.isApplicable(withMethods(["client_secret_post", "none"]))).toBe(
+      true,
+    );
+  });
+
   it("is skipped, not failing, without a public https URL", () => {
     const s = cimdClientStrategy({ publicBaseUrl: "http://localhost:3000" });
     expect(s.isApplicable(ctx(true))).toBe(false);
@@ -102,6 +121,38 @@ describe("cimdClientStrategy", () => {
     expect(() =>
       selectRegistrationStrategy([none, cimd], ctx(false)),
     ).toThrow();
+  });
+});
+
+describe("shared CIMD callback", () => {
+  it("builds the redirect URI from the admin base URL", () => {
+    expect(cimdRedirectUri(BASE)).toBe(`${BASE}${CIMD_CALLBACK_PATH}`);
+    expect(cimdRedirectUri(`${BASE}//`)).toBe(`${BASE}${CIMD_CALLBACK_PATH}`);
+  });
+
+  it("carries the agent and server in the state", () => {
+    const state = buildCimdState("r4nd0m_-x", {
+      agentId: "agent-1",
+      serverId: "srv-1",
+    });
+    expect(state).toBe("r4nd0m_-x.agent-1.srv-1");
+    expect(parseCimdState(state)).toEqual({
+      agentId: "agent-1",
+      serverId: "srv-1",
+    });
+  });
+
+  it.each([
+    "",
+    "plain-state",
+    "r.agent",
+    "r..srv",
+    ".agent.srv",
+    "r.agent.",
+    "r.agent.srv.extra",
+    "r...",
+  ])("parses %p as no target", (state) => {
+    expect(parseCimdState(state)).toBeNull();
   });
 });
 

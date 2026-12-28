@@ -272,6 +272,7 @@ import {
 } from "./http-chat-client.ts";
 import { parseByteRange } from "./http-range.ts";
 import { SLACK_BUILTIN_NAME } from "./mcp-builtin-slack.ts";
+import { CIMD_CALLBACK_PATH, parseCimdState } from "./mcp-oauth-cimd.ts";
 import type { McpOAuthConnectService } from "./mcp-oauth-connect.ts";
 import type { McpOAuthStore } from "./mcp-oauth-store.ts";
 import {
@@ -5683,6 +5684,19 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         return c.redirect(out.authorizationUrl, 302);
       }),
   );
+
+  // Shared redirect URI of CIMD sign-ins (mcp-oauth-cimd.ts). It only forwards
+  // to the per-server callback named in `state`, which does every check, so it
+  // decides nothing itself. The target is always a same-origin path.
+  app.get(CIMD_CALLBACK_PATH, requireAuth, (c) => {
+    const url = new URL(c.req.url);
+    const target = parseCimdState(url.searchParams.get("state") ?? "");
+    if (!target) return c.redirect("/admin/agents", 302);
+    return c.redirect(
+      `/admin/agents/${encodeURIComponent(target.agentId)}/mcp-servers/${encodeURIComponent(target.serverId)}/oauth/callback${url.search}`,
+      302,
+    );
+  });
 
   // The provider redirects the browser here. It completes the sign-in as the
   // signed-in user and returns to the Integrations section with a flash.
