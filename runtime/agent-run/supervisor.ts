@@ -45,6 +45,8 @@ import {
   type RuntimeEvent,
   type RuntimeLineInterpreter,
   type RuntimeResultEvent,
+  type RuntimeTurnEvent,
+  type TelemetryProgressCallback,
   type TokenUsage,
 } from "./types.ts";
 
@@ -208,7 +210,8 @@ export function createRunSupervisor(
   /**
    * Consume an NDJSON stdout stream incrementally. Each non-blank line resets
    * the idle timer and is handed to the adapter's interpreter; turn events
-   * accumulate per-model usage (deduped by message id) and fire progress, the
+   * accumulate per-model usage (deduped by message id) and fire progress, a new
+   * Skill/Agent dispatch fires progress with a telemetry snapshot, the
    * first session-init event fires `onEarlySessionId`, and the last result
    * event is kept. Lines the adapter ignores are skipped without losing prior
    * accumulation.
@@ -247,44 +250,10 @@ export function createRunSupervisor(
       for (const event of Array.isArray(out) ? out : [out]) handleEvent(event);
     };
 
-    const handleEvent = (event: RuntimeEvent) => {
-      if (event.kind === "result") {
-        result = event;
-        return;
-      }
-      if (event.kind === "session_init") {
-        if (earlySessionId === undefined && event.sessionId) {
-          earlySessionId = event.sessionId;
-          // Fired here, on the leading init line — before any turn
-          // onProgress fire below, since those only happen on later lines.
-          onEarlySessionId?.(earlySessionId);
-        }
-        return;
-      }
-
-      // Tool-call counting and Skill/Agent attribution switches happen on
-      // every line (deduped by tool_use id inside the accumulator), before
-      // the usage guard — a tool_use-only line carries no `usage` yet.
-      telemetry.observeContent(event.content);
-
-      // Walk content for a progress phase BEFORE the usage guard below, so a
-      // tool_use-only line (no usage yet) can still fire a phase update. Each
-      // block that maps to a phase can fire its own onProgress call — but
-      // repeated identical phases collapse to a single fire (only fires when
-      // the phase differs from the last one fired this run), so e.g. two
-      // consecutive Read blocks fire "reading" once.
-      if (Array.isArray(event.content)) {
-        for (const block of event.content) {
-          const phase = phaseForBlock(block);
-          if (phase === undefined || phase === lastFiredPhase) continue;
-          lastFiredPhase = phase;
-          onProgress?.(_snapshotUsage(accumulated), phase);
-          perCallOnProgress?.(_snapshotUsage(accumulated), phase);
-        }
-      }
-
-      if (!event.messageId || !event.usage) return;
-      if (seenMessageIds.has(event.messageId)) return; // dedupe repeated turn lines
+    /** Add a turn's usage to the totals; false when there is nothing new. */
+    const accumulateUsage = (event: RuntimeTurnEvent): boolean => {
+      if (!event.messageId || !event.usage) return false;
+      if (seenMessageIds.has(event.messageId)) return false; // dedupe repeated turn lines
       seenMessageIds.add(event.messageId);
 
       const model = event.model ?? "unknown";
@@ -315,6 +284,64 @@ export function createRunSupervisor(
       entry.cacheReadInputTokens += event.usage.cache_read_input_tokens ?? 0;
       entry.cacheCreationInputTokens +=
         event.usage.cache_creation_input_tokens ?? 0;
+      return true;
+    };
+
+    const handleEvent = (event: RuntimeEvent) => {
+      if (event.kind === "result") {
+        result = event;
+        return;
+      }
+      if (event.kind === "session_init") {
+        if (earlySessionId === undefined && event.sessionId) {
+          earlySessionId = event.sessionId;
+          // Fired here, on the leading init line — before any turn
+          // onProgress fire below, since those only happen on later lines.
+          onEarlySessionId?.(earlySessionId);
+        }
+        return;
+      }
+
+      // Tool-call counting and Skill/Agent attribution switches happen on
+      // every line (deduped by tool_use id inside the accumulator), before
+      // the usage guard — a tool_use-only line carries no `usage` yet.
+      const dispatchesBefore = telemetry.dispatchCount;
+      telemetry.observeContent(event.content);
+      const newDispatch = telemetry.dispatchCount > dispatchesBefore;
+
+      // Walk content for a progress phase BEFORE the usage guard below, so a
+      // tool_use-only line (no usage yet) can still fire a phase update. Each
+      // block that maps to a phase can fire its own onProgress call — but
+      // repeated identical phases collapse to a single fire (only fires when
+      // the phase differs from the last one fired this run), so e.g. two
+      // consecutive Read blocks fire "reading" once.
+      if (Array.isArray(event.content)) {
+        for (const block of event.content) {
+          const phase = phaseForBlock(block);
+          if (phase === undefined || phase === lastFiredPhase) continue;
+          lastFiredPhase = phase;
+          onProgress?.(_snapshotUsage(accumulated), phase);
+          perCallOnProgress?.(_snapshotUsage(accumulated), phase);
+        }
+      }
+
+      const newUsage = accumulateUsage(event);
+
+      // Fired after this line's usage is counted, so the snapshot includes it,
+      // and before the token-only fire, so a debouncing consumer sends the
+      // dispatch and the tokens together.
+      if (newDispatch) {
+        const fireDispatch = (callback?: TelemetryProgressCallback) =>
+          callback?.(
+            _snapshotUsage(accumulated),
+            undefined,
+            telemetry.snapshot(),
+          );
+        fireDispatch(onProgress);
+        fireDispatch(perCallOnProgress);
+      }
+
+      if (!newUsage) return;
 
       // Fire both the construction-time-bound closure (kept for back-compat)
       // and the per-call callback (if provided), each with its own snapshot

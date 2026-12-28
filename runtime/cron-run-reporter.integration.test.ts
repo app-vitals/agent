@@ -375,6 +375,49 @@ describe("HttpCronRunReporter", () => {
     expect(breakdown[0].inputTokens).toBe(200);
   });
 
+  test("recordProgress sends skillUsage alongside the breakdown when given", async () => {
+    const reporter = makeReporter();
+    const skillUsage = [
+      {
+        kind: "skill" as const,
+        name: "demo:skill",
+        invocations: 1,
+        turns: 0,
+        inputTokens: 0,
+        outputTokens: 0,
+        cacheReadTokens: 0,
+        cacheCreationTokens: 0,
+        invokeContextDelta: null,
+      },
+    ];
+    const lastHeartbeatAt = new Date("2026-01-01T08:00:03.000Z");
+
+    await reporter.recordProgress(
+      "cron-123",
+      "run-abc",
+      [],
+      lastHeartbeatAt,
+      skillUsage,
+    );
+
+    expect(state.captured).toHaveLength(1);
+    expect(state.captured[0].method).toBe("PATCH");
+    expect(state.captured[0].body).toEqual({
+      modelBreakdown: [],
+      lastHeartbeatAt: lastHeartbeatAt.toISOString(),
+      skillUsage,
+    });
+  });
+
+  test("recordProgress with skillUsage still swallows HTTP error responses", async () => {
+    state.patchStatusToReturn = 500;
+    const reporter = makeReporter();
+
+    await expect(
+      reporter.recordProgress("cron-123", "run-abc", [], new Date(), []),
+    ).resolves.toBeUndefined();
+  });
+
   test("recordProgress does nothing when runId is null", async () => {
     const reporter = makeReporter();
     await reporter.recordProgress("cron-123", null, [], new Date());

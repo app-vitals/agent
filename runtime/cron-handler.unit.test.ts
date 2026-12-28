@@ -33,6 +33,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { WebClient } from "@slack/web-api";
 import { type AgentFeatures, agentFeaturesRef } from "./agent-features-ref.ts";
+import type { TelemetryProgressCallback } from "./agent-run/types.ts";
 import {
   ClaudeRunError,
   type ClaudeRunResult,
@@ -44,7 +45,12 @@ import {
 } from "./claude.ts";
 import type { RunContextStamp } from "./context-stamp.ts";
 import { buildTokenPayload, handleCronRequest } from "./cron-handler.ts";
-import type { CronRunReporter, RunReportOpts } from "./cron-run-reporter.ts";
+import type {
+  CronRunReporter,
+  ModelBreakdownEntry,
+  RunReportOpts,
+  SkillUsageEntry,
+} from "./cron-run-reporter.ts";
 import type { RunTelemetry } from "./run-telemetry.ts";
 
 // ─── Fake spawn helpers (mirrors claude.unit.test.ts) ──────────────────────
@@ -1202,5 +1208,151 @@ describe("handleCronRequest — legacy transcript feature flags", () => {
       agentFeaturesRef.set(undefined);
       globalThis.fetch = realFetch;
     }
+  });
+});
+
+// ─── Mid-run skill usage push ────────────────────────────────────────────────
+
+describe("handleCronRequest — mid-run skill usage push", () => {
+  interface Push {
+    modelBreakdown: ModelBreakdownEntry[];
+    at: string;
+    skillUsage: SkillUsageEntry[] | undefined;
+  }
+
+  const usageOf = (inputTokens: number): ModelUsage => ({
+    "model-a": {
+      inputTokens,
+      outputTokens: 1,
+      cacheReadInputTokens: 0,
+      cacheCreationInputTokens: 0,
+      costUSD: 0,
+    },
+  });
+
+  const row = (name: string): SkillUsageEntry => ({
+    kind: "skill",
+    name,
+    invocations: 1,
+    turns: 0,
+    inputTokens: 0,
+    outputTokens: 0,
+    cacheReadTokens: 0,
+    cacheCreationTokens: 0,
+    invokeContextDelta: null,
+  });
+
+  const telemetryOf = (...names: string[]): RunTelemetry => ({
+    turns: 0,
+    toolCalls: names.length,
+    skillUsage: names.map(row),
+  });
+
+  /** Run one cron job whose runner drives onProgress through `drive`. */
+  async function pushesFrom(
+    drive: (
+      onProgress: TelemetryProgressCallback,
+      advance: (ms: number) => void,
+    ) => void,
+    fail = false,
+  ): Promise<Push[]> {
+    let nowMs = Date.parse("2026-01-01T00:00:00.000Z");
+    const pushes: Push[] = [];
+    const reporter: CronRunReporter = {
+      async createRun() {
+        return "run-1";
+      },
+      async completeRun() {},
+      async skipRun() {},
+      async recordProgress(_c, _r, modelBreakdown, at, skillUsage) {
+        pushes.push({ modelBreakdown, at: at.toISOString(), skillUsage });
+        if (fail) throw new Error("push failed");
+      },
+      async recordSessionId() {},
+    };
+
+    await handleCronRequest(
+      { jobId: "usage-job", prompt: "hello", channel: "C-TEST" },
+      {
+        ...deps,
+        runner: async (_message: string, onProgress?: ProgressCallback) => {
+          if (onProgress)
+            drive(onProgress, (ms) => {
+              nowMs += ms;
+            });
+          return { result: "done" };
+        },
+        cronRunReporter: reporter,
+        clock: { now: () => new Date(nowMs) },
+      },
+    );
+    return pushes;
+  }
+
+  test("a new dispatch is pushed at once, inside the debounce window", async () => {
+    const pushes = await pushesFrom((onProgress, advance) => {
+      onProgress(usageOf(10));
+      advance(100);
+      onProgress(usageOf(20), undefined, telemetryOf("demo:one"));
+    });
+
+    expect(pushes).toHaveLength(2);
+    expect(pushes[1]?.at).toBe("2026-01-01T00:00:00.100Z");
+    expect(pushes[1]?.modelBreakdown[0]?.inputTokens).toBe(20);
+    expect(pushes[1]?.skillUsage).toEqual([row("demo:one")]);
+  });
+
+  test("token-only updates stay debounced and send no skill usage", async () => {
+    const pushes = await pushesFrom((onProgress, advance) => {
+      onProgress(usageOf(10));
+      advance(4999);
+      onProgress(usageOf(20));
+      advance(1);
+      onProgress(usageOf(30));
+    });
+
+    expect(pushes.map((p) => p.modelBreakdown[0]?.inputTokens)).toEqual([
+      10, 30,
+    ]);
+    expect(pushes.map((p) => p.skillUsage)).toEqual([undefined, undefined]);
+  });
+
+  test("a dispatch before any usage is pushed and does not delay the first token update", async () => {
+    const pushes = await pushesFrom((onProgress, advance) => {
+      onProgress({}, undefined, telemetryOf("demo:one"));
+      advance(100);
+      onProgress(usageOf(10));
+    });
+
+    expect(pushes).toHaveLength(2);
+    expect(pushes[0]?.modelBreakdown).toEqual([]);
+    expect(pushes[0]?.skillUsage).toEqual([row("demo:one")]);
+    expect(pushes[1]?.modelBreakdown[0]?.inputTokens).toBe(10);
+  });
+
+  test("a dispatch push carrying tokens restarts the debounce window", async () => {
+    const pushes = await pushesFrom((onProgress, advance) => {
+      onProgress(usageOf(10), undefined, telemetryOf("demo:one"));
+      advance(100);
+      onProgress(usageOf(20));
+    });
+
+    expect(pushes).toHaveLength(1);
+  });
+
+  test("a phase fire with no usage and no telemetry pushes nothing", async () => {
+    const pushes = await pushesFrom((onProgress) => {
+      onProgress({}, "reading");
+    });
+
+    expect(pushes).toEqual([]);
+  });
+
+  test("a failed dispatch push does not fail the run", async () => {
+    const pushes = await pushesFrom((onProgress) => {
+      onProgress({}, undefined, telemetryOf("demo:one"));
+    }, true);
+
+    expect(pushes).toHaveLength(1);
   });
 });

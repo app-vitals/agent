@@ -321,3 +321,24 @@ describe("RunTelemetryAccumulator — neutral item tool blocks", () => {
     expect(acc.snapshot().toolCalls).toBe(2);
   });
 });
+
+describe("RunTelemetryAccumulator — dispatch count", () => {
+  test("counts each distinct Skill/Agent dispatch once and ignores other tools", () => {
+    const acc = new RunTelemetryAccumulator();
+    expect(acc.dispatchCount).toBe(0);
+
+    acc.observeContent([readBlock("tu-read")]);
+    acc.observeContent([skillBlock("tu-skill", "demo:skill")]);
+    acc.observeContent([skillBlock("tu-skill", "demo:skill")]);
+    acc.observeContent([agentBlock("tu-agent", "explorer")]);
+
+    expect(acc.dispatchCount).toBe(2);
+  });
+
+  test("a Skill block with no skill name is not a dispatch", () => {
+    const acc = new RunTelemetryAccumulator();
+    acc.observeContent([skillBlock("tu-skill", "")]);
+
+    expect(acc.dispatchCount).toBe(0);
+  });
+});
