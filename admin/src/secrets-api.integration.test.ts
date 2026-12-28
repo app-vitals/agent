@@ -298,6 +298,37 @@ describeOrSkip("secret store API", () => {
   });
 
   describe("account secrets: replace, delete and read", () => {
+    for (const caller of ["adminKey", "adminSession"] as const) {
+      it(`${caller} may replace, attach, choose delivery, detach and delete`, async () => {
+        const id = await createSecret();
+        await expectStatus(
+          call(caller, "PUT", `${secretsPath()}/${id}`, { value: VALUE }),
+          200,
+        );
+        const attachments = `${secretsPath()}/${id}/attachments`;
+        const { id: attachmentId } = (await expectStatus(
+          call(caller, "POST", attachments, { agentId: agentA }),
+          201,
+        )) as { id: string };
+        const changed = (await expectStatus(
+          call(caller, "PATCH", `${attachments}/${attachmentId}`, {
+            delivery: "exposed",
+          }),
+          200,
+        )) as { delivery: string };
+        expect(changed.delivery).toBe("exposed");
+        await expectStatus(
+          call(caller, "DELETE", `${attachments}/${attachmentId}`),
+          204,
+        );
+        await expectStatus(
+          call(caller, "DELETE", `${secretsPath()}/${id}`),
+          204,
+        );
+        expect(await prisma.accountSecret.count({ where: { id } })).toBe(0);
+      });
+    }
+
     for (const caller of [
       "otherOwner",
       "member",
