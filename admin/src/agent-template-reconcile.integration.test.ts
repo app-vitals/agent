@@ -14,6 +14,7 @@ import {
   type TemplateItemPayload,
 } from "./agent-template-items.ts";
 import { AgentTemplateReconcileService } from "./agent-template-reconcile.ts";
+import { AgentToolService } from "./agent-tools.ts";
 import type {
   AgentPhaseMethodologyServiceLike,
   PhaseMethodologyApplyResult,
@@ -240,6 +241,11 @@ describeOrSkip("AgentTemplateReconcileService (integration)", () => {
     return prisma.agentPlugin.findUnique({
       where: { agentId_name: { agentId, name } },
     });
+  }
+
+  async function toolPatterns(agentId: string): Promise<string[]> {
+    const rows = await prisma.agentTool.findMany({ where: { agentId } });
+    return rows.map((r) => r.pattern).sort();
   }
 
   async function snapshot(agentId: string) {
@@ -727,6 +733,157 @@ describeOrSkip("AgentTemplateReconcileService (integration)", () => {
     const ok = await service.reconcile(agentId);
     expect(ok.toolsEmptyGuarded).toBe(false);
     expect(ok.counts.tool.deleted).toBe(1);
+  });
+
+  // ─── Monitor follows Bash ─────────────────────────────────────────────────
+
+  describe("the built-in Monitor default", () => {
+    const WITHOUT_MONITOR = SPECIALIST_TYPE.tools.filter(
+      (t) => t !== "Monitor",
+    );
+
+    /** A specialist agent from before Monitor was a default, with these rows. */
+    async function existing(
+      rows: { pattern: string; enabled?: boolean; source?: string }[],
+    ): Promise<string> {
+      const agentId = await agent({ specialty: "specialist" });
+      await prisma.agentTool.createMany({
+        data: rows.map((r) => ({ agentId, ...r })),
+      });
+      return agentId;
+    }
+
+    async function monitor(agentId: string) {
+      return prisma.agentTool.findUnique({
+        where: { agentId_pattern: { agentId, pattern: "Monitor" } },
+      });
+    }
+
+    const seeded = (bash: { enabled?: boolean; source?: string }) =>
+      WITHOUT_MONITOR.map((pattern) => ({
+        pattern,
+        source: "template",
+        ...(pattern === "Bash" ? bash : {}),
+      }));
+
+    it("is added to a new agent", async () => {
+      const agentId = await agent({ specialty: "specialist" });
+      await service.reconcile(agentId);
+      expect((await monitor(agentId))?.enabled).toBe(true);
+    });
+
+    it("is added to an existing agent with Bash enabled", async () => {
+      const agentId = await existing(seeded({}));
+      await service.reconcile(agentId);
+      expect((await monitor(agentId))?.enabled).toBe(true);
+    });
+
+    it.each(["custom", "template"])(
+      "is not added when the %s Bash row is disabled",
+      async (source) => {
+        const agentId = await existing([
+          { pattern: "Bash", enabled: source === "template", source },
+          { pattern: "Bash(git:*)" },
+        ]);
+        if (source === "template") {
+          await template(home, null, [
+            { kind: "tool", key: "Bash", payload: { enabled: false } },
+          ]);
+        }
+        await service.reconcile(agentId);
+        await service.reconcile(agentId);
+        expect(await monitor(agentId)).toBeNull();
+      },
+    );
+
+    it("is not added after Bash is deleted, which leaves a tombstone", async () => {
+      const agentId = await existing([
+        ...seeded({}),
+        { pattern: "Bash(git:*)" },
+      ]);
+      const bash = await prisma.agentTool.findUniqueOrThrow({
+        where: { agentId_pattern: { agentId, pattern: "Bash" } },
+      });
+      await new AgentToolService(prisma).remove(agentId, bash.id);
+      await service.reconcile(agentId);
+      expect(await monitor(agentId)).toBeNull();
+    });
+
+    // Pre-existing reconcile behaviour restores a Bash row that was removed
+    // without a tombstone, so Monitor adds no capability on top of it.
+    it("comes with a Bash row that the same pass restores", async () => {
+      const agentId = await existing([
+        ...seeded({}).filter((r) => r.pattern !== "Bash"),
+        { pattern: "Bash(git:*)" },
+      ]);
+      await service.reconcile(agentId);
+      expect(await toolPatterns(agentId)).toContain("Bash");
+      expect((await monitor(agentId))?.enabled).toBe(true);
+    });
+
+    it("is added once Bash is enabled again", async () => {
+      const agentId = await existing(
+        seeded({ enabled: false, source: "custom" }),
+      );
+      await service.reconcile(agentId);
+      expect(await monitor(agentId)).toBeNull();
+
+      await prisma.agentTool.update({
+        where: { agentId_pattern: { agentId, pattern: "Bash" } },
+        data: { enabled: true },
+      });
+      await service.reconcile(agentId);
+      expect((await monitor(agentId))?.enabled).toBe(true);
+    });
+
+    it("is added when an extension lists it without Bash", async () => {
+      const extension = new AgentTemplateReconcileService(
+        prisma,
+        crypto,
+        registry,
+        () => ({ tools: ["Read", "Monitor"], plugins: [], crons: [] }),
+      );
+      const agentId = await agent();
+      await extension.reconcile(agentId);
+      expect((await monitor(agentId))?.enabled).toBe(true);
+    });
+
+    it("is not added to a new agent whose template disables Bash", async () => {
+      await template(home, null, [
+        { kind: "tool", key: "Bash", payload: { enabled: false } },
+      ]);
+      const agentId = await agent({ specialty: "specialist" });
+      await service.reconcile(agentId);
+      expect(await monitor(agentId)).toBeNull();
+    });
+
+    it("is added when an account template lists it", async () => {
+      await template(home, null, [{ kind: "tool", key: "Monitor" }]);
+      const agentId = await existing(
+        seeded({ enabled: false, source: "custom" }),
+      );
+      await service.reconcile(agentId);
+      expect((await monitor(agentId))?.enabled).toBe(true);
+    });
+
+    it("preview and sync leave it off an agent without Bash", async () => {
+      const agentId = await existing(
+        seeded({ enabled: false, source: "custom" }),
+      );
+      const preview = await service.preview(agentId);
+      expect(preview.counts.tool.created).toBe(0);
+      const synced = await service.sync(agentId);
+      expect(synced.counts.tool.created).toBe(0);
+      expect(await monitor(agentId)).toBeNull();
+    });
+
+    it("comes back with Bash on a reset of everything", async () => {
+      const agentId = await existing(
+        seeded({ enabled: false, source: "custom" }),
+      );
+      await service.reset(agentId);
+      expect((await monitor(agentId))?.enabled).toBe(true);
+    });
   });
 
   // ─── specialty change ─────────────────────────────────────────────────────

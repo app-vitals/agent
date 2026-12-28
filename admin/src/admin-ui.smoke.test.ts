@@ -6602,6 +6602,7 @@ describe("admin UI — create agent seeds type tools and extension plugins", () 
     expect(res.headers.get("Location")).toBe(`/admin/agents/${AGENT_ID}`);
     expect(seededTools).toEqual([...SPECIALIST_TYPE.tools]);
     expect(seededTools).toContain("Bash");
+    expect(seededTools).toContain("Monitor");
     expect(seededPlugins).toEqual(["agent-platform@app-vitals-agent"]);
   });
 

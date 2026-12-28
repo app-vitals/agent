@@ -33,7 +33,7 @@ export const SPECIALIST_TYPE: SpecialtyType = {
   name: "specialist",
   displayName: "Specialist Agent",
   templatesDir: "agent-types/specialist/templates/",
-  tools: ["Bash", "WebSearch", "WebFetch", "Agent"],
+  tools: ["Bash", "WebSearch", "WebFetch", "Agent", "Monitor"],
   requiredEnv: ["CLAUDE_CODE_OAUTH_TOKEN"],
   requiredEnvByRuntime: {
     claude: [{ anyOf: ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"] }],

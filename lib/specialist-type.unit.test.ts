@@ -19,6 +19,7 @@ describe("SPECIALIST_TYPE", () => {
       "WebSearch",
       "WebFetch",
       "Agent",
+      "Monitor",
     ]);
   });
 

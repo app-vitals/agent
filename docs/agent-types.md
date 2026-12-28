@@ -49,7 +49,7 @@ specialty is read from the required `Agent.specialty` column.
 ## The `specialist` type
 
 A generic, non-coding agent: no system crons, no GitHub scope, tools
-`Bash`, `WebSearch`, `WebFetch`, `Agent`. Its required env depends on the agent's
+`Bash`, `WebSearch`, `WebFetch`, `Agent`, `Monitor`. Its required env depends on the agent's
 runtime (`requiredEnvByRuntime` in `lib/specialist-type.ts`). A Claude agent needs
 `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`, and the check ignores both on a
 federated agent. A Codex agent needs `CODEX_API_KEY`. The check is informational
