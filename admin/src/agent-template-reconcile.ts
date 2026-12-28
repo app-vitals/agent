@@ -33,6 +33,11 @@
  *   overrides the default's fields in place.
  * - The tool rows are never reduced to zero enabled patterns (the runtime
  *   ignores an empty allowedTools); such removals are skipped and flagged.
+ * - Monitor runs shell commands without a Bash grant, so the specialty
+ *   default follows Bash: when the merged template has Bash, the row is created
+ *   only if the unscoped `Bash` row is enabled after this pass. An existing
+ *   Monitor row is left as it is, and a `Monitor` item in an account template
+ *   is applied like any other.
  * - MCP servers (CFGUX-10.3) follow the plugin rules, keyed by name, on
  *   AgentMcpServer.source: created with source="template" (an `oauth` server
  *   with no connection), updated in place (definition, auth type and header
@@ -1340,6 +1345,20 @@ export class AgentTemplateReconcileService {
     for (const c of creates) finalEnabled.set(c.pattern, c.enabled);
     for (const u of updates) finalEnabled.set(u.row.pattern, u.enabled);
     for (const o of orphans) finalEnabled.delete(o.pattern);
+
+    // The Monitor default must not give command execution to an agent whose
+    // Bash is off or gone. A default set that lists Monitor without Bash grants
+    // it on purpose.
+    const monitorAt = creates.findIndex((c) => c.pattern === "Monitor");
+    if (
+      monitorAt >= 0 &&
+      merged.tool.get("Monitor")?.layer === "specialty-default" &&
+      merged.tool.has("Bash") &&
+      !finalEnabled.get("Bash")
+    ) {
+      creates.splice(monitorAt, 1);
+      finalEnabled.delete("Monitor");
+    }
     const anyEnabled = [...finalEnabled.values()].some(Boolean);
     const reducing =
       orphans.length > 0 ||
