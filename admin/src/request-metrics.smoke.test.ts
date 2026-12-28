@@ -7,7 +7,7 @@
  * and metrics never change a response.
  */
 
-import { describe, expect, it, spyOn } from "bun:test";
+import { describe, expect, it } from "bun:test";
 import { currentRouteContext } from "@app-vitals/agent-lib/pool-observability";
 import type {
   MetricAttributeOptions,
@@ -135,11 +135,9 @@ describe("admin request metrics", () => {
         throw new Error("database unavailable");
       },
     });
-    const errorLog = spyOn(console, "error").mockImplementation(() => {});
 
     const res = await app.request("/agents/agent-9876/config", AUTH);
 
-    errorLog.mockRestore();
     expect(res.status).toBe(500);
     expect(requests).toEqual([
       { route: "/agents/:id/config", method: "GET", status_class: "5xx" },

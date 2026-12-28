@@ -6,7 +6,7 @@
  * response.
  */
 
-import { describe, expect, it, spyOn } from "bun:test";
+import { describe, expect, it } from "bun:test";
 import { currentRouteContext } from "@app-vitals/agent-lib/pool-observability";
 import type {
   MetricAttributeOptions,
@@ -116,11 +116,9 @@ describe("chat request metrics", () => {
     threadService.findById = async () => {
       throw new Error("database unavailable");
     };
-    const errorLog = spyOn(console, "error").mockImplementation(() => {});
 
     const res = await app.request("/threads/thread-9876", AUTH);
 
-    errorLog.mockRestore();
     expect(res.status).toBe(500);
     expect(await res.json()).toEqual({ error: "Internal server error" });
     expect(requests).toEqual([
