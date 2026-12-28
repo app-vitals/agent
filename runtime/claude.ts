@@ -44,18 +44,18 @@ export function setLiveClaudeConfig(patch: Partial<LiveClaudeConfig>): void {
 
 /**
  * The unconditional tool floor granted to every Claude session, regardless of
- * what's seeded in the AgentTool DB table. These are read-only or
- * context-only tools with no meaningful security delta from Read (which is
- * already assumed safe) — they are permanently non-revocable.
+ * what's seeded in the AgentTool DB table. These are file-access, search,
+ * task-tracking and skill tools. The floor is not read-only: Write and Edit
+ * can change files, so the floor is a fixed grant, not a read-only one. The
+ * list is permanently non-revocable.
  *
- * Bash, WebSearch, WebFetch, and Agent are deliberately NOT included here:
- * they now flow entirely through `liveClaudeConfig.allowedTools` /
+ * Bash, WebSearch, WebFetch, Agent and Monitor are deliberately NOT included
+ * here: they now flow entirely through `liveClaudeConfig.allowedTools` /
  * `extraAllowedTools`, sourced from the AgentTool DB table (seeded at agent
- * creation from the resolved Specialty manifest — see
- * admin/src/agents-api.ts — and
- * backfilled for existing agents). This is the capability-narrowing step: an
- * agent with no AgentTool rows (or a 404'd config bundle) no longer gets
- * Bash/WebSearch/WebFetch/Agent for free.
+ * creation from the type's `tools` in lib/specialist-type.ts — see
+ * admin/src/agents.ts — and backfilled for existing agents). This is the
+ * capability-narrowing step: an agent with no AgentTool rows (or a 404'd
+ * config bundle) no longer gets Bash/WebSearch/WebFetch/Agent/Monitor for free.
  */
 export const FLOOR_TOOLS: readonly string[] = [
   "Read",

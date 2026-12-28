@@ -15,7 +15,13 @@ describe("specialist type contract", () => {
 
   it("resolves specialist to the old manifest's tools floor, required env and templatesDir", () => {
     const t = types.getType("specialist");
-    expect([...t.tools]).toEqual(["Bash", "WebSearch", "WebFetch", "Agent"]);
+    expect([...t.tools]).toEqual([
+      "Bash",
+      "WebSearch",
+      "WebFetch",
+      "Agent",
+      "Monitor",
+    ]);
     expect([...t.requiredEnv]).toEqual(["CLAUDE_CODE_OAUTH_TOKEN"]);
     expect(t.templatesDir).toBe("agent-types/specialist/templates/");
     expect(t).toBe(SPECIALIST_TYPE);
