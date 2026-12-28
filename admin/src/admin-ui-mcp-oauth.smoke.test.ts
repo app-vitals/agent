@@ -320,6 +320,54 @@ describe("admin UI: MCP OAuth connect", () => {
     expect(html).toContain("authorized by");
   });
 
+  it("the shared CIMD callback forwards to the server's callback with the query", async () => {
+    const t = await withServer();
+    const query = `?code=c&state=rnd.${AGENT_ID}.${t.id}&iss=https%3A%2F%2Fauth.example.test`;
+    const res = await t.app.request(`/admin/mcp-oauth/callback${query}`, get());
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).toBe(
+      `${base}/${t.id}/oauth/callback${query}`,
+    );
+    // It decides nothing: the per-server route does every check.
+    expect(t.calls.some((c) => c.fn === "callback")).toBe(false);
+    expect(t.authorized).toHaveLength(0);
+  });
+
+  it("the shared CIMD callback keeps the target on this origin", async () => {
+    const t = await withServer();
+    const state = encodeURIComponent("rnd.//evil/x.srv?y#z");
+    const res = await t.app.request(
+      `/admin/mcp-oauth/callback?state=${state}`,
+      get(),
+    );
+    expect(res.headers.get("location")).toBe(
+      `/admin/agents/%2F%2Fevil%2Fx/mcp-servers/srv%3Fy%23z/oauth/callback?state=${state}`,
+    );
+  });
+
+  it.each(["", "?code=c", "?code=c&state=unparseable", "?state=a.b.c.d"])(
+    "the shared CIMD callback sends %p to the agents page",
+    async (query) => {
+      const t = await withServer();
+      const res = await t.app.request(
+        `/admin/mcp-oauth/callback${query}`,
+        get(),
+      );
+      expect(res.status).toBe(302);
+      expect(res.headers.get("location")).toBe("/admin/agents");
+    },
+  );
+
+  it("the shared CIMD callback needs a session", async () => {
+    const t = await withServer();
+    const res = await t.app.request(
+      `/admin/mcp-oauth/callback?code=c&state=rnd.${AGENT_ID}.${t.id}`,
+      { headers: { Accept: "text/html" } },
+    );
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).toStartWith("/admin/login");
+  });
+
   it("callback failure redirects with the message and no code", async () => {
     const t = await withServer();
     const res = await t.app.request(

@@ -91,6 +91,8 @@ export interface McpOAuthConnectionSecrets {
   expiresAt: Date | null;
   scopes: string[];
   status: McpOAuthStatus;
+  /** How the client was obtained. */
+  registration?: McpOAuthRegistrationKind;
 }
 
 export interface CreateMcpOAuthRequestInput {
@@ -293,6 +295,7 @@ export class McpOAuthStore {
       expiresAt: row.expiresAt,
       scopes: row.scopes ?? [],
       status: row.status as McpOAuthStatus,
+      registration: row.registration as McpOAuthRegistrationKind,
     };
   }
 

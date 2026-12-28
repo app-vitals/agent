@@ -12,6 +12,8 @@
 
 import type { AgentMcpServerView } from "./agent-mcp-server-contract.ts";
 import { ApiError, NotFoundError } from "./errors.ts";
+import { buildCimdState, cimdClientStrategy } from "./mcp-oauth-cimd.ts";
+import { type DcrClientCache, dcrClientStrategy } from "./mcp-oauth-dcr.ts";
 import {
   buildAuthorizationUrl,
   createPkcePair,
@@ -26,6 +28,8 @@ import {
   verifyAuthorizationResponse,
 } from "./mcp-oauth-flow.ts";
 import {
+  type ManualClientConfig,
+  type McpOAuthRegistrationStrategy,
   manualClientStrategy,
   selectRegistrationStrategy,
 } from "./mcp-oauth-registration.ts";
@@ -87,6 +91,16 @@ export interface McpOAuthConnectOptions {
    */
   callbackBasePath?: string;
   flow?: McpOAuthFlowCore;
+  /**
+   * The shared redirect URI listed in the client metadata document (see
+   * cimdRedirectUri in mcp-oauth-cimd.ts). Omitted = CIMD is not offered.
+   */
+  cimdRedirectUri?: string;
+  /**
+   * Where a dynamically registered client is remembered, per server. Omitted =
+   * Dynamic Client Registration is not offered.
+   */
+  dcrClientCache?: (serverId: string) => DcrClientCache;
 }
 
 export type McpProbeAuthType = "none" | "oauth" | "header";
@@ -231,6 +245,28 @@ export class McpOAuthConnectService {
     return server;
   }
 
+  /** The registration methods this service offers, in selection order. */
+  private registrationStrategies(
+    serverId: string,
+    manual: ManualClientConfig,
+  ): McpOAuthRegistrationStrategy[] {
+    const { appBaseUrl, cimdRedirectUri, dcrClientCache, flowDeps } = this.opts;
+    return [
+      manualClientStrategy(manual),
+      ...(cimdRedirectUri
+        ? [cimdClientStrategy({ publicBaseUrl: appBaseUrl })]
+        : []),
+      ...(dcrClientCache
+        ? [
+            dcrClientStrategy({
+              ...flowDeps,
+              cache: dcrClientCache(serverId),
+            }),
+          ]
+        : []),
+    ];
+  }
+
   /** Reports whether a server URL needs OAuth, a pasted token or nothing. */
   async probe(rawUrl: string): Promise<McpProbeResult> {
     const url = parseHttpUrl(rawUrl);
@@ -281,28 +317,34 @@ export class McpOAuthConnectService {
     try {
       const { flowDeps } = this.opts;
       const discovery = await this.flow.discoverOAuth(server.url, flowDeps);
-      const redirectUri = this.redirectUri(agentId, serverId);
+      const serverRedirectUri = this.redirectUri(agentId, serverId);
 
-      // A client supplied now, else the one stored from an earlier connect.
-      const existing = input.clientId
+      // A client supplied now, else one entered at an earlier connect. A stored
+      // CIMD or DCR client is not a manual one: its own strategy provides it.
+      const stored = input.clientId
         ? null
         : await this.opts.store.getConnectionSecrets(serverId);
-      const strategy = selectRegistrationStrategy(
-        [
-          manualClientStrategy({
-            clientId: input.clientId ?? existing?.clientId,
-            clientSecret: input.clientId
-              ? input.clientSecret
-              : existing?.clientSecret,
-          }),
-        ],
-        { metadata: discovery.metadata, redirectUri, scopes: discovery.scopes },
-      );
-      const client = await strategy.register({
+      const entered =
+        (stored?.registration ?? "manual") === "manual" ? stored : null;
+      const context = {
         metadata: discovery.metadata,
-        redirectUri,
+        redirectUri: serverRedirectUri,
         scopes: discovery.scopes,
-      });
+      };
+      const strategy = selectRegistrationStrategy(
+        this.registrationStrategies(serverId, {
+          clientId: input.clientId ?? entered?.clientId,
+          clientSecret: input.clientId
+            ? input.clientSecret
+            : entered?.clientSecret,
+        }),
+        context,
+      );
+      const client = await strategy.register(context);
+      // The metadata document lists one redirect URI for every server.
+      const sharedRedirectUri =
+        client.kind === "cimd" ? this.opts.cimdRedirectUri : undefined;
+      const redirectUri = sharedRedirectUri ?? serverRedirectUri;
 
       // Recorded on the request, not the server: the live connection, its
       // tokens and the server's authType change only when callback() succeeds,
@@ -316,10 +358,16 @@ export class McpOAuthConnectService {
         tokenEndpointAuthMethods:
           discovery.metadata.token_endpoint_auth_methods_supported ?? [],
         resource: discovery.resource,
+        // Lets the next sign-in find the registered client again.
+        ...(client.kind === "dcr" ? { redirectUri } : {}),
         scopes: discovery.scopes,
       };
 
-      const state = this.flow.createState(flowDeps.random);
+      const random = this.flow.createState(flowDeps.random);
+      // The shared callback needs the state to name the server.
+      const state = sharedRedirectUri
+        ? buildCimdState(random, { agentId, serverId })
+        : random;
       const pkce = this.flow.createPkcePair(flowDeps.random);
       const request = await this.opts.store.createRequest({
         serverId,

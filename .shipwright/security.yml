@@ -22,6 +22,10 @@ auth:
       reason: Admin readiness probe
     - path: /
       reason: Redirects to the admin login page
+    - path: /oauth/client-metadata.json
+      reason: >-
+        OAuth client metadata document that authorization servers fetch
+        anonymously; holds no secret
     - path: /admin/login
       reason: Admin login page
     - path: /admin/auth/google

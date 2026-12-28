@@ -16,6 +16,8 @@
  * Route mount order (important — avoids shadowing):
  *   GET  /health                 — liveness check (no auth, DB-independent)
  *   GET  /health/ready           — readiness check (no auth, DB-aware)
+ *   GET  /oauth/client-metadata.json — MCP OAuth client metadata document
+ *                                  (no auth; public https base URL only)
  *   *    /agents/*               — runtime API  (admin key | per-agent bearer | session JWT)
  *                                  + admin CRUD API (admin key | per-agent bearer | session JWT)
  *   *    /admin/*                — admin UI       (session JWT)
@@ -169,7 +171,12 @@ import {
   PrismaInstallationAgents,
   PrismaInstallationAudit,
 } from "./installation-ports.ts";
+import {
+  cimdRedirectUri,
+  mountClientMetadataDocument,
+} from "./mcp-oauth-cimd.ts";
 import { McpOAuthConnectService } from "./mcp-oauth-connect.ts";
+import { storeDcrClientCache } from "./mcp-oauth-dcr.ts";
 import { systemDnsResolver } from "./mcp-oauth-ssrf.ts";
 import { McpOAuthStore } from "./mcp-oauth-store.ts";
 import { McpOAuthTokenResolver } from "./mcp-oauth-token-resolver.ts";
@@ -417,6 +424,7 @@ export async function startAdmin(
     process.env.SHIPWRIGHT_ADMIN_APP_BASE_URL ?? `http://localhost:${port}`;
   // MCP OAuth connect flow: tokens need the strict crypto (no plain text), so
   // without SHIPWRIGHT_ENCRYPTION_KEY the routes answer 503.
+  const mcpOAuthCimdRedirectUri = cimdRedirectUri(appBaseUrl);
   const mcpOAuthCrypto = makeStrictTokenCrypto();
   const mcpOAuthStore = mcpOAuthCrypto
     ? new McpOAuthStore(prisma, mcpOAuthCrypto)
@@ -434,6 +442,9 @@ export async function startAdmin(
         appBaseUrl,
         // The provider redirects the browser to the session-authenticated UI route.
         callbackBasePath: "/admin/agents",
+        cimdRedirectUri: mcpOAuthCimdRedirectUri,
+        dcrClientCache: (serverId) =>
+          storeDcrClientCache(mcpOAuthStore, serverId),
       })
     : undefined;
   // Read once at startup (not per-request) and interpolated into the
@@ -675,6 +686,14 @@ export async function startAdmin(
     }
     const ready = await checkDbReady(prisma);
     return c.json({ status: ready ? "ok" : "unavailable" }, ready ? 200 : 503);
+  });
+
+  // MCP OAuth client metadata document (CIMD): public on purpose, because the
+  // authorization server fetches it anonymously. Mounted before every
+  // authenticated app; absent without a public https base URL.
+  mountClientMetadataDocument(root, {
+    publicBaseUrl: appBaseUrl,
+    redirectUri: mcpOAuthCimdRedirectUri,
   });
 
   // Redirect bare root to the login page — no handler exists at "/" otherwise.
