@@ -221,7 +221,7 @@ export async function startAdmin(
   // failures below (e.g. a failed migration) are captured too. See
   // task-store's main.ts for the rationale on why re-initializing is safe.
   initSentry({ service: "admin" });
-  // Metrics are sent only with Sentry configured.
+  // Metrics and error reports are sent only with Sentry configured.
   const sentryClient = process.env.SENTRY_DSN ? Sentry : undefined;
 
   const encryptionKeyCheck = checkEncryptionKeyForProduction(process.env);
@@ -558,7 +558,7 @@ export async function startAdmin(
     adminApiKeys,
     adminAllowedEmails,
     appBaseUrl,
-    ...(process.env.SENTRY_DSN ? { sentryClient: Sentry } : {}),
+    ...(sentryClient ? { sentryClient } : {}),
     ...(adminPool ? { pool: adminPool } : {}),
     ...(process.env.SHIPWRIGHT_ADMIN_TZ
       ? { timezone: process.env.SHIPWRIGHT_ADMIN_TZ }
@@ -620,7 +620,7 @@ export async function startAdmin(
     auditMiddleware({
       recorder: new AuditRecorder({
         prisma,
-        ...(process.env.SENTRY_DSN ? { reporter: Sentry } : {}),
+        ...(sentryClient ? { reporter: sentryClient } : {}),
       }),
       actions: AUDIT_ACTIONS,
       resolveAgentAccountId: async (agentId) =>
@@ -823,7 +823,7 @@ export async function startAdmin(
         isAdminSession: isAdminSessionFn,
         toolsTokenPolicy: resolvedExtensions.toolsTokenPolicy,
         runtimeTokenPolicy: resolvedExtensions.runtimeTokenPolicy,
-        sentryClient: process.env.SENTRY_DSN ? Sentry : undefined,
+        sentryClient,
         pool: adminPool,
         selfServe,
         anthropicFederationEnabled,
