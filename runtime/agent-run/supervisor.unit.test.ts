@@ -15,15 +15,15 @@ import {
   type RunSupervisorOptions,
 } from "./supervisor.ts";
 import {
-  RunAbortedError,
   type ModelUsage,
-  type ProgressCallback,
+  RunAbortedError,
   RunError,
   type RunTelemetry,
   RunTimeoutError,
   type RuntimeAdapter,
   type RuntimeEvent,
   type RuntimeFailureInput,
+  type TelemetryProgressCallback,
   type TokenUsage,
 } from "./types.ts";
 
@@ -589,7 +589,11 @@ interface DispatchFire {
 /** Records only the fires that carry a telemetry snapshot. */
 function dispatchRecorder() {
   const fires: DispatchFire[] = [];
-  const callback: ProgressCallback = (modelUsage, phase, telemetry) => {
+  const callback: TelemetryProgressCallback = (
+    modelUsage,
+    phase,
+    telemetry,
+  ) => {
     if (telemetry !== undefined) fires.push({ modelUsage, phase, telemetry });
   };
   return { fires, callback };
@@ -609,13 +613,16 @@ describe("createRunSupervisor — skill/agent dispatch progress", () => {
       onDispatch = r;
     });
     const h = harness([() => proc]);
-    const running = h
-      .run("hello", undefined, (modelUsage, phase, telemetry) => {
-        if (telemetry) onDispatch({ modelUsage, phase, telemetry });
-      })
-      .finally(() => {
-        settled = true;
-      });
+    const onProgress: TelemetryProgressCallback = (
+      modelUsage,
+      phase,
+      telemetry,
+    ) => {
+      if (telemetry) onDispatch({ modelUsage, phase, telemetry });
+    };
+    const running = h.run("hello", undefined, onProgress).finally(() => {
+      settled = true;
+    });
 
     proc.emit(turnLine("m-1", [skillUse("tu-1")]));
     const fire = await firstDispatch;
@@ -692,14 +699,19 @@ describe("createRunSupervisor — skill/agent dispatch progress", () => {
         ]),
     ]);
 
-    await h.run("hello", undefined, (modelUsage, _phase, telemetry) => {
+    const onProgress: TelemetryProgressCallback = (
+      modelUsage,
+      phase,
+      telemetry,
+    ) => {
       // Phase fires carry no usage yet; only compare the phase-less ones.
-      if (_phase !== undefined) return;
+      if (phase !== undefined) return;
       calls.push({
         tokens: modelUsage.unknown?.inputTokens,
         turns: telemetry?.turns,
       });
-    });
+    };
+    await h.run("hello", undefined, onProgress);
 
     expect(calls).toEqual([
       { tokens: 7, turns: 1 },

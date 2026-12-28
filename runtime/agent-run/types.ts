@@ -118,12 +118,23 @@ export interface RunResult {
  * last one fired for this run (see `_consumeStream`'s phase-collapse logic).
  * Purely additive: existing single-arg callbacks keep typechecking unchanged.
  *
- * The optional third argument is a telemetry snapshot, passed only when a new
- * Skill or Agent dispatch appears on the stream. That fire has no `phase`, and
- * its `modelUsage` is empty when no usage has arrived yet. Every other fire
- * omits the argument, so its presence means "new dispatch".
+ * A new Skill or Agent dispatch also fires it, with a telemetry snapshot as a
+ * third argument: see {@link TelemetryProgressCallback}.
  */
 export type ProgressCallback = (
+  modelUsage: ModelUsage,
+  phase?: ProgressPhase,
+) => void;
+
+/**
+ * A {@link ProgressCallback} that also reads the telemetry snapshot. The run
+ * loop passes it only when a new Skill or Agent dispatch appears on the stream,
+ * so its presence means "new dispatch". That fire has no `phase`, and its
+ * `modelUsage` is empty when no usage has arrived yet. The two types are
+ * assignable to each other, so this one can be passed wherever a
+ * `ProgressCallback` is accepted.
+ */
+export type TelemetryProgressCallback = (
   modelUsage: ModelUsage,
   phase?: ProgressPhase,
   telemetry?: RunTelemetry,

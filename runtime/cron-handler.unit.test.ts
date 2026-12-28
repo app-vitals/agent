@@ -33,6 +33,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { WebClient } from "@slack/web-api";
 import { type AgentFeatures, agentFeaturesRef } from "./agent-features-ref.ts";
+import type { TelemetryProgressCallback } from "./agent-run/types.ts";
 import {
   ClaudeRunError,
   type ClaudeRunResult,
@@ -1250,7 +1251,7 @@ describe("handleCronRequest — mid-run skill usage push", () => {
   /** Run one cron job whose runner drives onProgress through `drive`. */
   async function pushesFrom(
     drive: (
-      onProgress: ProgressCallback,
+      onProgress: TelemetryProgressCallback,
       advance: (ms: number) => void,
     ) => void,
     fail = false,

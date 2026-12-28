@@ -46,6 +46,7 @@ import {
   type RuntimeLineInterpreter,
   type RuntimeResultEvent,
   type RuntimeTurnEvent,
+  type TelemetryProgressCallback,
   type TokenUsage,
 } from "./types.ts";
 
@@ -293,16 +294,17 @@ export function createRunSupervisor(
       // and before the token-only fire, so a debouncing consumer sends the
       // dispatch and the tokens together.
       if (newDispatch) {
-        onProgress?.(
-          _snapshotUsage(accumulated),
-          undefined,
-          telemetry.snapshot(),
-        );
-        perCallOnProgress?.(
-          _snapshotUsage(accumulated),
-          undefined,
-          telemetry.snapshot(),
-        );
+        const callbacks: (TelemetryProgressCallback | undefined)[] = [
+          onProgress,
+          perCallOnProgress,
+        ];
+        for (const callback of callbacks) {
+          callback?.(
+            _snapshotUsage(accumulated),
+            undefined,
+            telemetry.snapshot(),
+          );
+        }
       }
 
       if (!newUsage) return;

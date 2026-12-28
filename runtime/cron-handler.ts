@@ -18,6 +18,7 @@ import {
   RunError,
   type RunResult,
   RunTimeoutError,
+  type TelemetryProgressCallback,
   type TokenUsage,
 } from "./agent-run/types.ts";
 import { type Clock, SystemClock } from "./clock.ts";
@@ -501,7 +502,7 @@ export async function handleCronRequest(
   // A new Skill/Agent dispatch (the only fire carrying telemetry) skips the
   // debounce so a run cut off right after it still records what it invoked.
   let lastProgressPushAt: number | undefined;
-  const onProgress: ProgressCallback = (
+  const onProgress: TelemetryProgressCallback = (
     progressModelUsage,
     _phase,
     progressTelemetry,
