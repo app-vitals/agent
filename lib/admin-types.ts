@@ -10102,7 +10102,7 @@ export interface components {
         ContextBaselineAggregate: {
             /** @example a1b2c3 */
             contextFingerprint: string | null;
-            /** @example claude-sonnet-5-5 */
+            /** @example claude-sonnet-5-6 */
             baselineModel: string | null;
             /** @example dev-task */
             phase: string | null;

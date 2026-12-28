@@ -1914,7 +1914,7 @@ const ContextBaselineAggregateSchema = z
     baselineModel: z
       .string()
       .nullable()
-      .openapi({ example: "claude-sonnet-5-5" }),
+      .openapi({ example: "claude-sonnet-5-6" }),
     phase: z.string().nullable().openapi({ example: "dev-task" }),
     runs: z.number().int().openapi({ example: 12 }),
     avgContextTokens: z.number().openapi({ example: 24000 }),
