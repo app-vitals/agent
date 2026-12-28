@@ -63,27 +63,6 @@ The runtime reads the PAT from the record only. **A PAT left only in the agent's
 
 Upgrade a self-hosted runtime to 15.12.0 or later before relying on the record alone.
 
-### Moving existing PATs into the record
-
-`admin/src/migrate-github-pat-runtime-credential.ts` ships in the admin image and reads `DATABASE_URL_SHIPWRIGHT_ADMIN` and `SHIPWRIGHT_ENCRYPTION_KEY`. It copies each PAT as it is (no rotation) and prints agent ids and counts only. Every mode takes `--agent <id>`; without it, the mode covers every agent.
-
-```bash
-bun admin/src/migrate-github-pat-runtime-credential.ts --agent <id>                      # dry run
-bun admin/src/migrate-github-pat-runtime-credential.ts --agent <id> --apply              # copy env -> record
-bun admin/src/migrate-github-pat-runtime-credential.ts --agent <id> --verify             # check the copy
-bun admin/src/migrate-github-pat-runtime-credential.ts --agent <id> --delete-env         # preview
-bun admin/src/migrate-github-pat-runtime-credential.ts --agent <id> --delete-env --apply # delete the env copy
-bun admin/src/migrate-github-pat-runtime-credential.ts --agent <id> --rollback --apply   # undo
-```
-
-- Check the agent's GitHub access after the copy, then delete the env copy as a separate step.
-- An agent with no brokered `gh` or `git` route is refused.
-- `--delete-env` keeps the env copy of a self-hosted agent, or of an account image with no known base version, until you pass `--runtime-reads-record` with `--agent`, after checking that the runtime is 5.32.0 or later. It never deletes the copy of an image known to be older.
-- A record value that differs from the env is never overwritten, and its env copy is never deleted. Save the PAT again in the env editor, which writes both, then re-run.
-- `--rollback` writes the record value back into the env and deletes it from the record, including a PAT connected after the migration. A runtime without the env fallback ignores that copy, so roll the runtime back to a release that reads it as well.
-- Do not remove a migrated env copy with the env delete route or editor: that removes the record value too.
-- Exit codes: `0` done, `1` work remains or an agent failed, `2` usage error or refused (nothing written), `3` unexpected error.
-
 ## Ciphertext format
 
 `iv:ciphertext:authTag`, three colon-separated hex parts: a 12-byte IV (24 hex characters), the ciphertext, and a 16-byte tag (32 hex characters). The key is 64 hex characters (32 bytes); generate one with `openssl rand -hex 32`. Any stored value not of this shape counts as plaintext, including values that merely contain colons.
