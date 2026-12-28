@@ -16,14 +16,14 @@ Layer structure (from root `CLAUDE.md`): composition roots (`index.ts`, `admin/s
 ## Sampling
 
 - **Files inspected:** ~150 (file listing for all roots; head-of-file sampling for classification signal)
-- **Sampling strategy:** Whole-tree enumeration via `git ls-files` (~450 non-test source files), grouped by directory and filename family; classification sampled by name plus first lines. Test files not read (Phase 3). Prisma migrations and Helm templates classified as groups.
+- **Sampling strategy:** Whole-tree enumeration via `git ls-files` (~500 non-test source files), grouped by directory and filename family; classification sampled by name plus first lines. Test files not read (Phase 3). Prisma migrations and Helm templates classified as groups.
 
 ## Summary
 
 | Code area | Category | Canonical layer | Criticality | Canary-eligible |
 |---|---|---|---|---|
 | `lib/route-auth-sweep.ts` (unauthenticated-request sweep over an app's routes; structural app type, public-route allowlist with reasons) | Pure business logic (authn gate verification) | unit (fake app) | critical | n/a |
-| `lib/redact.ts`, `lib/secret-env-vars.ts`, `admin/src/secrets-equal.ts`, `admin/src/token-crypto.ts`, `admin/src/crypto.ts`, `runtime/crypto.ts`, `admin/src/push-crypto.ts` | Pure business logic (secret handling) | unit | critical | n/a |
+| `lib/redact.ts`, `lib/secret-env-vars.ts`, `lib/secrets-equal.ts` (re-exported by `admin/src/secrets-equal.ts`), `admin/src/token-crypto.ts`, `admin/src/crypto.ts`, `runtime/crypto.ts`, `admin/src/push-crypto.ts` | Pure business logic (secret handling) | unit | critical | n/a |
 | `admin/src/tools-token-policy.ts` (runtime-token route denylist), `agent-tools-token.ts` (per-agent tools-token mint/store), `lib/child-env.ts` | Pure logic + service boundary (token capability split, fail-closed) | unit (policy) / integration (mint and env bundle) | critical | n/a |
 | `admin/src/api-auth.ts`, `caller-scope.ts`, `dev-auth-guard.ts`, `principal-lookup.ts`, `user-repo-access-resolver.ts`, `repo-access-rules.ts`, `chat/src/auth.ts`, `chat/src/token-service.ts` | Pure logic + service boundary (authn/authz) | unit | critical | n/a |
 | `admin/src/google-auth-client.ts`, `okta-auth-client.ts`, `anthropic-federated-token-provider.ts`, `anthropic-credential-guard.ts`, `anthropic-identity-client.ts` | External integrations (identity) | integration (recorded fixtures) | critical | n/a |
@@ -112,6 +112,10 @@ Layer structure (from root `CLAUDE.md`): composition roots (`index.ts`, `admin/s
 | `scripts/consumer-smoke.ts`, `verify-browser-launch.ts`, `verify-cgroup-delegation.ts`, `signed-push.ts` | External integrations (registry, git remote) | integration | high | n/a |
 | `index.ts`, `agent-types/specialist/templates/*`, `runtime/workspace/*.template` | Composition root + templates | smoke (boot) / unit (template rendering via content tests) | medium | n/a |
 | `charts/**` (agent chart, library chart, templates) | Deployment config (Helm) | integration (`helm template`/lint render checks) | high | n/a |
+| `runtime/github-pat.ts`, `admin/src/github-pat-env-copy.ts` (one holder for the agent PAT, kept out of `process.env` unless no brokered route exists; which agents still get an env copy) | Pure business logic (secret handling) | unit | critical | n/a |
+| `runtime/shutdown.ts` (run gate and ordered, time-bounded shutdown steps; injected clock) | Business logic + error paths + process signals | unit (injected clock) / integration (real signalled process) | high | n/a |
+| `runtime/slack-restart-recovery.ts` (owner-only file of unanswered Slack messages, nudge on the next startup) | Business logic + file I/O (message content) | unit (injected clock) / integration (real files) | high | n/a |
+| `lib/service-metrics.ts`, `admin/src/request-metrics.ts` (request duration, event-loop lag and pool metrics; no-op without a client, errors swallowed) | Shared infrastructure | unit (fake client) / smoke (mounted on the admin and chat apps) | medium | n/a |
 | `docs/*.md` content contracts | Docs consistency | unit (content tests) | medium | n/a |
 
 ## Critical-path roster (canary suite definition)
@@ -130,11 +134,11 @@ feature. Importance is prioritization-only and never excludes a feature from the
 | Admin authn/authz and credential crypto | api-auth, tools-token-policy, agent-tools-token, lib/child-env, caller-scope, dev-auth-guard, principal-lookup, secrets-equal, repo-access-rules, user-repo-access-resolver, google/okta auth clients, token-crypto, crypto, push-crypto, anthropic credential/federation modules, lib/redact, lib/secret-env-vars, lib/logger, oidc-id-token, oidc-pkce, secret-store-classifier, secret-store-inventory, secret-crypto-report, runtime/process-hardening, lib/route-auth-sweep, admin-session, runtime/safe-filename | integration | security-path | y |
 | Admin chat API | chat-api, chat-api-state, chat-api-schemas, chat-access, audit-actions-chat | smoke | security-path | y |
 | Admin audit trail | audit-detail, audit-*-detail, audit-settings-diff, audit-actions*, audit-route-exempt, audit-route-sweep, audit-recorder, audit-middleware, audit-context, audit-events, audit-events-api, audit-retention-sweeper, audit migrations | smoke | security-path | y |
-| Agent credential routing | agent-credential-routes, agent-runtime-credentials, runtime/runtime-credentials, lib/credential-source, agent_credential_route and agent_runtime_credential migrations | integration | security-path | y |
+| Agent credential routing | agent-credential-routes, agent-runtime-credentials, github-pat-env-copy, runtime/runtime-credentials, lib/credential-source, agent_credential_route and agent_runtime_credential migrations | integration | security-path | y |
 | Chat service auth and tokens | chat auth, token-service, routes/tokens | smoke | security-path | y |
 | GitHub App and Enterprise integration (admin) | github-app-*, github-enterprise-*, github-lookup-*, github-provisioning-service, github-sync*, github-repo-*, installation-*, github-access-*, reconcile/removal open-work | integration | core | y |
 | Credential broker and hardened children | credential-broker*, hardened-child* (incl. sentry reporters), lib/route-policy | integration | security-path | y |
-| Runtime GitHub auth and credential helpers | runtime gh-routing, github-remote, github-token-repo-limits, agent-marketplace-sources-ref, github-app-auth, github-auth-*, setup-github-auth, gh-helpers, github-installations*, repo-access-probe, signed-push | integration | security-path | y |
+| Runtime GitHub auth and credential helpers | runtime gh-routing, github-remote, github-token-repo-limits, agent-marketplace-sources-ref, github-app-auth, github-auth-*, setup-github-auth, gh-helpers, github-installations*, repo-access-probe, github-pat, signed-push | integration | security-path | y |
 | Agent lifecycle and registry | account-images*, registry-client, agents, agent-* stores (incl. agent-github-apps), provisioner, kubernetes-client, deletion, manifest, pod labels, image map | integration | core | y |
 | Agent templates and specialties | agent-template-* (incl. fields, repos, coverage), agent-image-assignment, agent-services-assignment, agent-policy-validators, agent-source-label, templates-api, template-seed, specialty-*, agent-types/*, runtime/workspace templates | integration | core | y |
 | Accounts, onboarding and billing lifecycle | account-allowed-services*, account-service-allowlist, service-manifests, service-readiness, agent-services-preparer, lib/services-validator, console-origin-check, accounts*, account-*, member-rows, account-scoped-settings, account-move, move-accounts, account-repo-lookup*, self-serve, setup-resume, trial-expiry sweepers | integration | revenue-path | y |
@@ -144,12 +148,12 @@ feature. Importance is prioritization-only and never excludes a feature from the
 | Admin startup and composition | main, server, admin-boot*, startup-policy-reconcile, service-integration, prisma-client, prisma-tx, admin/prisma schema and migrations | integration | core | y |
 | Cron execution and reporting | runtime cron-*, admin agent-cron-*, cron-run-now* | integration | core | y |
 | Agent runtime execution (Claude and Codex) | runtime claude, claude-adapter, codex, codex-config, agents-md, codex-runner, runtime-sessions, dispatching-runner, cli-version, agent-run/*, admin agent-runtime-fields, mcp-proxy-log-forward, sessions, session-activity, tool-cache-cap, process-tree-kill, run-telemetry, progress-milestones, claude-version, pricing, lib progress/claude-timeout/pricing | integration | core | y |
-| Slack and voice channel | runtime slack*, startup-dm, voice, piper-voice, markers | integration | core | y |
+| Slack and voice channel | runtime slack* (incl. restart recovery), startup-dm, voice, piper-voice, markers | integration | core | y |
 | Runtime chat channel | chat-poller, chat-reply-files, http-chat-service-client, chat-token-reporter, lib/chat-notify, lib/sender-prefix | integration | core | y |
 | MCP servers, OAuth and proxy | admin mcp-oauth-*, agent-mcp-server-contract, agent-mcp-servers, admin-ui-mcp-servers, runtime mcp-proxy*, mcp-proxy-lockdown, slack-mcp-*, fixtures/mcp-proxy | integration | security-path | y |
 | Chat service | chat thread/message services, cursor, thread-title, thread-retention-sweeper, title/activity backfills, stall-reaper, reply-notifier, routes, app, migrations | smoke | core | y |
-| Runtime startup and config sync | boot, entrypoint*, bundle-env, setup, config, cli-args, workspace-paths, tool-cache-env, sync-config-clone, plugin-sync-gate, agent-config-client, *-ref modules, Dockerfile, index.ts | smoke | core | y |
-| Shared library utilities | lib untrusted-text, clone-plan, org-repo, http, sentry, pool-observability, graceful-shutdown, request-context, specialist-type, defaults | unit | core | y |
+| Runtime startup and config sync | boot, entrypoint*, bundle-env, setup, config, cli-args, workspace-paths, tool-cache-env, sync-config-clone, plugin-sync-gate, shutdown, agent-config-client, *-ref modules, Dockerfile, index.ts | smoke | core | y |
+| Shared library utilities | lib untrusted-text, clone-plan, org-repo, http, sentry, pool-observability, graceful-shutdown, request-context, service-metrics, admin request-metrics, specialist-type, defaults | unit | core | y |
 | Repo CI gates and release tooling | scripts/check-* (incl. check-breaking-change, check-breaking-change-exports), biome-plugins, pack-ranges, stamp-plugin-version, plugin-gen (lib/plugin-gen, generate-plugins), integration-env, consumer-smoke/compat, verify-*, .github workflows | integration | auxiliary | y |
 | Helm charts | charts/** | integration | core | y |
 | Docs content contracts | docs/*.md content tests | unit | auxiliary | y |
