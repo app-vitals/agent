@@ -127,7 +127,11 @@ export interface CimdConfig {
   publicBaseUrl: string | null | undefined;
 }
 
-/** CIMD strategy: applicable only with server support and a public https admin. */
+/**
+ * CIMD strategy: applicable only with a public https admin and a server that
+ * supports the documents and accepts a public client (no token auth list, or one
+ * with "none"), so any other server falls through to the next method.
+ */
 export function cimdClientStrategy(
   config: CimdConfig,
 ): McpOAuthRegistrationStrategy {
@@ -136,7 +140,9 @@ export function cimdClientStrategy(
     kind: "cimd",
     isApplicable: (ctx: McpOAuthRegistrationContext) =>
       base !== null &&
-      ctx.metadata.client_id_metadata_document_supported === true,
+      ctx.metadata.client_id_metadata_document_supported === true &&
+      (ctx.metadata.token_endpoint_auth_methods_supported?.includes("none") ??
+        true),
     register: async (): Promise<McpOAuthClientRegistration> => {
       if (!base) {
         throw new McpOAuthError(

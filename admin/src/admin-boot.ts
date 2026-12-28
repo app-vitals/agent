@@ -422,9 +422,9 @@ export async function startAdmin(
   });
   const appBaseUrl =
     process.env.SHIPWRIGHT_ADMIN_APP_BASE_URL ?? `http://localhost:${port}`;
+  const mcpOAuthCimdRedirectUri = cimdRedirectUri(appBaseUrl);
   // MCP OAuth connect flow: tokens need the strict crypto (no plain text), so
   // without SHIPWRIGHT_ENCRYPTION_KEY the routes answer 503.
-  const mcpOAuthCimdRedirectUri = cimdRedirectUri(appBaseUrl);
   const mcpOAuthCrypto = makeStrictTokenCrypto();
   const mcpOAuthStore = mcpOAuthCrypto
     ? new McpOAuthStore(prisma, mcpOAuthCrypto)

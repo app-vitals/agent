@@ -53,7 +53,7 @@ Admin needs an OAuth client at the provider. It tries these in order and uses th
 | Order | Option | When it applies |
 |---|---|---|
 | 1 | **Manual client** | You set a client ID (and optionally a client secret) under **Advanced**. No per-provider code. |
-| 2 | **Client ID Metadata Document (CIMD)** | The server advertises support and admin has a public https base URL. No client ID to enter and no secret. See [Client ID Metadata Document](#client-id-metadata-document-cimd). |
+| 2 | **Client ID Metadata Document (CIMD)** | The server advertises support, accepts a public client and admin has a public https base URL. No client ID to enter and no secret. See [Client ID Metadata Document](#client-id-metadata-document-cimd). |
 | 3 | **Dynamic Client Registration (DCR)** | Last fallback: the server has a registration endpoint. No client ID to enter. See [Dynamic Client Registration](#dynamic-client-registration-dcr). |
 
 Some providers support neither client ID metadata documents nor dynamic client registration. For those, create an OAuth client at the provider yourself (a manual client): register the callback URL below, then enter the client ID, and the client secret if the provider issues one, under **Advanced** before you click Connect. When the probe finds a provider that does not register clients automatically, **Advanced** opens by itself with the hint "This provider does not register clients automatically: register the callback URL and enter the client ID below."

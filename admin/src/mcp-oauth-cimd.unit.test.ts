@@ -88,6 +88,21 @@ describe("cimdClientStrategy", () => {
     });
   });
 
+  it("is skipped for a server that does not accept a public client", () => {
+    const s = cimdClientStrategy({ publicBaseUrl: BASE });
+    const withMethods = (methods: string[]) => ({
+      ...ctx(true),
+      metadata: {
+        ...ctx(true).metadata,
+        token_endpoint_auth_methods_supported: methods,
+      },
+    });
+    expect(s.isApplicable(withMethods(["client_secret_basic"]))).toBe(false);
+    expect(s.isApplicable(withMethods(["client_secret_post", "none"]))).toBe(
+      true,
+    );
+  });
+
   it("is skipped, not failing, without a public https URL", () => {
     const s = cimdClientStrategy({ publicBaseUrl: "http://localhost:3000" });
     expect(s.isApplicable(ctx(true))).toBe(false);
