@@ -569,6 +569,76 @@ describeOrSkip("secret store API", () => {
       );
     });
 
+    it("a member replaces the value and the delivery of an existing secret; each change is audited without the value", async () => {
+      const store = new SecretStoreService(prisma, makeStrictTokenCrypto(KEY));
+      await expectStatus(
+        call("member", "PUT", own(agentA), { value: VALUE }),
+        200,
+      );
+      // Replace the value only: the delivery stays broker.
+      const replaced = (await expectStatus(
+        call("member", "PUT", own(agentA), { value: `${VALUE}-rotated` }),
+        200,
+      )) as { delivery: string };
+      expect(replaced.delivery).toBe("broker");
+      expect((await store.resolveAgentSecrets(agentA))[0]?.value).toBe(
+        `${VALUE}-rotated`,
+      );
+      // Change the delivery only: the value stays.
+      const exposed = (await expectStatus(
+        call("member", "PUT", own(agentA), { delivery: "exposed" }),
+        200,
+      )) as { delivery: string };
+      expect(exposed.delivery).toBe("exposed");
+      expect(await store.resolveAgentSecrets(agentA)).toEqual([
+        expect.objectContaining({
+          name: "OWN_TOKEN",
+          delivery: "exposed",
+          value: `${VALUE}-rotated`,
+        }),
+      ]);
+      // Neither a value nor a delivery; a delivery alone for a new name.
+      await expectStatus(call("member", "PUT", own(agentA), {}), 422);
+      await expectStatus(
+        call("member", "PUT", own(agentA, "NEW_TOKEN"), { delivery: "broker" }),
+        422,
+      );
+      // A brokered platform-only secret cannot be switched to exposed later.
+      await expectStatus(
+        call("member", "PUT", own(agentA, "SLACK_APP_TOKEN"), { value: VALUE }),
+        200,
+      );
+      await expectStatus(
+        call("member", "PUT", own(agentA, "SLACK_APP_TOKEN"), {
+          delivery: "exposed",
+        }),
+        422,
+      );
+      expect(
+        (
+          await prisma.agentSecret.findUnique({
+            where: {
+              agentId_name: { agentId: agentA, name: "SLACK_APP_TOKEN" },
+            },
+          })
+        )?.delivery,
+      ).toBe("broker");
+      const rows = await prisma.adminAuditEvent.findMany({
+        where: { agentId: agentA, action: "agent.secret.set" },
+        orderBy: { createdAt: "asc" },
+      });
+      const ok = rows.filter((r) => r.outcome === "success");
+      expect(ok.map((r) => r.detail)).toEqual([
+        expect.objectContaining({ label: "OWN_TOKEN", keys: ["value"] }),
+        expect.objectContaining({ label: "OWN_TOKEN", keys: ["value"] }),
+        expect.objectContaining({
+          label: "OWN_TOKEN",
+          changed: { delivery: "exposed" },
+        }),
+        expect.objectContaining({ label: "SLACK_APP_TOKEN", keys: ["value"] }),
+      ]);
+    });
+
     it("agent tokens may read names only", async () => {
       await expectStatus(
         call("owner", "PUT", own(agentA), { value: VALUE }),
