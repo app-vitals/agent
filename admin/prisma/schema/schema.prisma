@@ -1,6 +1,6 @@
 // Shipwright — Admin Service Schema
 // Owns: Agent, AgentEnv, AgentGitHubApp, AgentMcpServer, AgentCredentialRoute,
-// AgentRuntimeCredential,
+// AgentRuntimeCredential, AccountSecret, AgentSecret, AccountSecretAttachment,
 // McpOAuthConnection,
 // McpOAuthRequest, AgentCronJob, AgentTool, AgentToken,
 // AgentPlugin, AgentMarketplace, AgentTemplate, AgentTemplateItem, SlackConfigToken,
@@ -119,6 +119,8 @@ model Agent {
   mcpServers       AgentMcpServer[]
   credentialRoutes AgentCredentialRoute[]
   runtimeCredentials AgentRuntimeCredential[]
+  secrets          AgentSecret[]
+  secretAttachments AccountSecretAttachment[]
   cronJobs         AgentCronJob[]
   tools            AgentTool[]
   tokens           AgentToken[]
@@ -282,6 +284,64 @@ model AgentRuntimeCredential {
 
   @@unique([agentId, name])
   @@index([agentId])
+}
+
+// ─── Secret store ────────────────────────────────────────────────────────────
+// Write-only secrets owned by an account (AccountSecret) or by one agent
+// (AgentSecret), see admin/src/secret-store.ts. `valueEncrypted` is
+// AES-256-GCM with the strict TokenCrypto (makeStrictTokenCrypto: no key, no
+// write) and is never returned by a read path. Names are upper-case env-var
+// names, unique per account and per agent (CHECK + unique index in
+// 20261228000000_add_secret_store). A new account secret reaches no agent
+// until an AccountSecretAttachment names the agent or a template; an agent
+// secret overrides an account secret of the same name. `delivery` is
+// 'broker' (default) or 'exposed' (CHECK-constrained); platform-only names
+// can never be exposed (validated in the service). An attachment targets
+// exactly one of agentId / templateId (CHECK-constrained).
+
+model AccountSecret {
+  id             String   @id @default(cuid())
+  accountId      String
+  account        Account  @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  name           String
+  valueEncrypted String
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  attachments AccountSecretAttachment[]
+
+  @@unique([accountId, name])
+}
+
+model AgentSecret {
+  id             String   @id @default(cuid())
+  agentId        String
+  agent          Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  name           String
+  valueEncrypted String
+  delivery       String   @default("broker") // 'broker' | 'exposed'
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@unique([agentId, name])
+}
+
+model AccountSecretAttachment {
+  id         String         @id @default(cuid())
+  secretId   String
+  secret     AccountSecret  @relation(fields: [secretId], references: [id], onDelete: Cascade)
+  agentId    String?
+  agent      Agent?         @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  templateId String?
+  template   AgentTemplate? @relation(fields: [templateId], references: [id], onDelete: Cascade)
+  delivery   String         @default("broker") // 'broker' | 'exposed'
+  createdAt  DateTime       @default(now())
+  updatedAt  DateTime       @updatedAt
+
+  @@unique([secretId, agentId])
+  @@unique([secretId, templateId])
+  @@index([agentId])
+  @@index([templateId])
 }
 
 // ─── MCP OAuth ────────────────────────────────────────────────────────────────
@@ -515,6 +575,7 @@ model Account {
   registries AccountRegistry[]
   images     AccountImage[]
   allowedServices AccountAllowedService[]
+  secrets    AccountSecret[]
 }
 
 // ─── Agent Templates ──────────────────────────────────────────────────────────
@@ -543,6 +604,7 @@ model AgentTemplate {
   updatedAt DateTime @updatedAt
 
   items AgentTemplateItem[]
+  secretAttachments AccountSecretAttachment[]
 
   @@index([accountId])
 }
