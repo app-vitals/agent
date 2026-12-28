@@ -20,7 +20,7 @@
  * the auth middleware). Agent tokens and agent-scoped keys of any kind, and
  * platform keys, are refused.
  *
- * Every write and attachment is audited (audit-actions-config.ts) with names,
+ * Every write and attachment is audited (audit-actions-secrets.ts) with names,
  * ids and the delivery only. Validation and error messages never echo a value.
  */
 
@@ -513,6 +513,25 @@ function serializeEffective(e: EffectiveSecret) {
   };
 }
 
+// ─── Audit ────────────────────────────────────────────────────────────────────
+
+/** Ids and, when it was set, the delivery; files the event under the agent. */
+function auditAttachment(
+  c: Parameters<typeof stageConfigAudit>[0],
+  attachment: AccountSecretAttachmentView,
+  changed?: Pick<AccountSecretAttachmentView, "delivery">,
+): void {
+  const { id, agentId, templateId } = attachment;
+  stageConfigAudit(
+    c,
+    {
+      ids: [id, agentId ?? templateId ?? ""],
+      ...(changed ? { changed: { ...changed } } : {}),
+    },
+    agentId ? { agentId } : undefined,
+  );
+}
+
 // ─── App ──────────────────────────────────────────────────────────────────────
 
 export function createSecretsApp(
@@ -687,14 +706,7 @@ export function createSecretsApp(
       secretId,
       input,
     );
-    stageConfigAudit(
-      c,
-      {
-        ids: [attachment.id, attachment.agentId ?? attachment.templateId ?? ""],
-        changed: { delivery: attachment.delivery },
-      },
-      attachment.agentId ? { agentId: attachment.agentId } : undefined,
-    );
+    auditAttachment(c, attachment, { delivery: attachment.delivery });
     return c.json(serializeAttachment(attachment), 201);
   });
 
@@ -708,14 +720,7 @@ export function createSecretsApp(
       attachmentId,
       delivery,
     );
-    stageConfigAudit(
-      c,
-      {
-        ids: [attachment.id, attachment.agentId ?? attachment.templateId ?? ""],
-        changed: { delivery: attachment.delivery },
-      },
-      attachment.agentId ? { agentId: attachment.agentId } : undefined,
-    );
+    auditAttachment(c, attachment, { delivery: attachment.delivery });
     return c.json(serializeAttachment(attachment), 200);
   });
 
@@ -727,13 +732,7 @@ export function createSecretsApp(
       secretId,
       attachmentId,
     );
-    stageConfigAudit(
-      c,
-      {
-        ids: [attachment.id, attachment.agentId ?? attachment.templateId ?? ""],
-      },
-      attachment.agentId ? { agentId: attachment.agentId } : undefined,
-    );
+    auditAttachment(c, attachment);
     return c.body(null, 204);
   });
 

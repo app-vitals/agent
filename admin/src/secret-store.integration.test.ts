@@ -506,7 +506,6 @@ describeOrSkip("secret store service", () => {
 
   it("without an encryption key the store is closed: writes and resolve answer 503", async () => {
     const closed = new SecretStoreService(prisma, null);
-    expect(closed.available).toBe(false);
     expect(
       await statusOf(
         closed.createAccountSecret(acct, { name: "NOKEY_TOKEN", value: VALUE }),

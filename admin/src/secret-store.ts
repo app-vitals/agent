@@ -46,16 +46,11 @@ import {
 /** How a secret reaches the agent. */
 export type SecretDelivery = "broker" | "exposed";
 
-export const SECRET_DELIVERIES: readonly SecretDelivery[] = [
-  "broker",
-  "exposed",
-];
-
 /** Upper-case env-var names only, so no case variant of a name can exist. */
-export const SECRET_NAME_PATTERN: RegExp = /^[A-Z_][A-Z0-9_]{0,127}$/;
+const SECRET_NAME_PATTERN: RegExp = /^[A-Z_][A-Z0-9_]{0,127}$/;
 
 /** Largest accepted value, in characters. */
-export const SECRET_VALUE_MAX_LENGTH: number = 65_536;
+const SECRET_VALUE_MAX_LENGTH: number = 65_536;
 
 /** Validates a secret name. 422 (naming the rule, not echoing a value). */
 export function validateSecretName(name: unknown): string {
@@ -358,11 +353,6 @@ export class SecretStoreService {
     private readonly crypto: TokenCrypto | null,
   ) {}
 
-  /** Whether writes are possible (an encryption key is configured). */
-  get available(): boolean {
-    return this.crypto !== null;
-  }
-
   private requireCrypto(): TokenCrypto {
     if (!this.crypto) throw new ApiError(503, STORE_UNAVAILABLE);
     return this.crypto;
@@ -584,12 +574,12 @@ export class SecretStoreService {
       }
     }
     try {
-      return await this.prisma.accountSecretAttachment
-        .create({
+      return toAttachmentView(
+        await this.prisma.accountSecretAttachment.create({
           data: { secretId, agentId, templateId, delivery },
           select: ATTACHMENT_SELECT,
-        })
-        .then(toAttachmentView);
+        }),
+      );
     } catch (err) {
       if (prismaCode(err) === "P2002") {
         throw new ConflictError(
@@ -746,9 +736,7 @@ export class SecretStoreService {
 
   // ── Effective secrets ──────────────────────────────────────────────────────
 
-  private async effectiveRefs(agentId: string): Promise<{
-    effective: EffectiveSecret[];
-  } | null> {
+  private async effectiveRefs(agentId: string): Promise<EffectiveSecret[]> {
     const agent = await this.prisma.agent.findUnique({
       where: { id: agentId },
       select: {
@@ -758,7 +746,7 @@ export class SecretStoreService {
         templateDetached: true,
       },
     });
-    if (!agent) return null;
+    if (!agent) throw new NotFoundError("agent not found");
     const [own, direct, templated] = await Promise.all([
       this.prisma.agentSecret.findMany({
         where: { agentId },
@@ -800,29 +788,21 @@ export class SecretStoreService {
       attachmentId: a.id,
       delivery: toDelivery(a.delivery),
     });
-    const byName = <T extends { name: string }>(xs: T[]) =>
-      [...xs].sort((x, y) => x.name.localeCompare(y.name));
-    return {
-      effective: pickEffectiveSecrets({
-        own: byName(
-          own.map((o) => ({ ...o, delivery: toDelivery(o.delivery) })),
-        ),
-        direct: byName(direct.map(ref)),
-        typeTemplate: byName(
-          templated.filter((t) => t.template?.specialty !== null).map(ref),
-        ),
-        anyTemplate: byName(
-          templated.filter((t) => t.template?.specialty === null).map(ref),
-        ),
-      }),
-    };
+    return pickEffectiveSecrets({
+      own: own.map((o) => ({ ...o, delivery: toDelivery(o.delivery) })),
+      direct: direct.map(ref),
+      typeTemplate: templated
+        .filter((t) => t.template?.specialty !== null)
+        .map(ref),
+      anyTemplate: templated
+        .filter((t) => t.template?.specialty === null)
+        .map(ref),
+    });
   }
 
   /** The secrets the agent receives, without values. 404 for an unknown agent. */
   async listEffectiveSecrets(agentId: string): Promise<EffectiveSecret[]> {
-    const out = await this.effectiveRefs(agentId);
-    if (!out) throw new NotFoundError("agent not found");
-    return out.effective;
+    return this.effectiveRefs(agentId);
   }
 
   /**
@@ -833,12 +813,11 @@ export class SecretStoreService {
    */
   async resolveAgentSecrets(agentId: string): Promise<ResolvedAgentSecret[]> {
     const crypto = this.requireCrypto();
-    const out = await this.effectiveRefs(agentId);
-    if (!out) throw new NotFoundError("agent not found");
-    const ownIds = out.effective
+    const effective = await this.effectiveRefs(agentId);
+    const ownIds = effective
       .map((e) => e.agentSecretId)
       .filter((id): id is string => !!id);
-    const accountIds = out.effective
+    const accountIds = effective
       .map((e) => e.secretId)
       .filter((id): id is string => !!id);
     const [ownRows, accountRows] = await Promise.all([
@@ -856,7 +835,7 @@ export class SecretStoreService {
     for (const r of accountRows)
       cipher.set(`account:${r.id}`, r.valueEncrypted);
     const resolved: ResolvedAgentSecret[] = [];
-    for (const e of out.effective) {
+    for (const e of effective) {
       const key = e.agentSecretId
         ? `agent:${e.agentSecretId}`
         : `account:${e.secretId}`;

@@ -42,7 +42,7 @@ All paths are under `admin/src/`.
 | `GET /agents/{id}/secrets` (own secrets and the effective list, names only) | Anyone the agent auth admits |
 | `PUT`/`DELETE /agents/{id}/secrets/{name}` | Admin, the owner of the agent's account, a member of the agent; never an agent token, agent-scoped key or platform key |
 
-Owner sessions reach the account routes when the app is called in-process (as the console does); over the root HTTP app the accounts API's admin-only `/accounts/*` middleware runs first, so external owner calls get 403 there, as for the other `/accounts/{accountId}/*` owner routes.
+The secrets app is mounted before the accounts app (`platform-routes.ts`): the accounts app's admin-only `/accounts/*` middleware would otherwise answer 403 to an owner's session before the owner-aware check runs.
 
 ## Tools-kind token policy
 
