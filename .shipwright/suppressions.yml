@@ -1,0 +1,7 @@
+suppressions:
+  - rule: environment
+    match: { check: staged-canary }
+    status: false_positive
+    reason: Publishes releases; nothing is deployed from this repo.
+    addedBy: dmcaulay
+    date: 2026-12-28
