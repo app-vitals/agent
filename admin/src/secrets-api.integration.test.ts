@@ -485,6 +485,29 @@ describeOrSkip("secret store API", () => {
       expect(rows[0]?.detail).toMatchObject({ label: "DOO_TOKEN" });
     });
 
+    it("an owner cannot change or detach another account's attachment through their own secret", async () => {
+      const id = await createSecret();
+      const att = await attach(id);
+      const theirs = (await expectStatus(
+        call("otherOwner", "POST", `/accounts/${otherAcct}/secrets`, {
+          name: "THING_TOKEN",
+          value: VALUE,
+        }),
+        201,
+      )) as { id: string };
+      const crossPath = `/accounts/${otherAcct}/secrets/${theirs.id}/attachments/${att.id}`;
+      await expectStatus(
+        call("otherOwner", "PATCH", crossPath, { delivery: "exposed" }),
+        404,
+      );
+      await expectStatus(call("otherOwner", "DELETE", crossPath), 404);
+      const row = await prisma.accountSecretAttachment.findUniqueOrThrow({
+        where: { id: att.id },
+      });
+      expect(row.secretId).toBe(id);
+      expect(row.delivery).toBe("broker");
+    });
+
     it("refuses to expose a platform-only secret on attach and on delivery change", async () => {
       const id = await createSecret("ELEVENLABS_API_KEY");
       await expectStatus(
