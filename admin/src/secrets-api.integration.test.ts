@@ -523,6 +523,9 @@ describeOrSkip("secret store API", () => {
       expect(rows.filter((r) => r.action === "agent.secret.set")).toHaveLength(
         3,
       );
+      expect(
+        rows.filter((r) => r.action === "agent.secret.delete"),
+      ).toHaveLength(3);
       expect(rows.every((r) => r.accountId === acct)).toBe(true);
     });
 
