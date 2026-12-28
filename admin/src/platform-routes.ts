@@ -131,6 +131,18 @@ export function mountPlatformApis(
   // Platform OpenAPI document — GET /doc (mounted when the host supplies doc deps).
   if (deps.doc) mountPlatformDoc(root, deps.doc);
 
+  // Secret store API — before the accounts app: that app's admin-only
+  // "/accounts/*" middleware would otherwise answer 403 to an account owner's
+  // session before the secrets middleware (owner-aware) runs. Its routes are
+  // disjoint from every other app's, so only the middleware order changes.
+  if (deps.secrets) {
+    mount({
+      name: "secrets",
+      prefix: "/",
+      app: createSecretsApp(deps.secrets),
+      inSpec: true,
+    });
+  }
   mount({
     name: "accounts",
     prefix: "/",
@@ -192,14 +204,6 @@ export function mountPlatformApis(
       name: "account-repo-lookup",
       prefix: "/",
       app: createAccountRepoLookupApp(deps.accountRepoLookup),
-      inSpec: true,
-    });
-  }
-  if (deps.secrets) {
-    mount({
-      name: "secrets",
-      prefix: "/",
-      app: createSecretsApp(deps.secrets),
       inSpec: true,
     });
   }
