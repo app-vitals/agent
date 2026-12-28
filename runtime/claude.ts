@@ -74,6 +74,7 @@ export type {
   ModelUsage,
   ProgressCallback,
   RunResult as ClaudeRunResult,
+  TelemetryProgressCallback,
   TokenUsage,
 } from "./agent-run/types.ts";
 export { ClaudeAbortedError, ClaudeRunError, ClaudeTimeoutError };
