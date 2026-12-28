@@ -35,6 +35,7 @@
     "./secret-env-vars": "./secret-env-vars.ts",
     "./secrets-equal": "./secrets-equal.ts",
     "./sender-prefix": "./sender-prefix.ts",
+    "./service-metrics": "./service-metrics.ts",
     "./credential-source": "./credential-source.ts",
     "./default-agent-env": "./default-agent-env.ts",
     "./default-plugins": "./default-plugins.ts",

@@ -32,6 +32,7 @@ import {
 import { callerLabel } from "@app-vitals/agent-lib/request-context";
 import type { RoutePolicyRule } from "@app-vitals/agent-lib/route-policy";
 import type { ErrorCapturingClient } from "@app-vitals/agent-lib/sentry";
+import { patternRouteResolver } from "@app-vitals/agent-lib/service-metrics";
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { matchedRoutes } from "hono/route";
@@ -2898,7 +2899,7 @@ export function createAdminApiHono(
   });
 
   // Record method + matched route so pool diagnostics can name the route.
-  app.use("*", routeContextMiddleware(matchedRoutes));
+  app.use("*", routeContextMiddleware(patternRouteResolver(matchedRoutes)));
 
   // Capture an unhandled error. Pool-timeout errors additionally carry pool
   // stats + route/server_name (PLO-1.3); every other error is captured as-is.

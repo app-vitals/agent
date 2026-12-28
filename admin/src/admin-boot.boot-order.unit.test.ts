@@ -54,6 +54,18 @@ describe("admin-boot.ts boot sequence", () => {
     ]);
   });
 
+  it("measures requests before any other root middleware, and samples the pool and event loop", () => {
+    assertOrdered([
+      "createAdminPrismaClient(",
+      "enablePoolMetrics(pool, sentryClient)",
+      "enableEventLoopLag(sentryClient)",
+      "const root = new Hono();",
+      "mountRequestMetrics(root, sentryClient);",
+      "root.use(",
+      'root.get("/health"',
+    ]);
+  });
+
   it("passes crypto and anthropicFederationEnabled in the AgentService options bag", () => {
     const start = position("new AgentService(prisma,");
     const call = source.slice(start, source.indexOf("});", start));
