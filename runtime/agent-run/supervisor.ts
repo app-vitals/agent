@@ -45,6 +45,7 @@ import {
   type RuntimeEvent,
   type RuntimeLineInterpreter,
   type RuntimeResultEvent,
+  type RuntimeTurnEvent,
   type TokenUsage,
 } from "./types.ts";
 
@@ -208,7 +209,8 @@ export function createRunSupervisor(
   /**
    * Consume an NDJSON stdout stream incrementally. Each non-blank line resets
    * the idle timer and is handed to the adapter's interpreter; turn events
-   * accumulate per-model usage (deduped by message id) and fire progress, the
+   * accumulate per-model usage (deduped by message id) and fire progress, a new
+   * Skill/Agent dispatch fires progress with a telemetry snapshot, the
    * first session-init event fires `onEarlySessionId`, and the last result
    * event is kept. Lines the adapter ignores are skipped without losing prior
    * accumulation.
@@ -265,7 +267,9 @@ export function createRunSupervisor(
       // Tool-call counting and Skill/Agent attribution switches happen on
       // every line (deduped by tool_use id inside the accumulator), before
       // the usage guard — a tool_use-only line carries no `usage` yet.
+      const dispatchesBefore = telemetry.dispatchCount;
       telemetry.observeContent(event.content);
+      const newDispatch = telemetry.dispatchCount > dispatchesBefore;
 
       // Walk content for a progress phase BEFORE the usage guard below, so a
       // tool_use-only line (no usage yet) can still fire a phase update. Each
@@ -283,8 +287,37 @@ export function createRunSupervisor(
         }
       }
 
-      if (!event.messageId || !event.usage) return;
-      if (seenMessageIds.has(event.messageId)) return; // dedupe repeated turn lines
+      const newUsage = accumulateUsage(event);
+
+      // Fired after this line's usage is counted, so the snapshot includes it,
+      // and before the token-only fire, so a debouncing consumer sends the
+      // dispatch and the tokens together.
+      if (newDispatch) {
+        onProgress?.(
+          _snapshotUsage(accumulated),
+          undefined,
+          telemetry.snapshot(),
+        );
+        perCallOnProgress?.(
+          _snapshotUsage(accumulated),
+          undefined,
+          telemetry.snapshot(),
+        );
+      }
+
+      if (!newUsage) return;
+
+      // Fire both the construction-time-bound closure (kept for back-compat)
+      // and the per-call callback (if provided), each with its own snapshot
+      // so neither can mutate what the other observes.
+      onProgress?.(_snapshotUsage(accumulated));
+      perCallOnProgress?.(_snapshotUsage(accumulated));
+    };
+
+    /** Add a turn's usage to the totals; false when there is nothing new. */
+    const accumulateUsage = (event: RuntimeTurnEvent): boolean => {
+      if (!event.messageId || !event.usage) return false;
+      if (seenMessageIds.has(event.messageId)) return false; // dedupe repeated turn lines
       seenMessageIds.add(event.messageId);
 
       const model = event.model ?? "unknown";
@@ -315,12 +348,7 @@ export function createRunSupervisor(
       entry.cacheReadInputTokens += event.usage.cache_read_input_tokens ?? 0;
       entry.cacheCreationInputTokens +=
         event.usage.cache_creation_input_tokens ?? 0;
-
-      // Fire both the construction-time-bound closure (kept for back-compat)
-      // and the per-call callback (if provided), each with its own snapshot
-      // so neither can mutate what the other observes.
-      onProgress?.(_snapshotUsage(accumulated));
-      perCallOnProgress?.(_snapshotUsage(accumulated));
+      return true;
     };
 
     try {

@@ -8,6 +8,7 @@ import { describe, expect, mock, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ErrorCapturingClient } from "@app-vitals/agent-lib/sentry";
+import type { ContentBlock } from "../progress-milestones.ts";
 import {
   createRunSupervisor,
   type RunSessionStore,
@@ -15,7 +16,10 @@ import {
 } from "./supervisor.ts";
 import {
   RunAbortedError,
+  type ModelUsage,
+  type ProgressCallback,
   RunError,
+  type RunTelemetry,
   RunTimeoutError,
   type RuntimeAdapter,
   type RuntimeEvent,
@@ -24,7 +28,8 @@ import {
 } from "./types.ts";
 
 // ─── Fake adapter ─────────────────────────────────────────────────────────────
-// Lines are tiny JSON objects: {"t":"init","id"} | {"t":"turn",...} |
+// Lines are tiny JSON objects: {"t":"init","id"} |
+// {"t":"turn","mid","usage"?,"content"?} |
 // {"t":"result","text","id","err"?}. A result with err:"transient" is the
 // adapter's transient error.
 
@@ -43,6 +48,7 @@ function fakeInterpret(line: string): RuntimeEvent | undefined {
       kind: "turn",
       messageId: String(p.mid),
       usage: p.usage as TokenUsage | undefined,
+      content: p.content as ContentBlock[] | undefined,
     };
   if (p.t === "result")
     return {
@@ -555,5 +561,166 @@ describe("shared run modules stay provider-neutral", () => {
         hit: false,
       });
     }
+  });
+});
+
+// ─── Skill/Agent dispatch progress ────────────────────────────────────────────
+
+const toolUse = (id: string, name: string, input: Record<string, unknown>) => ({
+  type: "tool_use",
+  id,
+  name,
+  input,
+});
+const skillUse = (id: string, skill = "demo:skill") =>
+  toolUse(id, "Skill", { skill });
+const turnLine = (
+  mid: string,
+  content: unknown[],
+  usage?: Partial<TokenUsage>,
+) => JSON.stringify({ t: "turn", mid, content, usage });
+
+interface DispatchFire {
+  modelUsage: ModelUsage;
+  phase: string | undefined;
+  telemetry: RunTelemetry;
+}
+
+/** Records only the fires that carry a telemetry snapshot. */
+function dispatchRecorder() {
+  const fires: DispatchFire[] = [];
+  const callback: ProgressCallback = (modelUsage, phase, telemetry) => {
+    if (telemetry !== undefined) fires.push({ modelUsage, phase, telemetry });
+  };
+  return { fires, callback };
+}
+
+const dispatched = (fire: DispatchFire | undefined) =>
+  fire?.telemetry.skillUsage
+    .filter((row) => row.kind !== "root")
+    .map((row) => [row.kind, row.name, row.invocations]);
+
+describe("createRunSupervisor — skill/agent dispatch progress", () => {
+  test("a new dispatch fires progress with the skill usage before the run ends", async () => {
+    const proc = controlledProc();
+    let settled = false;
+    let onDispatch!: (fire: DispatchFire) => void;
+    const firstDispatch = new Promise<DispatchFire>((r) => {
+      onDispatch = r;
+    });
+    const h = harness([() => proc]);
+    const running = h
+      .run("hello", undefined, (modelUsage, phase, telemetry) => {
+        if (telemetry) onDispatch({ modelUsage, phase, telemetry });
+      })
+      .finally(() => {
+        settled = true;
+      });
+
+    proc.emit(turnLine("m-1", [skillUse("tu-1")]));
+    const fire = await firstDispatch;
+
+    expect(settled).toBe(false);
+    expect(fire.phase).toBeUndefined();
+    // No usage has arrived yet, so the model map is empty.
+    expect(fire.modelUsage).toEqual({});
+    expect(dispatched(fire)).toEqual([["skill", "demo:skill", 1]]);
+
+    proc.emit(ok("hi"));
+    proc.finish();
+    await running;
+  });
+
+  test("Agent and Task dispatches fire; other tool calls do not", async () => {
+    const { fires, callback } = dispatchRecorder();
+    const h = harness([
+      () =>
+        finishedProc([
+          turnLine("m-1", [toolUse("tu-1", "Read", {})]),
+          turnLine("m-2", [
+            toolUse("tu-2", "Agent", { subagent_type: "explorer" }),
+          ]),
+          turnLine("m-3", [toolUse("tu-3", "Bash", {})]),
+          turnLine("m-4", [
+            toolUse("tu-4", "Task", { subagent_type: "planner" }),
+          ]),
+          ok("hi"),
+        ]),
+    ]);
+
+    await h.run("hello", undefined, callback);
+
+    expect(fires).toHaveLength(2);
+    expect(dispatched(fires[0])).toEqual([["agent", "explorer", 1]]);
+    expect(dispatched(fires[1])).toEqual([
+      ["agent", "explorer", 1],
+      ["agent", "planner", 1],
+    ]);
+  });
+
+  test("a repeated line does not fire again, a second dispatch of the same skill does", async () => {
+    const { fires, callback } = dispatchRecorder();
+    const line = turnLine("m-1", [skillUse("tu-1")]);
+    const h = harness([
+      () =>
+        finishedProc([
+          line,
+          line,
+          turnLine("m-2", [skillUse("tu-2")]),
+          ok("hi"),
+        ]),
+    ]);
+
+    await h.run("hello", undefined, callback);
+
+    expect(fires.map(dispatched)).toEqual([
+      [["skill", "demo:skill", 1]],
+      [["skill", "demo:skill", 2]],
+    ]);
+  });
+
+  test("a dispatch on a usage-bearing line includes that turn, ahead of the token-only fire", async () => {
+    const calls: { tokens?: number; turns?: number }[] = [];
+    const h = harness([
+      () =>
+        finishedProc([
+          turnLine("m-1", [skillUse("tu-1")], {
+            input_tokens: 7,
+            output_tokens: 3,
+          }),
+          ok("hi"),
+        ]),
+    ]);
+
+    await h.run("hello", undefined, (modelUsage, _phase, telemetry) => {
+      // Phase fires carry no usage yet; only compare the phase-less ones.
+      if (_phase !== undefined) return;
+      calls.push({
+        tokens: modelUsage.unknown?.inputTokens,
+        turns: telemetry?.turns,
+      });
+    });
+
+    expect(calls).toEqual([
+      { tokens: 7, turns: 1 },
+      { tokens: 7, turns: undefined },
+    ]);
+  });
+
+  test("the construction-time and per-call callbacks each get their own snapshot", async () => {
+    const construction = dispatchRecorder();
+    const perCall = dispatchRecorder();
+    const h = harness(
+      [() => finishedProc([turnLine("m-1", [skillUse("tu-1")]), ok("hi")])],
+      { onProgress: construction.callback },
+    );
+
+    await h.run("hello", undefined, perCall.callback);
+
+    expect(construction.fires).toHaveLength(1);
+    expect(perCall.fires).toEqual(construction.fires);
+    expect(perCall.fires[0]?.telemetry).not.toBe(
+      construction.fires[0]?.telemetry,
+    );
   });
 });

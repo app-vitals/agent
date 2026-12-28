@@ -122,10 +122,11 @@ export interface CronRunReporter {
     itemId?: string,
   ): Promise<void>;
   /**
-   * Fire-and-forget mid-run progress push. PATCHes modelBreakdown and
-   * lastHeartbeatAt — no completedAt/outcome, so it never signals run
-   * completion. Safe to call repeatedly; the admin PATCH handler upserts
-   * modelBreakdown per [cronRunId, model] and overwrites lastHeartbeatAt.
+   * Fire-and-forget mid-run progress push. PATCHes modelBreakdown,
+   * lastHeartbeatAt and, when given, skillUsage — no completedAt/outcome, so it
+   * never signals run completion. Safe to call repeatedly; the admin PATCH
+   * handler upserts modelBreakdown per [cronRunId, model] and skillUsage per
+   * [cronRunId, kind, name], and overwrites lastHeartbeatAt.
    *
    * `lastHeartbeatAt` must be sourced from the caller's injected Clock
    * (`clock.now()`), never `new Date()`/`Date.now()` directly, so it stays
@@ -136,6 +137,7 @@ export interface CronRunReporter {
     runId: string | null,
     modelBreakdown: ModelBreakdownEntry[],
     lastHeartbeatAt: Date,
+    skillUsage?: SkillUsageEntry[],
   ): Promise<void>;
   /**
    * Fire-and-forget mid-run session-id push. PATCHes only sessionId — no
@@ -318,6 +320,7 @@ export class HttpCronRunReporter implements CronRunReporter {
     runId: string | null,
     modelBreakdown: ModelBreakdownEntry[],
     lastHeartbeatAt: Date,
+    skillUsage?: SkillUsageEntry[],
   ): Promise<void> {
     if (runId === null) return;
 
@@ -327,6 +330,7 @@ export class HttpCronRunReporter implements CronRunReporter {
     await this.patchRun(url, {
       modelBreakdown,
       lastHeartbeatAt: lastHeartbeatAt.toISOString(),
+      ...(skillUsage !== undefined && { skillUsage }),
     });
   }
 
@@ -386,6 +390,7 @@ export class NoopCronRunReporter implements CronRunReporter {
     _runId: string | null,
     _modelBreakdown: ModelBreakdownEntry[],
     _lastHeartbeatAt: Date,
+    _skillUsage?: SkillUsageEntry[],
   ): Promise<void> {
     // intentional no-op
   }

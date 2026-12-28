@@ -224,6 +224,13 @@ export class RunTelemetryAccumulator {
     return this.seenToolUseIds.size;
   }
 
+  /** Distinct Skill and Agent/Task dispatches observed so far. */
+  get dispatchCount(): number {
+    let count = 0;
+    for (const bucket of this.buckets.values()) count += bucket.invocations;
+    return count;
+  }
+
   snapshot(): RunTelemetry {
     const skillUsage: SkillUsageRow[] = [];
     for (const {

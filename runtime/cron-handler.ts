@@ -123,7 +123,9 @@ export function buildTokenPayload(
  * completes, with a fresh accumulated per-model usage snapshot — wired to
  * cronRunReporter.recordProgress (debounced) inside handleCronRequest so
  * token totals survive an agent-process kill mid-run, not just a clean
- * completion. Mirrors loop-orchestrator.ts's runner signature (CSU-3.1).
+ * completion. A new Skill/Agent dispatch also fires it with a telemetry
+ * snapshot, which is pushed at once. Mirrors loop-orchestrator.ts's runner
+ * signature (CSU-3.1).
  */
 type ClaudeRunner = (
   message: string,
@@ -139,8 +141,8 @@ type ClaudeRunner = (
  * hammering it on long multi-turn runs. A push that fires less than this
  * many ms after the last one that actually went through is skipped — the
  * next progress snapshot (or the final completeRun) carries the up-to-date
- * totals instead. Mirrors loop-orchestrator.ts's PROGRESS_PUSH_DEBOUNCE_MS
- * (CSU-3.1).
+ * totals instead. A new Skill/Agent dispatch is not debounced. Mirrors
+ * loop-orchestrator.ts's PROGRESS_PUSH_DEBOUNCE_MS (CSU-3.1).
  */
 const PROGRESS_PUSH_DEBOUNCE_MS = 5000;
 
@@ -496,23 +498,38 @@ export async function handleCronRequest(
   // recordProgress is fire-and-forget per its own doc comment — a rejection
   // must not crash the run, so it's caught and swallowed. Mirrors
   // loop-orchestrator.ts's onProgress wiring (CSU-3.1).
+  // A new Skill/Agent dispatch (the only fire carrying telemetry) skips the
+  // debounce so a run cut off right after it still records what it invoked.
   let lastProgressPushAt: number | undefined;
-  const onProgress: ProgressCallback = (progressModelUsage) => {
-    const { modelBreakdown } = buildTokenPayload(undefined, progressModelUsage);
-    if (!modelBreakdown || modelBreakdown.length === 0) return;
+  const onProgress: ProgressCallback = (
+    progressModelUsage,
+    _phase,
+    progressTelemetry,
+  ) => {
+    const { modelBreakdown = [], skillUsage } = buildTokenPayload(
+      undefined,
+      progressModelUsage,
+      { telemetry: progressTelemetry },
+    );
+    const isDispatch = progressTelemetry !== undefined;
+    const hasTokens = modelBreakdown.length > 0;
+    if (!isDispatch && !hasTokens) return;
 
     const now = clock.now();
     const nowMs = now.getTime();
     if (
+      !isDispatch &&
       lastProgressPushAt !== undefined &&
       nowMs - lastProgressPushAt < PROGRESS_PUSH_DEBOUNCE_MS
     ) {
       return;
     }
-    lastProgressPushAt = nowMs;
+    // Only a push that carried tokens starts the window: a dispatch ahead of
+    // any usage must not hold back the first token update.
+    if (hasTokens) lastProgressPushAt = nowMs;
 
     cronRunReporter
-      ?.recordProgress(jobId, runId, modelBreakdown, now)
+      ?.recordProgress(jobId, runId, modelBreakdown, now, skillUsage)
       .catch((err) => {
         console.warn(
           `[agent:cron] recordProgress failed for run ${runId}: ${String(err)} — swallowing`,
