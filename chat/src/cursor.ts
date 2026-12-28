@@ -9,7 +9,7 @@
 
 import { BadRequestError } from "./errors.ts";
 
-export interface KeysetCursor {
+interface KeysetCursor {
   /** ISO timestamp of the sort key, or null (threads without lastActivityAt). */
   t: string | null;
   id: string;

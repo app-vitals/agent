@@ -10,7 +10,7 @@ import { resolveRuntime } from "./dispatching-runner.ts";
 import { pluginSyncState } from "./plugins/sync-status.ts";
 import type { PluginManager } from "./plugins/types.ts";
 
-export interface SlackState {
+interface SlackState {
   connected: boolean;
   downSince: number | null;
 }
@@ -28,7 +28,7 @@ export const slackState: SlackState = {
   downSince: null,
 };
 
-export interface ClaudeVersionState {
+interface ClaudeVersionState {
   version: string;
 }
 
@@ -37,7 +37,7 @@ export const claudeVersionState: ClaudeVersionState = {
   version: UNKNOWN_CLAUDE_CODE_VERSION,
 };
 
-export interface CliVersionState {
+interface CliVersionState {
   versions: Partial<RuntimeCliVersions>;
 }
 
@@ -48,7 +48,7 @@ export interface CliVersionState {
  */
 export const cliVersionState: CliVersionState = { versions: {} };
 
-export interface PluginHealthState {
+interface PluginHealthState {
   /** Manager for the live runtime; set at boot. Unset leaves the plugin fields out of /health. */
   current: (() => PluginManager) | null;
 }

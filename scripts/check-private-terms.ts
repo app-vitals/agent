@@ -23,12 +23,12 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 
-export interface Commit {
+interface Commit {
   sha: string;
   message: string;
 }
 
-export interface Deps {
+interface Deps {
   cwd: string;
   write: (line: string) => void;
   listFiles: (cwd: string) => string[];

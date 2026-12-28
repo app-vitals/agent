@@ -17,7 +17,7 @@ import { runtimeSessionStore } from "./runtime-sessions.ts";
 /** Env key holding the Codex model; read live on every argv build. */
 export const CODEX_MODEL_ENV_KEY: string = "CODEX_MODEL";
 
-export interface CodexRunnerOptions {
+interface CodexRunnerOptions {
   spawner?: typeof Bun.spawn;
   /**
    * The shared session store. The runner reads and writes only its own

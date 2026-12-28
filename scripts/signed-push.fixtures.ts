@@ -28,7 +28,7 @@ export function git(
   return p.stdout.toString().trim();
 }
 
-export interface FakeOptions {
+interface FakeOptions {
   /** Commits come back with verification.verified = false. */
   unsigned?: boolean;
   /** Leave this path out of every created tree. */
@@ -37,7 +37,7 @@ export interface FakeOptions {
   beforeRefMove?: () => void;
 }
 
-export interface Recorded {
+interface Recorded {
   method: string;
   path: string;
   // biome-ignore lint/suspicious/noExplicitAny: loosely typed JSON request body

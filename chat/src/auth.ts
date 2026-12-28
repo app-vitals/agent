@@ -19,7 +19,7 @@
 import type { MiddlewareHandler } from "hono";
 import type { ChatTokenServiceLike } from "./token-service.ts";
 
-export interface ChatAuthEnvVariables {
+interface ChatAuthEnvVariables {
   tokenId: string;
   /** null = admin token (unrestricted); set = agent token scoped to this agent. */
   agentId: string | null;
@@ -36,7 +36,7 @@ export type ChatAuthEnv = {
   Variables: ChatAuthEnvVariables;
 };
 
-export interface CreateBearerAuthMiddlewareOptions {
+interface CreateBearerAuthMiddlewareOptions {
   tokenService: Pick<ChatTokenServiceLike, "validate">;
   /** Optional resolver that returns the repos for a given agent ID. */
   scopeResolver?: (agentId: string) => Promise<string[]>;

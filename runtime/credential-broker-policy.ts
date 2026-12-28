@@ -29,7 +29,7 @@ export interface CredentialRoutePolicy {
 }
 
 /** One allowed method (or `*`) on one path pattern. */
-export interface CredentialRouteRule {
+interface CredentialRouteRule {
   method: string;
   path: string;
 }

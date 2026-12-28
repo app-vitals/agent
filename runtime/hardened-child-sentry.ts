@@ -19,7 +19,7 @@ export interface ChildSentryClient {
   flush: (timeoutMs?: number) => Promise<unknown>;
 }
 
-export type ChildService = "credential-broker" | "mcp-proxy";
+type ChildService = "credential-broker" | "mcp-proxy";
 
 const FLUSH_TIMEOUT_MS = 2_000;
 
@@ -83,7 +83,7 @@ export function initChildSentry(
 }
 
 /** The handoff field tagChildAgent reads; the other fields are secrets. */
-export interface ChildAgentHandoff {
+interface ChildAgentHandoff {
   agentId: string;
 }
 

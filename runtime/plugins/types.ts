@@ -28,7 +28,7 @@ export interface PluginCommandResult {
 }
 
 /** Where a registered marketplace was added from. */
-export interface RegisteredMarketplaceSource {
+interface RegisteredMarketplaceSource {
   repo?: unknown;
   url?: unknown;
   path?: unknown;

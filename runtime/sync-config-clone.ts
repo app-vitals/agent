@@ -197,7 +197,7 @@ export function makeCloneRepo(
   };
 }
 
-export interface BuildProductionDepsOptions {
+interface BuildProductionDepsOptions {
   getScopedRepos: () => string[];
   reposDir: string;
 }

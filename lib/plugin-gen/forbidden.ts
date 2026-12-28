@@ -24,7 +24,7 @@ interface Occurrence {
 }
 
 /** A rendered output file to scan. */
-export interface ForbiddenInput {
+interface ForbiddenInput {
   path: string;
   content: string;
 }

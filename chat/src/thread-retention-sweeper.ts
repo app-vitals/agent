@@ -35,7 +35,7 @@ import { type Clock, SystemClock } from "./clock.ts";
 import type { PrismaClient } from "./index.ts";
 import { BUSY_MESSAGE, setArchivedAt } from "./thread-service.ts";
 
-export interface ThreadRetentionSweeperDeps {
+interface ThreadRetentionSweeperDeps {
   prisma: PrismaClient;
   /** Archive threads idle longer than this many days; 0 turns it off. */
   archiveAfterDays: number;
@@ -51,15 +51,15 @@ export interface ThreadRetentionSweeperDeps {
 }
 
 /** Per-tick counters, also the value `tick()` resolves to. */
-export interface ThreadRetentionSweepResult {
+interface ThreadRetentionSweepResult {
   archived: number;
   purged: number;
 }
 
 /** Cadence of the sweep after its startup run: hourly. */
 export const THREAD_RETENTION_SWEEP_INTERVAL_MS: number = 60 * 60 * 1000;
-export const THREAD_RETENTION_BATCH_SIZE: number = 500;
-export const THREAD_RETENTION_MAX_BATCHES_PER_TICK: number = 20;
+const THREAD_RETENTION_BATCH_SIZE: number = 500;
+const THREAD_RETENTION_MAX_BATCHES_PER_TICK: number = 20;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 

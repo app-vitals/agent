@@ -14,7 +14,7 @@ import { PluginGenError } from "./engine.ts";
 import { check, generate } from "./generate.ts";
 import "./index.ts";
 
-export interface CliIo {
+interface CliIo {
   out: (line: string) => void;
   err: (line: string) => void;
 }

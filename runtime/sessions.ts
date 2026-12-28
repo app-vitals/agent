@@ -162,7 +162,7 @@ export async function pruneSessionsOnce(
   }
 }
 
-export interface StartSessionPrunerOptions {
+interface StartSessionPrunerOptions {
   intervalMs?: number;
   setIntervalFn?: (fn: () => void, ms: number) => unknown;
 }

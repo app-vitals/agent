@@ -30,13 +30,13 @@ const MAX_BODY_BYTES = 64 * 1024;
 const MAX_ARGS = 256;
 const MAX_ARG_LENGTH = 4096;
 
-export interface SignedPushRequest {
+interface SignedPushRequest {
   cwd: string;
   args: string[];
   maxBytes?: number;
 }
 
-export interface SignedPushResponse {
+interface SignedPushResponse {
   exitCode: number;
   stdout: string;
   stderr: string;
@@ -45,13 +45,13 @@ export interface SignedPushResponse {
 }
 
 /** A GitHub App git route the push may go through. */
-export interface SignedPushRoute {
+interface SignedPushRoute {
   name: string;
   policy: CredentialRoutePolicy;
 }
 
 /** What a runner gets: the request plus the token and the push scope. */
-export interface SignedPushRunRequest extends SignedPushRequest {
+interface SignedPushRunRequest extends SignedPushRequest {
   token: string;
   /** The agent's GitHub App git routes; the repo must be allowed by one. */
   routes: SignedPushRoute[];
@@ -64,7 +64,7 @@ export type SignedPushRunner = (
   request: SignedPushRunRequest,
 ) => Promise<{ message: string }>;
 
-export interface SignedPushTokens {
+interface SignedPushTokens {
   tokenFor(owner: string | null): string | null;
   readonly isEmpty: boolean;
   secrets(): string[];
@@ -109,7 +109,7 @@ export function parseSignedPushRequest(
 }
 
 /** True when `cwd` is an existing directory inside a git work tree. */
-export async function isGitRepoDir(cwd: string): Promise<boolean> {
+async function isGitRepoDir(cwd: string): Promise<boolean> {
   if (!existsSync(join(cwd, "."))) return false;
   try {
     const proc = Bun.spawn(["git", "rev-parse", "--is-inside-work-tree"], {
@@ -159,7 +159,7 @@ async function pushRemoteUrl(
  * null when the remote is missing or not an https://github.com URL. The worker's
  * guard re-checks the remote authoritatively.
  */
-export async function pushRemoteOwner(
+async function pushRemoteOwner(
   cwd: string,
   args: string[],
 ): Promise<string | null> {
@@ -168,7 +168,7 @@ export async function pushRemoteOwner(
 }
 
 /** The `owner/repo` of the push's remote, or null; for the audit line only. */
-export async function pushRemoteTarget(
+async function pushRemoteTarget(
   cwd: string,
   args: string[],
 ): Promise<string | null> {
@@ -224,7 +224,7 @@ export interface SignedPushAudit {
   reason?: SignedPushFailureReason;
 }
 
-export interface SignedPushHandlerOptions {
+interface SignedPushHandlerOptions {
   appTokens: SignedPushTokens;
   run: SignedPushRunner;
   /** Defaults to isGitRepoDir. */
@@ -334,11 +334,11 @@ export async function handleSignedPush(
 }
 
 /** Default wall-clock limit for one signed push. */
-export const SIGNED_PUSH_TIMEOUT_MS = 10 * 60 * 1000;
+const SIGNED_PUSH_TIMEOUT_MS = 10 * 60 * 1000;
 /** Default cap on signed pushes running at once. */
-export const SIGNED_PUSH_MAX_CONCURRENT: number = 4;
+const SIGNED_PUSH_MAX_CONCURRENT: number = 4;
 
-export interface WorkerSignedPushRunnerOptions {
+interface WorkerSignedPushRunnerOptions {
   /** Wall-clock limit per push; the worker is terminated after it. */
   timeoutMs?: number;
   /** Pushes running at once; further requests are refused. */

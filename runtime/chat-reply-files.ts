@@ -11,9 +11,9 @@ import { readFile, realpath, stat } from "node:fs/promises";
 import { basename, isAbsolute, relative, resolve, sep } from "node:path";
 
 /** Mirrors the chat service's attachment cap (chat/src/routes/messages.ts). */
-export const MAX_REPLY_FILE_BYTES = 10 * 1024 * 1024;
+const MAX_REPLY_FILE_BYTES = 10 * 1024 * 1024;
 
-export interface ReplyFile {
+interface ReplyFile {
   filename: string;
   bytes: Uint8Array;
 }

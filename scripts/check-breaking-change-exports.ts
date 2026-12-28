@@ -48,28 +48,22 @@ export const BREAK_CHECK_PACKAGE: string = "@clerk/break-check@0.6.0";
 
 /** Workspace packages whose exported TS surface is classified. */
 /** A workspace package and its directory beneath the repo root. */
-export interface ExportPackage {
+interface ExportPackage {
   name: string;
   dir: string;
 }
 
-export const EXPORT_PACKAGES: readonly ExportPackage[] = [
+const EXPORT_PACKAGES: readonly ExportPackage[] = [
   { name: "@app-vitals/agent-lib", dir: "lib" },
   { name: "@app-vitals/agent-runtime", dir: "runtime" },
   { name: "@app-vitals/agent-admin", dir: "admin" },
 ];
 
 /** Source directories (beneath the repo root) whose .ts files feed the classifier. */
-export const EXPORT_SOURCE_DIRS: readonly string[] = [
-  "lib",
-  "runtime",
-  "admin/src",
-];
+const EXPORT_SOURCE_DIRS: readonly string[] = ["lib", "runtime", "admin/src"];
 
 /** package.json files that carry the `exports` map; a change there can add or remove subpaths. */
-export const EXPORT_MANIFESTS = EXPORT_PACKAGES.map(
-  (p) => `${p.dir}/package.json`,
-);
+const EXPORT_MANIFESTS = EXPORT_PACKAGES.map((p) => `${p.dir}/package.json`);
 
 const TEST_FILE =
   /\.(unit|integration|smoke|canary|e2e)?\.?test\.ts$|\.fixtures\.ts$|\.d\.ts$/;
@@ -127,7 +121,7 @@ export const GENERATED_EXCLUSION_REASON: string =
 /** Generated source files that never feed the exported-surface check. */
 const GENERATED_FILES = ["lib/admin-types.ts"];
 
-export type SubpathPlan = {
+type SubpathPlan = {
   /** subpath -> raw .ts target relative to the package dir. */
   entries: Record<string, string>;
   /** subpath -> reason it was excluded. */
@@ -179,7 +173,7 @@ export function planSubpaths(
   return { entries, excluded };
 }
 
-export type PackageManifest = {
+type PackageManifest = {
   name: string;
   version?: string;
   exports: Record<string, unknown>;
@@ -191,7 +185,7 @@ export function declarationTarget(tsTarget: string): string {
 }
 
 /** package.json for the emitted declarations: every export points at a .d.ts. */
-export function generatedManifest(
+function generatedManifest(
   name: string,
   version: string,
   plan: SubpathPlan,
@@ -283,9 +277,9 @@ export function scrubbedBreakCheckEnv(
 /** File name of break-check's JSON report. */
 export const REPORT_FILE: string = "report.json";
 
-export type ToolOutcome = ChildOutcome;
+type ToolOutcome = ChildOutcome;
 
-export interface LinkIntoCheckoutOptions {
+interface LinkIntoCheckoutOptions {
   /** The checkout has its own installed node_modules: do not link the shared ones. */
   ownDependencies?: boolean;
 }
@@ -340,7 +334,7 @@ function listDirIn(srcRoot: string, pkgDir: string) {
   };
 }
 
-export interface EmitTsconfigOptions {
+interface EmitTsconfigOptions {
   srcRoot: string;
   outDir: string;
   files: string[];
@@ -348,7 +342,7 @@ export interface EmitTsconfigOptions {
 }
 
 /** tsconfig for the declaration-only emit of one side. */
-export function emitTsconfig(opts: EmitTsconfigOptions): string {
+function emitTsconfig(opts: EmitTsconfigOptions): string {
   return JSON.stringify(
     {
       compilerOptions: {
@@ -373,7 +367,7 @@ export function emitTsconfig(opts: EmitTsconfigOptions): string {
   );
 }
 
-export interface WorkspacePathsPlan {
+interface WorkspacePathsPlan {
   name: string;
   dir: string;
   plan: SubpathPlan;
@@ -411,7 +405,7 @@ export function workspacePaths(
   return paths;
 }
 
-export type Side = {
+type Side = {
   declRoot: string;
   plans: {
     name: string;
@@ -557,7 +551,7 @@ export function declarationClosure(
   return seen;
 }
 
-export interface SelectAffectedSubpathsOptions {
+interface SelectAffectedSubpathsOptions {
   all?: boolean;
 }
 
@@ -642,7 +636,7 @@ function addGlobalTypeReferences(declRoot: string, decls: Map<string, string>) {
  * elsewhere. Decided from the manifests, so break-check never has to compare
  * a subpath that exists on one side only.
  */
-export function removesOrRetargetsExport(
+function removesOrRetargetsExport(
   base: Side["plans"],
   head: Side["plans"],
 ): boolean {
@@ -842,13 +836,13 @@ export function reportSaysBreaking(reportPath: string): boolean {
 }
 
 /** Prisma schemas whose generated clients the exported TS surface imports: [package dir, schema path]. */
-export const PRISMA_CLIENTS: readonly (readonly [string, string])[] = [
+const PRISMA_CLIENTS: readonly (readonly [string, string])[] = [
   ["admin", "prisma/schema"],
   ["chat", "prisma/schema.prisma"],
 ];
 
 /** Generates the Prisma client of `pkgDir` inside `checkout` from that checkout's own schema; throws on failure. */
-export type PrismaGenerate = (
+type PrismaGenerate = (
   checkout: string,
   pkgDir: string,
   schema: string,

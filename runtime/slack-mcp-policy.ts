@@ -35,16 +35,16 @@ export interface SlackAuditRecord {
   outcome: string;
 }
 
-export type SlackAuditSink = (record: SlackAuditRecord) => void;
+type SlackAuditSink = (record: SlackAuditRecord) => void;
 
-export interface SlackPolicyOptions {
+interface SlackPolicyOptions {
   config: SlackPolicyConfig;
   /** Clock in epoch milliseconds. */
   now: () => number;
   audit: SlackAuditSink;
 }
 
-export interface SlackPolicyCheck {
+interface SlackPolicyCheck {
   tool: string;
   channel?: string;
   /** Outgoing text (post_message text, upload comment). */
@@ -60,8 +60,8 @@ export interface SlackPolicy {
   isChannelPermitted(channel: string): boolean;
 }
 
-export const DEFAULT_MAX_TEXT_LENGTH: number = 4000;
-export const DEFAULT_RATE_LIMIT_PER_MIN: number = 30;
+const DEFAULT_MAX_TEXT_LENGTH: number = 4000;
+const DEFAULT_RATE_LIMIT_PER_MIN: number = 30;
 
 type EnvLike = Readonly<Record<string, string | undefined>>;
 

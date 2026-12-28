@@ -42,7 +42,7 @@ const SPECIFIER_PATTERNS = [
   /\b(mock)\.module\(\s*["']([^"']+)["']/g,
 ];
 
-export interface DepViolation {
+interface DepViolation {
   file: string;
   specifier: string;
   pkg: string;

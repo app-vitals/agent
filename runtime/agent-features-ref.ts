@@ -12,7 +12,7 @@ export interface AgentFeatures {
   repoAccessCheck?: boolean;
 }
 
-export interface AgentFeaturesRef {
+interface AgentFeaturesRef {
   get(): AgentFeatures | undefined;
   set(features: AgentFeatures | undefined): void;
 }

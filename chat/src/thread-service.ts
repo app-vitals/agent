@@ -18,7 +18,7 @@ export interface ThreadStats {
   totalCostUsd: number;
 }
 
-export interface ThreadListFilter {
+interface ThreadListFilter {
   agentId?: string;
   memberId?: string;
   limit?: number;
@@ -54,12 +54,12 @@ export const THREAD_ARCHIVED_FILTERS: readonly ThreadArchivedFilter[] = [
  * message and was left as it is (an archived thread is never claimed, so the
  * message would be stranded).
  */
-export interface ThreadArchiveResult {
+interface ThreadArchiveResult {
   status: "archived" | "busy" | "not_found";
   thread: Thread | null;
 }
 
-export interface ThreadListResult {
+interface ThreadListResult {
   threads: Thread[];
   total: number;
   /**

@@ -19,7 +19,7 @@ import { dirname, join } from "node:path";
 export const CODEX_PROJECT_DOC_MAX_BYTES: number = 65536;
 
 /** Defaults a headless run needs; an operator-set value for these wins. */
-export const CODEX_HEADLESS_DEFAULTS: Readonly<Record<string, string>> = {
+const CODEX_HEADLESS_DEFAULTS: Readonly<Record<string, string>> = {
   approval_policy: "never",
   model_provider: "openai",
 };

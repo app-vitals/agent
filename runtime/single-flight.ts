@@ -9,7 +9,7 @@
  * health probe.
  */
 
-export interface SingleFlightOptions {
+interface SingleFlightOptions {
   /**
    * Called when a call is dropped because the previous one is still running.
    * Receives how long that run has been in flight, in milliseconds.

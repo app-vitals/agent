@@ -29,7 +29,7 @@ export interface RunNowJob {
   runRequestedAt?: string | Date | null;
 }
 
-export interface RunNowRequest {
+interface RunNowRequest {
   jobId: string;
   prompt: string;
   channel?: string;

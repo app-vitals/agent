@@ -56,7 +56,7 @@ import { isProcessLockedDown } from "./process-hardening.ts";
 // ─── Settings ─────────────────────────────────────────────────────────────────
 
 /** A bun script backend; its credentials travel in the child's env. */
-export interface StdioBackendSettings {
+interface StdioBackendSettings {
   readonly transport: "stdio";
   /** Path of the bun-runnable script to spawn under the lockdown preload. */
   readonly script: string;
@@ -68,7 +68,7 @@ export interface StdioBackendSettings {
 }
 
 /** A remote MCP server over https; credentials travel as request headers. */
-export interface RemoteHttpBackendSettings {
+interface RemoteHttpBackendSettings {
   readonly transport: "http" | "sse";
   /** https URL of the MCP endpoint; its host must be a registered host. */
   readonly url: string;
@@ -76,10 +76,10 @@ export interface RemoteHttpBackendSettings {
   readonly headers: Readonly<Record<string, string>>;
 }
 
-export type BackendSettings = StdioBackendSettings | RemoteHttpBackendSettings;
+type BackendSettings = StdioBackendSettings | RemoteHttpBackendSettings;
 
 /** Thrown for invalid settings or a refused connection; never holds a secret. */
-export class BackendConnectError extends Error {
+class BackendConnectError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "BackendConnectError";
@@ -186,7 +186,7 @@ export function parseBackendSettings(
 
 // ─── Redaction ────────────────────────────────────────────────────────────────
 
-export const REDACTED: string = "[REDACTED]";
+const REDACTED: string = "[REDACTED]";
 
 /**
  * Every value that must never reach Claude: each credential env value, each
@@ -462,7 +462,7 @@ async function connectRemote(
 // ─── Stdio lockdown ───────────────────────────────────────────────────────────
 
 /** Printed to stderr by the lockdown preload when it cannot lock down. */
-export const LOCKDOWN_FAILED_MARKER: string = "MCP_PROXY_LOCKDOWN_FAILED";
+const LOCKDOWN_FAILED_MARKER: string = "MCP_PROXY_LOCKDOWN_FAILED";
 
 const DEFAULT_PRELOAD = fileURLToPath(
   new URL("./mcp-proxy-lockdown.ts", import.meta.url),
@@ -520,7 +520,7 @@ async function connectStdio(
 
 // ─── Connector ────────────────────────────────────────────────────────────────
 
-export interface BackendConnectorOptions {
+interface BackendConnectorOptions {
   /**
    * Registered hosts (`host[:port]`) that remote-HTTP backends may use. A
    * backend whose URL host is not listed is refused before any request.

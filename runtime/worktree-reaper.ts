@@ -283,7 +283,7 @@ async function reapOrphanDir(
 
 // ─── Production deps ──────────────────────────────────────────────────────────
 
-export interface BuildProductionDepsOptions {
+interface BuildProductionDepsOptions {
   clock?: Clock;
   getScopedRepos?: () => string[];
   /** Workspace root to operate on. Defaults to resolveWorkspacePath(). */

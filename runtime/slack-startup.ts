@@ -34,7 +34,7 @@ export interface StartableSlackApp {
   start(): Promise<unknown>;
 }
 
-export interface SlackClientRef {
+interface SlackClientRef {
   /** Returns the current live Slack WebClient, or undefined if Slack hasn't started yet. */
   get(): WebClient | undefined;
   /** Replaces the current live Slack WebClient. */

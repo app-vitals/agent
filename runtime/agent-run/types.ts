@@ -230,7 +230,7 @@ export class RunTimeoutError extends Error {
  * `{"type":"system","subtype":"init","session_id":...}` line (claude.ts:341-356).
  * The run loop keeps only the first one and fires `EarlySessionIdCallback`.
  */
-export interface RuntimeSessionInitEvent {
+interface RuntimeSessionInitEvent {
   kind: "session_init";
   sessionId: string;
 }

@@ -151,7 +151,7 @@ export class NoopGitHubInstallationsReporter
   }
 }
 
-export interface StartInstallationsHeartbeatOptions {
+interface StartInstallationsHeartbeatOptions {
   setIntervalFn?: typeof setInterval;
   tickMs?: number;
 }

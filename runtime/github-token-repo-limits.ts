@@ -20,7 +20,7 @@ import { githubRepoSlugOfSource } from "./gh-helpers.ts";
 /** GitHub's cap on the `repositories` param of POST .../access_tokens. */
 export const MAX_RESTRICTED_REPOS: number = 500;
 
-export type RepoLimitReason = "no_repos" | "too_many_repos";
+type RepoLimitReason = "no_repos" | "too_many_repos";
 
 /** A mint refused by the repo limit. The message carries counts, never tokens. */
 export class RepoLimitError extends Error {

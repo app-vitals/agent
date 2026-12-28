@@ -33,7 +33,7 @@ const GIB = 1024 ** 3;
 const YIELD_EVERY = 200;
 const TRASH_DIR = ".tool-cache-trash";
 
-export interface ToolCacheEntry {
+interface ToolCacheEntry {
   path: string;
   bytes: number;
 }
@@ -65,7 +65,7 @@ export function selectCachesToClear(
 const yieldToEventLoop = () => new Promise<void>((r) => setImmediate(r));
 
 /** Disk usage of a tree, async and yielding. Symlinks are counted, not followed. */
-export async function measureTreeBytes(root: string): Promise<number> {
+async function measureTreeBytes(root: string): Promise<number> {
   let total = 0;
   let visited = 0;
   const walk = async (path: string): Promise<void> => {
@@ -91,7 +91,7 @@ export async function measureTreeBytes(root: string): Promise<number> {
 }
 
 /** Removes a tree, restoring owner write bits first so read-only files go too. */
-export async function removeTree(path: string): Promise<void> {
+async function removeTree(path: string): Promise<void> {
   let visited = 0;
   const walk = async (p: string): Promise<void> => {
     if (++visited % YIELD_EVERY === 0) await yieldToEventLoop();
@@ -121,7 +121,7 @@ function isInside(parent: string, child: string): boolean {
 }
 
 /** Cache directories to cap, with sizes. Never includes mise toolchains. */
-export async function discoverToolCaches(
+async function discoverToolCaches(
   agentHome: string,
   env: Record<string, string | undefined> = process.env,
 ): Promise<ToolCacheEntry[]> {
@@ -175,7 +175,7 @@ async function moveAside(agentHome: string, path: string): Promise<string> {
   return dest;
 }
 
-export interface ToolCacheCapOptions {
+interface ToolCacheCapOptions {
   agentHome: string;
   /** Total budget in bytes. Defaults to the env var / 10 GiB. */
   maxBytes?: number;
@@ -188,7 +188,7 @@ export interface ToolCacheCapOptions {
   clear?: (path: string) => Promise<void>;
 }
 
-export interface ToolCacheCapResult {
+interface ToolCacheCapResult {
   skipped?: "busy";
   totalBytes: number;
   cleared: string[];

@@ -27,12 +27,12 @@ export function pluginSyncDesired<T extends object>(
   return { ...desired, runtime };
 }
 
-export interface PluginSyncGateOptions {
+interface PluginSyncGateOptions {
   refreshIntervalMs?: number;
   now?: () => number;
 }
 
-export interface PluginSyncGate {
+interface PluginSyncGate {
   /**
    * Runs `install` when `desired` differs from the last successful run or the
    * refresh interval has passed. `install` resolves false to report a failed

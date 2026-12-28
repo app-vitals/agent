@@ -41,7 +41,7 @@ import { assertLoopbackHost, loopbackHostHeaders } from "./hardened-child.ts";
 
 /** Default broker port; distinct from the health server (3459). */
 export const CREDENTIAL_BROKER_DEFAULT_PORT: number = 3462;
-export const CREDENTIAL_BROKER_DEFAULT_HOST: string = "127.0.0.1";
+const CREDENTIAL_BROKER_DEFAULT_HOST: string = "127.0.0.1";
 
 /** A route the broker serves. `credential` is a secret: never log it. */
 export interface BrokerRoute {
@@ -68,7 +68,7 @@ export interface BrokerRoute {
   credentialSource?: "github-app";
 }
 
-export type CredentialBrokerDecision =
+type CredentialBrokerDecision =
   | "allowed"
   | "denied"
   | "unknown-route"
@@ -76,7 +76,7 @@ export type CredentialBrokerDecision =
   | "error";
 
 /** One audit line. Holds no header, query, body or credential. */
-export interface CredentialBrokerAuditLine {
+interface CredentialBrokerAuditLine {
   ts: string;
   event: "credential-broker.request";
   route: string | null;
@@ -97,7 +97,7 @@ export interface CredentialBrokerAuditLine {
   reason?: SignedPushFailureReason;
 }
 
-export interface CreateCredentialBrokerHandlerOptions {
+interface CreateCredentialBrokerHandlerOptions {
   /** The current routes; read per request so a refresh applies at once. */
   routes: () => readonly BrokerRoute[];
   /** In-memory GitHub App tokens, for routes with source `github-app`. */
@@ -354,7 +354,7 @@ export function createCredentialBrokerHandler(
 
 // ─── Listener ─────────────────────────────────────────────────────────────────
 
-export interface ServeCredentialBrokerOptions {
+interface ServeCredentialBrokerOptions {
   routes: CreateCredentialBrokerHandlerOptions["routes"];
   appTokens?: CreateCredentialBrokerHandlerOptions["appTokens"];
   signedPush?: CreateCredentialBrokerHandlerOptions["signedPush"];
@@ -366,7 +366,7 @@ export interface ServeCredentialBrokerOptions {
   port?: number;
 }
 
-export interface CredentialBrokerServer {
+interface CredentialBrokerServer {
   readonly port: number;
   stop(): Promise<void>;
 }

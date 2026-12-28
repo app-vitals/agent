@@ -46,11 +46,11 @@ import {
   realExportsDeps,
 } from "./check-breaking-change-exports.ts";
 
-export type Target =
+type Target =
   | { kind: "pr"; pr: number }
   | { kind: "range"; base: string; head: string };
 
-export const USAGE: string =
+const USAGE: string =
   "usage: bun scripts/check-breaking-change-local.ts <pr-number | base..head>";
 
 /** Parses the single positional argument; returns an error string when invalid. */
@@ -66,7 +66,7 @@ export function parseArgs(argv: string[]): Target | { error: string } {
 }
 
 /** Prisma clients the head tsc emit needs (gitignored, so often stale). */
-export const GENERATE_PACKAGES: readonly string[] = ["admin", "chat"];
+const GENERATE_PACKAGES: readonly string[] = ["admin", "chat"];
 
 export interface LocalDeps {
   log: (line: string) => void;

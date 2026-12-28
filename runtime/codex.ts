@@ -57,7 +57,7 @@ const FENCE_LINE = /^ {0,3}(```|~~~)/;
  * Codex expands a skill from `$plugin:skill`, never from the slash form.
  * Rewrites slash tokens that start a word, outside fenced code blocks.
  */
-export function formatCodexInvocation(prompt: string): string {
+function formatCodexInvocation(prompt: string): string {
   let inFence = false;
   return prompt
     .split("\n")

@@ -12,12 +12,12 @@
  * introspection only.
  */
 
-export type RecordedGhTarget =
+type RecordedGhTarget =
   | { owner: string }
   | { ids: string[] }
   | { introspection: true };
 
-export interface RecordedGhRequest {
+interface RecordedGhRequest {
   /** The gh command that sent it. */
   command: string;
   method: string;

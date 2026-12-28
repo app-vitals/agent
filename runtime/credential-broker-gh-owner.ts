@@ -37,10 +37,10 @@ import {
 } from "graphql";
 
 /** The placeholder token the runtime gives the model's `gh`. */
-export const GH_SOCKET_PLACEHOLDER: string = "broker-managed";
+const GH_SOCKET_PLACEHOLDER: string = "broker-managed";
 
 /** What a request names, for org selection. */
-export interface GhRequestTargets {
+interface GhRequestTargets {
   /** Lowercase orgs the request names, distinct and sorted. */
   owners: string[];
   /** Node IDs in the request's arguments, distinct, in order of appearance. */
@@ -55,7 +55,7 @@ export interface GhRequestTargets {
 }
 
 /** The parts of a socket request org selection reads. */
-export interface GhTargetRequest {
+interface GhTargetRequest {
   method: string;
   path: string;
   search: string;
@@ -319,7 +319,7 @@ export function ghRequestTargets(request: GhTargetRequest): GhRequestTargets {
 
 // ─── Placeholder override ────────────────────────────────────────────────────
 
-export type GhPlaceholder =
+type GhPlaceholder =
   | { kind: "none" }
   | { kind: "override"; org: string }
   | { kind: "invalid" };
@@ -482,13 +482,13 @@ export interface GhSocketRefusal {
 }
 
 /** The held tokens selection chooses from. */
-export interface GhHeldTokens {
+interface GhHeldTokens {
   /** Lowercase org to token. */
   owners: ReadonlyMap<string, string>;
   defaultToken: string | null;
 }
 
-export interface SelectGhOrgTokenOptions {
+interface SelectGhOrgTokenOptions {
   request: GhTargetRequest;
   /** The org from `GH_TOKEN=broker-managed:<org>`, if any. */
   override: string | null;

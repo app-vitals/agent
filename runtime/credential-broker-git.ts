@@ -29,7 +29,7 @@ import {
 
 const GIT_SERVICES = new Set(["git-upload-pack", "git-receive-pack"]);
 
-export interface GitRepoRef {
+interface GitRepoRef {
   owner: string;
   repo: string;
 }
@@ -125,7 +125,7 @@ export function gitInsteadOfKey(port: number, routeName: string): string {
 }
 
 /** The git config key for extra headers on requests to the broker route. */
-export function gitExtraHeaderKey(port: number, routeName: string): string {
+function gitExtraHeaderKey(port: number, routeName: string): string {
   return `http.http://127.0.0.1:${port}/${routeName}/.extraHeader`;
 }
 
@@ -169,7 +169,7 @@ function sweepStaleRewrites(
   }
 }
 
-export interface ApplyGitBrokerRewriteOptions {
+interface ApplyGitBrokerRewriteOptions {
   /** Name of the agent's enabled git route, or null when it has none. */
   routeName: string | null;
   /** Port of the running broker, or null when it is not running. */

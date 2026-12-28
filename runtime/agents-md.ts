@@ -19,13 +19,13 @@ import { join } from "node:path";
 import { seedFile } from "./setup.ts";
 
 /** Codex's default `project_doc_max_bytes`. */
-export const DEFAULT_PROJECT_DOC_MAX_BYTES: number = 32768;
+const DEFAULT_PROJECT_DOC_MAX_BYTES: number = 32768;
 
 /** A warning is logged once the assembled file passes this share of the limit. */
-export const PROJECT_DOC_WARN_RATIO: number = 0.8;
+const PROJECT_DOC_WARN_RATIO: number = 0.8;
 
 /** The parts, in assembly order. BOOTSTRAP is skipped when the file is absent. */
-export const AGENTS_MD_PARTS: readonly string[] = [
+const AGENTS_MD_PARTS: readonly string[] = [
   "RUNTIME.md",
   "SOUL.md",
   "IDENTITY.md",
@@ -97,7 +97,7 @@ function inlineImports(
   return out.join("\n");
 }
 
-export interface AssembleAgentsMdOptions {
+interface AssembleAgentsMdOptions {
   workspaceDir: string;
   /**
    * RUNTIME.md content. The workspace copy is rendered for Claude, so callers
@@ -139,7 +139,7 @@ export function assembleAgentsMd(opts: AssembleAgentsMdOptions): string {
   return `${sections.join("\n\n")}\n`;
 }
 
-export interface WriteAgentsMdOptions extends AssembleAgentsMdOptions {
+interface WriteAgentsMdOptions extends AssembleAgentsMdOptions {
   maxBytes?: number;
   warn?: (message: string) => void;
 }

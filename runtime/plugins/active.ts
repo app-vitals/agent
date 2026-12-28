@@ -28,7 +28,7 @@ export interface ActivePluginManager {
   refresh?(): Promise<void>;
 }
 
-export interface ActivePluginManagerOptions {
+interface ActivePluginManagerOptions {
   execFn: PluginExecFn;
   cwd: string;
   env?: Record<string, string | undefined>;

@@ -71,7 +71,7 @@ export function buildHardenedChildEnv(
 
 // ─── Spawning ─────────────────────────────────────────────────────────────────
 
-export interface HardenedChildProcessStdin {
+interface HardenedChildProcessStdin {
   write(data: string): void;
   end(): void;
 }
@@ -93,7 +93,7 @@ export type SpawnHardenedChild = (
   forwardStderr?: boolean,
 ) => HardenedChildProcess;
 
-export function spawnHardenedChild(
+function spawnHardenedChild(
   cmd: string[],
   env: Record<string, string>,
   forwardStderr = false,
@@ -168,7 +168,7 @@ export interface ForwardedStderrLine {
 }
 
 /** Longest stderr line read, and most forwarded lines per window. */
-export const STDERR_MAX_LINE_LENGTH: number = 512;
+const STDERR_MAX_LINE_LENGTH: number = 512;
 export const STDERR_MAX_LINES_PER_WINDOW: number = 20;
 export const STDERR_WINDOW_MS: number = 10_000;
 

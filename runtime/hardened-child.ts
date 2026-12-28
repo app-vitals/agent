@@ -34,7 +34,7 @@ export interface RunningHardenedService {
   close(): Promise<void>;
 }
 
-export interface HardenedChildDeps<H> {
+interface HardenedChildDeps<H> {
   /** Makes this process non-dumpable; throws when it cannot. */
   harden(): void;
   stdin: ReadableStream<Uint8Array>;

@@ -127,7 +127,7 @@ export async function reconcileGitHubInstallations(
   return true;
 }
 
-export interface GitHubAuthActiveRef {
+interface GitHubAuthActiveRef {
   /** True once GitHub App auth has been set up successfully in this process. */
   isActive(): boolean;
   setActive(active: boolean): void;
