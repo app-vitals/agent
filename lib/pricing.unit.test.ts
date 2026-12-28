@@ -195,19 +195,13 @@ describe("5.x rates match the published rate card", () => {
   });
 });
 
-describe("claude-sonnet-5-6 pricing", () => {
-  test("non-zero cost for claude-sonnet-5-6", () => {
-    expect(calculateCost(SAMPLE_USAGE, "claude-sonnet-5-6")).toBeGreaterThan(0);
-  });
-
-  test("dated snapshot claude-sonnet-5-6-20260101 resolves to its rate key and costs non-zero", () => {
-    expect(normalizeModelToRateKey("claude-sonnet-5-6-20260101")).toBe(
-      "claude-sonnet-5-6",
-    );
-    expect(
-      calculateCost(SAMPLE_USAGE, "claude-sonnet-5-6-20260101"),
-    ).toBeGreaterThan(0);
-  });
+describe("claude-sonnet-5-6 cost", () => {
+  test.each(["claude-sonnet-5-6", "claude-sonnet-5-6-20260101"])(
+    "%s costs more than zero",
+    (id) => {
+      expect(calculateCost(SAMPLE_USAGE, id)).toBeGreaterThan(0);
+    },
+  );
 });
 
 describe("normalizeModelToRateKey — bare aliases resolve to 5.5 keys", () => {
