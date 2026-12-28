@@ -3770,6 +3770,11 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
         agentPluginService,
         agentMemberService,
         agentEnvService,
+        ...(deps.agentRuntimeCredentialService
+          ? {
+              agentRuntimeCredentialService: deps.agentRuntimeCredentialService,
+            }
+          : {}),
         agentCronJobService,
         provisioner,
         specialtyRegistry,
