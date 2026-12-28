@@ -250,6 +250,43 @@ export function createRunSupervisor(
       for (const event of Array.isArray(out) ? out : [out]) handleEvent(event);
     };
 
+    /** Add a turn's usage to the totals; false when there is nothing new. */
+    const accumulateUsage = (event: RuntimeTurnEvent): boolean => {
+      if (!event.messageId || !event.usage) return false;
+      if (seenMessageIds.has(event.messageId)) return false; // dedupe repeated turn lines
+      seenMessageIds.add(event.messageId);
+
+      const model = event.model ?? "unknown";
+      telemetry.observeUsage(
+        event.messageId,
+        model,
+        event.usage,
+        event.parentToolUseId,
+      );
+      let entry = accumulated[model];
+      if (!entry) {
+        entry = {
+          inputTokens: 0,
+          outputTokens: 0,
+          cacheReadInputTokens: 0,
+          cacheCreationInputTokens: 0,
+          costUSD: 0, // authoritative cost is only known from the result event
+        };
+        accumulated[model] = entry;
+      }
+      entry.inputTokens += event.usage.input_tokens ?? 0;
+      // NOTE: per-turn output_tokens excludes extended-thinking tokens
+      // (billed as output, but the thinking content is often redacted before
+      // it reaches this line) — this accumulation undercounts true output
+      // tokens whenever the result event isn't reached. See
+      // `RunResult.streamIncomplete` for the full explanation.
+      entry.outputTokens += event.usage.output_tokens ?? 0;
+      entry.cacheReadInputTokens += event.usage.cache_read_input_tokens ?? 0;
+      entry.cacheCreationInputTokens +=
+        event.usage.cache_creation_input_tokens ?? 0;
+      return true;
+    };
+
     const handleEvent = (event: RuntimeEvent) => {
       if (event.kind === "result") {
         result = event;
@@ -294,17 +331,14 @@ export function createRunSupervisor(
       // and before the token-only fire, so a debouncing consumer sends the
       // dispatch and the tokens together.
       if (newDispatch) {
-        const callbacks: (TelemetryProgressCallback | undefined)[] = [
-          onProgress,
-          perCallOnProgress,
-        ];
-        for (const callback of callbacks) {
+        const fireDispatch = (callback?: TelemetryProgressCallback) =>
           callback?.(
             _snapshotUsage(accumulated),
             undefined,
             telemetry.snapshot(),
           );
-        }
+        fireDispatch(onProgress);
+        fireDispatch(perCallOnProgress);
       }
 
       if (!newUsage) return;
@@ -314,43 +348,6 @@ export function createRunSupervisor(
       // so neither can mutate what the other observes.
       onProgress?.(_snapshotUsage(accumulated));
       perCallOnProgress?.(_snapshotUsage(accumulated));
-    };
-
-    /** Add a turn's usage to the totals; false when there is nothing new. */
-    const accumulateUsage = (event: RuntimeTurnEvent): boolean => {
-      if (!event.messageId || !event.usage) return false;
-      if (seenMessageIds.has(event.messageId)) return false; // dedupe repeated turn lines
-      seenMessageIds.add(event.messageId);
-
-      const model = event.model ?? "unknown";
-      telemetry.observeUsage(
-        event.messageId,
-        model,
-        event.usage,
-        event.parentToolUseId,
-      );
-      let entry = accumulated[model];
-      if (!entry) {
-        entry = {
-          inputTokens: 0,
-          outputTokens: 0,
-          cacheReadInputTokens: 0,
-          cacheCreationInputTokens: 0,
-          costUSD: 0, // authoritative cost is only known from the result event
-        };
-        accumulated[model] = entry;
-      }
-      entry.inputTokens += event.usage.input_tokens ?? 0;
-      // NOTE: per-turn output_tokens excludes extended-thinking tokens
-      // (billed as output, but the thinking content is often redacted before
-      // it reaches this line) — this accumulation undercounts true output
-      // tokens whenever the result event isn't reached. See
-      // `RunResult.streamIncomplete` for the full explanation.
-      entry.outputTokens += event.usage.output_tokens ?? 0;
-      entry.cacheReadInputTokens += event.usage.cache_read_input_tokens ?? 0;
-      entry.cacheCreationInputTokens +=
-        event.usage.cache_creation_input_tokens ?? 0;
-      return true;
     };
 
     try {
