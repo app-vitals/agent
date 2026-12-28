@@ -37,7 +37,7 @@ The order is pinned by `admin-boot.boot-order.unit.test.ts`.
 Route mount order matters because both the runtime and admin apps live under
 `/agents`:
 
-1. `GET /health` (liveness, no DB) and `GET /health/ready` (`SELECT 1`; 503 once shutdown starts); `/` redirects to `/admin/login`.
+1. `GET /health` (liveness, no DB) and `GET /health/ready` (`SELECT 1`; 503 once shutdown starts); `/` redirects to `/admin/login`. `GET /oauth/client-metadata.json` (the public [MCP OAuth client metadata document](./mcp-connectors.md#client-id-metadata-document-cimd), public https base URL only) is mounted here too, ahead of every authenticated app.
 2. Runtime API at `/agents` (`:id/config`, `:id/crons`).
 3. Platform APIs from `platform-routes.ts`: runtime API, admin CRUD API, flag-gated `GET /doc`, then `/accounts`, github-enterprise, templates, `/principals`, audit events, account allowed services and `/account-lookup`; then extension API routes.
 4. Admin UI at `/admin/*`, then extension UI routes.
