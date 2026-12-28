@@ -1,8 +1,9 @@
 /**
  * admin/src/admin-ui-runtime-credential-mirror.smoke.test.ts
  * The console env editor mirrors Slack token writes and deletes into the
- * runtime credential record (the record wins over the bundle at runtime, so a
- * missed mirror would leave a stale token in force). In-process, no DB.
+ * runtime credential record (the runtime reads them from the record only, so a
+ * missed mirror would leave the old value in force). The new-agent form mirrors
+ * a GitHub PAT too. In-process, no DB.
  */
 
 import { describe, expect, it } from "bun:test";
@@ -12,6 +13,7 @@ import {
   makeSessionCookie,
 } from "./admin-ui.fixtures.ts";
 import { createAdminUIApp } from "./admin-ui.ts";
+import { resolveDefaultSpecialtyName } from "./specialty-types.ts";
 
 function build() {
   const sets: Array<[string, Record<string, string>]> = [];
@@ -98,6 +100,19 @@ describe("console env editor mirrors Slack tokens into the runtime record", () =
     });
     expect(res.status).toBe(302);
     expect(b.deletes).toEqual([[AGENT_ID, ["GH_TOKEN"]]]);
+  });
+
+  it("a GH_TOKEN on the new-agent form reaches the record", async () => {
+    const b = build();
+    const res = await post(b, "/admin/agents", {
+      name: "New Agent",
+      type: resolveDefaultSpecialtyName(),
+      env: "GH_TOKEN=pat-fake",
+    });
+    expect(res.status).toBe(302);
+    expect(b.sets.map(([, values]) => values)).toEqual([
+      { GH_TOKEN: "pat-fake" },
+    ]);
   });
 
   it("save of a non-Slack key leaves the record untouched", async () => {

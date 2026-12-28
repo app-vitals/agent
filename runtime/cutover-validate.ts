@@ -8,7 +8,8 @@
  *    which is a supported configuration, so this check never fails)
  *  - GitHub auth credentials present (App: a configured GitHub App with
  *    an id and private key, the installation pin being optional; or PAT:
- *    GH_TOKEN in the runtime credential record or the env bundle)
+ *    GH_TOKEN in the runtime credential record; an env bundle copy does not
+ *    count, since the runtime ignores it)
  *  - At least one cron job configured
  */
 
@@ -35,20 +36,18 @@ export interface CheckResult {
 export interface ValidateCutoverOptions {
   /**
    * Names (never values) stored in the agent's runtime credential record. A
-   * GH_TOKEN there counts as PAT auth, like the env bundle's copy.
+   * GH_TOKEN there is what counts as PAT auth.
    */
   runtimeCredentialNames?: readonly string[];
 }
 
 function hasGitHubAuth(
-  env: Record<string, string>,
   apps: AgentConfigResponse["apps"],
   runtimeCredentialNames: readonly string[],
 ): boolean {
   // The installation pin is optional — installations are discovered.
   const hasAppCreds = (apps ?? []).some((a) => a.appId && a.privateKey);
-  const hasPat =
-    runtimeCredentialNames.includes("GH_TOKEN") || Boolean(env.GH_TOKEN);
+  const hasPat = runtimeCredentialNames.includes("GH_TOKEN");
   return hasAppCreds || hasPat;
 }
 
@@ -66,7 +65,6 @@ export async function validateCutover(
 
   const hasSlack = Boolean(env.SLACK_BOT_TOKEN);
   const hasGithub = hasGitHubAuth(
-    env,
     config.apps,
     options.runtimeCredentialNames ?? [],
   );

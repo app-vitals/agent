@@ -12,12 +12,14 @@
  */
 
 /**
- * Credentials that live only in the runtime credential record. The runtime and
- * admin ignore a bundle value under any of these names (the bundle fallback is
- * gone); a leftover bundle copy is stripped from a child env by the denylist
- * (child-env.ts). Admin's `RUNTIME_CREDENTIAL_NAMES` lists the same names
- * plus the GitHub PAT (GH_TOKEN), which the runtime reads from the record
- * first and keeps the bundle copy of as the fallback.
+ * Credentials the platform reads from the runtime credential record, never from
+ * the env bundle: the runtime and admin ignore a bundle value under any of
+ * these names. Admin's `RUNTIME_CREDENTIAL_NAMES` lists the same names.
+ *
+ * A leftover bundle copy does not reach a child env either. The GitHub PAT
+ * (GH_TOKEN) is not on the child-env.ts denylist, though: a GH_TOKEN the
+ * deployment sets itself, and the record PAT of an agent with no brokered gh or
+ * git route, must still reach children.
  */
 export const RECORD_ONLY_CREDENTIAL_NAMES: readonly string[] = [
   "SLACK_BOT_TOKEN",
@@ -26,6 +28,7 @@ export const RECORD_ONLY_CREDENTIAL_NAMES: readonly string[] = [
   "ELEVENLABS_API_KEY",
   "SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN",
   "SHIPWRIGHT_AGENT_TOOLS_API_KEY",
+  "GH_TOKEN",
 ];
 
 /** `env` without any record-only credential name (a leftover bundle copy). */

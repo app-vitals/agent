@@ -2389,3 +2389,46 @@ describe("review threshold validation", () => {
     ).rejects.toThrow("maxFindings must be an integer of at least 1");
   });
 });
+
+describe("createAgent() GitHub PAT given in env", () => {
+  function withRecord() {
+    const h = makeCreateAgentHarness();
+    const sets: Array<{ agentId: string; values: Record<string, string> }> = [];
+    const deps: CreateAgentDeps = {
+      ...h.deps,
+      agentRuntimeCredentialService: {
+        set: async (agentId, values) => {
+          sets.push({ agentId, values });
+          return [];
+        },
+        delete: async () => 0,
+      },
+    };
+    return { ...h, deps, sets };
+  }
+
+  it("mirrors GH_TOKEN into the runtime credential record", async () => {
+    const { deps, sets } = withRecord();
+
+    const result = await createAgent(
+      deps,
+      baseCreateAgentInput({ env: { GH_TOKEN: "pat-fake", WIDGET: "on" } }),
+    );
+
+    expect(result.ok).toBe(true);
+    expect(sets).toEqual([
+      { agentId: "agent-1", values: { GH_TOKEN: "pat-fake" } },
+    ]);
+  });
+
+  it("leaves the record alone without a GH_TOKEN", async () => {
+    const { deps, sets } = withRecord();
+
+    await createAgent(
+      deps,
+      baseCreateAgentInput({ env: { WIDGET: "on", GH_TOKEN: "" } }),
+    );
+
+    expect(sets).toEqual([]);
+  });
+});

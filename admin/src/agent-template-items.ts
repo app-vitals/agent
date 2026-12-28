@@ -220,8 +220,8 @@ export function assertMarketplaceTemplateItem(
  * Env keys a template may never carry (ATP-1.3): per-agent credentials that
  * are minted for, or provisioned onto, one specific agent. Copying them from a
  * template would hand every agent the same identity. Every runtime credential
- * name is included: the runtime prefers the record over the env bundle, so a
- * template-written env copy would be shadowed by a stale record value.
+ * name is included: the runtime reads it from the record only, so a
+ * template-written env copy would be ignored.
  */
 export const TEMPLATE_ENV_DENYLIST: ReadonlySet<string> = new Set([
   "SLACK_BOT_TOKEN",

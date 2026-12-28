@@ -1873,6 +1873,40 @@ describe("admin API — POST /agents", () => {
     expect(typeof body.updatedAt).toBe("string");
   });
 
+  it("env.GH_TOKEN in the body is stored in the runtime credential record", async () => {
+    const sets: Array<{ agentId: string; values: Record<string, string> }> = [];
+    const deps: AdminDeps = {
+      ...makeMockDeps(),
+      adminApiKeys: parseAdminApiKeys(`admin:${ADMIN_API_KEY}:*`),
+      agentRuntimeCredentialService: {
+        list: async () => [],
+        resolve: async () => null,
+        set: async (agentId: string, values: Record<string, string>) => {
+          sets.push({ agentId, values });
+        },
+        delete: async () => 0,
+      } as unknown as NonNullable<AdminDeps["agentRuntimeCredentialService"]>,
+    };
+    const app = createAdminApp(deps);
+    const res = await app.request("/agents", {
+      method: "POST",
+      body: JSON.stringify({
+        name: "Token Agent",
+        specialty: "coding",
+        env: { GH_TOKEN: "ghp_example_token" },
+      }),
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${ADMIN_API_KEY}`,
+      },
+    });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { id: string };
+    expect(sets).toEqual([
+      { agentId: body.id, values: { GH_TOKEN: "ghp_example_token" } },
+    ]);
+  });
+
   it("valid input + session cookie → 200 (same admin auth tier as other admin-only routes)", async () => {
     const app = createAdminApp(makeMockDeps());
     const res = await app.request("/agents", {

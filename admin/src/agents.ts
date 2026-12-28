@@ -23,6 +23,10 @@ import type { AgentEnvService } from "./agent-envs.ts";
 import { AgentMemberService } from "./agent-members.ts";
 import type { AgentPluginService } from "./agent-plugins.ts";
 import {
+  type AgentRuntimeCredentialService,
+  mirrorEnvWriteToRuntimeCredentials,
+} from "./agent-runtime-credentials.ts";
+import {
   POLICY_BOOLEAN_KEYS,
   POLICY_INTEGER_BOUNDS,
   type PolicyIntegerKey,
@@ -596,13 +600,15 @@ export class AgentService {
       }
     }
 
-    // A connected GitHub PAT is in the runtime credential record, not the env.
+    // The GitHub PAT counts only from the runtime credential record: the
+    // runtime ignores an env bundle copy.
+    presentKeys.delete("GH_TOKEN");
     const needsPat = entries.some((entry) =>
       typeof entry === "string"
         ? entry === "GH_TOKEN"
         : entry.anyOf.includes("GH_TOKEN"),
     );
-    if (needsPat && !presentKeys.has("GH_TOKEN")) {
+    if (needsPat) {
       const stored = await client.agentRuntimeCredential.findFirst({
         where: { agentId, name: "GH_TOKEN" },
         select: { name: true },
@@ -1181,6 +1187,14 @@ export interface CreateAgentDeps {
    * (startup and POST /agents/reconcile backfill).
    */
   toolsTokenService?: ToolsTokenEnsurer;
+  /**
+   * Stores a `GH_TOKEN` given in `env` in the runtime credential record, where
+   * the runtime reads it. Optional (additive).
+   */
+  agentRuntimeCredentialService?: Pick<
+    AgentRuntimeCredentialService,
+    "set" | "delete"
+  >;
 }
 
 /**
@@ -1767,6 +1781,13 @@ export async function createAgent(
     initialEnv,
     new Set(allSecretEnvVars()),
   );
+  if (input.env?.GH_TOKEN) {
+    await mirrorEnvWriteToRuntimeCredentials(
+      deps.agentRuntimeCredentialService,
+      agent.id,
+      { set: { GH_TOKEN: input.env.GH_TOKEN } },
+    );
+  }
 
   if (deps.toolsTokenService) {
     try {

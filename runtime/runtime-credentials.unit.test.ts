@@ -68,7 +68,7 @@ describe("createIgnoredBundleCredentialWarner", () => {
 });
 
 describe("withRuntimeCredentials", () => {
-  it("keeps a record GH_TOKEN and the bundle copy it replaces out of the env", () => {
+  it("keeps a record GH_TOKEN, and any bundle copy, out of the env", () => {
     expect(
       withRuntimeCredentials(
         { GH_TOKEN: "bundle-pat", OTHER: "o" },
@@ -77,13 +77,22 @@ describe("withRuntimeCredentials", () => {
     ).toEqual({ OTHER: "o" });
   });
 
-  it("keeps the bundle GH_TOKEN as the fallback without a record value", () => {
-    expect(withRuntimeCredentials({ GH_TOKEN: "bundle-pat" }, {})).toEqual({
-      GH_TOKEN: "bundle-pat",
+  it("ignores a bundle GH_TOKEN without a record value", () => {
+    const bundle = { GH_TOKEN: "bundle-pat", OTHER: "o" };
+    expect(withRuntimeCredentials(bundle, {})).toEqual({ OTHER: "o" });
+    expect(withRuntimeCredentials(bundle, { GH_TOKEN: "" })).toEqual({
+      OTHER: "o",
     });
-    expect(
-      withRuntimeCredentials({ GH_TOKEN: "bundle-pat" }, { GH_TOKEN: "" }),
-    ).toEqual({ GH_TOKEN: "bundle-pat" });
+  });
+
+  it("warns once about an ignored bundle GH_TOKEN, naming it and never its value", () => {
+    const logs: string[] = [];
+    const warn = createIgnoredBundleCredentialWarner((m) => logs.push(m));
+    warn({ GH_TOKEN: "bundle-pat" }, {});
+    warn({ GH_TOKEN: "bundle-pat" }, {});
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toContain("GH_TOKEN");
+    expect(logs[0]).not.toContain("bundle-pat");
   });
 
   it("uses the record value and ignores a bundle value under a record name", () => {

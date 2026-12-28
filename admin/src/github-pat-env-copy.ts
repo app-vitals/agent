@@ -1,11 +1,12 @@
 /**
  * admin/src/github-pat-env-copy.ts
  *
- * The GitHub PAT lives in the runtime credential record. An agent still needs
- * an env copy of it while either of these holds:
+ * The GitHub PAT lives in the runtime credential record. The current runtime
+ * reads it from there only and ignores an env copy. A copy is still written or
+ * kept while either of these holds, for a runtime that reads the env:
  *
  * - it has no enabled brokered `gh` or `git` route, so its tools authenticate
- *   from the env as they did before the record; or
+ *   from the runtime's env; or
  * - its runtime may be too old to read the record at all. Admin does not track
  *   the version an agent runs. The platform image is taken as current. An
  *   account image is judged by its platform base version when admin knows it.

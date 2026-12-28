@@ -2628,6 +2628,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         agentPluginService,
         agentMemberService,
         agentEnvService,
+        agentRuntimeCredentialService,
         agentCronJobService,
         provisioner,
         specialtyRegistry,
@@ -4241,7 +4242,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       const before = await snapshotEnv(agentEnvService, agentId);
       try {
         await agentEnvService.patch(agentId, { [key]: value }, secretSet);
-        // The record wins over the bundle: keep it in step for its names.
+        // Record names are read from the record only: keep it in step.
         await mirrorEnvWriteToRuntimeCredentials(
           agentRuntimeCredentialService,
           agentId,

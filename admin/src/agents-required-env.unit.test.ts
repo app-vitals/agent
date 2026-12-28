@@ -139,12 +139,15 @@ describe("missingRequiredEnv and the GitHub PAT", () => {
     listTypes: () => [{ name: "specialist", displayName: "Specialist" }],
   };
 
-  async function missingPat(recordNames: string[]): Promise<string[]> {
+  async function missingPat(
+    recordNames: string[],
+    envKeys: string[] = [],
+  ): Promise<string[]> {
     const prisma = {
       agent: {
         findUnique: async () => ({ id: "a1", specialty: "specialist" }),
       },
-      agentEnv: { findMany: async () => [] },
+      agentEnv: { findMany: async () => envKeys.map((key) => ({ key })) },
       agentRuntimeCredential: {
         findFirst: async ({ where }: { where: { name: string } }) =>
           recordNames.includes(where.name) ? { name: where.name } : null,
@@ -157,5 +160,10 @@ describe("missingRequiredEnv and the GitHub PAT", () => {
   it("counts a PAT held only in the runtime credential record", async () => {
     expect(await missingPat(["GH_TOKEN"])).toEqual([]);
     expect(await missingPat([])).toEqual(["GH_TOKEN"]);
+  });
+
+  it("is not satisfied by an env bundle row, which the runtime ignores", async () => {
+    expect(await missingPat([], ["GH_TOKEN"])).toEqual(["GH_TOKEN"]);
+    expect(await missingPat(["GH_TOKEN"], ["GH_TOKEN"])).toEqual([]);
   });
 });

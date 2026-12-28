@@ -276,13 +276,11 @@ describe("mirrorEnvWriteToRuntimeCredentials", () => {
 });
 
 describe("record-only names", () => {
-  it("match the record allowlist minus the GitHub PAT, which keeps its bundle fallback", () => {
+  it("match the whole record allowlist", () => {
     expect([...RECORD_ONLY_CREDENTIAL_NAMES].sort()).toEqual(
-      RUNTIME_CREDENTIAL_NAMES.filter(
-        (n) => !GITHUB_PAT_RUNTIME_CREDENTIAL_NAMES.includes(n),
-      ).sort(),
+      [...RUNTIME_CREDENTIAL_NAMES].sort(),
     );
-    expect(RECORD_ONLY_CREDENTIAL_NAMES).not.toContain("GH_TOKEN");
+    expect(RECORD_ONLY_CREDENTIAL_NAMES).toContain("GH_TOKEN");
   });
 });
 
@@ -296,12 +294,12 @@ describe("GitHub PAT credential name", () => {
     expect(PLATFORM_MINTED_RUNTIME_CREDENTIAL_NAMES).not.toContain("GH_TOKEN");
   });
 
-  it("prefers the record value and keeps the bundle value as the fallback", () => {
+  it("is read from the record only; a bundle value is ignored", () => {
     const bundle = { GH_TOKEN: "bundle-pat" };
     expect(
       withRuntimeCredentials(bundle, { GH_TOKEN: "record-pat" }).GH_TOKEN,
     ).toBe("record-pat");
-    expect(withRuntimeCredentials(bundle, {}).GH_TOKEN).toBe("bundle-pat");
+    expect(withRuntimeCredentials(bundle, {})).toEqual({});
   });
 
   it("mirrors env writes into the record, so a rotated bundle PAT is never shadowed", async () => {
