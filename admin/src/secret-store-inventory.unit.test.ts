@@ -43,6 +43,8 @@ describe("SECRET_STORE_INVENTORY", () => {
         "McpOAuthConnection.accessTokenEncrypted",
         "McpOAuthConnection.refreshTokenEncrypted",
         "AccountRegistry.credentialEncrypted",
+        "AccountSecret.valueEncrypted",
+        "AgentSecret.valueEncrypted",
       ].sort(),
     );
   });

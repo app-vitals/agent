@@ -26,6 +26,7 @@ import { type ChatApiDeps, createChatApiApp } from "./chat-api.ts";
 import { createGithubEnterpriseApp } from "./github-enterprise-api.ts";
 import { mountPlatformDoc } from "./platform-doc-route.ts";
 import { createPrincipalsApp } from "./principals-api.ts";
+import { createSecretsApp } from "./secrets-api.ts";
 
 type AgentRuntimeDeps = Parameters<typeof createAgentRuntimeApp>[0];
 type AccountsDeps = Parameters<typeof createAccountsApp>[0];
@@ -38,6 +39,7 @@ type PrincipalsDeps = Parameters<typeof createPrincipalsApp>[0];
 type AuditEventsDeps = Parameters<typeof createAuditEventsApp>[0];
 type TemplatesDeps = Parameters<typeof createAgentTemplatesApp>[0];
 type GithubEnterpriseDeps = Parameters<typeof createGithubEnterpriseApp>[0];
+type SecretsDeps = Parameters<typeof createSecretsApp>[0];
 
 export interface PlatformApiDepsDoc {
   env: Record<string, string | undefined>;
@@ -66,6 +68,11 @@ export interface PlatformApiDeps {
    * existing callers need not change (additive); unmounted when absent.
    */
   chatApi?: ChatApiDeps;
+  /**
+   * Secret store API (account and agent secrets). Optional so existing
+   * callers need not change (additive); unmounted when absent.
+   */
+  secrets?: SecretsDeps;
 }
 
 export interface MountedPlatformApp {
@@ -185,6 +192,14 @@ export function mountPlatformApis(
       name: "account-repo-lookup",
       prefix: "/",
       app: createAccountRepoLookupApp(deps.accountRepoLookup),
+      inSpec: true,
+    });
+  }
+  if (deps.secrets) {
+    mount({
+      name: "secrets",
+      prefix: "/",
+      app: createSecretsApp(deps.secrets),
       inSpec: true,
     });
   }

@@ -2,7 +2,7 @@
  * admin/src/account-route-auth-sweep.smoke.test.ts
  *
  * Every route of the accounts, account-images, principals, audit-events, agent-templates, account-repo-lookup,
- * account-allowed-services and GitHub Enterprise API apps must reject an unauthenticated request, or be
+ * account-allowed-services, secrets and GitHub Enterprise API apps must reject an unauthenticated request, or be
  * on an explicit public list with a reason. Mounted in-process with in-memory
  * fakes (no DB); each fake throws if an unauthenticated request reaches it.
  */
@@ -25,6 +25,7 @@ import { createAuditEventsApp } from "./audit-events-api.ts";
 import type { CallerScope } from "./caller-scope.ts";
 import { createGithubEnterpriseApp } from "./github-enterprise-api.ts";
 import { createPrincipalsApp } from "./principals-api.ts";
+import { createSecretsApp } from "./secrets-api.ts";
 
 const sessionSecret = "s".repeat(32);
 
@@ -94,6 +95,16 @@ const apps: Array<[string, () => SweepApp]> = [
         ...base,
         allowlist: unreachable(),
         adder: unreachable(),
+      }),
+  ],
+  [
+    "secrets",
+    () =>
+      createSecretsApp({
+        ...base,
+        secrets: unreachable(),
+        callerScopeResolver: unreachable(),
+        getAgentAccountId: unreachable(),
       }),
   ],
   [

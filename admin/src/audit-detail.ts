@@ -48,6 +48,8 @@ export const AUDIT_DETAIL_SETTINGS_ALLOWLIST: readonly string[] = [
   "maxAgents",
   "plan",
   "trialExpiresAt",
+  // Secret store: how a secret reaches the agent ('broker' | 'exposed').
+  "delivery",
 ];
 
 export type AuditChangedScalar = string | number | boolean | null;

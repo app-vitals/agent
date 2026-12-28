@@ -79,6 +79,7 @@ function buildRoot(): Hono {
     templates: allDeps,
     githubEnterprise: allDeps,
     chatApi: allDeps,
+    secrets: allDeps,
   } as unknown as PlatformApiDeps);
   root.route("/", createAdminUIApp(allDeps as unknown as AdminUIDeps));
   return root;

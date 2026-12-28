@@ -305,6 +305,24 @@ export const TOOLS_TOKEN_POLICY: readonly ToolsTokenPolicyRule[] = [
     note: "runtime credential write",
   },
   {
+    method: "GET",
+    path: "/agents/{id}/secrets",
+    decision: A,
+    note: "names only",
+  },
+  {
+    method: "PUT",
+    path: "/agents/{id}/secrets/{name}",
+    decision: D,
+    note: "secret write; the handler also refuses every agent token",
+  },
+  {
+    method: "DELETE",
+    path: "/agents/{id}/secrets/{name}",
+    decision: D,
+    note: "secret write; the handler also refuses every agent token",
+  },
+  {
     method: "POST",
     path: "/agents/{id}/mcp-oauth/probe",
     decision: D,

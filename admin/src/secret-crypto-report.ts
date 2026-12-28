@@ -237,6 +237,13 @@ const STORE_ACCESS: Record<string, StoreAccess> = {
     select: {},
     where: {},
   },
+  // Account-scoped like AccountRegistry: no owning agent id.
+  AccountSecret: {
+    delegateName: "accountSecret",
+    select: {},
+    where: {},
+  },
+  AgentSecret: { delegateName: "agentSecret", select: OWN_AGENT_ID, where: {} },
 };
 
 interface Tx {

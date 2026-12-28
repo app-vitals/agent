@@ -1,0 +1,74 @@
+/**
+ * admin/src/audit-actions-secrets.ts
+ * Audit action map: the secret store (secrets-api.ts). Detail carries the
+ * secret name, attachment and target ids and the delivery, staged by the
+ * handlers; the request body (which holds the value) is never read.
+ */
+
+import type { AuditActionEntry } from "./audit-middleware.ts";
+
+export const AUDIT_ACTIONS_SECRETS: readonly AuditActionEntry[] = [
+  {
+    method: "POST",
+    path: "/accounts/:accountId/secrets",
+    action: "account.secret.create",
+    targetType: "account-secret",
+    accountParam: "accountId",
+  },
+  {
+    method: "PUT",
+    path: "/accounts/:accountId/secrets/:secretId",
+    action: "account.secret.replace",
+    targetType: "account-secret",
+    targetParam: "secretId",
+    accountParam: "accountId",
+  },
+  {
+    method: "DELETE",
+    path: "/accounts/:accountId/secrets/:secretId",
+    action: "account.secret.delete",
+    targetType: "account-secret",
+    targetParam: "secretId",
+    accountParam: "accountId",
+  },
+  {
+    method: "POST",
+    path: "/accounts/:accountId/secrets/:secretId/attachments",
+    action: "account.secret.attach",
+    targetType: "account-secret",
+    targetParam: "secretId",
+    accountParam: "accountId",
+  },
+  {
+    method: "PATCH",
+    path: "/accounts/:accountId/secrets/:secretId/attachments/:attachmentId",
+    action: "account.secret.delivery",
+    targetType: "account-secret",
+    targetParam: "secretId",
+    accountParam: "accountId",
+  },
+  {
+    method: "DELETE",
+    path: "/accounts/:accountId/secrets/:secretId/attachments/:attachmentId",
+    action: "account.secret.detach",
+    targetType: "account-secret",
+    targetParam: "secretId",
+    accountParam: "accountId",
+  },
+  {
+    method: "PUT",
+    path: "/agents/:id/secrets/:name",
+    action: "agent.secret.set",
+    targetType: "agent-secret",
+    targetParam: "name",
+    agentParam: "id",
+  },
+  {
+    method: "DELETE",
+    path: "/agents/:id/secrets/:name",
+    action: "agent.secret.delete",
+    targetType: "agent-secret",
+    targetParam: "name",
+    agentParam: "id",
+  },
+];
