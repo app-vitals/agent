@@ -169,6 +169,7 @@ describe("normalizeModelToRateKey — 5.x ids price as themselves", () => {
     "claude-fable-5-1",
     "claude-opus-5-5",
     "claude-sonnet-5-5",
+    "claude-sonnet-5-6",
     "claude-haiku-5-5",
   ]) {
     test(`${id} resolves to itself`, () => {
@@ -187,9 +188,25 @@ describe("5.x rates match the published rate card", () => {
     ["claude-fable-5-1", 10, 50],
     ["claude-opus-5-5", 4, 20],
     ["claude-sonnet-5-5", 2, 10],
+    ["claude-sonnet-5-6", 2, 10],
     ["claude-haiku-5-5", 0.1, 0.5],
   ])("%s is $%d in / $%d out per MTok", (key, input, output) => {
     expect(RATES[key]).toEqual({ input, output });
+  });
+});
+
+describe("claude-sonnet-5-6 pricing", () => {
+  test("non-zero cost for claude-sonnet-5-6", () => {
+    expect(calculateCost(SAMPLE_USAGE, "claude-sonnet-5-6")).toBeGreaterThan(0);
+  });
+
+  test("dated snapshot claude-sonnet-5-6-20260101 resolves to its rate key and costs non-zero", () => {
+    expect(normalizeModelToRateKey("claude-sonnet-5-6-20260101")).toBe(
+      "claude-sonnet-5-6",
+    );
+    expect(
+      calculateCost(SAMPLE_USAGE, "claude-sonnet-5-6-20260101"),
+    ).toBeGreaterThan(0);
   });
 });
 
@@ -218,6 +235,7 @@ describe("CONTEXT_WINDOW", () => {
     expect(CONTEXT_WINDOW["claude-haiku-4-5"]).toBe(200_000);
     expect(CONTEXT_WINDOW["claude-opus-5-5"]).toBe(1_000_000);
     expect(CONTEXT_WINDOW["claude-haiku-5-5"]).toBe(1_000_000);
+    expect(CONTEXT_WINDOW["claude-sonnet-5-6"]).toBe(1_000_000);
   });
 });
 

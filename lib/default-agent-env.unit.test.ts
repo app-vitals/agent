@@ -13,8 +13,8 @@ describe("DEFAULT_AGENT_ENV", () => {
     expect(DEFAULT_AGENT_ENV.ANTHROPIC_MODEL).toMatch(/^claude-/);
   });
 
-  it("defaults ANTHROPIC_MODEL to claude-sonnet-5-5", () => {
-    expect(DEFAULT_AGENT_ENV.ANTHROPIC_MODEL).toBe("claude-sonnet-5-5");
+  it("defaults ANTHROPIC_MODEL to claude-sonnet-5-6", () => {
+    expect(DEFAULT_AGENT_ENV.ANTHROPIC_MODEL).toBe("claude-sonnet-5-6");
   });
 });
 
