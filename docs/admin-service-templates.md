@@ -65,6 +65,8 @@ Per-agent identity credentials are never templated: the Anthropic API key, runti
 | `updatedAt` | general | Derived or read-only state |
 | `anthropicApiKey` | environment | Per-agent credential; Anthropic credential keys are denied in templates |
 | `runtimeCredentials` | environment | Per-agent secrets only the agent's runtime reads |
+| `secrets` | environment | The agent's own write-only secrets; a template never holds or copies a secret value |
+| `secretAttachments` | environment | Account secrets attached to this agent directly; a template attaches through its own attachment rows, not by copying |
 | `bakedMarketplaces` | environment | Derived from the image and reported by the runtime at boot |
 | `ownerEmail` | access | Agent identity (who owns it) |
 | `anthropicIdentityName` | access | Provisioned identity |
