@@ -11,7 +11,7 @@ The headline machine-checkable verdict — computed by `check-coverage-gate.ts`,
 | Field | Value |
 |---|---|
 | Feature coverage | 100% (target 90%) — source: docs/test-readiness/test-inventory.md |
-| Line coverage | 95.97386% (target 90%) — source: CI run https://github.com/app-vitals/agent/actions/runs/52130165188 @ 531adacca1f56585207a1093c1bacee8e4c098a3 |
+| Line coverage | 96.00565% (target 90%) — source: CI run https://github.com/app-vitals/agent/actions/runs/52227693132 @ b816e2051e8db379bdf0f3a2b44aca8664b5c101 |
 | Branch coverage | not measured (target 80%) — source: not measured |
 | **Verdict** | **READY** |
 
@@ -23,9 +23,9 @@ The report is complete (unit, integration and smoke) and clears both the 90% tar
 
 | Layer | Existing tests | Inventory items | Coverage gap |
 |---|---|---|---|
-| Unit | 438 files (incl. docs content tests) | ~15 logic families | a handful of modules without a direct test, including the new Codex and Claude runtime adapter helpers (see test-migration.md Promote / deepen) |
-| Integration | 209 files | ~18 boundary families | the shared hardened-child and credential-broker entry modules without a same-named test (exercised through other suites) |
-| Smoke | 112 files | 2 apps (admin, chat) plus runtime container contract | none identified (the chat composition root is booted by the `chat docker build` CI job) |
+| Unit | 445 files (incl. docs content tests) | ~15 logic families | a handful of modules without a direct test, including the new Codex and Claude runtime adapter helpers (see test-migration.md Promote / deepen) |
+| Integration | 211 files | ~18 boundary families | the shared hardened-child and credential-broker entry modules without a same-named test (exercised through other suites) |
+| Smoke | 114 files | 2 apps (admin, chat) plus runtime container contract | none identified (the chat composition root is booted by the `chat docker build` CI job) |
 | E2E | 24 Playwright files | 2 journey groups (mocked, real-stack) | none identified |
 
 ### Local-runnable status
@@ -45,7 +45,7 @@ The report is complete (unit, integration and smoke) and clears both the 90% tar
 
 | Aggregate wall-clock | Budget | Ratio |
 |---|---|---|
-| about 5.1 min | <15 min (Full PR pipeline) | 0.34 |
+| about 6.6 min | <15 min (Full PR pipeline) | 0.44 |
 
 **Tier 2 triggered:** no (yes/no — per speed-budgets' escalation formula)
 
@@ -78,7 +78,7 @@ The suite matches the blueprint: naming convention, per-layer runner configs, ca
 
 | Aggregate wall-clock | Budget | Ratio / time-to-close |
 |---|---|---|
-| about 5.1 min | <15 min (Full PR pipeline) | 0.34; about 9.9 min of headroom |
+| about 6.6 min | <15 min (Full PR pipeline) | 0.44; about 8.4 min of headroom |
 
 **Tier 2 triggered:** no (yes/no)
 
@@ -117,7 +117,8 @@ No open tasks.
 
 ## 6. Open risks
 
-- The merged coverage (95.97%) sits about 1.1 points above the 94.9 minimum, so a PR that adds code without tests may turn `CI` red; consider a minimum with a small tolerance or round-down policy in `scripts/check-coverage-min.ts`.
+- The merged coverage (96.01%) sits about 1.1 points above the 94.9 minimum, so a PR that adds code without tests may turn `CI` red; consider a minimum with a small tolerance or round-down policy in `scripts/check-coverage-min.ts`.
+- CI wall time (about 6.6 min) is under the 7.5 min point that triggers per-layer speed measurement, but by less than a minute.
 - Branch coverage is not measured (lcov from bun carries no branch data), so the 80% branch target cannot be checked.
 - Canary: deploy_model is undeclared, so Milestone 3 is skipped. Declare `## Deploy model` in CLAUDE.md to enable.
 - Tier promotion signals (feature flag removed, traffic ramp to 10% of users, general availability milestone, explicit engineer flag) should trigger re-tiering; out-of-band `/test-inventory` re-run on a new service boundary or top-level journey.
