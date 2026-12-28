@@ -25,7 +25,7 @@
 export const RECORD_PAT_MIN_RUNTIME_VERSION: string = "5.32.0";
 
 /** Why an agent still needs the env copy. */
-export type PatEnvCopyBlocker =
+type PatEnvCopyBlocker =
   | "no_brokered_github_route"
   | "runtime_version_unconfirmed"
   | "runtime_too_old";
