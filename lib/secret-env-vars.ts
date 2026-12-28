@@ -58,6 +58,10 @@ export const SECRET_ENV_VARS = [
 export const ADDITIONAL_SECRET_ENV_VARS: readonly string[] = [
   // Codex runtime API key (SHIPWRIGHT_AGENT_RUNTIME=codex).
   "CODEX_API_KEY",
+  // The chat service's own names for its seeded admin token and the key it
+  // presents to the agents service.
+  "CHAT_SEED_ADMIN_TOKEN",
+  "SHIPWRIGHT_CHAT_AGENTS_API_KEY",
 ];
 
 /** Every secret-shaped env var name: `SECRET_ENV_VARS` plus the additional list. */

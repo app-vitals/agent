@@ -17,8 +17,15 @@
  */
 
 import type { ReplyNotificationEvent } from "@app-vitals/agent-lib/chat-notify";
+import { routeContextMiddleware } from "@app-vitals/agent-lib/pool-observability";
+import {
+  type MetricsClient,
+  patternRouteResolver,
+  requestMetricsMiddleware,
+} from "@app-vitals/agent-lib/service-metrics";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
+import { matchedRoutes } from "hono/route";
 import { type ChatAuthEnv, createBearerAuthMiddleware } from "./auth.ts";
 import { ApiError } from "./errors.ts";
 import type { MessageServiceLike } from "./message-service.ts";
@@ -46,11 +53,18 @@ interface ChatServiceDeps {
    * body is refused 413. Defaults to DEFAULT_MAX_MESSAGE_CHARS.
    */
   maxMessageChars?: number;
+  /** Receives request metrics; omitted (no Sentry) means none are sent. */
+  sentryClient?: MetricsClient;
 }
 
 export function createChatServiceApp(deps: ChatServiceDeps): Hono<ChatAuthEnv> {
   const app = new Hono<ChatAuthEnv>();
   const maxMessageChars = deps.maxMessageChars ?? DEFAULT_MAX_MESSAGE_CHARS;
+
+  // First, so auth and every route are measured. The route context lets pool
+  // metrics name the route pattern.
+  app.use("*", requestMetricsMiddleware(matchedRoutes, deps.sentryClient));
+  app.use("*", routeContextMiddleware(patternRouteResolver(matchedRoutes)));
 
   // Map typed errors to responses; everything else is a 500.
   app.onError((err, c) => {

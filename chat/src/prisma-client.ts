@@ -61,6 +61,11 @@ export function createChatPool(
   return pool;
 }
 
+export interface CreateChatPrismaClientOptions {
+  /** Receives the pool the client runs on, so it can be instrumented. */
+  onPoolCreated?: (pool: pg.Pool) => void;
+}
+
 /**
  * Builds an adapter-backed PrismaClient for `databaseUrl`.
  *
@@ -68,10 +73,13 @@ export function createChatPool(
  * `disposeExternalPool`, so `prisma.$disconnect()` tears down the pool too and
  * callers keep a single lifecycle handle.
  */
-export function createPrismaClient(databaseUrl: string): PrismaClient {
-  const adapter = new PrismaPg(createChatPool(databaseUrl), {
-    disposeExternalPool: true,
-  });
+export function createPrismaClient(
+  databaseUrl: string,
+  opts: CreateChatPrismaClientOptions = {},
+): PrismaClient {
+  const pool = createChatPool(databaseUrl);
+  opts.onPoolCreated?.(pool);
+  const adapter = new PrismaPg(pool, { disposeExternalPool: true });
 
   return new PrismaClient({ adapter });
 }

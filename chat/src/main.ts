@@ -4,6 +4,7 @@
  * HTTP entry point for the Shipwright chat service.
  *
  * Boot sequence:
+ *   0. Initialise Sentry (no-op when SENTRY_DSN is unset).
  *   1. Run `prisma migrate deploy` as an idempotent preflight.
  *   2. Construct PrismaClient + ChatTokenService.
  *   3. Compose the Hono app and serve it via Bun.serve.
@@ -13,6 +14,13 @@
 
 import { join } from "node:path";
 import { registerGracefulShutdown } from "@app-vitals/agent-lib/graceful-shutdown";
+import { initSentry } from "@app-vitals/agent-lib/sentry";
+import {
+  enableEventLoopLag,
+  enablePoolMetrics,
+  type MetricsHandle,
+} from "@app-vitals/agent-lib/service-metrics";
+import * as Sentry from "@sentry/bun";
 import { createChatServiceApp } from "./app.ts";
 import { createScopeResolver } from "./auth.ts";
 import { MessageService } from "./message-service.ts";
@@ -80,6 +88,10 @@ async function runMigrations(): Promise<void> {
 // ─── Server entry ─────────────────────────────────────────────────────────────
 
 async function startServer(): Promise<void> {
+  // Before migrations, so boot failures are reported too.
+  initSentry({ service: "chat" });
+  const sentryClient = process.env.SENTRY_DSN ? Sentry : undefined;
+
   const port = Number(process.env.PORT ?? DEFAULT_PORT);
 
   console.log(`[chat] starting service on port ${port}`);
@@ -97,7 +109,13 @@ async function startServer(): Promise<void> {
     );
   }
 
-  const prisma = createPrismaClient(databaseUrl);
+  let poolMetrics: MetricsHandle | undefined;
+  const prisma = createPrismaClient(databaseUrl, {
+    onPoolCreated: (pool) => {
+      poolMetrics = enablePoolMetrics(pool, sentryClient);
+    },
+  });
+  const eventLoopLag = enableEventLoopLag(sentryClient);
 
   // Refine the migration's updatedAt copy to the newest message time. Guarded
   // and idempotent; a failure must not stop the service from booting. During a
@@ -213,6 +231,7 @@ async function startServer(): Promise<void> {
     scopeResolver,
     replyNotifier,
     maxMessageChars: resolveMaxMessageChars(process.env.CHAT_MAX_MESSAGE_CHARS),
+    sentryClient,
   });
 
   const server = Bun.serve({ port, fetch: app.fetch });
@@ -224,7 +243,13 @@ async function startServer(): Promise<void> {
   // the full terminationGracePeriod. See @app-vitals/agent-lib/graceful-shutdown.
   registerGracefulShutdown({
     server,
-    cleanup: [() => prisma.$disconnect()],
+    cleanup: [
+      async () => {
+        poolMetrics?.stop();
+        eventLoopLag.stop();
+      },
+      () => prisma.$disconnect(),
+    ],
     serviceName: "chat",
   });
 

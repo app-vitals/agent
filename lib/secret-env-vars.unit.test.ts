@@ -70,3 +70,10 @@ describe("additional secret env vars", () => {
     expect(SECRET_ENV_VARS as readonly string[]).not.toContain("CODEX_API_KEY");
   });
 });
+
+describe("chat service secrets", () => {
+  test("the chat service's own credential env vars are scrubbed", () => {
+    expect(allSecretEnvVars()).toContain("CHAT_SEED_ADMIN_TOKEN");
+    expect(allSecretEnvVars()).toContain("SHIPWRIGHT_CHAT_AGENTS_API_KEY");
+  });
+});

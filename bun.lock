@@ -72,6 +72,7 @@
         "@hono/zod-openapi": "^1.0.0",
         "@prisma/adapter-pg": "^7.10.0",
         "@prisma/client": "^7.10.0",
+        "@sentry/bun": "^11.18.0",
         "hono": "^5.0.0",
         "pg": "^8.16.3",
         "zod": "^4",
