@@ -32,18 +32,19 @@
 
 import { join } from "node:path";
 import { registerGracefulShutdown } from "@app-vitals/agent-lib/graceful-shutdown";
-import {
-  type PoolLike,
-  routeContextMiddleware,
-} from "@app-vitals/agent-lib/pool-observability";
+import type { PoolLike } from "@app-vitals/agent-lib/pool-observability";
 import {
   buildSentryInitOptions,
   initSentry,
 } from "@app-vitals/agent-lib/sentry";
+import {
+  enableEventLoopLag,
+  enablePoolMetrics,
+  type MetricsHandle,
+} from "@app-vitals/agent-lib/service-metrics";
 import * as Sentry from "@sentry/bun";
 import { sentry } from "@sentry/hono/bun";
 import { Hono } from "hono";
-import { matchedRoutes } from "hono/route";
 import { AllowedServiceAdder } from "./account-allowed-services.ts";
 import { createAccountCreatedNotifier } from "./account-created-notifier.ts";
 import { AccountImageRegistration } from "./account-image-registration.ts";
@@ -182,6 +183,7 @@ import { isPushEnabled } from "./push-sender.ts";
 import { PushService } from "./push-service.ts";
 import { resolveDigest } from "./registry-client.ts";
 import { parseRepoAccessConfig } from "./repo-access-config.ts";
+import { mountRequestMetrics } from "./request-metrics.ts";
 import { parseSelfServeConfig } from "./self-serve-config.ts";
 import { SlackConfigTokenService } from "./slack-config-token.ts";
 import { HttpSlackProvisioningClient } from "./slack-provisioning-client.ts";
@@ -219,6 +221,8 @@ export async function startAdmin(
   // failures below (e.g. a failed migration) are captured too. See
   // task-store's main.ts for the rationale on why re-initializing is safe.
   initSentry({ service: "admin" });
+  // Metrics are sent only with Sentry configured.
+  const sentryClient = process.env.SENTRY_DSN ? Sentry : undefined;
 
   const encryptionKeyCheck = checkEncryptionKeyForProduction(process.env);
   if (encryptionKeyCheck.warning) {
@@ -241,18 +245,21 @@ export async function startAdmin(
   // "[admin] fatal startup error" and exit 1, matching how Prisma 6 refused to
   // construct a client without the env var.
   // Pool observability (PLO-1.3): hold tracking + waiting-clients monitor on
-  // the admin pool; stopped on shutdown below.
+  // the admin pool, plus pool metrics; stopped on shutdown below.
   let adminPool: PoolLike | undefined;
   let stopPoolObservability: () => void = () => {};
+  let poolMetrics: MetricsHandle | undefined;
   const prisma = createAdminPrismaClient(
     process.env.DATABASE_URL_SHIPWRIGHT_ADMIN ?? "",
     {
       onPoolObserved: ({ pool, stop }) => {
         adminPool = pool;
         stopPoolObservability = stop;
+        poolMetrics = enablePoolMetrics(pool, sentryClient);
       },
     },
   );
+  const eventLoopLag = enableEventLoopLag(sentryClient);
 
   // Shared by the extension context's githubLookup and the GHE routes below.
   const githubEnterpriseAppService = new GitHubEnterpriseAppService(
@@ -598,9 +605,9 @@ export async function startAdmin(
 
   const root = new Hono();
 
-  // Records method + route per request so held connections are attributable
-  // (covers every sub-app, including admin UI and extension routes).
-  root.use("*", routeContextMiddleware(matchedRoutes));
+  // Request metrics, and method + route per request so held connections are
+  // attributable (covers every sub-app, including admin UI and extension routes).
+  mountRequestMetrics(root, sentryClient);
 
   // Request id, client ip and user agent for audit events (see audit-context.ts).
   root.use("*", auditContextMiddleware());
@@ -1255,7 +1262,15 @@ export async function startAdmin(
 
   const shutdown = registerGracefulShutdown({
     server,
-    cleanup: [async () => stopPoolObservability(), () => prisma.$disconnect()],
+    cleanup: [
+      async () => {
+        // Metrics wrap pool.connect last, so they unwrap first.
+        poolMetrics?.stop();
+        eventLoopLag.stop();
+        stopPoolObservability();
+      },
+      () => prisma.$disconnect(),
+    ],
     serviceName: "admin",
   });
   isShuttingDown = shutdown.isShuttingDown;
