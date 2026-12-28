@@ -38,7 +38,7 @@ Tool changes flow like this:
 
 The `:toolId` path parameter is the `AgentTool` row's cuid primary key, not the tool's `pattern`, so look up the row ids first:
 
-1. `GET /agents/:id/tools` and note the `id` of the rows whose `pattern` is `"Bash"`, `"WebSearch"` and `"WebFetch"`.
+1. `GET /agents/:id/tools` and note the `id` of the rows whose `pattern` is `"Bash"`, `"Monitor"`, `"WebSearch"`, `"WebFetch"` and `"Agent"`.
 2. `DELETE /agents/:id/tools/:toolId` for each of those ids. To keep the row but switch it off, send `PATCH /agents/:id/tools/:toolId` with `{ "enabled": false }` instead.
 
 After the next config sync Claude has no shell or external HTTP; only the seven floor tools remain, so the agent can still read, search and edit local files and invoke skills.

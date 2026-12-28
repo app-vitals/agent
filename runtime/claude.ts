@@ -45,9 +45,8 @@ export function setLiveClaudeConfig(patch: Partial<LiveClaudeConfig>): void {
 /**
  * The unconditional tool floor granted to every Claude session, regardless of
  * what's seeded in the AgentTool DB table. These are file-access, search,
- * task-tracking and skill tools. The floor is not read-only: Write and Edit
- * can change files, so the floor is a fixed grant, not a read-only one. The
- * list is permanently non-revocable.
+ * task-tracking and skill tools, and they are permanently non-revocable. The
+ * floor is not read-only: Write and Edit change files.
  *
  * Bash, WebSearch, WebFetch, Agent and Monitor are deliberately NOT included
  * here: they now flow entirely through `liveClaudeConfig.allowedTools` /
