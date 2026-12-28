@@ -46,6 +46,12 @@
       "enabled": false
     },
     {
+      "description": "cross-spawn is only a transitive dep; v8 drops the default export and _parse that the MCP SDK, execa and foreground-child use, so skip majors until they support it",
+      "matchPackageNames": ["cross-spawn"],
+      "matchUpdateTypes": ["major"],
+      "enabled": false
+    },
+    {
       "description": "Group routine (non-security) minor/patch bumps to cut down PR noise",
       "matchUpdateTypes": ["minor", "patch"],
       "groupName": "routine dependency updates"
