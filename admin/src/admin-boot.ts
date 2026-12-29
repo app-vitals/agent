@@ -350,6 +350,7 @@ export async function startAdmin(
     specialtyRegistry,
     specialtyDefaults,
   );
+  templateReconcileService.setSecretStore(secretStore);
   const agentCronRunService = new AgentCronRunService(prisma);
   const agentToolService = new AgentToolService(prisma);
   const agentTokenService = new AgentTokenService(prisma);
@@ -908,6 +909,7 @@ export async function startAdmin(
       ...(accountImagesDeps ? { accountImages: accountImagesDeps } : {}),
       secrets: {
         secrets: secretStore,
+        templateSecrets: templateReconcileService,
         callerScopeResolver,
         getAgentAccountId: async (id) =>
           (await agentService.getDetail(id))?.accountId,

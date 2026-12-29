@@ -28,6 +28,7 @@ import type { RoutePolicyRule } from "@app-vitals/agent-lib/route-policy";
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import type { IsAdminSession } from "./admin-session.ts";
+import type { AgentTemplateReconcileService } from "./agent-template-reconcile.ts";
 import type { AgentTokenService } from "./agent-tokens.ts";
 import {
   type AdminApiKey,
@@ -41,7 +42,7 @@ import {
 import { stageConfigAudit } from "./audit-config-detail.ts";
 import type { CallerScopeResolver } from "./caller-scope.ts";
 import { ApiError, ForbiddenError } from "./errors.ts";
-import { ErrorSchema } from "./openapi-schemas.ts";
+import { ErrorSchema, TemplateSecretStatusSchema } from "./openapi-schemas.ts";
 import type {
   AccountSecretAttachmentView,
   AccountSecretView,
@@ -67,6 +68,11 @@ export interface SecretsApiDeps {
     | "setAgentSecret"
     | "deleteAgentSecret"
   >;
+  /**
+   * Which secrets the agent's template items need and which are missing.
+   * Absent, the agent listing carries no `templateSecrets`.
+   */
+  templateSecrets?: Pick<AgentTemplateReconcileService, "secretStatus">;
   sessionSecret: string;
   adminApiKeys?: Map<string, AdminApiKey>;
   isAdminSession?: IsAdminSession;
@@ -401,13 +407,15 @@ const listAgentSecretsRoute = createRoute({
   tags: ["secrets"],
   summary: "List an agent's secrets",
   description:
-    "Anyone admitted to the agent. `secrets` are the agent's own; `effective` is what the agent receives (own secrets override account secrets of the same name; then direct attachments, the type template, the all-types template). Never a value.",
+    "Anyone admitted to the agent. `secrets` are the agent's own; `effective` is what the agent receives (own secrets override account secrets of the same name; then direct attachments, the type template, the all-types template). `templateSecrets` lists what the items of the agent's template need (empty for a detached agent) and `incomplete` is true when one is missing. Never a value.",
   request: { params: AgentParamSchema },
   responses: {
     200: json(
       z.object({
         secrets: z.array(AgentSecretSchema),
         effective: z.array(EffectiveSecretSchema),
+        templateSecrets: z.array(TemplateSecretStatusSchema).optional(),
+        incomplete: z.boolean().optional(),
       }),
       "Agent secrets",
     ),
@@ -740,14 +748,21 @@ export function createSecretsApp(
 
   app.openapi(listAgentSecretsRoute, async (c) => {
     const { id } = c.req.valid("param");
-    const [own, effective] = await Promise.all([
+    const [own, effective, template] = await Promise.all([
       secrets.listAgentSecrets(id),
       secrets.listEffectiveSecrets(id),
+      deps.templateSecrets?.secretStatus(id),
     ]);
     return c.json(
       {
         secrets: own.map(serializeAgentSecret),
         effective: effective.map(serializeEffective),
+        ...(template
+          ? {
+              templateSecrets: template.secrets,
+              incomplete: template.incomplete,
+            }
+          : {}),
       },
       200,
     );

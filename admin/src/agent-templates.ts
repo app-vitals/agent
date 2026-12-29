@@ -29,9 +29,9 @@ import { CREDENTIAL_ROUTE_KINDS } from "./agent-credential-routes.ts";
 import { MCP_TRANSPORTS } from "./agent-mcp-server-contract.ts";
 import type { AgentServicesPreparer } from "./agent-services-preparer.ts";
 import {
-  maskCredentialRoutePayload,
   keepCredentialRouteEnvVars,
-  normalizeCredentialRouteTemplateItem,
+  maskCredentialRoutePayload,
+  normalizeTemplateCredentialRoute,
   sealCredentialRouteLiteralKeepingMasked,
 } from "./agent-template-credential-routes.ts";
 import { getTemplateField } from "./agent-template-fields.ts";
@@ -56,6 +56,7 @@ import {
 } from "./agent-template-mcp-servers.ts";
 import { assertTemplateMemberKey } from "./agent-template-members.ts";
 import { assertTemplateRepoKey } from "./agent-template-repos.ts";
+import { templateSecretRefs } from "./agent-template-secrets.ts";
 import type { AgentPhaseMethodologyServiceLike } from "./api.ts";
 import {
   ConflictError,
@@ -63,6 +64,8 @@ import {
   NotFoundError,
   UnprocessableEntityError,
 } from "./errors.ts";
+import type { PrismaTransactionClient } from "./prisma-tx.ts";
+import { syncTemplateSecretAttachments } from "./secret-store.ts";
 import type { SpecialtyTypeResolver } from "./specialty-types.ts";
 import type { TokenCrypto } from "./token-crypto.ts";
 
@@ -197,6 +200,8 @@ const PAYLOAD_SCHEMAS = {
       enabled: z.boolean().optional(),
       credentials: z.record(z.string(), z.string()).optional(),
       settings: z.record(z.string(), z.unknown()).optional(),
+      secretHeaders: z.record(z.string(), z.unknown()).optional(),
+      secretScope: z.string().optional(),
     })
     .strict(),
   // CFGUX-10.5: shape only; the rules are the agent API's, applied by
@@ -209,6 +214,7 @@ const PAYLOAD_SCHEMAS = {
       enabled: z.boolean().optional(),
       credentialSource: z.string().optional(),
       credentialValue: z.string().optional(),
+      secretScope: z.string().optional(),
       urlEnvVar: z.string().nullable().optional(),
       tokenEnvVar: z.string().nullable().optional(),
     })
@@ -287,7 +293,7 @@ export function normalizeTemplateItem(
     return {
       kind: item.kind,
       key,
-      payload: { ...normalizeCredentialRouteTemplateItem(key, parsed.data) },
+      payload: { ...normalizeTemplateCredentialRoute(key, parsed.data) },
     };
   }
   if (item.kind === "repo") assertTemplateRepoKey(key);
@@ -372,6 +378,17 @@ export async function assertTemplateServicesAllowed(
     if (!prepared.ok)
       throw new UnprocessableEntityError(prepared.rejection.error);
   }
+}
+
+/** The shared account secret names these items reference. */
+function sharedSecretNames(
+  items: readonly { kind: string; payload: unknown }[],
+): string[] {
+  return items.flatMap((item) =>
+    templateSecretRefs(item.kind, item.payload)
+      .filter((ref) => ref.scope === "shared")
+      .map((ref) => ref.name),
+  );
 }
 
 // ─── Service ──────────────────────────────────────────────────────────────────
@@ -539,6 +556,17 @@ export class AgentTemplateService {
     prior: unknown,
     rotated?: string[],
   ): TemplateItemPayload {
+    if (
+      item.kind === "credentialRoute" &&
+      item.payload.credentialValue === undefined
+    ) {
+      // A secret reference: names only, nothing to seal or keep.
+      return keepCredentialRouteEnvVars(
+        item.key,
+        item.payload,
+        prior,
+      ) as TemplateItemPayload;
+    }
     if (item.kind === "credentialRoute") {
       // CFGUX-10.5: the literal sent as the mask keeps its stored value; a
       // different literal over a stored one is a rotation (reported by key).
@@ -600,6 +628,24 @@ export class AgentTemplateService {
       item.payload as TemplateItemPayload,
       this.crypto,
     );
+  }
+
+  /** Attachments for one item write (syncTemplateSecretAttachments). */
+  private async syncAttachments(
+    tx: PrismaTransactionClient,
+    template: { id: string; accountId: string },
+    written: readonly { kind: string; payload: unknown }[],
+  ): Promise<void> {
+    const items = await tx.agentTemplateItem.findMany({
+      where: { templateId: template.id },
+      select: { kind: true, payload: true },
+    });
+    await syncTemplateSecretAttachments(tx, {
+      accountId: template.accountId,
+      templateId: template.id,
+      referenced: sharedSecretNames(items),
+      written: sharedSecretNames(written),
+    });
   }
 
   /**
@@ -728,6 +774,7 @@ export class AgentTemplateService {
           where: { id: templateId },
           include: { items: true },
         });
+        await this.syncAttachments(tx, { id: templateId, accountId }, items);
         return { template: this.toView(row), created: !existing };
       });
     } catch (err) {
@@ -768,8 +815,8 @@ export class AgentTemplateService {
     );
     const rotated: string[] = [];
     const payload = this.seal(item, prior?.payload, rotated);
-    await this.prisma.$transaction([
-      this.prisma.agentTemplateItem.upsert({
+    await this.prisma.$transaction(async (tx) => {
+      await tx.agentTemplateItem.upsert({
         where: {
           templateId_kind_key: {
             templateId,
@@ -779,12 +826,13 @@ export class AgentTemplateService {
         },
         create: { templateId, kind: item.kind, key: item.key, payload },
         update: { payload },
-      }),
-      this.prisma.agentTemplate.update({
+      });
+      await tx.agentTemplate.update({
         where: { id: templateId },
         data: { updatedAt: new Date() },
-      }),
-    ]);
+      });
+      await this.syncAttachments(tx, existing, [item]);
+    });
     await this.propagate(existing);
     const view = await this.get(actor, templateId);
     return rotated.length > 0 ? { ...view, rotated } : view;
@@ -798,15 +846,18 @@ export class AgentTemplateService {
     key: string,
   ): Promise<void> {
     const existing = await this.load(actor, templateId);
-    const { count } = await this.prisma.agentTemplateItem.deleteMany({
-      where: { templateId, kind, key },
-    });
-    if (count === 0) {
-      throw new NotFoundError(`${kind} item ${key} not found`);
-    }
-    await this.prisma.agentTemplate.update({
-      where: { id: templateId },
-      data: { updatedAt: new Date() },
+    await this.prisma.$transaction(async (tx) => {
+      const { count } = await tx.agentTemplateItem.deleteMany({
+        where: { templateId, kind, key },
+      });
+      if (count === 0) {
+        throw new NotFoundError(`${kind} item ${key} not found`);
+      }
+      await tx.agentTemplate.update({
+        where: { id: templateId },
+        data: { updatedAt: new Date() },
+      });
+      await this.syncAttachments(tx, existing, []);
     });
     await this.propagate(existing);
   }

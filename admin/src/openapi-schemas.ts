@@ -2259,7 +2259,7 @@ const TemplateItemBaseSchema = z.object({
     .optional()
     .openapi({
       description:
-        'Kind-specific fields. env: {value, secret?}; tool: {enabled?}; plugin: {version?, enabled?}; cron: {schedule, prompt, channel?, user?, silent?, enabled?, preCheck?}; marketplace: {source, ref?} (key = marketplace name); setting: {value: boolean} (key = an allowlisted agent field, currently restrictSlackToMembers; applied only when an agent is created, never to existing agents); phaseMethodology: {subagentType: string} (key = phase name; validated by the coding extension when installed, 422 for an unknown phase or invalid value); mcpServer: {transport, command?, args?, url?, toolAllowlist?, authType?: none|header|oauth, enabled?, credentials?, settings?} (key = server name; same rules as POST /agents/:id/mcp-servers, 422 otherwise; credentials only with authType header and returned masked as "***", sending "***" back keeps the stored value; oauth is http only; builtin must be named slack with no command, url or credentials); credentialRoute: {kind: http|git|gh, upstream, policy: {methods, paths, rules?}, enabled?, credentialSource?: literal, credentialValue, urlEnvVar?, tokenEnvVar?} (omitting both env variable names keeps the stored ones, null clears them; key = route name; same rules as POST /agents/:id/credential-routes, 422 otherwise; the source must be a literal (agent-env:, github-app and platform: sources are rejected), the name may not be a platform-generated route name (task-store, admin, chat, git, gh); credentialValue is returned masked as "***", sending "***" back keeps the stored value).',
+        'Kind-specific fields. env: {value, secret?}; tool: {enabled?}; plugin: {version?, enabled?}; cron: {schedule, prompt, channel?, user?, silent?, enabled?, preCheck?}; marketplace: {source, ref?} (key = marketplace name); setting: {value: boolean} (key = an allowlisted agent field, currently restrictSlackToMembers; applied only when an agent is created, never to existing agents); phaseMethodology: {subagentType: string} (key = phase name; validated by the coding extension when installed, 422 for an unknown phase or invalid value); mcpServer: {transport, command?, args?, url?, toolAllowlist?, authType?: none|header|oauth, enabled?, credentials?, settings?, secretHeaders?, secretScope?} (key = server name; same rules as POST /agents/:id/mcp-servers, 422 otherwise; credentials only with authType header and returned masked as "***", sending "***" back keeps the stored value; oauth is http only; builtin must be named slack with no command, url or credentials; secretHeaders (http only, header name to {secret, scheme?}) need secretScope shared|agent, and no value); credentialRoute: {kind: http|git|gh, upstream, policy: {methods, paths, rules?}, enabled?, credentialSource?: literal|secret:NAME, credentialValue?, secretScope?, urlEnvVar?, tokenEnvVar?} (omitting both env variable names keeps the stored ones, null clears them; key = route name; same rules as POST /agents/:id/credential-routes, 422 otherwise; the source must be a literal or secret:NAME (agent-env:, github-app and platform: sources are rejected); secret:NAME takes secretScope shared (the account secret of that name, which the template then attaches with delivery broker; 422 when the account has none) or agent (each agent supplies its own) and never a credentialValue, the name may not be a platform-generated route name (task-store, admin, chat, git, gh); credentialValue is returned masked as "***", sending "***" back keeps the stored value).',
       example: { value: "lin_abc", secret: true },
     }),
 });
@@ -2468,3 +2468,22 @@ export const AuditEventsListResponseSchema = z
     }),
   })
   .openapi("AuditEventsListResponse");
+
+/** One secret a template item needs, for one agent. Names only. */
+export const TemplateSecretStatusSchema = z
+  .object({
+    kind: z.enum(["credentialRoute", "mcpServer"]),
+    key: z.string().openapi({ description: "The route or server name." }),
+    name: z.string().openapi({ example: "WIDGET_TOKEN" }),
+    scope: z.enum(["shared", "agent"]).openapi({
+      description:
+        "`shared`: the template references an account secret. `agent`: each agent supplies its own.",
+    }),
+    status: z.enum(["agent", "shared", "missing"]).openapi({
+      description: "Whose secret is used; `missing` when there is none.",
+    }),
+    overridesShared: z.boolean().optional().openapi({
+      description: "The agent's own secret replaces the shared one.",
+    }),
+  })
+  .openapi("TemplateSecretStatus");

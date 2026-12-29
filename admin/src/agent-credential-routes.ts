@@ -622,15 +622,18 @@ function sourceString(kind: string, ref: string | null): string {
     : kind;
 }
 
+/** What decides where a route's referenced secret is sent. */
+export interface RouteSecretDestination {
+  kind: string;
+  upstream: string;
+  policy: CredentialRoutePolicy;
+  secretName: string | null;
+}
+
 /** What an approval of a route's secret reference covers. */
-function routeFingerprint(
+export function routeSecretFingerprint(
   accountId: string,
-  route: {
-    kind: string;
-    upstream: string;
-    policy: CredentialRoutePolicy;
-    secretName: string | null;
-  },
+  route: RouteSecretDestination,
 ): string {
   const { methods, paths, rules } = route.policy;
   return secretDestinationFingerprint([
@@ -653,7 +656,7 @@ function routeSecretApproved(
   return (
     accountId !== null &&
     row.secretApproval ===
-      routeFingerprint(accountId, {
+      routeSecretFingerprint(accountId, {
         kind: row.kind,
         upstream: row.upstream,
         policy: storedPolicy(row.policy),
@@ -888,7 +891,7 @@ export class AgentCredentialRouteService {
         : await decideSecretApproval({
             agentId,
             names: [v.secretName],
-            fingerprint: routeFingerprint(agent.accountId, {
+            fingerprint: routeSecretFingerprint(agent.accountId, {
               ...v,
               secretName: v.secretName,
             }),
@@ -1011,13 +1014,13 @@ export class AgentCredentialRouteService {
       secretApproval = await decideSecretApproval({
         agentId,
         names: [merged.secretName],
-        fingerprint: routeFingerprint(accountId, {
+        fingerprint: routeSecretFingerprint(accountId, {
           ...merged,
           secretName: merged.secretName,
         }),
         previous: {
           approval: existing.secretApproval,
-          fingerprint: routeFingerprint(accountId, {
+          fingerprint: routeSecretFingerprint(accountId, {
             kind: existing.kind,
             upstream: existing.upstream,
             policy: storedPolicy(existing.policy),

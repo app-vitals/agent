@@ -5645,10 +5645,13 @@ describe("renderAgentDetailSection: template setting drift", () => {
 
 describe("renderTemplateSyncPage: MCP servers", () => {
   const zero = { created: 0, updated: 0, adopted: 0, deleted: 0 };
-  const render = (preview: Partial<TemplateReconcilePreview>) =>
+  const render = (
+    preview: Partial<TemplateReconcilePreview>,
+    detached = false,
+  ) =>
     renderTemplateSyncPage(USER_NAME, {
       agent: { id: AGENT.id, name: AGENT.name },
-      detached: false,
+      detached,
       preview: {
         agentId: AGENT.id,
         status: "reconciled",
@@ -5713,6 +5716,23 @@ describe("renderTemplateSyncPage: MCP servers", () => {
     expect(html).toContain('id="template-sync-rotated"');
     expect(html).toContain('data-key="widgets"');
     expect(html).toContain("credential rotated");
+  });
+
+  test("names only the missing secrets, and says a detached agent's items are skipped", () => {
+    const item = { kind: "credentialRoute", scope: "shared" } as const;
+    const secrets: TemplateReconcilePreview["secrets"] = [
+      { ...item, key: "widgets", name: "WIDGET_TOKEN", status: "missing" },
+      { ...item, key: "gadgets", name: "GADGET_TOKEN", status: "shared" },
+    ];
+    const html = render({ secrets, incomplete: true }, true);
+    expect(html).toContain('id="template-sync-missing-secrets"');
+    expect(html).toContain("WIDGET_TOKEN");
+    expect(html).not.toContain("GADGET_TOKEN");
+    expect(html).toContain("These items are skipped");
+    expect(render({ secrets, incomplete: true })).not.toContain(
+      "These items are skipped",
+    );
+    expect(render({})).not.toContain("template-sync-missing-secrets");
   });
 
   test("omits the credential route row and rotations when not reported", () => {

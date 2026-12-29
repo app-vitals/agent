@@ -200,7 +200,6 @@ import {
   CreateAgentCronJobBodySchema,
   CreateAgentCronRunBodySchema,
   CreateAgentGitHubAppBodySchema,
-  GithubAppGapSchema,
   CreateAgentMcpServerBodySchema,
   CreateAgentPluginBodySchema,
   CreateAgentTokenBodySchema,
@@ -218,6 +217,7 @@ import {
   DeleteAgentResultSchema,
   EnvKeyParamSchema,
   ErrorSchema,
+  GithubAppGapSchema,
   ListCronRunsQuerySchema,
   MarketplaceIdParamSchema,
   McpOAuthCallbackQuerySchema,
@@ -240,6 +240,7 @@ import {
   PutGitHubInstallationsBodySchema,
   PutMcpServerStatusBodySchema,
   ServicesRejectionSchema,
+  TemplateSecretStatusSchema,
   TokenIdParamSchema,
   ToolIdParamSchema,
   UpdateAgentCredentialRouteBodySchema,
@@ -253,8 +254,8 @@ import {
   blockRepoRemovalWork,
   previewRepoRemovalWork,
 } from "./repo-removal-open-work.ts";
-import type { SelfServeConfig } from "./self-serve-config.ts";
 import type { SecretReferenceScope } from "./secret-references.ts";
+import type { SelfServeConfig } from "./self-serve-config.ts";
 import { normalizeStoredServices } from "./service-manifests.ts";
 import type { ServiceReadinessState } from "./service-readiness.ts";
 import type { SpecialtyDefaultsResolver } from "./specialty-defaults.ts";
@@ -2005,6 +2006,14 @@ const TemplateReconcileResultSchema = z
         description:
           "Template items whose shared credential this run replaced on the agent (a rotation), by kind and key only; never a value. Absent when none.",
       }),
+    secrets: z.array(TemplateSecretStatusSchema).optional().openapi({
+      description:
+        "Where each secret the template's items need stands, by name only; never a value. Absent when they need none.",
+    }),
+    incomplete: z.boolean().optional().openapi({
+      description:
+        "Set with `secrets`: true when a required secret is missing.",
+    }),
   })
   .openapi("TemplateReconcileResult");
 

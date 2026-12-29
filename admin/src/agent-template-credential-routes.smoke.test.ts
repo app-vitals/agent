@@ -63,6 +63,7 @@ function prismaDouble() {
       update: async () => withItems(),
     },
     agentTemplateItem: {
+      findMany: async () => [...items],
       deleteMany: async () => {
         items.length = 0;
       },
@@ -106,6 +107,8 @@ function prismaDouble() {
         return row;
       },
     },
+    // No item here shares an account secret, so nothing is ever attached.
+    accountSecretAttachment: { deleteMany: async () => ({ count: 0 }) },
     $transaction: async (
       ops: Promise<unknown>[] | ((tx: unknown) => unknown),
     ) => (typeof ops === "function" ? ops(prisma) : Promise.all(ops)),
