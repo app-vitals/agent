@@ -24,6 +24,7 @@ import {
   type TemplatesPageOpts,
 } from "./admin-ui-templates-pages.ts";
 import type { TemplateCoverageEntry } from "./agent-template-coverage.ts";
+import { TEMPLATE_SETTING_KEYS } from "./agent-template-items.ts";
 
 describe("managedByBadge (TMK-3.2)", () => {
   it('renders "from Helm values" for helm-managed items only', () => {
@@ -204,6 +205,24 @@ describe("renderTemplatesPage setting items", () => {
 describe("renderTemplatesPage setting rows show Default or Template", () => {
   const policy = (items: TemplateItemRow[]) =>
     renderTemplatesPage({ ...base, items, section: "policy" });
+
+  it("has a row for every policy field, with no items set", () => {
+    // Settings edited on another card or tab; every other one is a policy row.
+    const ELSEWHERE = [
+      "restrictSlackToMembers",
+      "imageId",
+      "services",
+      "reviewAuthorAllowlist",
+      "patchAuthorAllowlist",
+    ];
+    const keys = [...policy([]).matchAll(/data-setting="([^"]+)"/g)].map(
+      (m) => m[1] as string,
+    );
+    expect(keys).toContain("cleanupMergedWorktrees");
+    expect(keys.sort()).toEqual(
+      TEMPLATE_SETTING_KEYS.filter((k) => !ELSEWHERE.includes(k)).sort(),
+    );
+  });
 
   it("an unset setting shows the agent default, labelled Default", () => {
     const html = policy([]);
@@ -395,6 +414,51 @@ describe("the editor uses the agent page's tabs and rows", () => {
         .slice(0, agentCrons.length / 2)
         .filter((h) => !RUNTIME_ONLY.includes(h)),
     );
+  });
+
+  it("connections: each table's columns are the agent's, but for the listed ones", () => {
+    /** Named headings of the first table at or after the element with `id`. */
+    const headsOf = (html: string, id: string): string[] => {
+      const at = html.indexOf(`id="${id}"`);
+      expect(at).toBeGreaterThan(-1);
+      const head = html.slice(at, html.indexOf("</thead>", at));
+      return [...head.matchAll(/<th[^>]*>([^<]+)<\/th>/g)].map(
+        (m) => m[1] as string,
+      );
+    };
+    const agent = agentPage("connections");
+    const template = renderTemplatesPage({ ...base, section: "connections" });
+    const tables = [
+      {
+        agentId: "mcp-servers-table",
+        templateId: "template-mcpServer",
+        // Resolved per agent: who can read the credential, sign-in, health.
+        agentOnly: ["Access", "Identity", "Status"],
+        templateOnly: [],
+      },
+      {
+        agentId: "credential-routes-table",
+        templateId: "template-credentialRoute",
+        // Resolved per agent.
+        agentOnly: ["Access"],
+        // The agent page shows these under "Route details" in the Name cell.
+        templateOnly: ["Kind", "Upstream", "Source"],
+      },
+    ];
+    for (const t of tables) {
+      const agentHeads = headsOf(agent, t.agentId);
+      const templateHeads = headsOf(template, t.templateId);
+      const shared = agentHeads.filter((h) => templateHeads.includes(h));
+      expect(agentHeads.filter((h) => !shared.includes(h))).toEqual(
+        t.agentOnly,
+      );
+      expect(templateHeads.filter((h) => !agentHeads.includes(h))).toEqual(
+        t.templateOnly,
+      );
+      expect(templateHeads.filter((h) => agentHeads.includes(h))).toEqual(
+        shared,
+      );
+    }
   });
 
   it("renders only the open tab, Overview when none is named", () => {
