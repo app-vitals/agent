@@ -36,6 +36,7 @@ import {
   type AdminScope,
   createAdminAuthFactory,
 } from "./api-auth.ts";
+import { composeModelSignInEnv } from "./model-sign-in-service.ts";
 import {
   AGENT_PHASES,
   AgentConfigResponseSchema,
@@ -46,6 +47,7 @@ import {
 import {
   composeBundleEnv,
   type ExposedSecretStore,
+  type ReferencedSecretStore,
 } from "./secret-references.ts";
 import {
   blankAppsForToolsToken,
@@ -183,6 +185,11 @@ interface AgentServiceLike {
     specialty: string;
     /** WIF-2.1: optional so pre-existing test doubles keep compiling; absent is treated as not self-hosted. */
     selfHosted?: boolean;
+    /** The chosen model sign-in method; absent or null delivers as before. */
+    modelSignIn?: string | null;
+    modelSignInSecret?: string | null;
+    modelSignInApprovedUrl?: string | null;
+    anthropicFederationRuleId?: string | null;
     /** APM-1.5: the 6 agent-policy fields, direct-passthrough into the response. */
     autoPostReviews: boolean;
     allowSelfReview: boolean;
@@ -273,6 +280,14 @@ export interface AgentRuntimeDeps {
    * for the agent's own runtime identity. Absent, none are added.
    */
   agentSecretService?: ExposedSecretStore;
+  /**
+   * Resolves the account secret an agent chose to sign in with. Absent, such a
+   * secret is not delivered.
+   */
+  modelSignInSecretStore?: Pick<
+    ReferencedSecretStore,
+    "resolveReferencedSecrets"
+  >;
   /**
    * PMK-1.2: optional. Absent → GET /agents/:id/config reports
    * `marketplaces: []`.
@@ -449,6 +464,16 @@ export function createAgentRuntimeApp(deps: AgentRuntimeDeps): OpenAPIHono {
         store: deps.agentSecretService,
       });
     }
+    // A chosen sign-in method delivers its own credential and no other.
+    env = await composeModelSignInEnv({
+      agentId: id,
+      env,
+      agent,
+      anthropicFederationEnabled: deps.anthropicFederationEnabled,
+      ...(canReceiveExposedSecrets(scope, id)
+        ? { store: deps.modelSignInSecretStore }
+        : {}),
+    });
     if (deps.anthropicFederationEnabled && !agent.selfHosted) {
       const blocked = anthropicCredentialKeysIn(Object.keys(env));
       if (blocked.length > 0) {

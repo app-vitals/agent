@@ -52,7 +52,8 @@ A generic, non-coding agent: no system crons, no GitHub scope, tools
 `Bash`, `WebSearch`, `WebFetch`, `Agent`, `Monitor`. Its required env depends on the agent's
 runtime (`requiredEnvByRuntime` in `lib/specialist-type.ts`). A Claude agent needs
 `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`, and the check ignores both on a
-federated agent. A Codex agent needs `CODEX_API_KEY`. The check is informational
+federated agent. Once the agent has a model sign-in method chosen, only that method's
+credential is checked (see [admin-service-api.md](admin-service-api.md)). A Codex agent needs `CODEX_API_KEY`. The check is informational
 and never blocks creation. Slack, voice and the GitHub PAT (`GH_TOKEN`, held in the runtime
 credential record) are optional and set per agent. It is meant to be specialized after creation through the admin API.
 

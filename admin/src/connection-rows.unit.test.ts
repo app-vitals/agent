@@ -347,6 +347,20 @@ describe("buildNeedsSetup", () => {
       { label: "API_URL", reason: "Required variable is not set", href: "/e" },
     ]);
   });
+
+  it("sends a missing model credential to the sign-in card", () => {
+    const items = buildNeedsSetup({
+      connections: [],
+      missingEnv: ["API_URL"],
+      envHref: "/e",
+      missingSignIn: ["ANTHROPIC_API_KEY"],
+      signInHref: "/c#model-sign-in",
+    });
+    expect(items.map((i) => [i.label, i.href])).toEqual([
+      ["API_URL", "/e"],
+      ["ANTHROPIC_API_KEY", "/c#model-sign-in"],
+    ]);
+  });
 });
 
 describe("unsuppliedEnv", () => {

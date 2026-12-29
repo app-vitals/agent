@@ -71,6 +71,15 @@ describe("additional secret env vars", () => {
   });
 });
 
+describe("model gateway secrets", () => {
+  test("the gateway token is scrubbed and not in the published tuple", () => {
+    expect(allSecretEnvVars()).toContain("ANTHROPIC_AUTH_TOKEN");
+    expect(SECRET_ENV_VARS as readonly string[]).not.toContain(
+      "ANTHROPIC_AUTH_TOKEN",
+    );
+  });
+});
+
 describe("chat service secrets", () => {
   test("the chat service's own credential env vars are scrubbed", () => {
     expect(allSecretEnvVars()).toContain("CHAT_SEED_ADMIN_TOKEN");

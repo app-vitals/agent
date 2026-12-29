@@ -450,6 +450,54 @@ test.describe("GET /admin/agents/new — type picker", () => {
     await expect(specialistOption).toBeAttached();
     await expect(specialistOption).toHaveText("Specialist Agent");
   });
+
+  test("choosing a sign-in method shows and enables only its own fields", async ({
+    page,
+    context,
+  }) => {
+    await loadNewAgentPage(page, context);
+    const all = page.locator("fieldset[data-sign-in-fields]");
+    expect(await all.count()).toBeGreaterThan(1);
+    await expect(all.filter({ visible: true })).toHaveCount(0);
+
+    for (const method of ["gateway", "claude_api_key"]) {
+      await page.selectOption('select[name="modelSignIn"]', method);
+      const visible = all.filter({ visible: true });
+      await expect(visible).toHaveCount(1);
+      await expect(visible).toHaveAttribute("data-sign-in-fields", method);
+      const enabled = page.locator(
+        "fieldset[data-sign-in-fields]:not([disabled])",
+      );
+      await expect(enabled).toHaveCount(1);
+      await expect(enabled).toHaveAttribute("data-sign-in-fields", method);
+      await expect(
+        visible.locator('input[name="modelSignInValue"]'),
+      ).toBeEditable();
+    }
+  });
+
+  test("changing the runtime drops a sign-in method of the other runtime", async ({
+    page,
+    context,
+  }) => {
+    await loadNewAgentPage(page, context);
+    const select = page.locator('select[name="modelSignIn"]');
+    const claude = select.locator('option[value="claude_api_key"]');
+    const codex = select.locator('option[value="codex_api_key"]');
+    await select.selectOption("claude_api_key");
+    await expect(claude).toBeEnabled();
+
+    await page.check('input[name="agentRuntime"][value="codex"]');
+    await expect(select).toHaveValue("");
+    await expect(
+      page.locator("fieldset[data-sign-in-fields]").filter({ visible: true }),
+    ).toHaveCount(0);
+    await expect(
+      page.locator("fieldset[data-sign-in-fields]:not([disabled])"),
+    ).toHaveCount(0);
+    await expect(claude).toBeDisabled();
+    await expect(codex).toBeEnabled();
+  });
 });
 
 test.describe("POST /admin/agents — create-with-type journey", () => {

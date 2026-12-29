@@ -182,6 +182,7 @@ import { storeDcrClientCache } from "./mcp-oauth-dcr.ts";
 import { systemDnsResolver } from "./mcp-oauth-ssrf.ts";
 import { McpOAuthStore } from "./mcp-oauth-store.ts";
 import { McpOAuthTokenResolver } from "./mcp-oauth-token-resolver.ts";
+import { ModelSignInService } from "./model-sign-in-service.ts";
 import { HttpOktaAuthClient } from "./okta-auth-client.ts";
 import { collectPageHelp } from "./page-help.ts";
 import { mountPlatformApis } from "./platform-routes.ts";
@@ -320,6 +321,12 @@ export async function startAdmin(
   // One secret store for the API, Settings > Secrets, MCP secret headers and
   // credential routes. Strict crypto: without a key, writes answer 503.
   const secretStore = new SecretStoreService(prisma, makeStrictTokenCrypto());
+  const modelSignInService = new ModelSignInService({
+    agents: agentService,
+    env: agentEnvService,
+    secrets: secretStore,
+    anthropicFederationEnabled,
+  });
   const agentMcpServerService = new AgentMcpServerService(
     prisma,
     crypto,
@@ -793,6 +800,7 @@ export async function startAdmin(
         agentPluginService,
         agentMarketplaceService,
         agentSecretService: secretStore,
+        modelSignInSecretStore: secretStore,
         ...(resolvedExtensions.agentPhaseMethodologyService
           ? {
               agentPhaseMethodologyService:
@@ -809,6 +817,7 @@ export async function startAdmin(
         repoAccessCheckEnabled: repoAccessConfig.enabled,
       },
       adminApi: {
+        modelSignInService,
         accountImageService,
         accountImageListService: accountImageService,
         ...(accountRegistryService ? { accountRegistryService } : {}),
@@ -912,6 +921,7 @@ export async function startAdmin(
       ...(accountImagesDeps ? { accountImages: accountImagesDeps } : {}),
       secrets: {
         secrets: secretStore,
+        modelSignIn: modelSignInService,
         templateSecrets: templateReconcileService,
         callerScopeResolver,
         getAgentAccountId: async (id) =>
@@ -1018,6 +1028,7 @@ export async function startAdmin(
   }
 
   const adminUIApp = createAdminUIApp({
+    modelSignInService,
     prisma: prisma as never,
     auditEvents: new AuditEventReader(prisma),
     agentEnvService,

@@ -212,6 +212,7 @@ describe("renderTemplatesPage setting rows show Default or Template", () => {
       "restrictSlackToMembers",
       "imageId",
       "services",
+      "modelSignIn",
       "reviewAuthorAllowlist",
       "patchAuthorAllowlist",
     ];
@@ -298,6 +299,35 @@ describe("renderTemplatesPage setting rows show Default or Template", () => {
   });
 });
 
+describe("renderTemplatesPage model sign-in card", () => {
+  const card = (items: TemplateItemRow[]): string => {
+    const html = renderTemplatesPage({
+      ...base,
+      items,
+      section: "connections",
+    });
+    return html.slice(
+      html.indexOf('id="template-setting-model-sign-in"'),
+      html.indexOf('id="template-github-app-permissions"'),
+    );
+  };
+
+  it("offers the method only, not set and labelled Default at first", () => {
+    const html = card([]);
+    expect(html).toContain('<option value="" selected>Not set</option>');
+    expect(html).toContain('data-source="built-in">Default<');
+    expect(html).not.toContain('type="password"');
+  });
+
+  it("selects the template's method, labelled Template", () => {
+    const html = card([
+      { kind: "setting", key: "modelSignIn", payload: { value: "gateway" } },
+    ]);
+    expect(html).toContain('<option value="gateway" selected>');
+    expect(html).toContain('data-source="template">Template<');
+  });
+});
+
 describe("the editor uses the agent page's tabs and rows", () => {
   const DATE = "2026-01-01T00:00:00.000Z";
   /** The agent page on a tab, with every card a manager sees. */
@@ -327,6 +357,7 @@ describe("the editor uses the agent page's tabs and rows", () => {
       true,
       {
         section,
+        modelSignInForm: true,
         mcpServers: [],
         credentialRoutes: [],
         credentialRoutesCard: { agentId: "a1", canManage: true },

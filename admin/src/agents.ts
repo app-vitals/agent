@@ -23,10 +23,6 @@ import type { AgentEnvService } from "./agent-envs.ts";
 import { AgentMemberService } from "./agent-members.ts";
 import type { AgentPluginService } from "./agent-plugins.ts";
 import {
-  type AgentRuntimeCredentialService,
-  mirrorEnvWriteToRuntimeCredentials,
-} from "./agent-runtime-credentials.ts";
-import {
   POLICY_BOOLEAN_KEYS,
   POLICY_INTEGER_BOUNDS,
   type PolicyIntegerKey,
@@ -34,6 +30,16 @@ import {
   policyIntegerError,
 } from "./agent-policy-validators.ts";
 import type { AgentProvisioner } from "./agent-provisioner.ts";
+import {
+  type AgentRuntimeCredentialService,
+  mirrorEnvWriteToRuntimeCredentials,
+} from "./agent-runtime-credentials.ts";
+import {
+  AGENT_RUNTIMES,
+  CODEX_API_KEY_ENV_KEY,
+  CODEX_MODEL_ENV_KEY,
+  RUNTIME_ENV_KEY,
+} from "./agent-runtime-fields.ts";
 import { TEMPLATE_MEMBERS_RECORD_KEY } from "./agent-template-members.ts";
 import type { AgentTemplateReconcileService } from "./agent-template-reconcile.ts";
 import {
@@ -42,12 +48,6 @@ import {
 } from "./agent-template-repos.ts";
 import type { AgentToolService } from "./agent-tools.ts";
 import type { ToolsTokenEnsurer } from "./agent-tools-token.ts";
-import {
-  AGENT_RUNTIMES,
-  CODEX_API_KEY_ENV_KEY,
-  CODEX_MODEL_ENV_KEY,
-  RUNTIME_ENV_KEY,
-} from "./agent-runtime-fields.ts";
 import {
   ANTHROPIC_CREDENTIAL_KEYS,
   ANTHROPIC_CREDENTIALS_BLOCKED_CODE,
@@ -58,9 +58,24 @@ import {
   ensureAccountMember,
   type MemberCreator,
 } from "./ensure-account-member.ts";
-import { UnprocessableEntityError } from "./errors.ts";
+import { ApiError, UnprocessableEntityError } from "./errors.ts";
 import { deleteAgentMembersOutsideAccount } from "./member-rows.ts";
+import {
+  activeModelSignIn,
+  GATEWAY_BASE_URL_ENV,
+  inferModelSignIn,
+  MODEL_CREDENTIAL_ENV_NAMES,
+  type ModelSignInFit,
+  modelSignInDefinition,
+  modelSignInRequiredEnv,
+  modelSignInUnfit,
+} from "./model-sign-in.ts";
+import {
+  checkModelSignInInput,
+  type ModelSignInService,
+} from "./model-sign-in-service.ts";
 import type { PrismaTransactionClient } from "./prisma-tx.ts";
+import { SecretStoreService } from "./secret-store.ts";
 import { normalizeStoredServices } from "./service-manifests.ts";
 import type { SpecialtyDefaultsResolver } from "./specialty-defaults.ts";
 import {
@@ -100,6 +115,8 @@ interface CreateAgentInput {
   imageId?: string;
   /** CFGUX-8.6: template-seeded pinned services map; omitted means none. */
   services?: Record<string, unknown>;
+  /** Template-seeded model sign-in method; omitted means never chosen. */
+  modelSignIn?: string;
   /** Owning Account. Required: an agent always belongs to an account. */
   accountId: string;
   /** Owner's email (PAI-1.2). Already normalized by createAgent(); omitted means no owner. */
@@ -221,6 +238,12 @@ export interface AgentDetail extends Partial<AgentAnthropicIdentity> {
    * Optional for fixture compat.
    */
   templateApplied?: unknown;
+  /** The chosen model sign-in method; null when never chosen. */
+  modelSignIn?: string | null;
+  /** The account secret chosen as its credential, by name. */
+  modelSignInSecret?: string | null;
+  /** The gateway address that secret may be sent to. */
+  modelSignInApprovedUrl?: string | null;
 }
 
 interface UpdateSelfHostedInput {
@@ -286,6 +309,15 @@ interface AgentIdAndRepos {
    * credentials are stripped under federation. Optional for fixture compat.
    */
   selfHosted?: boolean;
+  /**
+   * The model sign-in choice and what it is judged against. Read by the runtime
+   * config route and the sign-in save. Optional for fixture compat.
+   */
+  accountId?: string | null;
+  anthropicFederationRuleId?: string | null;
+  modelSignIn?: string | null;
+  modelSignInSecret?: string | null;
+  modelSignInApprovedUrl?: string | null;
   /**
    * SSP-8.3: status of the owning Account, or null when the agent has none.
    * Read by the runtime config route so the agent process can pause Slack.
@@ -405,6 +437,9 @@ const DETAIL_SELECT = {
   podServiceAccountName: true,
   templateDetached: true,
   templateApplied: true,
+  modelSignIn: true,
+  modelSignInSecret: true,
+  modelSignInApprovedUrl: true,
 } as const;
 
 // ─── Service ──────────────────────────────────────────────────────────────────
@@ -420,6 +455,26 @@ export interface AgentServiceOptions {
 function isClaudeCredentialEntry(entry: RequiredEnvEntry): boolean {
   const keys = typeof entry === "string" ? [entry] : entry.anyOf;
   return keys.some((k) => ANTHROPIC_CREDENTIAL_KEYS.includes(k));
+}
+
+function isModelCredentialEntry(entry: RequiredEnvEntry): boolean {
+  const keys = typeof entry === "string" ? [entry] : entry.anyOf;
+  return keys.some((k) => MODEL_CREDENTIAL_ENV_NAMES.includes(k));
+}
+
+interface SignInEntriesOptions {
+  entries: readonly RequiredEnvEntry[];
+  presentKeys: Set<string>;
+  runtime: string;
+  federated: boolean;
+}
+
+/** Whether a template's sign-in method suits the agent being created. */
+function templateSignInFits(value: unknown, agent: ModelSignInFit): boolean {
+  const def = modelSignInDefinition(value);
+  if (!def) return false;
+  if (def.runtime && def.runtime !== agent.runtime) return false;
+  return modelSignInUnfit(def.id, agent) === null;
 }
 
 export class AgentService {
@@ -466,6 +521,9 @@ export class AgentService {
           : {}),
         ...(input.reviewOnRequest !== undefined
           ? { reviewOnRequest: input.reviewOnRequest }
+          : {}),
+        ...(input.modelSignIn !== undefined
+          ? { modelSignIn: input.modelSignIn }
           : {}),
         ...(input.reviewRetentionDays !== undefined
           ? { reviewRetentionDays: input.reviewRetentionDays }
@@ -593,11 +651,18 @@ export class AgentService {
     if (hasRuntimeMap) {
       const runtime = await this.readRuntime(agentId, client);
       entries = type.requiredEnvByRuntime?.[runtime] ?? type.requiredEnv;
-      if (runtime === "claude" && (await this.isFederated(agentId, client))) {
+      const federated = await this.isFederated(agentId, client);
+      if (runtime === "claude" && federated) {
         // Anthropic workload identity federation authenticates the agent;
         // Claude credentials are blocked, so never report them missing.
         entries = entries.filter((e) => !isClaudeCredentialEntry(e));
       }
+      entries = await this.signInEntries(agentId, client, {
+        entries,
+        presentKeys,
+        runtime,
+        federated,
+      });
     }
 
     // The GitHub PAT counts only from the runtime credential record: the
@@ -625,6 +690,109 @@ export class AgentService {
       }
     }
     return missing;
+  }
+
+  /**
+   * The required entries for the agent's sign-in method: its own for a chosen
+   * one, none for one inferred from what the agent has (it signs in already).
+   * Adds to `presentKeys` what secrets supply.
+   */
+  private async signInEntries(
+    agentId: string,
+    client: PrismaTransactionClient,
+    opts: SignInEntriesOptions,
+  ): Promise<readonly RequiredEnvEntry[]> {
+    const { entries, presentKeys, runtime, federated } = opts;
+    const row = await client.agent.findUnique({
+      where: { id: agentId },
+      select: {
+        selfHosted: true,
+        modelSignIn: true,
+        modelSignInSecret: true,
+        modelSignInApprovedUrl: true,
+      },
+    });
+    if (!row) return entries;
+    // A method saved before federation or the runtime changed asks for nothing.
+    const chosen = activeModelSignIn(row.modelSignIn, {
+      runtime,
+      selfHosted: row.selfHosted,
+      federated,
+    });
+    // Nothing to supply and nothing to infer from.
+    if (
+      !chosen &&
+      !row.selfHosted &&
+      !federated &&
+      entries.every((e) =>
+        (typeof e === "string" ? [e] : e.anyOf).every((k) =>
+          presentKeys.has(k),
+        ),
+      )
+    ) {
+      return entries;
+    }
+
+    // Names only: the store reads no value here, so it needs no key.
+    const effective = client.agentSecret
+      ? await new SecretStoreService(
+          client as PrismaClient,
+          null,
+        ).listEffectiveSecrets(agentId)
+      : [];
+    for (const s of effective) {
+      if (s.delivery === "exposed") presentKeys.add(s.name);
+    }
+    const method =
+      chosen?.id ??
+      inferModelSignIn({
+        names: presentKeys,
+        runtime,
+        selfHosted: row.selfHosted,
+        federated,
+      });
+    if (!method) return entries;
+    const env = modelSignInDefinition(method)?.credentialEnv;
+    // The chosen account secret's name, never a value.
+    const pickedName = row.modelSignInSecret;
+    if (chosen && env && pickedName) {
+      const delivered =
+        effective.some((s) => s.name === pickedName) &&
+        (chosen.id !== "gateway" ||
+          (await this.gatewayUrlApproved(
+            agentId,
+            client,
+            row.modelSignInApprovedUrl,
+          )));
+      // Nothing else stands in for a chosen secret that is not delivered.
+      if (delivered) presentKeys.add(env);
+      else presentKeys.delete(env);
+    }
+    const others = entries.filter((e) => !isModelCredentialEntry(e));
+    return chosen ? [...others, ...modelSignInRequiredEnv(chosen.id)] : others;
+  }
+
+  /**
+   * Whether the agent's gateway address is still the one its account secret was
+   * chosen for (composeModelSignInEnv withholds the secret otherwise). True
+   * when the stored address cannot be read here.
+   */
+  private async gatewayUrlApproved(
+    agentId: string,
+    client: PrismaTransactionClient,
+    approvedUrl: string | null,
+  ): Promise<boolean> {
+    if (!this.options.crypto) return true;
+    const row = await client.agentEnv.findFirst({
+      where: { agentId, key: GATEWAY_BASE_URL_ENV, enabled: true },
+      select: { value: true },
+    });
+    if (!row) return false;
+    try {
+      return this.options.crypto.decrypt(row.value) === approvedUrl;
+    } catch {
+      return true;
+    }
   }
 
   /** The agent's SHIPWRIGHT_AGENT_RUNTIME value; `claude` when unset or unreadable. */
@@ -833,6 +1001,11 @@ export class AgentService {
         restrictSlackToMembers: true,
         trialExpiresAt: true,
         selfHosted: true,
+        accountId: true,
+        anthropicFederationRuleId: true,
+        modelSignIn: true,
+        modelSignInSecret: true,
+        modelSignInApprovedUrl: true,
         specialty: true,
         account: { select: { status: true } },
         autoPostReviews: true,
@@ -899,6 +1072,23 @@ export class AgentService {
     return this.prisma.agent.findMany({
       select: { id: true, name: true, accountId: true },
       orderBy: { name: "asc" },
+    });
+  }
+
+  /** Records the model sign-in choice (model-sign-in-service.ts). */
+  async setModelSignIn(
+    id: string,
+    method: string,
+    secretName: string | null,
+    approvedUrl: string | null,
+  ): Promise<void> {
+    await this.prisma.agent.update({
+      where: { id },
+      data: {
+        modelSignIn: method,
+        modelSignInSecret: secretName,
+        modelSignInApprovedUrl: approvedUrl,
+      },
     });
   }
 
@@ -1070,6 +1260,22 @@ export interface CreateAgentFormInput {
    * authenticated principal. Absent: such emails fail instead of being created.
    */
   memberCreator?: MemberCreator;
+  /**
+   * How the new agent signs in to its model (model-sign-in.ts), with what that
+   * method needs. Omitted: the template's method, else none.
+   */
+  modelSignIn?: string;
+  /** The pasted credential of `modelSignIn`. */
+  modelSignInValue?: string;
+  /** Gateway address. */
+  modelSignInBaseUrl?: string;
+  /** An account secret to sign in with instead of a pasted value. */
+  modelSignInSecretId?: string;
+  /**
+   * The caller is an admin or the owner of the account. Service-level input
+   * only, resolved from the authenticated principal.
+   */
+  mayUseAccountSecrets?: boolean;
 }
 
 // Deliberately simple: one @, no whitespace, a dotted domain. Enough to keep
@@ -1114,6 +1320,7 @@ type CreateAgentErrorCode =
   | "member_account_unresolved"
   | "member_not_permitted"
   | "invalid_agent_runtime"
+  | "invalid_model_sign_in"
   | typeof ANTHROPIC_CREDENTIALS_BLOCKED_CODE;
 
 type CreateAgentResult =
@@ -1140,6 +1347,8 @@ export function describeRepoNameCollision(repos: string[]): string | null {
 export interface TemplateReconcileDep {
   reconcile: AgentTemplateReconcileService["reconcile"];
   resolveSettings?: AgentTemplateReconcileService["resolveSettings"];
+  /** The runtime the template's env gives a new agent. */
+  resolveRuntime?: AgentTemplateReconcileService["resolveRuntime"];
   /** CFGUX-8.4: the template's repos a new agent gets. */
   resolveRepos?: AgentTemplateReconcileService["resolveRepos"];
   /** CFGUX-10.2: the template's default members a new agent gets. */
@@ -1195,6 +1404,13 @@ export interface CreateAgentDeps {
     AgentRuntimeCredentialService,
     "set" | "delete"
   >;
+  /** Saves `modelSignIn`; without it a request that names a method fails. */
+  modelSignInService?: Pick<ModelSignInService, "save">;
+  /**
+   * Re-reads the agent once its sign-in is saved, so the returned record shows
+   * it. Optional (additive); absent, the record from before the save returns.
+   */
+  getAgentDetail?: AgentService["getDetail"];
 }
 
 /**
@@ -1348,6 +1564,58 @@ export async function createAgent(
       errorMessage: `agentRuntime must be one of: ${AGENT_RUNTIMES.join(", ")}`,
     };
   }
+
+  // The sign-in choice is checked before any row is created.
+  const signInInput =
+    input.modelSignIn === undefined
+      ? undefined
+      : {
+          method: input.modelSignIn,
+          value: input.modelSignInValue,
+          baseUrl: input.modelSignInBaseUrl,
+          secretId: input.modelSignInSecretId,
+        };
+  let signInRuntime: string | null = null;
+  if (signInInput) {
+    let problem: string | null;
+    try {
+      const { definition, secretId } = checkModelSignInInput(signInInput);
+      signInRuntime = definition.runtime;
+      problem = modelSignInUnfit(definition.id, {
+        runtime: signInRuntime ?? input.agentRuntime ?? "claude",
+        selfHosted: !inCluster,
+        federated: Boolean(deps.anthropicFederationEnabled) && inCluster,
+      });
+      if (!problem && secretId && !input.mayUseAccountSecrets) {
+        problem =
+          "Only the account owner or an admin can use an account secret to sign in.";
+      }
+      if (!problem && !deps.modelSignInService) {
+        problem = "Model sign-in cannot be saved on this deployment.";
+      }
+    } catch (err) {
+      if (!(err instanceof UnprocessableEntityError)) throw err;
+      problem = err.message;
+    }
+    if (problem) {
+      return {
+        ok: false,
+        errorCode: "invalid_model_sign_in",
+        errorMessage: problem,
+      };
+    }
+  }
+  const agentRuntime = signInRuntime ?? input.agentRuntime;
+  // A credential given with the request chooses for itself: a template's
+  // method must not leave it out.
+  const hasRequestCredential = Boolean(
+    input.claudeCodeOauthToken ||
+      input.anthropicApiKey ||
+      input.codexApiKey ||
+      Object.keys(input.env ?? {}).some((k) =>
+        MODEL_CREDENTIAL_ENV_NAMES.includes(k),
+      ),
+  );
 
   // WIF-2.1: federated (in-cluster) agents must never carry Anthropic
   // credentials — reject before any row is created.
@@ -1507,6 +1775,21 @@ export async function createAgent(
             { accountId, specialty },
             tx,
           );
+          // The runtime the agent will have: a request writes its runtime only
+          // for codex, so otherwise a template's env row decides.
+          let effectiveRuntime = agentRuntime ?? "claude";
+          if (
+            settings.modelSignIn !== undefined &&
+            effectiveRuntime !== "codex"
+          ) {
+            effectiveRuntime =
+              input.env?.[RUNTIME_ENV_KEY] ||
+              (await deps.templateReconcile.resolveRuntime?.(
+                { accountId, specialty },
+                tx,
+              )) ||
+              "claude";
+          }
           const applied: Record<string, unknown> = {};
           if (
             explicitRestrictSlack === undefined &&
@@ -1517,6 +1800,19 @@ export async function createAgent(
           }
           for (const [key, value] of Object.entries(settings)) {
             if (key === "restrictSlackToMembers" || policy[key] !== undefined) {
+              continue;
+            }
+            if (
+              key === "modelSignIn" &&
+              (signInInput ||
+                hasRequestCredential ||
+                !templateSignInFits(value, {
+                  runtime: effectiveRuntime,
+                  selfHosted: !inCluster,
+                  federated:
+                    Boolean(deps.anthropicFederationEnabled) && inCluster,
+                }))
+            ) {
               continue;
             }
             policy[key] = value;
@@ -1745,7 +2041,7 @@ export async function createAgent(
       errorMessage: txResult.errorMessage,
     };
   }
-  const agent = txResult.agent;
+  let agent = txResult.agent;
 
   // Store the Claude credentials before provisioning so the pod comes up
   // with them already in its env bundle rather than failing its first turn.
@@ -1769,7 +2065,7 @@ export async function createAgent(
   if (input.anthropicApiKey) {
     initialEnv.ANTHROPIC_API_KEY = input.anthropicApiKey;
   }
-  if (input.agentRuntime === "codex") {
+  if (agentRuntime === "codex") {
     initialEnv[RUNTIME_ENV_KEY] = "codex";
     delete initialEnv.ANTHROPIC_MODEL;
     if (input.codexModel) initialEnv[CODEX_MODEL_ENV_KEY] = input.codexModel;
@@ -1787,6 +2083,25 @@ export async function createAgent(
       agent.id,
       { set: { GH_TOKEN: input.env.GH_TOKEN } },
     );
+  }
+  // Before provisioning, like the credentials above. A choice that cannot be
+  // saved removes the new agent rather than leaving it half made.
+  if (signInInput && deps.modelSignInService) {
+    try {
+      await deps.modelSignInService.save(agent.id, signInInput, {
+        mayUseAccountSecrets: input.mayUseAccountSecrets ?? false,
+      });
+    } catch (err) {
+      if (!(err instanceof ApiError)) throw err;
+      await deps.agentService.delete(agent.id);
+      return {
+        ok: false,
+        errorCode: "invalid_model_sign_in",
+        errorMessage: err.message,
+      };
+    }
+    // The save changed the stored method and what is still missing.
+    agent = (await deps.getAgentDetail?.(agent.id)) ?? agent;
   }
 
   if (deps.toolsTokenService) {

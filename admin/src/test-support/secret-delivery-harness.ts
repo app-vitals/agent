@@ -132,7 +132,9 @@ export async function createSecretDeliveryHarness(
         agentTokenService: tokens,
         sessionSecret: SESSION_SECRET,
         adminApiKeys,
-        ...(secrets ? { agentSecretService: secrets } : {}),
+        ...(secrets
+          ? { agentSecretService: secrets, modelSignInSecretStore: secrets }
+          : {}),
       }),
     );
     app.route(

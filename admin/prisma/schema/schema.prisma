@@ -103,6 +103,13 @@ model Agent {
   // CFGUX-8.1: the template value last applied per setting key (JSON object,
   // key -> value). Null for agents with no record. Additive, nullable, no backfill.
   templateApplied        Json?
+  // How the agent signs in to its model (admin/src/model-sign-in.ts); null =
+  // never chosen, delivered as before. modelSignInSecret names the account
+  // secret chosen as that method's credential, never a value.
+  modelSignIn            String?
+  modelSignInSecret      String?
+  // The gateway address that secret may be sent to; delivery compares it.
+  modelSignInApprovedUrl String?
   // AENV-1.1: the account image this agent runs, if one is assigned. Nullable/
   // additive; deleting the image is refused at the service layer while any
   // agent points at it (the FK only nulls this as a backstop).

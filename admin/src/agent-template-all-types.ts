@@ -25,6 +25,7 @@
  */
 
 import type { Prisma, PrismaClient } from "../prisma/client/client.ts";
+import { TEMPLATE_ITEM_ORDER } from "./agent-template-merge.ts";
 import { repoNameCollides } from "./agent-template-repos.ts";
 import { templateSecretRefs } from "./agent-template-secrets.ts";
 import {
@@ -128,7 +129,7 @@ async function convertAccount(
       const rows = await tx.agentTemplate.findMany({
         where: { accountId },
         include: {
-          items: true,
+          items: { orderBy: TEMPLATE_ITEM_ORDER },
           secretAttachments: {
             // An attachment counts only for a secret of the same account.
             where: { secret: { accountId } },

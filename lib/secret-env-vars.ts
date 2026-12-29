@@ -58,6 +58,8 @@ export const SECRET_ENV_VARS = [
 export const ADDITIONAL_SECRET_ENV_VARS: readonly string[] = [
   // Codex runtime API key (SHIPWRIGHT_AGENT_RUNTIME=codex).
   "CODEX_API_KEY",
+  // Token of an Anthropic-compatible gateway (the `gateway` model sign-in).
+  "ANTHROPIC_AUTH_TOKEN",
   // The chat service's own names for its seeded admin token and the key it
   // presents to the agents service.
   "CHAT_SEED_ADMIN_TOKEN",

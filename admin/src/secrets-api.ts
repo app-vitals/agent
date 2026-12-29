@@ -15,6 +15,7 @@
  * An agent's own secrets:
  *   GET           /agents/{id}/secrets   (own secrets and the effective list)
  *   PUT/DELETE    /agents/{id}/secrets/{name}
+ *   PUT           /agents/{id}/model-sign-in   (model-sign-in-service.ts)
  * Reads: anyone the agent auth admits for the agent. Writes: admin, the owner
  * of the agent's account, or a member of the agent (scopeCanConfigureAgent in
  * the auth middleware). Agent tokens and agent-scoped keys of any kind, and
@@ -40,9 +41,17 @@ import {
   requireAccountConfigure,
 } from "./api-auth.ts";
 import { stageConfigAudit } from "./audit-config-detail.ts";
-import type { CallerScopeResolver } from "./caller-scope.ts";
-import { ApiError, ForbiddenError } from "./errors.ts";
-import { ErrorSchema, TemplateSecretStatusSchema } from "./openapi-schemas.ts";
+import {
+  type CallerScopeResolver,
+  scopeCanAdministerAgent,
+} from "./caller-scope.ts";
+import { ApiError, ForbiddenError, NotFoundError } from "./errors.ts";
+import type { ModelSignInService } from "./model-sign-in-service.ts";
+import {
+  ErrorSchema,
+  ModelSignInMethodSchema,
+  TemplateSecretStatusSchema,
+} from "./openapi-schemas.ts";
 import type {
   AccountSecretAttachmentView,
   AccountSecretView,
@@ -73,6 +82,8 @@ export interface SecretsApiDeps {
    * Absent, the agent listing carries no `templateSecrets`.
    */
   templateSecrets?: Pick<AgentTemplateReconcileService, "secretStatus">;
+  /** Saves the model sign-in setting; absent, its route answers 404. */
+  modelSignIn?: Pick<ModelSignInService, "save">;
   sessionSecret: string;
   adminApiKeys?: Map<string, AdminApiKey>;
   isAdminSession?: IsAdminSession;
@@ -248,6 +259,22 @@ const SetAgentSecretBodySchema = z
     delivery: DeliverySchema.optional(),
   })
   .openapi("SetAgentSecretBody");
+
+const SetModelSignInBodySchema = z
+  .object({
+    method: ModelSignInMethodSchema,
+    value: z.string().optional(),
+    baseUrl: z.string().optional(),
+    secretId: z.string().optional(),
+  })
+  .openapi("SetModelSignInBody");
+
+const ModelSignInSchema = z
+  .object({
+    method: ModelSignInMethodSchema,
+    secretName: z.string().nullable(),
+  })
+  .openapi("ModelSignIn");
 
 const DeleteQuerySchema = z.object({
   confirm: z
@@ -454,6 +481,29 @@ const deleteAgentSecretRoute = createRoute({
   responses: { 204: { description: "Deleted" }, ...errorResponses },
 });
 
+const setModelSignInRoute = createRoute({
+  method: "put",
+  path: "/agents/{id}/model-sign-in",
+  tags: ["secrets"],
+  summary: "Choose how an agent signs in to its model",
+  description:
+    "Admin, the owner of the agent's account or a member of the agent; never an agent token. Only an admin or the account owner may choose an account secret (`secretId`) or save while one is chosen. A pasted value is checked for its format (no live call) and stored as the agent's own exposed secret. Only the chosen method's credential is delivered. No value is returned.",
+  request: {
+    params: AgentParamSchema,
+    body: body(SetModelSignInBodySchema),
+  },
+  responses: {
+    200: json(ModelSignInSchema, "The stored choice"),
+    400: { description: "Bad request", ...jsonError },
+    409: {
+      description: "An agent secret hides the account secret",
+      ...jsonError,
+    },
+    422: { description: "Wrong value or method", ...jsonError },
+    ...errorResponses,
+  },
+});
+
 // ─── Serializers ──────────────────────────────────────────────────────────────
 
 // Explicit field copies: a new column never leaks into a response.
@@ -615,6 +665,7 @@ export function createSecretsApp(
   });
   app.use("/agents/:id/secrets", agentAuth);
   app.use("/agents/:id/secrets/*", agentAuth);
+  app.use("/agents/:id/model-sign-in", agentAuth);
 
   type Reader = Parameters<typeof requireAccountConfigure>[0] &
     Parameters<typeof isPlatformCaller>[0];
@@ -789,6 +840,28 @@ export function createSecretsApp(
     await secrets.deleteAgentSecret(id, name);
     stageConfigAudit(c, { label: name });
     return c.body(null, 204);
+  });
+
+  app.openapi(setModelSignInRoute, async (c) => {
+    const { id } = c.req.valid("param");
+    requireAgentWrite(c);
+    const service = deps.modelSignIn;
+    if (!service) throw new NotFoundError("model sign-in is not available");
+    // The auth middleware sets these; the app's env type does not name them.
+    const get = (c as unknown as { get(k: string): unknown }).get.bind(c);
+    const email = get("callerEmail") as string | undefined;
+    let mayUseAccountSecrets = get("isAdmin") === true;
+    if (!mayUseAccountSecrets && email && deps.callerScopeResolver) {
+      mayUseAccountSecrets = scopeCanAdministerAgent(
+        await deps.callerScopeResolver(email, false),
+        await deps.getAgentAccountId?.(id),
+      );
+    }
+    const choice = await service.save(id, c.req.valid("json"), {
+      mayUseAccountSecrets,
+    });
+    stageConfigAudit(c, { label: "model sign-in", ids: [choice.method] });
+    return c.json(choice, 200);
   });
 
   return app;

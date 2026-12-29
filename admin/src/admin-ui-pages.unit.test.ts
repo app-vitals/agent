@@ -818,8 +818,8 @@ describe("renderNewLocalAgentPage", () => {
   test("renders exactly one option per registry type, value=name label=displayName", () => {
     const html = renderNewLocalAgentPage(USER_NAME, [CODING_TYPE]);
     expect(html).toContain('<option value="coding">Coding Agent</option>');
-    const optionMatches = html.match(/<option /g) ?? [];
-    expect(optionMatches).toHaveLength(1);
+    const typeSelect = html.match(/<select id="type"[\s\S]*?<\/select>/)?.[0];
+    expect(typeSelect?.match(/<option /g)).toHaveLength(1);
   });
 
   test("renders multiple options when the registry has multiple types", () => {
@@ -934,12 +934,13 @@ describe("renderNewLocalAgentPage", () => {
     expect(inCluster).toContain("disabled");
   });
 
-  test("renders an optional CLAUDE_CODE_OAUTH_TOKEN input", () => {
+  test("renders one sign-in setting in place of separate credential fields", () => {
     const html = renderNewLocalAgentPage(USER_NAME, [CODING_TYPE]);
-    expect(html).toMatch(
-      /<input[^>]*name="claudeCodeOauthToken"[^>]*type="password"[^>]*>/,
-    );
-    expect(html).toContain("CLAUDE_CODE_OAUTH_TOKEN");
+    expect(html.match(/name="modelSignIn"/g)).toHaveLength(1);
+    expect(html).toContain('data-sign-in-fields="claude_subscription"');
+    expect(html).not.toContain('name="claudeCodeOauthToken"');
+    expect(html).not.toContain('name="anthropicApiKey"');
+    expect(html).not.toContain('name="codexApiKey"');
   });
 
   test("points at the chat UI for agent conversation", () => {
@@ -947,14 +948,6 @@ describe("renderNewLocalAgentPage", () => {
       canProvision: true,
     });
     expect(html).toContain("/admin/chat");
-  });
-
-  test("renders an optional ANTHROPIC_API_KEY input alongside the Claude token, matching the wizard's field", () => {
-    const html = renderNewLocalAgentPage(USER_NAME, [CODING_TYPE]);
-    expect(html).toMatch(
-      /<input[^>]*name="anthropicApiKey"[^>]*type="password"[^>]*>/,
-    );
-    expect(html).toContain('placeholder="sk-ant-..."');
   });
 
   test("renders a Connect Slack checkbox", () => {
@@ -4896,10 +4889,11 @@ describe("renderAgentsPage create button per viewer (config-ux-2.6)", () => {
 describe("renderNewLocalAgentPage — Anthropic federation (WIF-2.1)", () => {
   const types = [{ name: "coding", displayName: "Coding Agent" }];
 
-  test("shows the Claude credential fields by default", () => {
+  test("offers the Claude credential methods by default", () => {
     const html = renderNewLocalAgentPage(USER_NAME, types);
-    expect(html).toContain('name="claudeCodeOauthToken"');
-    expect(html).toContain('name="anthropicApiKey"');
+    expect(html).toContain('<option value="claude_subscription"');
+    expect(html).toContain('<option value="claude_api_key"');
+    expect(html).not.toContain('<option value="workload_identity"');
   });
 
   test("offers a runtime selector defaulting to claude with Codex fields", () => {
@@ -4910,8 +4904,7 @@ describe("renderNewLocalAgentPage — Anthropic federation (WIF-2.1)", () => {
     expect(html).toMatch(
       /<input type="radio" name="agentRuntime" value="codex"/,
     );
-    expect(html).toContain('name="codexApiKey"');
-    expect(html).toMatch(/<input[^>]*name="codexApiKey"[^>]*type="password"/);
+    expect(html).toContain('<option value="codex_api_key"');
     expect(html).toContain('name="codexModel"');
   });
 
@@ -4919,7 +4912,8 @@ describe("renderNewLocalAgentPage — Anthropic federation (WIF-2.1)", () => {
     const html = renderNewLocalAgentPage(USER_NAME, types, {
       anthropicFederationEnabled: true,
     });
-    expect(html).toContain('name="codexApiKey"');
+    expect(html).toContain('<option value="codex_api_key"');
+    expect(html).toContain('<option value="workload_identity"');
   });
 
   test("prerequisites name the credential for each runtime", () => {
@@ -4930,12 +4924,12 @@ describe("renderNewLocalAgentPage — Anthropic federation (WIF-2.1)", () => {
     expect(html).toContain("Codex API key");
   });
 
-  test("omits the Claude credential fields when federation is enabled", () => {
+  test("omits the Claude credential methods when federation is enabled", () => {
     const html = renderNewLocalAgentPage(USER_NAME, types, {
       anthropicFederationEnabled: true,
     });
-    expect(html).not.toContain('name="claudeCodeOauthToken"');
-    expect(html).not.toContain('name="anthropicApiKey"');
+    expect(html).not.toContain('<option value="claude_subscription"');
+    expect(html).not.toContain('<option value="claude_api_key"');
   });
 });
 
@@ -6192,7 +6186,7 @@ describe("renderAgentDetailPage — Codex runtime", () => {
     expect(render({}, [])).not.toContain("data-plugin-runtime-caveat");
   });
 
-  test("shows a Codex model input and a secret Codex API key input", () => {
+  test("shows a Codex model input and no credential row", () => {
     const html = render(
       {
         SHIPWRIGHT_AGENT_RUNTIME: "codex",
@@ -6207,15 +6201,7 @@ describe("renderAgentDetailPage — Codex runtime", () => {
     expect(html).toMatch(
       /id="agent-codex-model" name="value" type="text"[^>]*value="codex-model-x"/,
     );
-    expect(html).toContain(
-      '<input type="hidden" name="key" value="CODEX_API_KEY" />\n        <input type="hidden" name="secret" value="true" />',
-    );
-    expect(html).toContain(
-      'id="agent-codex-api-key" name="value" type="password"',
-    );
-    expect(html).toContain("Set \u2014 enter a new value to replace");
-    // The masked value is never echoed back into the password input.
-    expect(html).not.toMatch(/id="agent-codex-api-key"[^>]*value="/);
+    expect(html).not.toContain('id="agent-codex-api-key"');
   });
 
   test("shows the selected runtime's group and tucks the other away", () => {
@@ -6237,7 +6223,7 @@ describe("renderAgentDetailPage — Codex runtime", () => {
     expect(claude).toMatch(/id="agent-runtime-select"[^>]*onchange=/);
   });
 
-  test("shows the Claude fields with credentials masked", () => {
+  test("shows the Claude settings and no credential rows", () => {
     const html = render(
       {
         ANTHROPIC_MODEL: "model-a",
@@ -6252,33 +6238,8 @@ describe("renderAgentDetailPage — Codex runtime", () => {
       /id="agent-claude-fallback-model"[^>]*value="model-b"/,
     );
     expect(html).toMatch(/id="agent-claude-effort"[^>]*value="high"/);
-    expect(html).toContain(
-      'id="agent-claude-api-key" name="value" type="password"',
-    );
-    expect(html).toContain(
-      'id="agent-claude-oauth-token" name="value" type="password"',
-    );
-    expect(html).not.toMatch(/id="agent-claude-api-key"[^>]*value="/);
-    expect(html).not.toMatch(/id="agent-claude-oauth-token"[^>]*value="/);
-  });
-
-  test("hides the Claude credential fields under federation", () => {
-    const html = renderAgentDetailPage(
-      AGENT,
-      { ANTHROPIC_MODEL: "model-a" },
-      [],
-      [],
-      [],
-      [],
-      [],
-      USER_NAME,
-      true,
-      { timezone: "UTC", anthropicFederationEnabled: true },
-    );
-    expect(html).toContain('id="agent-claude-model"');
     expect(html).not.toContain('id="agent-claude-api-key"');
     expect(html).not.toContain('id="agent-claude-oauth-token"');
-    expect(html).toContain('id="agent-codex-api-key"');
   });
 
   test("warns for runtime codex with a custom tool row", () => {

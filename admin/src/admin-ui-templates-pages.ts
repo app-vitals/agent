@@ -54,6 +54,7 @@ import {
   SLACK_BUILTIN_NAME,
   SLACK_BUILTIN_TOOLS,
 } from "./mcp-builtin-slack.ts";
+import { MODEL_SIGN_IN_METHODS } from "./model-sign-in.ts";
 import { AGENT_PHASES } from "./openapi-schemas.ts";
 
 export const ADMIN_TEMPLATES_PATH: string = "/admin/settings/templates";
@@ -1008,6 +1009,29 @@ function servicesCard(o: TemplatesPageOpts): string {
     </div>`;
 }
 
+/**
+ * The model sign-in method on the Connections section. A template carries the
+ * method only; each agent supplies the value. Saving "Not set" removes it.
+ */
+function modelSignInCard(o: TemplatesPageOpts): string {
+  const current = str(settingItem(o, "modelSignIn")?.payload.value);
+  const options = MODEL_SIGN_IN_METHODS.map(
+    (m) =>
+      `<option value="${m.id}"${m.id === current ? " selected" : ""}>${escapeHtml(m.label)}</option>`,
+  ).join("");
+  return `<div class="card" id="template-setting-model-sign-in">
+      <div class="card-title">${escapeHtml(settingLabel("modelSignIn"))}${settingBadge(o, "modelSignIn")}</div>
+      ${noteHtml(APPLIED_NOTE)}
+      <form method="POST" action="${BASE}/items" class="template-item" data-kind="setting" data-key="modelSignIn" style="display:grid;gap:6px;max-width:480px">
+        ${scopeFields(o)}${itemKeyFields("setting", "modelSignIn")}
+        <label class="form-label" for="template-model-sign-in">Sign-in method</label>
+        <select id="template-model-sign-in" name="value" class="form-input"><option value=""${current === "" ? " selected" : ""}>Not set</option>${options}</select>
+        <p class="help-text">Only the method: each agent supplies its own value or has an account secret chosen.</p>
+        <div><button type="submit" class="btn btn-primary">Save sign-in method</button></div>
+      </form>
+    </div>`;
+}
+
 /** The cards of each tab, in the agent page's order. */
 const TEMPLATE_SECTIONS: Record<
   AgentSection,
@@ -1016,6 +1040,7 @@ const TEMPLATE_SECTIONS: Record<
   general: (o) => [peopleCard(o)],
   automation: (o) => [cronCard(o)],
   connections: (o) => [
+    modelSignInCard(o),
     githubCard(o),
     slackCard(o),
     mcpServersCard(o),

@@ -191,6 +191,29 @@ export const AGENT_TEMPLATE_COVERAGE: readonly TemplateCoverageEntry[] = [
     itemKind: "credentialRoute",
   },
   {
+    name: "modelSignIn",
+    kind: "column",
+    status: "template",
+    tab: "connections",
+    registryField: "modelSignIn",
+  },
+  {
+    name: "modelSignInSecret",
+    kind: "column",
+    status: "excluded",
+    tab: "connections",
+    reason:
+      "The account secret chosen on this agent; a template carries the method only",
+  },
+  {
+    name: "modelSignInApprovedUrl",
+    kind: "column",
+    status: "excluded",
+    tab: "connections",
+    reason:
+      "The gateway address approved for the account secret chosen on this agent",
+  },
+  {
     name: "services",
     kind: "column",
     status: "template",

@@ -91,10 +91,10 @@ describe("missingRequiredEnv per runtime", () => {
     it("a shared-federation non-self-hosted claude agent is never reported missing", async () => {
       expect(await missing({ sharedFederation: true })).toEqual([]);
     });
-    it("a self-hosted agent under shared federation still needs a credential", async () => {
+    it("a self-hosted agent under shared federation is signed in by its host", async () => {
       expect(
         await missing({ sharedFederation: true, selfHosted: true }),
-      ).toEqual([CLAUDE_GROUP]);
+      ).toEqual([]);
     });
     it("federation does not excuse a missing Codex key", async () => {
       expect(await missing({ runtime: "codex", ruleId: "rule-1" })).toEqual([

@@ -45,6 +45,8 @@ Unlike the env vars below, these fields live on the Agent database record, not t
 
 Run-error wording follows the runtime (`runtime/run-error-classifier.ts`). A Codex auth failure (401 or 403) points at the agent's `CODEX_API_KEY` and OpenAI, not Anthropic. Codex runs go through the Codex runner registered at boot.
 
+This table is the check for an agent with no model sign-in method chosen or inferred. Otherwise see [Model sign-in](./admin-service-api.md).
+
 **Provisioning a runtime at creation.** `POST /agents` and the new-agent form in the admin UI take optional `agentRuntime` (`claude` or `codex`), `codexApiKey` and `codexModel`. A `codex` agent is created with `SHIPWRIGHT_AGENT_RUNTIME=codex`, `CODEX_MODEL` and `CODEX_API_KEY` as initial env rows, and without `ANTHROPIC_MODEL`. Any other `agentRuntime` value is rejected with `invalid_agent_runtime`. Federated agents still reject Anthropic credentials. The Helm chart's first-agent notes name the credential for each runtime (`CODEX_API_KEY` for Codex).
 
 **Run telemetry is not OpenTelemetry.** Per-run measurements (first-turn context baseline, turns, tool calls, per-skill attribution, context fingerprint) are captured from the Claude CLI stream and stored on `AgentCronRun` through the admin API; no env var configures them. The agent does not emit or wire OpenTelemetry. Operators who want OTel metrics can enable Claude Code's own OpenTelemetry export on the operator side as an optional alternative. See [observability.md](observability.md) for error reporting.

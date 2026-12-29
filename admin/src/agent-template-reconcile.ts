@@ -89,6 +89,7 @@ import { AgentMemberService } from "./agent-members.ts";
 import { routeSecretFingerprint } from "./agent-credential-routes.ts";
 import { mcpSecretFingerprint } from "./agent-mcp-servers.ts";
 import { isRuntimeCredentialName } from "./agent-runtime-credentials.ts";
+import { RUNTIME_ENV_KEY } from "./agent-runtime-fields.ts";
 import type { AgentServicesApplier } from "./agent-services-assignment.ts";
 import { loadAllowlistEntries } from "./agent-services-preparer.ts";
 import {
@@ -135,6 +136,7 @@ import {
   resolveSpecialtyDefaultSet,
   type SpecialtyDefaultSet,
   specialtyDefaultLayer,
+  TEMPLATE_ITEM_ORDER,
   type TemplateLayerInput,
   templateLayerForScope,
 } from "./agent-template-merge.ts";
@@ -1218,6 +1220,30 @@ export class AgentTemplateReconcileService {
     return [...(merged.member?.keys() ?? [])];
   }
 
+  /**
+   * The agent runtime the merged template's env sets for a new agent of this
+   * scope; undefined when it sets none. Read at agent creation only.
+   */
+  async resolveRuntime(
+    scope: { accountId: string | null; specialty: string },
+    tx?: PrismaTransactionClient,
+  ): Promise<string | undefined> {
+    const defaults = resolveSpecialtyDefaultSet(
+      scope.specialty,
+      this.specialtyRegistry,
+      this.specialtyDefaults,
+    );
+    if (!defaults) return undefined;
+    const merged = await this.resolve(
+      (tx ?? this.prisma) as PrismaTransactionClient,
+      scope.accountId,
+      scope.specialty,
+      specialtyDefaultLayer(defaults),
+    );
+    const value = merged.env.get(RUNTIME_ENV_KEY)?.payload.value;
+    return typeof value === "string" ? value : undefined;
+  }
+
   private async resolveSettingItems(
     scope: { accountId: string | null; specialty: string },
     tx?: PrismaTransactionClient,
@@ -1468,7 +1494,7 @@ export class AgentTemplateReconcileService {
     const templates = accountId
       ? await tx.agentTemplate.findMany({
           where: { accountId, OR: [{ specialty: null }, { specialty }] },
-          include: { items: true },
+          include: { items: { orderBy: TEMPLATE_ITEM_ORDER } },
         })
       : [];
     const layers: TemplateLayerInput[] = [base];

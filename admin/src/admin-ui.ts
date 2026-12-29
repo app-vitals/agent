@@ -131,6 +131,10 @@ import {
   readMcpServerForm,
 } from "./admin-ui-mcp-servers.ts";
 import {
+  modelSignInFromForm,
+  registerModelSignInRoute,
+} from "./admin-ui-model-sign-in.ts";
+import {
   AGENT_SECTIONS,
   type AgentDetail,
   type AgentOption,
@@ -294,6 +298,10 @@ import { SLACK_BUILTIN_NAME } from "./mcp-builtin-slack.ts";
 import { CIMD_CALLBACK_PATH, parseCimdState } from "./mcp-oauth-cimd.ts";
 import type { McpOAuthConnectService } from "./mcp-oauth-connect.ts";
 import type { McpOAuthStore } from "./mcp-oauth-store.ts";
+import type {
+  ModelSignInInput,
+  ModelSignInService,
+} from "./model-sign-in-service.ts";
 import {
   googleKeySource as defaultGoogleKeySource,
   GOOGLE_ISSUERS,
@@ -677,6 +685,8 @@ export interface AdminUIDeps {
   provisioner: AgentProvisioner;
   /** WIF-2.1: Anthropic federation is enabled; defaults to false. */
   anthropicFederationEnabled?: boolean;
+  /** Saves the model sign-in setting; absent hides it. */
+  modelSignInService?: Pick<ModelSignInService, "save">;
   /**
    * Resolves an agent's specialty to its type record and lists
    * the registry's built-in types (for the new-specialty picker).
@@ -2405,6 +2415,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       accountSecrets: all
         .filter((s) => !attached.has(s.id))
         .map((s) => ({ id: s.id, name: s.name })),
+      allAccountSecrets: all.map((s) => ({ id: s.id, name: s.name })),
       ...(approved ? { approvedMcpServerIds: approved } : {}),
     };
   }
@@ -2535,6 +2546,31 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     }
   }
 
+  /**
+   * Account secrets the create form may offer: the owner's own account, or
+   * for an admin every account, labelled when there are several. Names only.
+   */
+  async function newAgentAccountSecrets(
+    accountId: string | null,
+    isAdmin: boolean | undefined,
+  ): Promise<{ id: string; name: string }[]> {
+    const store = deps.secretStore;
+    if (!deps.modelSignInService || !store) return [];
+    let accounts = accountId ? [{ id: accountId, name: "" }] : [];
+    if (isAdmin && accountServices) {
+      accounts = await accountServices.accounts.listWithCounts();
+    }
+    const lists = await Promise.all(
+      accounts.map(async (a) =>
+        (await store.listAccountSecrets(a.id)).map((s) => ({
+          id: s.id,
+          name: accounts.length > 1 ? `${s.name} (${a.name})` : s.name,
+        })),
+      ),
+    );
+    return lists.flat();
+  }
+
   app.get("/admin/agents/new", requireAuth, async (c) => {
     const accountId = await resolveCreateAccountId(
       c.var.userEmail,
@@ -2565,6 +2601,10 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     const rawError = c.req.query("error") ?? undefined;
     const error = rawError ? (ERROR_MESSAGES[rawError] ?? rawError) : undefined;
     const types = specialtyRegistry.listTypes();
+    const accountSecrets = await newAgentAccountSecrets(
+      accountId,
+      c.var.isAdmin,
+    );
     return html(
       renderNewLocalAgentPage(c.var.userEmail, types, {
         error,
@@ -2576,6 +2616,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         ),
         ...(selfServeOpts ? { selfServe: selfServeOpts } : {}),
         ...(accountChoices ? { accountChoices } : {}),
+        accountSecrets,
         pageHelp: deps.pageHelp?.("new-agent"),
         ...(templateService
           ? {
@@ -2625,8 +2666,10 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     let ghAppPublic = false;
     let templateDetachedRaw: string | undefined;
     let envRaw: string | undefined;
+    let signIn: ModelSignInInput | null = null;
     try {
       const formData = await c.req.formData();
+      signIn = modelSignInFromForm(formData);
       templateDetachedRaw = formData.get("templateDetached")?.toString();
       envRaw = formData.get("env")?.toString();
       name = formData.get("name")?.toString()?.trim();
@@ -2741,6 +2784,9 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         specialtyRegistry,
         specialtyDefaults,
         anthropicFederationEnabled: deps.anthropicFederationEnabled,
+        ...(deps.modelSignInService
+          ? { modelSignInService: deps.modelSignInService }
+          : {}),
         ...(templateReconcile ? { templateReconcile } : {}),
         ...(toolsTokenService ? { toolsTokenService } : {}),
       },
@@ -2755,6 +2801,16 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         restrictSlackToMembersRaw,
         claudeCodeOauthToken,
         anthropicApiKey,
+        ...(signIn
+          ? {
+              modelSignIn: signIn.method,
+              modelSignInValue: signIn.value,
+              modelSignInBaseUrl: signIn.baseUrl,
+              modelSignInSecretId: signIn.secretId,
+              // Only admins and account owners get past the check above.
+              mayUseAccountSecrets: true,
+            }
+          : {}),
         ...(agentRuntime !== undefined ? { agentRuntime } : {}),
         ...(codexApiKey ? { codexApiKey } : {}),
         ...(codexModel ? { codexModel } : {}),
@@ -3874,6 +3930,9 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       restrictSlackToMembers: agent.restrictSlackToMembers,
       specialty: agent.specialty,
       missingRequiredEnv: agent.missingRequiredEnv,
+      modelSignIn: agent.modelSignIn ?? null,
+      modelSignInSecret: agent.modelSignInSecret ?? null,
+      modelSignInApprovedUrl: agent.modelSignInApprovedUrl ?? null,
       autoPostReviews: agent.autoPostReviews ?? true,
       allowSelfReview: agent.allowSelfReview ?? false,
       minConfidence: agent.minConfidence ?? 75,
@@ -4100,6 +4159,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         c.var.isAdmin,
         {
           anthropicFederationEnabled: deps.anthropicFederationEnabled,
+          modelSignInForm: Boolean(deps.modelSignInService),
           githubApp,
           settingLinks,
           ...(agentSecretStore
@@ -7045,6 +7105,14 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
   }
 
   // ─── Account secrets ─────────────────────────────────────────────────────
+
+  registerModelSignInRoute(app, {
+    requireAuth,
+    service: deps.modelSignInService,
+    canManageAgent: (c, agentId) =>
+      assertCanManageAgent(agentId, c.var.userEmail, c.var.isAdmin),
+    accountSecretAccess,
+  });
 
   registerAgentSecretRoutes(app, {
     requireAuth,

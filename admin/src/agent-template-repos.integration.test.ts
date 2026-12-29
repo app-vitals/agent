@@ -149,6 +149,30 @@ describeOrSkip("template repos (integration)", () => {
     });
   });
 
+  it("keeps the submitted repo order whatever order the rows are stored in", async () => {
+    // Reinserting the first row unchanged puts it behind the others on disk, so
+    // a read with no explicit order returns it last. "zeta" first also rules
+    // out key order.
+    const repos = ["acme/zeta", "acme/app", "acme/lib"];
+    await setRepos(...repos);
+    const { payload: _payload, ...first } =
+      await prisma.agentTemplateItem.delete({
+        where: {
+          id: (
+            await prisma.agentTemplateItem.findFirstOrThrow({
+              where: { kind: "repo", key: "acme/zeta" },
+            })
+          ).id,
+        },
+      });
+    await prisma.agentTemplateItem.create({ data: { ...first, payload: {} } });
+    const agent = await create({ name: "repos-order" });
+    expect(await read(agent.id)).toEqual({
+      repos,
+      templateApplied: { repos },
+    });
+  });
+
   it("a detached agent gets no template repos and no record", async () => {
     await setRepos("acme/app");
     const agent = await create({

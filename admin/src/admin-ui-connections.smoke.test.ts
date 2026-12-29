@@ -2,7 +2,7 @@
  * admin/src/admin-ui-connections.smoke.test.ts
  * Smoke tests for the Connections tab and the Overview needs-setup list through
  * createAdminUIApp: each form (GitHub, Slack, built-in Slack MCP, generic MCP,
- * generic route, standalone secret) as a platform admin, the account owner, an
+ * generic route, standalone secret, model sign-in) as a platform admin, the account owner, an
  * agent member and an outsider. The real secret, route and MCP services run
  * over an in-memory Prisma. No DB, no network.
  */
@@ -22,6 +22,7 @@ import { AgentMcpServerService } from "./agent-mcp-servers.ts";
 import { AUDIT_ACTIONS } from "./audit-actions.ts";
 import { auditMiddleware } from "./audit-middleware.ts";
 import type { CallerScope } from "./caller-scope.ts";
+import { ModelSignInService } from "./model-sign-in-service.ts";
 import { SecretStoreService } from "./secret-store.ts";
 import type { TokenCrypto } from "./token-crypto.ts";
 
@@ -187,6 +188,8 @@ interface SetupOptions {
   /** Names in the agent's runtime credential record. */
   runtimeCredentials?: string[];
   githubApp?: boolean;
+  /** Wire the model sign-in setting, over these env vars. */
+  signInEnv?: Record<string, string>;
 }
 
 function setup(opts: SetupOptions = {}) {
@@ -210,6 +213,35 @@ function setup(opts: SetupOptions = {}) {
   );
   const base = makeMockDeps();
   const envWrites: unknown[] = [];
+  const env: Record<string, string> = { ...opts.signInEnv };
+  const agentRow = () =>
+    db.prisma.agent.findUnique({ where: { id: AGENT_ID } });
+  const signIn = new ModelSignInService({
+    agents: {
+      getById: agentRow,
+      setModelSignIn: async (
+        id,
+        modelSignIn,
+        modelSignInSecret,
+        modelSignInApprovedUrl,
+      ) => {
+        await db.prisma.agent.update({
+          where: { id },
+          data: { modelSignIn, modelSignInSecret, modelSignInApprovedUrl },
+        });
+      },
+    },
+    env: {
+      getByAgentId: async () => ({ env }),
+      patch: async (_id, vars) => {
+        Object.assign(env, vars);
+      },
+      deleteKey: async (_id, key) => {
+        delete env[key];
+      },
+    },
+    secrets: store,
+  });
   const deps = makeMockDeps({
     agentSecretStore: store,
     anthropicFederationEnabled: opts.federated ?? false,
@@ -237,6 +269,7 @@ function setup(opts: SetupOptions = {}) {
         ...(await base.agentService.getDetail(AGENT_ID)),
         accountId: ACCOUNT,
         missingRequiredEnv: opts.requiredEnvMissing ?? [],
+        ...(opts.signInEnv ? await agentRow() : {}),
       }),
     } as typeof base.agentService,
     agentEnvService: {
@@ -247,7 +280,13 @@ function setup(opts: SetupOptions = {}) {
       patch: async (...a: unknown[]) => {
         envWrites.push(a);
       },
+      ...(opts.signInEnv
+        ? { getByAgentId: async () => ({ env, secretKeys: [] }) }
+        : {}),
     },
+    ...(opts.signInEnv
+      ? { modelSignInService: signIn, secretStore: store }
+      : {}),
     callerScopeResolver: async (email: string): Promise<CallerScope> => {
       if (email.startsWith("owner")) {
         return {
@@ -331,6 +370,9 @@ function setup(opts: SetupOptions = {}) {
 
   return {
     ...db,
+    app,
+    env,
+    agentRow,
     store,
     routes,
     servers,
@@ -1343,4 +1385,272 @@ describe("Overview needs-setup list", () => {
       }
     });
   }
+});
+
+describe("model sign-in form", () => {
+  const OAUTH = "sk-ant-oat01-made-up-pasted";
+  const API_KEY = "sk-ant-api03-made-up-pasted";
+  const METHODS = [
+    "claude_subscription",
+    "claude_api_key",
+    "gateway",
+    "workload_identity",
+    "host",
+  ];
+
+  /** The opening tag of a method's fields. */
+  const fields = (html: string, method: string) =>
+    slice(html, `<fieldset data-sign-in-fields="${method}"`, ">");
+
+  const card = async (t: ReturnType<typeof setup>, role: Role) =>
+    slice(await t.get(role), 'id="model-sign-in"', "</form>");
+
+  const save = (
+    t: ReturnType<typeof setup>,
+    role: Role,
+    body: Record<string, string>,
+  ) => t.post(role, "/model-sign-in", body);
+
+  it("offers each method and enables only the selected one's fields", async () => {
+    const t = setup({ signInEnv: { ANTHROPIC_API_KEY: "•••" } });
+    const html = await card(t, "member");
+    for (const method of METHODS.filter((m) => m !== "workload_identity")) {
+      expect(html).toContain(`<option value="${method}"`);
+      expect(fields(html, method).includes("hidden disabled")).toBe(
+        method !== "claude_api_key",
+      );
+    }
+    // Workload identity is offered only to a federated agent.
+    expect(html).not.toContain('<option value="workload_identity"');
+    expect(html).toContain("detected from what the agent has");
+    expect(html).not.toContain('name="modelSignInSecretId"');
+    const gateway = slice(
+      html,
+      '<fieldset data-sign-in-fields="gateway"',
+      "</fieldset>",
+    );
+    expect(gateway).toContain('name="modelSignInBaseUrl"');
+    expect(gateway).toContain('name="modelSignInValue"');
+  });
+
+  it("reports a missing value for a chosen method, not a detected one", async () => {
+    const t = setup({
+      signInEnv: {
+        ANTHROPIC_BASE_URL: "https://gateway.example.com",
+        ANTHROPIC_API_KEY: "•••",
+      },
+    });
+    const detected = await card(t, "member");
+    expect(detected).toContain("Gateway (detected from what the agent has)");
+    expect(detected).not.toContain("value missing");
+
+    const chosen = setup({ signInEnv: {} });
+    await chosen.prisma.agent.update({
+      where: { id: AGENT_ID },
+      data: { modelSignIn: "gateway" },
+    });
+    expect(await card(chosen, "member")).toContain("Gateway: value missing");
+  });
+
+  it("saves a pasted value without rendering it back", async () => {
+    const t = setup({ signInEnv: {} });
+    const res = await save(t, "member", {
+      modelSignIn: "claude_subscription",
+      modelSignInValue: OAUTH,
+    });
+    expect(res.status).toBe(302);
+    expect(location(res)).not.toContain("error");
+    expect(await t.agentRow()).toMatchObject({
+      modelSignIn: "claude_subscription",
+    });
+    expect(t.agentSecret.rows.map((r) => r.name)).toEqual([
+      "CLAUDE_CODE_OAUTH_TOKEN",
+    ]);
+    const html = await t.get("member");
+    expect(html).not.toContain(OAUTH);
+    expect(html).toContain("leave blank to keep the current value");
+    expect(t.events.map((e) => e.action)).toContain("agent.model-sign-in.set");
+    expect(JSON.stringify(t.events)).not.toContain(OAUTH);
+  });
+
+  it("rejects the wrong token type with a clear message and writes nothing", async () => {
+    const t = setup({ signInEnv: {} });
+    const res = await save(t, "member", {
+      modelSignIn: "claude_subscription",
+      modelSignInValue: API_KEY,
+    });
+    expect(res.status).toBe(302);
+    expect(location(res)).toContain("subscription token");
+    expect(location(res)).not.toContain(API_KEY);
+    expect(t.agentSecret.rows).toEqual([]);
+  });
+
+  it("lets the owner, not a member, sign in with an account secret", async () => {
+    const t = setup({ signInEnv: {} });
+    const secret = await t.shared("TEAM_KEY", false);
+    const body = {
+      modelSignIn: "claude_api_key",
+      modelSignInSecretId: secret.id,
+    };
+    expect(await card(t, "owner")).toContain('name="modelSignInSecretId"');
+    expect((await save(t, "member", body)).status).toBe(403);
+    expect(t.attachment.rows).toEqual([]);
+    expect((await save(t, "owner", body)).status).toBe(302);
+    expect(await t.agentRow()).toMatchObject({ modelSignInSecret: "TEAM_KEY" });
+    expect(await t.get("owner")).not.toContain(SHARED_VALUE);
+  });
+
+  it("a removed account secret keeps its warning and links to this card", async () => {
+    const t = setup({
+      signInEnv: {},
+      requiredEnvMissing: ["ANTHROPIC_API_KEY", "API_URL"],
+    });
+    await t.prisma.agent.update({
+      where: { id: AGENT_ID },
+      data: { modelSignIn: "claude_api_key", modelSignInSecret: "TEAM_KEY" },
+    });
+    // Not delivered while an account secret is chosen, so it clears nothing.
+    await t.store.setAgentSecret(AGENT_ID, "ANTHROPIC_API_KEY", {
+      value: VALUE,
+      delivery: "exposed",
+    });
+    const link = `${BASE}/connections#model-sign-in`;
+    const list = slice(await t.get("owner", ""), 'id="needs-setup"', "</ul>");
+    expect(list).toContain("ANTHROPIC_API_KEY");
+    expect(list).toContain(link);
+    const notice = slice(
+      await t.get("owner", "/environment"),
+      "Missing required env var",
+      "</div>",
+    );
+    expect(notice).toContain("ANTHROPIC_API_KEY");
+    expect(notice).toContain(`href="${link}"`);
+    expect(notice).toContain('<a href="#env-vars">set it below</a>');
+
+    const html = await card(t, "owner");
+    expect(html).toContain("Claude API key: value missing");
+    expect(html).toContain("no longer available to this agent");
+    const res = await save(t, "owner", { modelSignIn: "claude_api_key" });
+    expect(location(res)).toContain("no longer available to this agent");
+  });
+
+  it("says when a changed gateway address withholds the account secret", async () => {
+    const t = setup({ signInEnv: {} });
+    const secret = await t.shared("TEAM_TOKEN", false);
+    await save(t, "owner", {
+      modelSignIn: "gateway",
+      modelSignInSecretId: secret.id,
+      modelSignInBaseUrl: "https://gateway.example.com",
+    });
+    expect(await card(t, "owner")).toContain("Signs in with account secret");
+    t.env.ANTHROPIC_BASE_URL = "https://other.example.com";
+    const html = await card(t, "owner");
+    expect(html).toContain("Gateway: value missing");
+    expect(html).toContain("is not delivered");
+    expect(html).toContain("https://gateway.example.com");
+  });
+
+  it("asks nothing of a Claude method stored before federation", async () => {
+    const t = setup({ signInEnv: {}, federated: true });
+    await t.prisma.agent.update({
+      where: { id: AGENT_ID },
+      data: { modelSignIn: "claude_api_key" },
+    });
+    const html = await card(t, "owner");
+    expect(html).toContain("Workload identity (detected");
+    expect(html).not.toContain("value missing");
+  });
+
+  it("refuses an outsider", async () => {
+    const t = setup({ signInEnv: {} });
+    const res = await save(t, "outsider", { modelSignIn: "host" });
+    expect(res.status).toBe(403);
+    expect((await t.agentRow())?.modelSignIn).toBeUndefined();
+  });
+
+  const newAgent = async (t: ReturnType<typeof setup>, role: Role) =>
+    (
+      await t.app.request("/admin/agents/new", {
+        headers: { Cookie: `admin_session=${cookies.get(role)}` },
+      })
+    ).text();
+
+  const create = (
+    t: ReturnType<typeof setup>,
+    fields: Record<string, string>,
+  ) =>
+    t.app.request("/admin/agents", {
+      method: "POST",
+      headers: {
+        Cookie: `admin_session=${cookies.get("admin")}`,
+        "Content-Type": "application/x-www-form-urlencoded",
+      },
+      body: new URLSearchParams({
+        name: "New Agent",
+        type: "specialist",
+        ...fields,
+      }).toString(),
+    });
+
+  it("the creation form has the same setting in place of credential rows", async () => {
+    const t = setup({ signInEnv: {} });
+    await t.shared("TEAM_KEY", false);
+    const html = await newAgent(t, "owner");
+    const offered = METHODS.filter((m) => m !== "workload_identity");
+    for (const method of [...offered, "codex_api_key"]) {
+      expect(html).toContain(`data-sign-in-fields="${method}"`);
+      expect(fields(html, method)).toContain("hidden disabled");
+    }
+    expect(html).toContain("TEAM_KEY");
+    expect(html).not.toContain(SHARED_VALUE);
+    for (const old of [
+      "claudeCodeOauthToken",
+      "anthropicApiKey",
+      "codexApiKey",
+    ]) {
+      expect(html).not.toContain(`name="${old}"`);
+    }
+  });
+
+  it("creation checks the format first, then saves the choice", async () => {
+    const t = setup({ signInEnv: {} });
+    const bad = await create(t, {
+      modelSignIn: "claude_api_key",
+      modelSignInValue: OAUTH,
+    });
+    expect(location(bad)).toContain("/admin/agents/new?error=");
+    expect(location(bad)).not.toContain(OAUTH);
+    expect(t.agentSecret.rows).toEqual([]);
+
+    const ok = await create(t, {
+      modelSignIn: "claude_api_key",
+      modelSignInValue: API_KEY,
+    });
+    expect(location(ok)).not.toContain("/admin/agents/new");
+    expect(location(ok)).not.toContain(API_KEY);
+    expect(await t.agentRow()).toMatchObject({
+      modelSignIn: "claude_api_key",
+    });
+    expect(t.agentSecret.rows.map((r) => r.name)).toEqual([
+      "ANTHROPIC_API_KEY",
+    ]);
+  });
+
+  it("creation saves a gateway's account secret and approved address", async () => {
+    const t = setup({ signInEnv: {} });
+    const secret = await t.shared("TEAM_TOKEN", false);
+    const res = await create(t, {
+      modelSignIn: "gateway",
+      modelSignInSecretId: secret.id,
+      modelSignInBaseUrl: "https://gateway.example.com",
+    });
+    expect(res.status).toBe(302);
+    expect(location(res)).not.toContain("error");
+    expect(await t.agentRow()).toMatchObject({
+      modelSignIn: "gateway",
+      modelSignInSecret: "TEAM_TOKEN",
+      modelSignInApprovedUrl: "https://gateway.example.com",
+    });
+    expect(t.agentSecret.rows).toEqual([]);
+  });
 });

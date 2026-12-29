@@ -310,6 +310,14 @@
               "null"
             ],
             "example": "fdrl_01XYZ"
+          },
+          "modelSignIn": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The chosen model sign-in method; null when never chosen.",
+            "example": "claude_api_key"
           }
         },
         "required": [
@@ -326,6 +334,7 @@
           "createdAt",
           "updatedAt",
           "missingRequiredEnv",
+          "modelSignIn",
           "autoPostReviews",
           "allowSelfReview",
           "minConfidence",
@@ -615,6 +624,18 @@
             "minimum": 0,
             "maximum": 3650,
             "example": 30
+          },
+          "modelSignIn": {
+            "$ref": "#/components/schemas/ModelSignInMethod"
+          },
+          "modelSignInValue": {
+            "type": "string"
+          },
+          "modelSignInBaseUrl": {
+            "type": "string"
+          },
+          "modelSignInSecretId": {
+            "type": "string"
           }
         },
         "required": [
@@ -3799,6 +3820,55 @@
           "openWork",
           "warnings"
         ]
+      },
+      "ModelSignInMethod": {
+        "type": "string",
+        "enum": [
+          "claude_subscription",
+          "claude_api_key",
+          "gateway",
+          "codex_api_key",
+          "workload_identity",
+          "host"
+        ]
+      },
+      "ModelSignIn": {
+        "type": "object",
+        "properties": {
+          "method": {
+            "$ref": "#/components/schemas/ModelSignInMethod"
+          },
+          "secretName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "method",
+          "secretName"
+        ]
+      },
+      "SetModelSignInBody": {
+        "type": "object",
+        "properties": {
+          "method": {
+            "$ref": "#/components/schemas/ModelSignInMethod"
+          },
+          "value": {
+            "type": "string"
+          },
+          "baseUrl": {
+            "type": "string"
+          },
+          "secretId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "method"
+        ]
       }
     },
     "parameters": {}
@@ -3963,7 +4033,7 @@
     "/agents/{id}": {
       "get": {
         "summary": "Get an agent",
-        "description": "Admin or a `platform.read` / `platform.ops` key. Returns the full agent record including `selfHosted`, `repos`, `reviewAuthorAllowlist`, `patchAuthorAllowlist`, `restrictSlackToMembers`, `specialty`, `accountId`, and `missingRequiredEnv` — required env entries declared by the agent's type with no corresponding AgentEnv row yet (informational only); each entry is either an env key or an `A or B` any-of group (e.g. `CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY`) satisfied when any listed key is set.",
+        "description": "Admin or a `platform.read` / `platform.ops` key. Returns the full agent record including `selfHosted`, `repos`, `reviewAuthorAllowlist`, `patchAuthorAllowlist`, `restrictSlackToMembers`, `specialty`, `accountId`, and `missingRequiredEnv` — required env entries declared by the agent's type with no corresponding AgentEnv row yet (informational only); each entry is either an env key or an `A or B` any-of group (e.g. `CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY`) satisfied when any listed key is set. Model credentials are checked for the chosen sign-in method only (`modelSignIn`), and not at all for an agent whose method is inferred from what it has.",
         "parameters": [
           {
             "schema": {
@@ -7572,6 +7642,118 @@
           },
           "504": {
             "description": "GitHub unreachable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/agents/{id}/model-sign-in": {
+      "put": {
+        "tags": [
+          "secrets"
+        ],
+        "summary": "Choose how an agent signs in to its model",
+        "description": "Admin, the owner of the agent's account or a member of the agent; never an agent token. Only an admin or the account owner may choose an account secret (`secretId`) or save while one is chosen. A pasted value is checked for its format (no live call) and stored as the agent's own exposed secret. Only the chosen method's credential is delivered. No value is returned.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "example": "clx4jkl"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetModelSignInBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The stored choice",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelSignIn"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "An agent secret hides the account secret",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Wrong value or method",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "No encryption key is configured (writes only)",
             "content": {
               "application/json": {
                 "schema": {

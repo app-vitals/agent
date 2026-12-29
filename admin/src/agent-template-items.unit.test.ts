@@ -183,6 +183,7 @@ describe("setting template items", () => {
       "reviewRetentionDays",
       "imageId",
       "services",
+      "modelSignIn",
       "reviewAuthorAllowlist",
       "patchAuthorAllowlist",
     ]);
@@ -327,7 +328,7 @@ describe("provisioning setting template items", () => {
         payload: { value: true },
       }),
     ).toThrow(
-      "allowed: restrictSlackToMembers, reviewOnRequest, autoPostReviews, allowSelfReview, cleanupMergedWorktrees, minConfidence, maxFindings, cleanupAfterDays, reviewRetentionDays, imageId, services, reviewAuthorAllowlist, patchAuthorAllowlist, githubAppWorkflows, githubAppActions",
+      "allowed: restrictSlackToMembers, reviewOnRequest, autoPostReviews, allowSelfReview, cleanupMergedWorktrees, minConfidence, maxFindings, cleanupAfterDays, reviewRetentionDays, imageId, services, modelSignIn, reviewAuthorAllowlist, patchAuthorAllowlist, githubAppWorkflows, githubAppActions",
     );
   });
 });
