@@ -178,6 +178,8 @@ beforeAll(async () => {
 });
 
 interface SetupOptions {
+  /** Shared Anthropic federation is on. */
+  federated?: boolean;
   requiredEnvMissing?: string[];
   /** Names in the agent's runtime credential record. */
   runtimeCredentials?: string[];
@@ -207,6 +209,7 @@ function setup(opts: SetupOptions = {}) {
   const envWrites: unknown[] = [];
   const deps = makeMockDeps({
     agentSecretStore: store,
+    anthropicFederationEnabled: opts.federated ?? false,
     agentCredentialRouteService: routes,
     agentMcpServerService: servers,
     agentRuntimeCredentialService: makeFakeRuntimeCredentials(
@@ -325,6 +328,13 @@ function slice(html: string, marker: string, end = "</tr>"): string {
   const start = html.indexOf(marker);
   expect(start).toBeGreaterThan(-1);
   return html.slice(start, html.indexOf(end, start));
+}
+
+/** The value the approval checkbox in `row` posts. */
+function approvalValue(row: string): string {
+  const m = row.match(/name="approveSecret" value="([^"]+)"/);
+  expect(m).not.toBeNull();
+  return m?.[1] ?? "";
 }
 
 const routeForm = (over: Record<string, string> = {}) => ({
@@ -507,10 +517,60 @@ describe("generic brokered service form", () => {
       ...routeForm(),
       secretMode: "",
       credentialValue: "",
-      approveSecret: "true",
+      approveSecret: approvalValue(row),
     });
     row = slice(await t.get("owner"), 'data-credential-route="widgets"');
     expect(row).toContain('data-credential="available"');
+  });
+
+  it("the owner sees a route's extra rules, and approves only the ones shown", async () => {
+    const t = setup();
+    await t.post("member", "/credential-routes", routeForm());
+    const id = t.route.rows[0]?.id as string;
+    const setRules = (path: string) =>
+      t.routes.update(AGENT_ID, id, {
+        policy: {
+          methods: ["GET"],
+          paths: ["/v1/**"],
+          rules: [{ method: "DELETE", path }],
+        },
+      });
+    await setRules("/v1/**");
+    await t.store.deleteAgentSecret(AGENT_ID, "WIDGETS_TOKEN");
+    await t.shared("WIDGETS_TOKEN");
+    const ownerRow = async () =>
+      slice(await t.get("owner"), 'data-credential-route="widgets"');
+    const shown = await ownerRow();
+    expect(slice(shown, "data-route-details", "</details>")).toContain(
+      "DELETE /v1/**",
+    );
+    expect(slice(shown, 'name="approveSecret"', "</label>")).toContain(
+      "DELETE /v1/**",
+    );
+
+    // The rules widen after the page was loaded: an own secret of the same
+    // name lifts the shared-secret check while the route is changed.
+    await t.store.setAgentSecret(AGENT_ID, "WIDGETS_TOKEN", { value: VALUE });
+    await setRules("/**");
+    await t.store.deleteAgentSecret(AGENT_ID, "WIDGETS_TOKEN");
+    const approve = (approveSecret: string) =>
+      t.post("owner", `/credential-routes/${id}/update`, {
+        ...routeForm(),
+        secretMode: "",
+        credentialValue: "",
+        approveSecret,
+      });
+    expect(location(await approve(approvalValue(shown)))).toContain(
+      "approve again",
+    );
+    expect(t.route.rows[0]?.secretApproval).toBeNull();
+
+    const current = await ownerRow();
+    expect(slice(current, 'name="approveSecret"', "</label>")).toContain(
+      "DELETE /**",
+    );
+    await approve(approvalValue(current));
+    expect(await ownerRow()).toContain('data-credential="available"');
   });
 
   it("a shared secret on a row: owner changes delivery and detaches, member cannot", async () => {
@@ -925,7 +985,9 @@ describe("MCP server forms", () => {
     const marker = 'data-mcp-server="docs"';
     const waiting = slice(await t.get("owner"), marker);
     expect(waiting).toContain('data-state="needs-setup"');
-    expect(waiting).toContain('name="approveSecret"');
+    expect(slice(waiting, 'name="approveSecret"', "</label>")).toContain(
+      "DOCS_TOKEN as ",
+    );
     const needsSetup = async () =>
       slice(await t.get("owner", ""), 'id="needs-setup"', "</ul>");
     expect(await needsSetup()).toContain("docs");
@@ -934,8 +996,14 @@ describe("MCP server forms", () => {
     const update = `/mcp-servers/${id}/update`;
     const fields = {
       url: "https://mcp.example.com/mcp",
-      approveSecret: "true",
+      approveSecret: approvalValue(waiting),
     };
+    const stale = await t.post("owner", update, {
+      ...fields,
+      approveSecret: "true",
+    });
+    expect(location(stale)).toContain("approve again");
+    expect(t.server.rows[0]?.secretApproval).toBeNull();
     await t.post("member", update, fields);
     expect(t.server.rows[0]?.secretApproval).toBeNull();
     await t.post("owner", update, fields);
@@ -1009,6 +1077,28 @@ describe("GitHub and Slack forms", () => {
     for (const path of ["/connect-slack", "/connect-github"]) {
       expect((await t.post("outsider", path, {})).status).toBe(403);
     }
+  });
+});
+
+describe("exposed secrets the agent never receives", () => {
+  const readable = async (name: string, federated = false) => {
+    const t = setup({ federated });
+    await t.store.setAgentSecret(AGENT_ID, name, {
+      value: VALUE,
+      delivery: "exposed",
+    });
+    return slice(await t.get("member"), `data-secret-row="${name}"`).includes(
+      "The agent can read it",
+    );
+  };
+
+  it("another runtime's key is not shown as readable", async () => {
+    expect(await readable("CODEX_API_KEY")).toBe(false);
+  });
+
+  it("an Anthropic key is readable only without federation", async () => {
+    expect(await readable("ANTHROPIC_API_KEY")).toBe(true);
+    expect(await readable("ANTHROPIC_API_KEY", true)).toBe(false);
   });
 });
 

@@ -282,6 +282,48 @@ describe("standaloneSecrets", () => {
   });
 });
 
+describe("names the agent never receives", () => {
+  const name = "CODEX_API_KEY";
+  const exposed = own(name, { delivery: "exposed" });
+  const unreadableNames = new Set([name]);
+
+  it("no row says the agent can read an exposed secret of that name", () => {
+    expect(
+      routeAccess(
+        route({
+          credentialSource: `secret:${name}`,
+          secrets: secrets(exposed),
+          unreadableNames,
+        }),
+      ).delivery,
+    ).toBe("broker");
+    expect(
+      mcpAccess({
+        transport: "http",
+        enabled: true,
+        credentialNames: [],
+        secretHeaders: { Authorization: { secret: name } },
+        oauthEnabled: false,
+        secrets: secrets(exposed),
+        unreadableNames,
+      }).delivery,
+    ).toBe("proxy");
+    const [row] = standaloneSecrets({
+      effective: [exposed],
+      referenced: new Set(),
+      envKeys: new Set(),
+      unreadableNames,
+    });
+    expect(row?.effectiveDelivery).toBe("undelivered");
+    expect(row?.status).toContain("out of the agent's session");
+  });
+
+  it("a withheld name supplies no required variable", () => {
+    expect(unsuppliedEnv([name], [exposed], unreadableNames)).toEqual([name]);
+    expect(unsuppliedEnv([name], [exposed])).toEqual([]);
+  });
+});
+
 describe("buildNeedsSetup", () => {
   it("lists only rows that need setup, plus missing required variables", () => {
     const items = buildNeedsSetup({

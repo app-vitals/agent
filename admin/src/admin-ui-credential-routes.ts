@@ -34,10 +34,14 @@ import {
   CREDENTIAL_ROUTE_KINDS,
   type CredentialRouteKind,
   type CredentialRoutePolicy,
+  type CredentialRouteRule,
 } from "./agent-credential-routes.ts";
 import { type ConnectionAccess, routeAccess } from "./connection-rows.ts";
 import { PLATFORM_CREDENTIAL_ROUTE_ID_PREFIX } from "./default-credential-routes.ts";
-import { SECRET_SOURCE_PREFIX } from "./secret-references.ts";
+import {
+  SECRET_SOURCE_PREFIX,
+  secretDestinationFingerprint,
+} from "./secret-references.ts";
 
 /** One route as the card renders it. Carries no credential value. */
 export interface CredentialRouteItem {
@@ -47,6 +51,8 @@ export interface CredentialRouteItem {
   methods?: string[];
   /** Path allowlist of the policy. */
   paths?: string[];
+  /** Method and path pairs allowed on top of `methods` x `paths`. */
+  rules?: readonly CredentialRouteRule[];
   name: string;
   kind: CredentialRouteKind;
   upstream: string;
@@ -113,6 +119,7 @@ export function toCredentialRouteItem(
     id: view.id,
     methods: view.policy.methods,
     paths: view.policy.paths,
+    ...(view.policy.rules ? { rules: view.policy.rules } : {}),
     name: view.name,
     kind: view.kind,
     upstream: view.upstream,
@@ -185,8 +192,14 @@ function accessOf(
     ...r,
     secrets: new Map(opts?.secrets?.effective.map((s) => [s.name, s])),
     envKeys: opts?.envKeys ?? new Set(),
+    ...(opts?.secrets?.unreadableNames
+      ? { unreadableNames: opts.secrets.unreadableNames }
+      : {}),
   });
 }
+
+const rulesText = (rules: readonly CredentialRouteRule[]): string =>
+  rules.map((r) => `${r.method} ${r.path}`).join(", ");
 
 /** Route internals and placeholders, folded away. */
 function routeDetails(r: CredentialRouteItem): string {
@@ -198,11 +211,27 @@ function routeDetails(r: CredentialRouteItem): string {
                 ${line("Upstream", r.upstream)}
                 ${line("Methods", (r.methods ?? []).join(", "))}
                 ${line("Paths", (r.paths ?? []).join(", "))}
+                ${r.rules?.length ? line("Extra rules", rulesText(r.rules)) : ""}
                 ${line("Credential source", r.credentialSource)}
                 ${line("Origin", r.generated ? "generated" : "custom")}
                 ${line("URL variable", r.urlEnvVar ?? "none")}
                 ${line("Token variable", r.tokenEnvVar ?? "none")}
               </details>`;
+}
+
+/**
+ * The value the approval checkbox posts: a digest of what the edit form cannot
+ * change but the approval covers. A save is refused when it no longer matches,
+ * so an owner approves only what the page showed.
+ */
+export function routeApprovalToken(
+  credentialSource: string,
+  rules: readonly CredentialRouteRule[] | undefined,
+): string {
+  return secretDestinationFingerprint([
+    credentialSource,
+    (rules ?? []).map((r) => [r.method, r.path]),
+  ]);
 }
 
 /** Owners approve sending a shared secret by saving with this ticked. */
@@ -213,7 +242,10 @@ function approveField(
 ): string {
   const shared = access.secrets.find((s) => s.owner === "account");
   if (!shared || r.available || !opts.secrets?.mayUseAccountSecrets) return "";
-  return `<label style="font-size:12px"><input type="checkbox" name="approveSecret" value="true" /> Approve sending the shared secret ${escapeHtml(shared.name)} to this destination</label>`;
+  const extra = r.rules?.length
+    ? `, including these calls beyond the methods and paths above: <span class="mono">${escapeHtml(rulesText(r.rules))}</span>`
+    : "";
+  return `<label style="font-size:12px"><input type="checkbox" name="approveSecret" value="${routeApprovalToken(r.credentialSource, r.rules)}" /> Approve sending the shared secret ${escapeHtml(shared.name)} to this destination${extra}</label>`;
 }
 
 function renderRow(
@@ -382,8 +414,8 @@ export interface CredentialRouteFormFields {
   /** Present only when the form carried the field; "" clears the variable. */
   urlEnvVar?: string;
   tokenEnvVar?: string;
-  /** An owner ticked the shared-secret approval. */
-  approveSecret?: boolean;
+  /** An owner ticked the shared-secret approval (see routeApprovalToken). */
+  approveSecret?: string;
 }
 
 /** Reads the add/edit form. Validation is left to the service (422). */
@@ -419,6 +451,8 @@ export function readCredentialRouteForm(
     ...(form.has("tokenEnvVar")
       ? { tokenEnvVar: text("tokenEnvVar").trim() }
       : {}),
-    ...(form.has("approveSecret") ? { approveSecret: true } : {}),
+    ...(form.has("approveSecret")
+      ? { approveSecret: text("approveSecret") }
+      : {}),
   };
 }

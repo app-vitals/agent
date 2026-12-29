@@ -83,11 +83,17 @@ const noValue = (name: string): string => `Secret ${name} has no value`;
 
 /**
  * Whether the secret's value reaches the agent's environment. A record-only
- * name never does, whatever its delivery: composeBundleEnv drops it.
+ * name never does, whatever its delivery: composeBundleEnv drops it. Nor does
+ * a name in `withheld`.
  */
-function reachesAgent(s: EffectiveSecret | undefined): boolean {
+function reachesAgent(
+  s: EffectiveSecret | undefined,
+  withheld?: ReadonlySet<string>,
+): boolean {
   return (
-    s?.delivery === "exposed" && !RECORD_ONLY_CREDENTIAL_NAMES.includes(s.name)
+    s?.delivery === "exposed" &&
+    !RECORD_ONLY_CREDENTIAL_NAMES.includes(s.name) &&
+    !withheld?.has(s.name)
   );
 }
 
@@ -120,6 +126,8 @@ export interface RouteAccessInput {
   secrets: ReadonlyMap<string, EffectiveSecret>;
   /** Names of the agent's env vars. */
   envKeys: ReadonlySet<string>;
+  /** Names whose value the agent never receives, even when exposed. */
+  unreadableNames?: ReadonlySet<string>;
 }
 
 function routeSource(input: RouteAccessInput): ConnectionSource {
@@ -133,7 +141,10 @@ export function routeAccess(input: RouteAccessInput): ConnectionAccess {
     ? cs.slice(SECRET_SOURCE_PREFIX.length)
     : null;
   const secret = name === null ? undefined : input.secrets.get(name);
-  const delivery: ConnectionDelivery = reachesAgent(secret)
+  const delivery: ConnectionDelivery = reachesAgent(
+    secret,
+    input.unreadableNames,
+  )
     ? "exposed"
     : "broker";
   let origin: string;
@@ -193,6 +204,8 @@ export interface McpAccessInput {
   secrets: ReadonlyMap<string, EffectiveSecret>;
   /** Shared secrets are approved for this server; absent reads as yes. */
   approved?: boolean;
+  /** Names whose value the agent never receives, even when exposed. */
+  unreadableNames?: ReadonlySet<string>;
 }
 
 export function mcpAccess(input: McpAccessInput): ConnectionAccess {
@@ -203,7 +216,9 @@ export function mcpAccess(input: McpAccessInput): ConnectionAccess {
     }),
   );
   const oauth = input.authType === "oauth" || !!input.oauthStatus;
-  const exposed = refs.some((r) => reachesAgent(input.secrets.get(r.name)));
+  const exposed = refs.some((r) =>
+    reachesAgent(input.secrets.get(r.name), input.unreadableNames),
+  );
   let delivery: ConnectionDelivery = "proxy";
   if (input.transport === "builtin") delivery = "platform";
   else if (exposed) delivery = "exposed";
@@ -305,6 +320,8 @@ export interface StandaloneSecretsInput {
   /** Secret names a route or MCP server references. */
   referenced: ReadonlySet<string>;
   envKeys: ReadonlySet<string>;
+  /** Names whose value the agent never receives, even when exposed. */
+  unreadableNames?: ReadonlySet<string>;
 }
 
 /** A secret tied to no connection. */
@@ -314,7 +331,7 @@ export interface StandaloneSecret {
   source: ConnectionSource;
   /** The stored choice, which the delivery button switches. */
   delivery: SecretDelivery;
-  /** What happens in fact: an exposed record-only name is not delivered. */
+  /** What happens in fact: an exposed name the agent never receives is not delivered. */
   effectiveDelivery: ConnectionDelivery;
   status: string;
   reader: string;
@@ -331,7 +348,7 @@ export function standaloneSecrets(
     .filter((s) => !input.referenced.has(s.name))
     .map((s) => {
       const exposed = s.delivery === "exposed";
-      const undelivered = exposed && !reachesAgent(s);
+      const undelivered = exposed && !reachesAgent(s, input.unreadableNames);
       const direct = s.source === "account" && s.via === "agent";
       return {
         name: s.name,
@@ -340,7 +357,9 @@ export function standaloneSecrets(
         delivery: s.delivery,
         effectiveDelivery: undelivered ? "undelivered" : s.delivery,
         status: undelivered
-          ? "Not delivered: the platform reads this name only from its own credential store"
+          ? RECORD_ONLY_CREDENTIAL_NAMES.includes(s.name)
+            ? "Not delivered: the platform reads this name only from its own credential store"
+            : "Not delivered: the platform keeps this name out of the agent's session"
           : !exposed
             ? "Not used by a connection"
             : input.envKeys.has(s.name)
@@ -387,13 +406,17 @@ export interface NeedsSetupItem {
 
 /**
  * The missing required env vars that no exposed secret supplies. An entry reads
- * "A or B" when any one will do.
+ * "A or B" when any one will do. `withheld` names are stripped from the agent's
+ * config, so a secret cannot supply them.
  */
 export function unsuppliedEnv(
   missingEnv: readonly string[],
   secrets: readonly EffectiveSecret[],
+  withheld?: ReadonlySet<string>,
 ): string[] {
-  const supplied = new Set(secrets.filter(reachesAgent).map((s) => s.name));
+  const supplied = new Set(
+    secrets.filter((s) => reachesAgent(s, withheld)).map((s) => s.name),
+  );
   return missingEnv.filter(
     (entry) => !entry.split(" or ").some((name) => supplied.has(name)),
   );

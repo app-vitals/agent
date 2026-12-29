@@ -33,7 +33,10 @@ import {
   type CredentialRoutesCardOptions,
   renderCredentialRoutesCard,
 } from "./admin-ui-credential-routes.ts";
-import { renderEnvVisibilityNotice } from "./admin-ui-env-notice.ts";
+import {
+  renderEnvVisibilityNotice,
+  unreadableEnvNames,
+} from "./admin-ui-env-notice.ts";
 import {
   type GithubAppCardApp,
   type GithubAppCardInstallation,
@@ -93,6 +96,7 @@ import type {
   TemplateReconcilePreview,
 } from "./agent-template-reconcile.ts";
 import { repoSource } from "./agent-template-repos.ts";
+import { ANTHROPIC_CREDENTIAL_KEYS } from "./anthropic-credential-guard.ts";
 import { isAudioFilename } from "./attachment-validation.ts";
 import { parseChatMarkers } from "./chat-markers.ts";
 import {
@@ -1966,10 +1970,17 @@ export function renderAgentDetailPage(
       : (envResult as Record<string, string>);
   // Whether the agent has a GitHub App (its primary AgentGitHubApp row).
   const hasGithubApp = opts?.githubApp != null;
+  // The config endpoint strips these from a federated agent's env.
+  const federationStripped = new Set(
+    opts?.anthropicFederationEnabled && !agent.selfHosted
+      ? ANTHROPIC_CREDENTIAL_KEYS
+      : [],
+  );
   // Every "missing variable" notice on the page uses this list.
   const missingRequiredEnv = unsuppliedEnv(
     agent.missingRequiredEnv,
     opts?.agentSecrets?.effective ?? [],
+    federationStripped,
   );
   const secretKeySet = new Set<string>(
     envResult && "secretKeys" in envResult
@@ -3349,7 +3360,13 @@ export function renderAgentDetailPage(
   );
 
   // Connections: one row per connection, then the secrets tied to none.
-  const secretsView = opts?.agentSecrets;
+  const secretsView: AgentSecretsView | undefined = opts?.agentSecrets && {
+    ...opts.agentSecrets,
+    unreadableNames: new Set([
+      ...unreadableEnvNames(envVars),
+      ...federationStripped,
+    ]),
+  };
   const envKeys = new Set(Object.keys(envVars));
   const effectiveByName = new Map(
     secretsView?.effective.map((s) => [s.name, s]),
@@ -3411,6 +3428,7 @@ export function renderAgentDetailPage(
           effective: secretsView.effective,
           referenced: referencedSecrets,
           envKeys,
+          unreadableNames: secretsView.unreadableNames,
         }),
         view: secretsView,
         canManage,

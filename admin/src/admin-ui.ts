@@ -80,6 +80,7 @@ import {
 import type { AgentSecretsView } from "./admin-ui-connections-pages.ts";
 import {
   readCredentialRouteForm,
+  routeApprovalToken,
   toCredentialRouteItem,
 } from "./admin-ui-credential-routes.ts";
 import {
@@ -123,6 +124,7 @@ import {
 import {
   buildHeaderCredentials,
   type McpCardOptions,
+  mcpApprovalToken,
   parseCredentialLines,
   parseProbeStep,
   readBuiltinSlackForm,
@@ -1262,6 +1264,10 @@ export function createAgentAccessChecks(deps: CreateAgentAccessChecksOptions) {
 // ─── App factory ──────────────────────────────────────────────────────────────
 
 /** Marketplace a bare plugin spec resolves to (the bundled one). */
+/** A shared-secret approval that no longer covers what the page showed. */
+const APPROVAL_STALE =
+  "what the shared secret approval covers changed since the page was loaded: review it and approve again";
+
 const DEFAULT_PLUGIN_MARKETPLACE = "shipwright";
 
 /**
@@ -5637,6 +5643,13 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         if (!creds.ok) throw new UnprocessableEntityError(creds.error);
         credentials = creds.credentials;
       }
+      const approval = form.get("approveSecret")?.toString();
+      if (
+        approval !== undefined &&
+        approval !== mcpApprovalToken(existing.secretHeaders ?? {})
+      ) {
+        throw new ConflictError(APPROVAL_STALE);
+      }
       await service.update(
         agentId,
         serverId,
@@ -5644,7 +5657,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
           ...fields,
           ...(credentials ? { credentials } : {}),
           // Setting the references again is an owner's approval of them.
-          ...(form.has("approveSecret") && existing.secretHeaders
+          ...(approval !== undefined && existing.secretHeaders
             ? { secretHeaders: existing.secretHeaders }
             : {}),
         },
@@ -5790,6 +5803,13 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
           throw new NotFoundError("credential route not found");
         }
         const f = readCredentialRouteForm(form);
+        if (
+          f.approveSecret !== undefined &&
+          f.approveSecret !==
+            routeApprovalToken(existing.credentialSource, existing.policy.rules)
+        ) {
+          throw new ConflictError(APPROVAL_STALE);
+        }
         // Keep the stored additive rules: the form edits methods and paths only.
         const policy = existing.policy.rules
           ? { ...f.policy, rules: existing.policy.rules }
@@ -5819,7 +5839,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
                     : {}),
                 }),
             // Setting the source again is an owner's approval of it.
-            ...(f.approveSecret
+            ...(f.approveSecret !== undefined
               ? { credentialSource: existing.credentialSource }
               : {}),
           },

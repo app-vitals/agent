@@ -27,6 +27,7 @@ import {
   SLACK_BUILTIN_TOOLS,
   type SlackBuiltinSettings,
 } from "./mcp-builtin-slack.ts";
+import { secretDestinationFingerprint } from "./secret-references.ts";
 
 /** One server as the card renders it (the masked admin wire shape). */
 export interface McpServerItem {
@@ -368,8 +369,24 @@ function accessCell(
     ...(view?.approvedMcpServerIds
       ? { approved: view.approvedMcpServerIds.has(s.id) }
       : {}),
+    ...(view?.unreadableNames ? { unreadableNames: view.unreadableNames } : {}),
   });
   return `${renderAccess(access)}${renderRowSecrets(agentId, access.secrets, view, canManage)}`;
+}
+
+/**
+ * The value the approval checkbox posts: a digest of the secret headers, which
+ * the edit form cannot change. A save is refused when it no longer matches, so
+ * an owner approves only what the page showed.
+ */
+export function mcpApprovalToken(
+  secretHeaders: Readonly<Record<string, McpSecretHeaderRef>>,
+): string {
+  return secretDestinationFingerprint(
+    Object.entries(secretHeaders)
+      .map(([header, ref]) => [header, ref.secret, ref.scheme ?? ""])
+      .sort(([a = ""], [b = ""]) => (a < b ? -1 : a > b ? 1 : 0)),
+  );
 }
 
 /** Owners approve sending a shared secret by saving with this ticked. */
@@ -380,13 +397,18 @@ function approveSecretField(
   if (!view?.mayUseAccountSecrets || view.approvedMcpServerIds?.has(s.id)) {
     return "";
   }
-  const names = Object.values(s.secretHeaders ?? {}).map((r) => r.secret);
-  const shared = view.effective.some(
-    (e) => e.source === "account" && names.includes(e.name),
+  const headers = s.secretHeaders ?? {};
+  const shared = Object.entries(headers).filter(([, ref]) =>
+    view.effective.some((e) => e.source === "account" && e.name === ref.secret),
   );
-  return shared
-    ? `<label style="font-size:12px"><input type="checkbox" name="approveSecret" value="true" /> Approve sending the shared secret to this server</label>`
-    : "";
+  if (shared.length === 0) return "";
+  const sent = shared
+    .map(
+      ([header, ref]) =>
+        `${ref.secret} as ${header}${ref.scheme ? ` (${ref.scheme})` : ""}`,
+    )
+    .join(", ");
+  return `<label style="font-size:12px"><input type="checkbox" name="approveSecret" value="${mcpApprovalToken(headers)}" /> Approve sending to this server the shared secret <span class="mono">${escapeHtml(sent)}</span></label>`;
 }
 
 function oauthBadge(s: McpServerItem, oauthEnabled = false): string {

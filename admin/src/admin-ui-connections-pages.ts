@@ -34,6 +34,8 @@ export interface AgentSecretsView {
   accountSecrets: readonly AttachableSecret[];
   /** MCP servers whose shared secrets are approved. */
   approvedMcpServerIds?: ReadonlySet<string>;
+  /** Names whose value the agent never receives, even when exposed. */
+  unreadableNames?: ReadonlySet<string>;
 }
 
 const MUTED = "font-size:12px;color:var(--vos-text-muted)";
