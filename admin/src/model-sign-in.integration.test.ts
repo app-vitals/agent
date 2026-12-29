@@ -114,6 +114,15 @@ describeOrSkip("model sign-in", () => {
       data: { selfHosted: true },
     });
 
+  /** Sign-in service of a deployment with shared Anthropic federation on. */
+  const sharedFederation = () =>
+    new ModelSignInService({
+      agents,
+      env: h.envs,
+      secrets: h.store,
+      anthropicFederationEnabled: true,
+    });
+
   /** Signed in by its own federation rule. */
   const federate = () =>
     prisma.agent.update({
@@ -491,6 +500,48 @@ describeOrSkip("model sign-in", () => {
       expect((await agents.getById(h.agentId))?.modelSignIn).toBeNull();
     });
 
+    it("shared federation signs an in-cluster agent in without a rule of its own", async () => {
+      expect(
+        (await agents.getById(h.agentId))?.anthropicFederationRuleId,
+      ).toBeNull();
+      await expect(
+        sharedFederation().save(
+          h.agentId,
+          { method: "claude_api_key", value: API_KEY },
+          MEMBER_SCOPE,
+        ),
+      ).rejects.toMatchObject({
+        statusCode: 422,
+        message: expect.stringContaining("signs in with workload identity"),
+      });
+      expect(await h.store.listAgentSecrets(h.agentId)).toEqual([]);
+      await sharedFederation().save(
+        h.agentId,
+        { method: "workload_identity" },
+        MEMBER_SCOPE,
+      );
+      expect((await agents.getById(h.agentId))?.modelSignIn).toBe(
+        "workload_identity",
+      );
+    });
+
+    it("shared federation leaves a self-hosted agent to its own key", async () => {
+      await selfHosted();
+      await expect(
+        sharedFederation().save(
+          h.agentId,
+          { method: "workload_identity" },
+          MEMBER_SCOPE,
+        ),
+      ).rejects.toMatchObject({ statusCode: 422 });
+      await sharedFederation().save(
+        h.agentId,
+        { method: "claude_api_key", value: API_KEY },
+        MEMBER_SCOPE,
+      );
+      expect(await configEnv()).toEqual({ ANTHROPIC_API_KEY: API_KEY });
+    });
+
     it("only an admin or owner chooses, or keeps, an account secret", async () => {
       const id = await accountSecret("TEAM_TOKEN");
       const choose = { method: "gateway", secretId: id, baseUrl: GATEWAY_URL };
@@ -667,8 +718,11 @@ describeOrSkip("model sign-in", () => {
       modelSignInService: signIn,
     });
 
-    const create = (input: Partial<CreateAgentFormInput>) =>
-      createAgent({ ...services(), templateReconcile: reconciler() }, {
+    const create = (
+      input: Partial<CreateAgentFormInput>,
+      deps: Partial<Parameters<typeof createAgent>[0]> = {},
+    ) =>
+      createAgent({ ...services(), templateReconcile: reconciler(), ...deps }, {
         name: NAME,
         specialty: "specialist",
         accountId: h.accountId,
@@ -742,6 +796,53 @@ describeOrSkip("model sign-in", () => {
         errorCode: "invalid_model_sign_in",
       });
       expect(await created()).toEqual([]);
+    });
+
+    describe("under shared federation", () => {
+      const createFederated = (input: Partial<CreateAgentFormInput>) =>
+        create(input, {
+          anthropicFederationEnabled: true,
+          modelSignInService: sharedFederation(),
+          provisioner: Object.assign(new NoopAgentProvisioner(), {
+            canProvision: true,
+          }),
+        });
+
+      it("creates an in-cluster agent with workload identity", async () => {
+        const result = await createFederated({
+          runtime: "in-cluster",
+          modelSignIn: "workload_identity",
+        });
+        expect(result.ok).toBe(true);
+        const [agent] = await created();
+        expect(agent).toMatchObject({
+          selfHosted: false,
+          modelSignIn: "workload_identity",
+          anthropicFederationRuleId: null,
+        });
+      });
+
+      it.each<[string, Partial<CreateAgentFormInput>]>([
+        [
+          "an in-cluster agent with a Claude key",
+          {
+            runtime: "in-cluster",
+            modelSignIn: "claude_api_key",
+            modelSignInValue: API_KEY,
+          },
+        ],
+        [
+          "a self-hosted agent with workload identity",
+          { modelSignIn: "workload_identity" },
+        ],
+      ])("refuses %s", async (_label, input) => {
+        expect(await createFederated(input)).toMatchObject({
+          ok: false,
+          errorCode: "invalid_model_sign_in",
+          errorMessage: expect.stringContaining("workload identity"),
+        });
+        expect(await created()).toEqual([]);
+      });
     });
 
     const postAgent = (body: Record<string, unknown>) =>
