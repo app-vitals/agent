@@ -59,6 +59,7 @@ const RELATIVE_ADMIN_TEST_FILES = new Set([
   join(REPO_ROOT, "runtime", "gh-routing.integration.test.ts"),
   join(REPO_ROOT, "runtime", "platform-credential-routes.integration.test.ts"),
   join(REPO_ROOT, "runtime", "runtime-credentials.integration.test.ts"),
+  join(REPO_ROOT, "runtime", "route-env-vars.integration.test.ts"),
   join(REPO_ROOT, "runtime", "secret-refresh.integration.test.ts"),
 ]);
 
