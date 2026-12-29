@@ -217,4 +217,26 @@ describeOrSkip("credential route env variables", () => {
     expect((await patch(first, { enabled: false })).status).toBe(200);
     expect((await patch(spareId, { enabled: true })).status).toBe(200);
   });
+
+  it("refuses renaming onto a held name but lets unrelated edits through a template-written clash", async () => {
+    const alpha = await idOf(
+      await create("alpha", { urlEnvVar: "SPROCKET_URL" }),
+    );
+    const beta = await idOf(await create("beta", { urlEnvVar: "OTHER_URL" }));
+
+    // Each name can be renamed onto a held one; both must be refused.
+    expect((await patch(beta, { urlEnvVar: "SPROCKET_URL" })).status).toBe(409);
+    expect((await patch(beta, { tokenEnvVar: "SPROCKET_URL" })).status).toBe(
+      409,
+    );
+
+    // A clash written past the API (as a template does) does not block an
+    // edit that claims no new name.
+    await prisma.agentCredentialRoute.update({
+      where: { id: beta },
+      data: { urlEnvVar: "SPROCKET_URL" },
+    });
+    expect((await patch(alpha, { enabled: true })).status).toBe(200);
+    expect((await patch(beta, { enabled: true })).status).toBe(200);
+  });
 });
