@@ -693,11 +693,13 @@ export class SecretMoveService {
       if (hasHeader(refs, header)) throw new ConflictError("already moved");
       // Saving an approval covers every reference: never widen it by surprise.
       if (!approved) {
-        const effective = await secrets.listEffectiveSecrets(agent.id);
+        const fromAccount = new Set(
+          (await secrets.listEffectiveSecrets(agent.id))
+            .filter((s) => s.source === "account")
+            .map((s) => s.name),
+        );
         const shared = Object.values(refs).find((ref) =>
-          effective.some(
-            (s) => s.name === ref.secret && s.source === "account",
-          ),
+          fromAccount.has(ref.secret),
         );
         if (shared) {
           throw new ConflictError(
