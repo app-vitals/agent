@@ -1,0 +1,792 @@
+/**
+ * admin/src/admin-ui-connections.smoke.test.ts
+ * Smoke tests for the Connections tab and the Overview needs-setup list through
+ * createAdminUIApp: each form (GitHub, Slack, built-in Slack MCP, generic MCP,
+ * generic route, standalone secret) as a platform admin, the account owner, an
+ * agent member and an outsider. The real secret, route and MCP services run
+ * over an in-memory Prisma. No DB, no network.
+ */
+
+import { beforeAll, describe, expect, it } from "bun:test";
+import type { PrismaClient } from "../prisma/client/client.ts";
+import {
+  AGENT_ID,
+  makeMockDeps,
+  makeSessionCookie,
+} from "./admin-ui.fixtures.ts";
+import { createAdminUIApp } from "./admin-ui.ts";
+import { AgentCredentialRouteService } from "./agent-credential-routes.ts";
+import { AgentMcpServerService } from "./agent-mcp-servers.ts";
+import type { CallerScope } from "./caller-scope.ts";
+import { SecretStoreService } from "./secret-store.ts";
+import type { TokenCrypto } from "./token-crypto.ts";
+
+const ACCOUNT = "acct-1";
+const VALUE = "sentinel-value-do-not-show";
+const SHARED_VALUE = "sentinel-shared-do-not-show";
+const BASE = `/admin/agents/${AGENT_ID}`;
+const DATE = new Date("2026-01-01");
+
+type Row = Record<string, unknown> & { id: string };
+
+/** Equality, `{ in }`, `{ not }`, `OR` and compound-key `where` clauses. */
+function matches(row: Row, where: Record<string, unknown> = {}): boolean {
+  return Object.entries(where).every(([key, want]) => {
+    if (key === "OR") {
+      return (want as Record<string, unknown>[]).some((w) => matches(row, w));
+    }
+    if (key === "agentId_name") {
+      return matches(row, want as Record<string, unknown>);
+    }
+    if (want && typeof want === "object") {
+      const w = want as { in?: unknown[]; not?: unknown };
+      if (w.in) return w.in.includes(row[key]);
+      if ("not" in w) return row[key] !== w.not;
+      const nested = row[key] as Row | undefined;
+      return !!nested && matches(nested, want as Record<string, unknown>);
+    }
+    return row[key] === want;
+  });
+}
+
+let seq = 0;
+
+function table(defaults: Record<string, unknown> = {}) {
+  const rows: Row[] = [];
+  const find = (where?: Record<string, unknown>) =>
+    rows.filter((r) => matches(r, where));
+  type Args = {
+    where?: Record<string, unknown>;
+    data: Record<string, unknown>;
+  };
+  return {
+    rows,
+    findMany: async (a: Partial<Args> = {}) => find(a.where),
+    findFirst: async (a: Partial<Args> = {}) => find(a.where)[0] ?? null,
+    findUnique: async (a: Partial<Args>) => find(a.where)[0] ?? null,
+    findUniqueOrThrow: async (a: Partial<Args>) => {
+      const row = find(a.where)[0];
+      if (!row) throw new Error("not found");
+      return row;
+    },
+    create: async ({ data }: Args) => {
+      const row: Row = {
+        ...defaults,
+        createdAt: DATE,
+        updatedAt: DATE,
+        ...data,
+        id: `row-${++seq}`,
+      };
+      rows.push(row);
+      return row;
+    },
+    update: async ({ where, data }: Args) => {
+      const row = find(where)[0] as Row;
+      return Object.assign(row, data);
+    },
+    updateMany: async ({ where, data }: Args) => {
+      const hit = find(where);
+      for (const r of hit) Object.assign(r, data);
+      return { count: hit.length };
+    },
+    deleteMany: async ({ where }: Partial<Args>) => {
+      const hit = find(where);
+      for (const r of hit) rows.splice(rows.indexOf(r), 1);
+      return { count: hit.length };
+    },
+  };
+}
+
+const fakeCrypto = {
+  encrypt: (v: string) => `enc:${v}`,
+  decrypt: (v: string) => v.slice(4),
+} as unknown as TokenCrypto;
+
+function fakeDb() {
+  const accountSecret = table();
+  const agentSecret = table();
+  const attachment = table();
+  const route = table({ source: "custom", secretApproval: null });
+  const server = table({
+    source: "custom",
+    authType: "header",
+    secretApproval: null,
+  });
+  const agent = table();
+  agent.rows.push({
+    id: AGENT_ID,
+    name: "Test Agent",
+    accountId: ACCOUNT,
+    specialty: "coding",
+    templateDetached: false,
+    repos: [],
+    createdAt: DATE,
+  });
+  /** Attachments with their secret, and `where.secret` filtering on it. */
+  const joined = () =>
+    attachment.rows.map((a) => ({
+      ...a,
+      secret: accountSecret.rows.find((s) => s.id === a.secretId),
+    })) as Row[];
+  const prisma = {
+    account: { findUnique: async () => ({ id: ACCOUNT }) },
+    agent,
+    agentSecret,
+    accountSecret: {
+      ...accountSecret,
+      findMany: async ({ where }: { where: Record<string, unknown> }) =>
+        accountSecret.rows
+          .filter((s) => matches(s, where))
+          .map((s) => ({
+            ...s,
+            attachments: attachment.rows
+              .filter((a) => a.secretId === s.id)
+              .map((a) => ({
+                ...a,
+                agent: agent.rows.find((g) => g.id === a.agentId) ?? null,
+                template: null,
+              })),
+          })),
+    },
+    accountSecretAttachment: {
+      ...attachment,
+      // Templates are not modelled: a template filter finds nothing.
+      findMany: async ({ where }: { where: Record<string, unknown> }) =>
+        where.template ? [] : joined().filter((a) => matches(a, where)),
+    },
+    agentCredentialRoute: route,
+    agentMcpServer: server,
+    agentMarketplace: table(),
+  } as unknown as PrismaClient;
+  return { prisma, accountSecret, agentSecret, attachment, route, server };
+}
+
+type Role = "admin" | "owner" | "member" | "outsider";
+
+const cookies = new Map<Role, string>();
+beforeAll(async () => {
+  cookies.set("admin", await makeSessionCookie());
+  for (const role of ["owner", "member", "outsider"] as const) {
+    cookies.set(
+      role,
+      await makeSessionCookie(undefined, "sub", `${role}@example.com`, false),
+    );
+  }
+});
+
+function setup(opts: { requiredEnvMissing?: string[] } = {}) {
+  const db = fakeDb();
+  const store = new SecretStoreService(db.prisma, fakeCrypto);
+  const routes = new AgentCredentialRouteService(
+    db.prisma,
+    fakeCrypto,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    store,
+  );
+  const servers = new AgentMcpServerService(
+    db.prisma,
+    fakeCrypto,
+    undefined,
+    undefined,
+    store,
+  );
+  const base = makeMockDeps();
+  const envWrites: unknown[] = [];
+  const deps = makeMockDeps({
+    agentSecretStore: store,
+    agentCredentialRouteService: routes,
+    agentMcpServerService: servers,
+    agentService: {
+      ...base.agentService,
+      getDetail: async () => ({
+        ...(await base.agentService.getDetail(AGENT_ID)),
+        accountId: ACCOUNT,
+        missingRequiredEnv: opts.requiredEnvMissing ?? [],
+      }),
+    } as typeof base.agentService,
+    agentEnvService: {
+      ...base.agentEnvService,
+      upsert: async (...a: unknown[]) => {
+        envWrites.push(a);
+      },
+      patch: async (...a: unknown[]) => {
+        envWrites.push(a);
+      },
+    },
+    callerScopeResolver: async (email: string): Promise<CallerScope> => {
+      if (email.startsWith("owner")) {
+        return {
+          kind: "scoped",
+          accountId: ACCOUNT,
+          agentIds: [AGENT_ID],
+          role: "owner",
+        };
+      }
+      if (email.startsWith("member")) {
+        return {
+          kind: "scoped",
+          accountId: ACCOUNT,
+          agentIds: [AGENT_ID],
+          role: "member",
+        };
+      }
+      return {
+        kind: "scoped",
+        accountId: "acct-other",
+        agentIds: [],
+        role: "member",
+      };
+    },
+  });
+  const app = createAdminUIApp(deps);
+
+  const get = async (role: Role, path = "/connections") =>
+    (
+      await app.request(`${BASE}${path}`, {
+        headers: { Cookie: `admin_session=${cookies.get(role)}` },
+      })
+    ).text();
+
+  const post = (
+    role: Role,
+    path: string,
+    fields: Record<string, string | string[]>,
+  ) => {
+    const body = new URLSearchParams();
+    for (const [k, v] of Object.entries(fields)) {
+      for (const one of Array.isArray(v) ? v : [v]) body.append(k, one);
+    }
+    return app.request(`${BASE}${path}`, {
+      method: "POST",
+      headers: {
+        Cookie: `admin_session=${cookies.get(role)}`,
+        "Content-Type": "application/x-www-form-urlencoded",
+      },
+      body: body.toString(),
+    });
+  };
+
+  /** An account secret, optionally already attached to the agent. */
+  const shared = async (name: string, attach = true) => {
+    const secret = await store.createAccountSecret(ACCOUNT, {
+      name,
+      value: SHARED_VALUE,
+    });
+    if (attach) {
+      await store.attachAccountSecret(ACCOUNT, secret.id, {
+        agentId: AGENT_ID,
+      });
+    }
+    return secret;
+  };
+
+  return { ...db, store, routes, servers, get, post, shared, envWrites };
+}
+
+/** The redirect target, decoded; asserts no value travels in it. */
+function location(res: Response): string {
+  const raw = decodeURIComponent(res.headers.get("location") ?? "");
+  expect(raw).not.toContain(VALUE);
+  expect(raw).not.toContain(SHARED_VALUE);
+  return raw.replace(/\+/g, " ");
+}
+
+/** The markup of one table row or block, from its marker to `end`. */
+function slice(html: string, marker: string, end = "</tr>"): string {
+  const start = html.indexOf(marker);
+  expect(start).toBeGreaterThan(-1);
+  return html.slice(start, html.indexOf(end, start));
+}
+
+const routeForm = (over: Record<string, string> = {}) => ({
+  name: "widgets",
+  kind: "http",
+  upstream: "https://widgets.example.com",
+  methods: "GET",
+  paths: "/**",
+  secretMode: "new",
+  secretName: "WIDGETS_TOKEN",
+  credentialValue: VALUE,
+  urlEnvVar: "WIDGETS_URL",
+  tokenEnvVar: "WIDGETS_TOKEN",
+  ...over,
+});
+
+describe("generic brokered service form", () => {
+  for (const role of ["admin", "owner", "member"] as const) {
+    it(`${role}: one submit creates the secret and the route, no placeholder env var`, async () => {
+      const t = setup();
+      const res = await t.post(role, "/credential-routes", routeForm());
+      expect(res.status).toBe(302);
+      expect(location(res)).not.toContain("routeError");
+      expect(t.agentSecret.rows.map((r) => r.name)).toEqual(["WIDGETS_TOKEN"]);
+      expect(t.route.rows[0]).toMatchObject({
+        name: "widgets",
+        sourceKind: "secret",
+        sourceRef: "WIDGETS_TOKEN",
+        urlEnvVar: "WIDGETS_URL",
+        tokenEnvVar: "WIDGETS_TOKEN",
+        literalEncrypted: null,
+      });
+      expect(t.envWrites).toEqual([]);
+      const html = await t.get(role);
+      expect(html).not.toContain(VALUE);
+      const row = slice(html, 'data-credential-route="widgets"');
+      expect(row).toContain('data-credential="available"');
+      expect(row).toContain("Credential broker only");
+      expect(row).toContain("Agent secret WIDGETS_TOKEN");
+      expect(row).toContain('data-row-source="agent"');
+      // Route internals and placeholders sit behind a details view.
+      const details = slice(row, "data-route-details", "</details>");
+      expect(details).toContain("WIDGETS_URL");
+      expect(details).toContain("https://widgets.example.com");
+      // The secret is replaced on the row.
+      expect(row).toContain(`${BASE}/secrets/WIDGETS_TOKEN/replace`);
+    });
+  }
+
+  it("the add form asks for the variable names, suggested from the route name", async () => {
+    const t = setup();
+    const form = slice(
+      await t.get("member"),
+      'id="add-credential-route-form"',
+      "</form>",
+    );
+    for (const field of [
+      "secretMode",
+      "secretName",
+      "credentialValue",
+      "urlEnvVar",
+      "tokenEnvVar",
+    ]) {
+      expect(form).toContain(`name="${field}"`);
+    }
+    expect(await t.get("member")).toContain("data-suggest-route-names");
+  });
+
+  it("uses an existing own secret without a value", async () => {
+    const t = setup();
+    await t.store.setAgentSecret(AGENT_ID, "OLD_TOKEN", { value: VALUE });
+    const res = await t.post(
+      "member",
+      "/credential-routes",
+      routeForm({
+        secretMode: "existing",
+        existingSecret: "OLD_TOKEN",
+        secretName: "",
+        credentialValue: "",
+      }),
+    );
+    expect(location(res)).not.toContain("routeError");
+    expect(t.route.rows[0]?.sourceRef).toBe("OLD_TOKEN");
+    expect(t.agentSecret.rows).toHaveLength(1);
+  });
+
+  const refused: Array<[string, Record<string, string>, string]> = [
+    ["a reserved URL variable", { urlEnvVar: "PATH" }, "urlEnvVar"],
+    ["no URL variable", { urlEnvVar: "" }, "urlEnvVar"],
+    ["an invalid upstream", { upstream: "nope" }, "upstream"],
+    ["no value", { credentialValue: "" }, "value"],
+  ];
+  for (const [what, over, message] of refused) {
+    it(`${what} is refused and leaves no secret behind`, async () => {
+      const t = setup();
+      const res = await t.post("member", "/credential-routes", routeForm(over));
+      expect(location(res)).toContain(message);
+      expect(t.agentSecret.rows).toEqual([]);
+      expect(t.route.rows).toEqual([]);
+    });
+  }
+
+  it("a duplicate route name removes the secret it just created", async () => {
+    const t = setup();
+    await t.post("member", "/credential-routes", routeForm());
+    t.route.create = async () => {
+      throw Object.assign(new Error("dup"), { code: "P2002" });
+    };
+    const res = await t.post(
+      "member",
+      "/credential-routes",
+      routeForm({
+        secretName: "SECOND_TOKEN",
+        urlEnvVar: "SECOND_URL",
+        tokenEnvVar: "",
+      }),
+    );
+    expect(location(res)).toContain("already has a credential route");
+    expect(t.agentSecret.rows.map((r) => r.name)).toEqual(["WIDGETS_TOKEN"]);
+  });
+
+  it("never overwrites an existing secret through the new-secret path", async () => {
+    const t = setup();
+    await t.store.setAgentSecret(AGENT_ID, "WIDGETS_TOKEN", { value: "keep" });
+    const res = await t.post("member", "/credential-routes", routeForm());
+    expect(location(res)).toContain("already");
+    expect(t.agentSecret.rows[0]?.valueEncrypted).toBe("enc:keep");
+    expect(t.route.rows).toEqual([]);
+  });
+
+  it("platform mode needs a platform credential, never a typed value", async () => {
+    const t = setup();
+    const res = await t.post(
+      "member",
+      "/credential-routes",
+      routeForm({ secretMode: "platform", platformCredential: "" }),
+    );
+    expect(location(res)).toContain("choose a platform credential");
+    expect(t.route.rows).toEqual([]);
+    expect(t.agentSecret.rows).toEqual([]);
+  });
+
+  it("member: cannot point a route at a shared secret; owner can", async () => {
+    const t = setup();
+    await t.shared("ORG_TOKEN");
+    const form = routeForm({
+      secretMode: "existing",
+      existingSecret: "ORG_TOKEN",
+      credentialValue: "",
+    });
+    const denied = await t.post("member", "/credential-routes", form);
+    expect(denied.status).toBe(403);
+    expect(t.route.rows).toEqual([]);
+    // A member's picker does not offer shared secrets.
+    expect(
+      slice(await t.get("member"), 'name="existingSecret"', "</select>"),
+    ).not.toContain("ORG_TOKEN");
+
+    const ok = await t.post("owner", "/credential-routes", form);
+    expect(location(ok)).not.toContain("routeError");
+    const row = slice(await t.get("member"), 'data-credential-route="widgets"');
+    expect(row).toContain('data-credential="available"');
+    expect(row).toContain("Shared account secret ORG_TOKEN");
+    expect(row).toContain("read-only");
+    expect(row).not.toContain("/secrets/ORG_TOKEN/replace");
+  });
+
+  it("owner approves a shared secret attached after the route was written", async () => {
+    const t = setup();
+    await t.post("member", "/credential-routes", routeForm());
+    const id = t.route.rows[0]?.id as string;
+    await t.store.deleteAgentSecret(AGENT_ID, "WIDGETS_TOKEN");
+    await t.shared("WIDGETS_TOKEN");
+    let row = slice(await t.get("owner"), 'data-credential-route="widgets"');
+    expect(row).toContain('data-credential="missing"');
+    expect(row).toContain('name="approveSecret"');
+    expect(await t.get("member")).not.toContain('name="approveSecret"');
+
+    await t.post("owner", `/credential-routes/${id}/update`, {
+      ...routeForm(),
+      secretMode: "",
+      credentialValue: "",
+      approveSecret: "true",
+    });
+    row = slice(await t.get("owner"), 'data-credential-route="widgets"');
+    expect(row).toContain('data-credential="available"');
+  });
+
+  it("member: cannot move an approved shared-secret route elsewhere", async () => {
+    const t = setup();
+    await t.shared("ORG_TOKEN");
+    await t.post(
+      "owner",
+      "/credential-routes",
+      routeForm({
+        secretMode: "existing",
+        existingSecret: "ORG_TOKEN",
+        credentialValue: "",
+      }),
+    );
+    const id = t.route.rows[0]?.id as string;
+    const res = await t.post("member", `/credential-routes/${id}/update`, {
+      ...routeForm({ upstream: "https://elsewhere.example.com" }),
+      secretMode: "",
+      credentialValue: "",
+    });
+    expect(res.status).toBe(403);
+    expect(t.route.rows[0]?.upstream).toBe("https://widgets.example.com/");
+  });
+
+  it("outsider: 403, nothing written", async () => {
+    const t = setup();
+    const res = await t.post("outsider", "/credential-routes", routeForm());
+    expect(res.status).toBe(403);
+    expect(t.agentSecret.rows).toEqual([]);
+  });
+});
+
+describe("standalone secret forms", () => {
+  for (const role of ["admin", "owner", "member"] as const) {
+    it(`${role}: add, replace, change delivery and delete an own secret`, async () => {
+      const t = setup();
+      let res = await t.post(role, "/secrets", {
+        name: "FREE_TOKEN",
+        value: VALUE,
+        delivery: "broker",
+      });
+      expect(res.status).toBe(302);
+      location(res);
+      let row = slice(await t.get(role), 'data-secret-row="FREE_TOKEN"');
+      expect(row).toContain("Agent secret");
+      expect(row).toContain("Not readable by the agent");
+
+      res = await t.post(role, "/secrets/FREE_TOKEN/replace", {
+        value: `${VALUE}-2`,
+      });
+      location(res);
+      expect(t.agentSecret.rows[0]?.valueEncrypted).toBe(`enc:${VALUE}-2`);
+
+      await t.post(role, "/secrets/FREE_TOKEN/delivery", {
+        delivery: "exposed",
+      });
+      row = slice(await t.get(role), 'data-secret-row="FREE_TOKEN"');
+      expect(row).toContain("The agent can read it");
+      expect(row).not.toContain(VALUE);
+
+      await t.post(role, "/secrets/FREE_TOKEN/delete", {});
+      expect(t.agentSecret.rows).toEqual([]);
+    });
+  }
+
+  it("creating a name twice keeps the first value", async () => {
+    const t = setup();
+    const form = { name: "FREE_TOKEN", value: "first", delivery: "broker" };
+    await t.post("member", "/secrets", form);
+    const res = await t.post("member", "/secrets", { ...form, value: VALUE });
+    expect(location(res)).toContain("already");
+    expect(t.agentSecret.rows[0]?.valueEncrypted).toBe("enc:first");
+  });
+
+  it("member: shared secrets are read-only and cannot be overridden by replace", async () => {
+    const t = setup();
+    const secret = await t.shared("ORG_TOKEN");
+    const html = await t.get("member");
+    const row = slice(html, 'data-secret-row="ORG_TOKEN"');
+    expect(row).toContain("read-only");
+    expect(row).not.toContain("<form");
+    expect(html).not.toContain('id="attach-secret-form"');
+
+    const replace = await t.post("member", "/secrets/ORG_TOKEN/replace", {
+      value: VALUE,
+    });
+    expect(replace.status).toBe(403);
+    for (const path of ["delete", "delivery"]) {
+      const res = await t.post("member", `/secrets/ORG_TOKEN/${path}`, {
+        delivery: "exposed",
+      });
+      expect(res.status).toBe(403);
+    }
+    expect(t.agentSecret.rows).toEqual([]);
+
+    const attachmentId = t.attachment.rows[0]?.id as string;
+    const attempts: Array<[string, Record<string, string>]> = [
+      ["/secret-attachments", { secretId: secret.id }],
+      [
+        `/secret-attachments/${attachmentId}/delivery`,
+        { secretId: secret.id, delivery: "exposed" },
+      ],
+      [`/secret-attachments/${attachmentId}/delete`, { secretId: secret.id }],
+    ];
+    for (const [path, fields] of attempts) {
+      expect((await t.post("member", path, fields)).status).toBe(403);
+    }
+    expect(t.attachment.rows).toHaveLength(1);
+    expect(t.attachment.rows[0]?.delivery).toBe("broker");
+  });
+
+  for (const role of ["admin", "owner"] as const) {
+    it(`${role}: attaches a shared secret, changes its delivery and detaches it`, async () => {
+      const t = setup();
+      const secret = await t.shared("ORG_TOKEN", false);
+      expect(
+        slice(await t.get(role), 'id="attach-secret-form"', "</form>"),
+      ).toContain("ORG_TOKEN");
+      await t.post(role, "/secret-attachments", {
+        secretId: secret.id,
+        delivery: "broker",
+      });
+      expect(t.attachment.rows).toHaveLength(1);
+      const attachmentId = t.attachment.rows[0]?.id as string;
+      await t.post(role, `/secret-attachments/${attachmentId}/delivery`, {
+        secretId: secret.id,
+        delivery: "exposed",
+      });
+      expect(t.attachment.rows[0]?.delivery).toBe("exposed");
+      const res = await t.post(
+        role,
+        `/secret-attachments/${attachmentId}/delete`,
+        { secretId: secret.id },
+      );
+      location(res);
+      expect(t.attachment.rows).toEqual([]);
+    });
+  }
+
+  it("outsider: 403 on every secret write", async () => {
+    const t = setup();
+    for (const path of [
+      "/secrets",
+      "/secrets/FREE_TOKEN/replace",
+      "/secrets/FREE_TOKEN/delete",
+      "/secrets/FREE_TOKEN/delivery",
+      "/secret-attachments",
+      "/secret-attachments/x/delete",
+    ]) {
+      const res = await t.post("outsider", path, {
+        name: "FREE_TOKEN",
+        value: VALUE,
+      });
+      expect(res.status).toBe(403);
+    }
+    expect(t.agentSecret.rows).toEqual([]);
+  });
+});
+
+describe("MCP server forms", () => {
+  it("built-in Slack is added with no fields to fill", async () => {
+    const t = setup();
+    const form = slice(
+      await t.get("member"),
+      'id="add-mcp-builtin-slack-form"',
+      "</form>",
+    );
+    expect(form).not.toContain("<textarea");
+    expect(form).not.toContain('type="checkbox"');
+    expect(form).not.toContain('type="text"');
+    const hidden = [
+      ...form.matchAll(/type="hidden" name="(\w+)" value="(\w+)"/g),
+    ];
+    const fields: Record<string, string[]> = {};
+    for (const [, k, v] of hidden) {
+      fields[k as string] = [...(fields[k as string] ?? []), v as string];
+    }
+    const res = await t.post("member", "/mcp-servers", fields);
+    expect(location(res)).not.toContain("error");
+    expect(t.server.rows[0]).toMatchObject({ builtin: "slack" });
+    const row = slice(await t.get("member"), 'data-mcp-server="slack"');
+    expect(row).toContain("Platform runtime only");
+    expect(row).toContain('data-row-source="agent"');
+  });
+
+  const httpForm = (over: Record<string, string> = {}) => ({
+    transport: "http",
+    name: "docs",
+    url: "https://mcp.example.com/mcp",
+    secretMode: "new",
+    secretHeader: "Authorization",
+    secretScheme: "Bearer",
+    secretName: "DOCS_TOKEN",
+    secretValue: VALUE,
+    ...over,
+  });
+
+  for (const role of ["admin", "owner", "member"] as const) {
+    it(`${role}: a generic HTTP server stores its token as a secret`, async () => {
+      const t = setup();
+      const res = await t.post(role, "/mcp-servers", httpForm());
+      expect(location(res)).not.toContain("error");
+      expect(t.agentSecret.rows.map((r) => r.name)).toEqual(["DOCS_TOKEN"]);
+      expect(t.server.rows[0]).toMatchObject({
+        credentialsEncrypted: null,
+        secretHeaders: {
+          Authorization: { secret: "DOCS_TOKEN", scheme: "Bearer" },
+        },
+      });
+      const html = await t.get(role);
+      expect(html).not.toContain(VALUE);
+      const row = slice(html, 'data-mcp-server="docs"');
+      expect(row).toContain("MCP proxy only");
+      expect(row).toContain("Agent secret DOCS_TOKEN");
+      expect(row).toContain(`${BASE}/secrets/DOCS_TOKEN/replace`);
+    });
+  }
+
+  it("a refused server leaves no secret behind", async () => {
+    const t = setup();
+    const res = await t.post(
+      "member",
+      "/mcp-servers",
+      httpForm({ url: "nope" }),
+    );
+    expect(location(res)).toContain("url");
+    expect(t.agentSecret.rows).toEqual([]);
+  });
+
+  it("member: cannot send a shared secret to a new server; owner can", async () => {
+    const t = setup();
+    await t.shared("ORG_TOKEN");
+    const form = httpForm({
+      secretMode: "existing",
+      existingSecret: "ORG_TOKEN",
+      secretValue: "",
+    });
+    expect((await t.post("member", "/mcp-servers", form)).status).toBe(403);
+    expect(t.server.rows).toEqual([]);
+    const ok = await t.post("owner", "/mcp-servers", form);
+    expect(location(ok)).not.toContain("error");
+    const row = slice(await t.get("member"), 'data-mcp-server="docs"');
+    expect(row).toContain("Shared account secret ORG_TOKEN");
+    expect(row).not.toContain("/secrets/ORG_TOKEN/replace");
+  });
+
+  it("outsider: 403, nothing written", async () => {
+    const t = setup();
+    const res = await t.post("outsider", "/mcp-servers", httpForm());
+    expect(res.status).toBe(403);
+    expect(t.agentSecret.rows).toEqual([]);
+  });
+});
+
+describe("GitHub and Slack forms", () => {
+  for (const role of ["admin", "owner", "member"] as const) {
+    it(`${role}: each appears once with its status and dedicated form`, async () => {
+      const t = setup();
+      const html = await t.get(role);
+      for (const [id, action] of [
+        ["github", "connect-github"],
+        ["slack", "connect-slack"],
+      ]) {
+        expect(html.split(`data-connection="${id}"`)).toHaveLength(2);
+        const block = slice(html, `data-connection="${id}"`, "</dl>");
+        expect(block).toContain("Not connected");
+        expect(block).toContain("Delivery");
+        expect(block).toContain("Read by");
+        expect(html).toContain(`action="${BASE}/${action}"`);
+      }
+    });
+  }
+
+  it("outsider: 403 on both connect forms", async () => {
+    const t = setup();
+    for (const path of ["/connect-slack", "/connect-github"]) {
+      expect((await t.post("outsider", path, {})).status).toBe(403);
+    }
+  });
+});
+
+describe("Overview needs-setup list", () => {
+  for (const role of ["admin", "owner", "member"] as const) {
+    it(`${role}: lists unfinished connections and missing variables`, async () => {
+      const t = setup({ requiredEnvMissing: ["API_URL"] });
+      await t.routes.create(AGENT_ID, {
+        name: "widgets",
+        kind: "http",
+        upstream: "https://widgets.example.com",
+        credentialSource: "secret:WIDGETS_TOKEN",
+        policy: { methods: ["GET"], paths: ["/**"] },
+      });
+      const list = slice(await t.get(role, ""), 'id="needs-setup"', "</ul>");
+      for (const s of [
+        "GitHub",
+        "Slack",
+        "widgets",
+        "Secret WIDGETS_TOKEN has no value",
+        "API_URL",
+      ]) {
+        expect(list).toContain(s);
+      }
+    });
+  }
+});

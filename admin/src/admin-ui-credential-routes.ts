@@ -1,13 +1,15 @@
 /**
  * admin/src/admin-ui-credential-routes.ts
- * Agent detail page, Configuration section: the Credential routes card. It
- * lists the agent's routes (generated platform routes and custom ones) with
- * kind, upstream, credential source and whether a credential is available.
- * It never renders a credential value: only the source name and a yes/no.
+ * Agent detail page, Connections tab: the Credential routes card. Each route
+ * (generated platform routes and custom ones) is one row saying who can read
+ * its credential and where it comes from; kind, upstream, policy and the
+ * placeholder variables sit behind a details view. It never renders a
+ * credential value: only names and a yes/no.
  *
  * Custom routes can be added, edited and deleted by callers who can manage
- * the agent (literal credentials only). The secret is write-only: an input
- * never carries a value, and leaving it blank on edit keeps the stored one.
+ * the agent. With the secret store wired, the add form creates (or picks) the
+ * secret and the route in one submit. Values are write-only: an input never
+ * carries one, and leaving it blank on edit keeps the stored one.
  * Platform-managed routes are never editable. Platform groups are always on,
  * so there is no switch.
  */
@@ -19,6 +21,13 @@ import {
   platformCredentialSource,
   platformRecordName,
 } from "@app-vitals/agent-lib/credential-source";
+import {
+  type AgentSecretsView,
+  existingSecretOptions,
+  renderAccess,
+  renderRowSecrets,
+  SUGGEST_NAMES_JS,
+} from "./admin-ui-connections-pages.ts";
 import { escapeHtml } from "./admin-ui-styles.ts";
 import {
   type AgentCredentialRouteView,
@@ -26,6 +35,7 @@ import {
   type CredentialRouteKind,
   type CredentialRoutePolicy,
 } from "./agent-credential-routes.ts";
+import { type ConnectionAccess, routeAccess } from "./connection-rows.ts";
 import { PLATFORM_CREDENTIAL_ROUTE_ID_PREFIX } from "./default-credential-routes.ts";
 import { SECRET_SOURCE_PREFIX } from "./secret-references.ts";
 
@@ -48,6 +58,11 @@ export interface CredentialRouteItem {
   available: boolean;
   /** CFGUX-10.6: where the row comes from; absent reads as custom. */
   source?: "template" | "custom";
+  /** False for a switched-off route; absent reads as enabled. */
+  enabled?: boolean;
+  /** The variables the runtime sets to the broker address and placeholder. */
+  urlEnvVar?: string;
+  tokenEnvVar?: string;
 }
 
 /** What the page knows about an agent, to judge credential availability. */
@@ -105,6 +120,9 @@ export function toCredentialRouteItem(
     generated: view.id.startsWith(PLATFORM_CREDENTIAL_ROUTE_ID_PREFIX),
     available,
     source: view.source === "template" ? "template" : "custom",
+    ...(view.enabled === false ? { enabled: false } : {}),
+    ...(view.urlEnvVar ? { urlEnvVar: view.urlEnvVar } : {}),
+    ...(view.tokenEnvVar ? { tokenEnvVar: view.tokenEnvVar } : {}),
   };
 }
 
@@ -116,6 +134,10 @@ export interface CredentialRoutesCardOptions {
   canManage: boolean;
   /** Validation or conflict message from the last submit, shown inline. */
   error?: string;
+  /** The agent's secrets; present when the secret store is wired. */
+  secrets?: AgentSecretsView;
+  /** Names of the agent's env vars. */
+  envKeys?: ReadonlySet<string>;
 }
 
 const BTN = 'style="font-size:11px;padding:3px 8px"';
@@ -129,24 +151,69 @@ function routeKindOptions(selected?: string): string {
 
 /** Shared fields of the add and edit forms. Never renders a secret value. */
 function routeFields(r?: CredentialRouteItem): string {
-  const literal = !r || r.credentialSource === "literal";
-  const valueField = literal
-    ? `<input name="credentialValue" type="password" class="form-input mono" placeholder="${r ? "secret (blank keeps the stored one)" : "secret (write-only)"}" autocomplete="new-password" />`
-    : "";
   return `<input name="name" type="text" class="form-input mono" placeholder="name (e.g. widgets)" value="${escapeHtml(r?.name ?? "")}" required />
         <select name="kind" class="form-input">${routeKindOptions(r?.kind)}</select>
         <input name="upstream" type="text" class="form-input mono" placeholder="https://api.example.com" value="${escapeHtml(r?.upstream ?? "")}" required />
         <input name="methods" type="text" class="form-input mono" placeholder="methods, comma separated (e.g. GET,POST or *)" value="${escapeHtml((r?.methods ?? ["GET"]).join(","))}" required />
-        <textarea name="paths" class="form-input mono" rows="2" placeholder="paths, one per line (e.g. /v1/**)" required>${escapeHtml((r?.paths ?? ["/**"]).join("\n"))}</textarea>
-        ${valueField}`;
+        <textarea name="paths" class="form-input mono" rows="2" placeholder="paths, one per line (e.g. /v1/**)" required>${escapeHtml((r?.paths ?? ["/**"]).join("\n"))}</textarea>`;
 }
 
-/** CFGUX-10.6: Template or Custom label of a stored (non-generated) row. */
+const literalValueField = (placeholder: string): string =>
+  `<input name="credentialValue" type="password" class="form-input mono" placeholder="${placeholder}" autocomplete="new-password" />`;
+
+/** The URL and token variable names of an http route. */
+function envVarFields(r?: CredentialRouteItem): string {
+  return `<input name="urlEnvVar" type="text" class="form-input mono" title="URL variable: set to the route's broker address (http routes)" placeholder="URL variable (e.g. WIDGETS_URL)" value="${escapeHtml(r?.urlEnvVar ?? "")}" />
+        <input name="tokenEnvVar" type="text" class="form-input mono" title="Token variable: set to a placeholder (optional)" placeholder="token variable (e.g. WIDGETS_TOKEN)" value="${escapeHtml(r?.tokenEnvVar ?? "")}" />`;
+}
+
+/** CFGUX-10.6: template or agent label of a row; generated rows are default. */
 function sourceBadge(r: CredentialRouteItem): string {
-  if (r.generated) return "";
+  if (r.generated) {
+    return ` <span data-row-source="default" class="badge badge-gray">Default</span>`;
+  }
   return r.source === "template"
-    ? ` <span data-source="template" class="badge badge-template">Template</span>`
-    : ` <span data-source="custom" class="badge badge-gray">Custom</span>`;
+    ? ` <span data-row-source="template" data-source="template" class="badge badge-template">Template</span>`
+    : ` <span data-row-source="agent" data-source="custom" class="badge badge-gray">Agent</span>`;
+}
+
+function accessOf(
+  r: CredentialRouteItem,
+  opts: CredentialRoutesCardOptions | undefined,
+): ConnectionAccess {
+  return routeAccess({
+    ...r,
+    secrets: new Map(opts?.secrets?.effective.map((s) => [s.name, s])),
+    envKeys: opts?.envKeys ?? new Set(),
+  });
+}
+
+/** Route internals and placeholders, folded away. */
+function routeDetails(r: CredentialRouteItem): string {
+  const line = (term: string, value: string) =>
+    `<div>${term}: <span class="mono">${escapeHtml(value)}</span></div>`;
+  return `<details data-route-details style="font-size:12px;margin-top:4px">
+                <summary style="cursor:pointer;color:var(--vos-text-muted)">Route details</summary>
+                ${line("Kind", r.kind)}
+                ${line("Upstream", r.upstream)}
+                ${line("Methods", (r.methods ?? []).join(", "))}
+                ${line("Paths", (r.paths ?? []).join(", "))}
+                ${line("Credential source", r.credentialSource)}
+                ${line("Origin", r.generated ? "generated" : "custom")}
+                ${line("URL variable", r.urlEnvVar ?? "none")}
+                ${line("Token variable", r.tokenEnvVar ?? "none")}
+              </details>`;
+}
+
+/** Owners approve sending a shared secret by saving with this ticked. */
+function approveField(
+  r: CredentialRouteItem,
+  access: ConnectionAccess,
+  opts: CredentialRoutesCardOptions,
+): string {
+  const shared = access.secrets.find((s) => s.owner === "account");
+  if (!shared || r.available || !opts.secrets?.mayUseAccountSecrets) return "";
+  return `<label style="font-size:12px"><input type="checkbox" name="approveSecret" value="true" /> Approve sending the shared secret ${escapeHtml(shared.name)} to this destination</label>`;
 }
 
 function renderRow(
@@ -154,9 +221,18 @@ function renderRow(
   opts: CredentialRoutesCardOptions | undefined,
   editable: boolean,
 ): string {
+  const access = accessOf(r, opts);
+  const manage = editable && opts?.canManage === true;
   let actions = "";
-  if (editable && opts?.canManage && r.id) {
+  if (manage && r.id) {
     const base = `/admin/agents/${escapeHtml(opts.agentId)}/credential-routes/${escapeHtml(r.id)}`;
+    const extra = [
+      r.credentialSource === "literal"
+        ? literalValueField("secret (blank keeps the stored one)")
+        : "",
+      opts.secrets && r.kind === "http" ? envVarFields(r) : "",
+      approveField(r, access, opts),
+    ].join("");
     actions = `
         <form method="POST" action="${base}/delete" style="display:inline">
           <button type="submit" class="btn btn-danger" ${BTN}>Delete</button>
@@ -165,17 +241,24 @@ function renderRow(
           <summary class="btn btn-secondary" style="cursor:pointer;font-size:11px;padding:3px 8px;list-style:none;display:inline-block">Edit</summary>
           <form method="POST" action="${base}/update" class="edit-credential-route-form" style="display:flex;flex-direction:column;gap:6px;margin-top:6px;min-width:280px">
             ${routeFields(r)}
+            ${extra}
             <button type="submit" class="btn btn-primary" style="align-self:flex-start;font-size:12px">Save</button>
           </form>
         </details>`;
   }
-  const actionCell = editable && opts?.canManage ? `<td>${actions}</td>` : "";
+  const actionCell = manage ? `<td>${actions}</td>` : "";
+  const secretControls = editable
+    ? renderRowSecrets(
+        opts?.agentId ?? "",
+        access.secrets,
+        opts?.secrets,
+        manage,
+      )
+    : "";
   return `<tr data-credential-route="${escapeHtml(r.name)}">
-              <td>${escapeHtml(r.name)}${sourceBadge(r)}</td>
-              <td>${escapeHtml(r.kind)}</td>
-              <td>${escapeHtml(r.upstream)}</td>
-              <td>${escapeHtml(r.credentialSource)}</td>
-              <td>${r.generated ? "generated" : "custom"}</td>
+              <td>${escapeHtml(r.name)}${sourceBadge(r)}
+              ${routeDetails(r)}</td>
+              <td>${renderAccess(access)}${secretControls}</td>
               <td data-credential="${r.available ? "available" : "missing"}">${r.available ? "available" : "missing"}</td>${actionCell}
             </tr>`;
 }
@@ -184,10 +267,7 @@ function tableHead(withActions: boolean): string {
   return `<thead>
             <tr>
               <th>Name</th>
-              <th>Kind</th>
-              <th>Upstream</th>
-              <th>Source</th>
-              <th>Origin</th>
+              <th>Access</th>
               <th>Credential</th>${withActions ? "\n              <th></th>" : ""}
             </tr>
           </thead>`;
@@ -199,17 +279,42 @@ const NO_CUSTOM_ROUTES =
 const ADD_HELP =
   "Use a stored secret, or name a platform-held credential (Slack bot token, Groq or ElevenLabs key) and no secret is needed. The secret is write-only and never shown again; leave it blank when editing to keep the stored one.";
 
-function renderAddForm(agentId: string): string {
-  const action = `/admin/agents/${escapeHtml(agentId)}/credential-routes`;
-  return `
-      <form method="POST" action="${action}" id="add-credential-route-form" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;align-items:flex-start">
-        ${routeFields()}
-        <select name="platformCredential" class="form-input" title="Credential source">
-          <option value="">stored secret (literal)</option>${CUSTOM_PLATFORM_SOURCE_NAMES.map((n) => `<option value="${escapeHtml(n)}">platform:${escapeHtml(n)}</option>`).join("")}
+const ADD_SECRET_HELP =
+  "One step: the secret and the route are saved together, and the agent gets the broker address and a placeholder in the variables named here. Do not set those variables yourself.";
+
+function platformSelect(noneLabel: string): string {
+  return `<select name="platformCredential" class="form-input" title="Credential source">
+          <option value="">${noneLabel}</option>${CUSTOM_PLATFORM_SOURCE_NAMES.map((n) => `<option value="${escapeHtml(n)}">platform:${escapeHtml(n)}</option>`).join("")}
+        </select>`;
+}
+
+/** Secret fields of the add form: a new value, or an existing secret. */
+function addSecretFields(secrets: AgentSecretsView): string {
+  return `<select name="secretMode" class="form-input" title="Credential">
+          <option value="new">new secret</option>
+          <option value="existing">existing secret</option>
+          <option value="platform">platform-held credential</option>
         </select>
+        <input name="secretName" type="text" class="form-input mono" placeholder="secret name (new secret)" />
+        ${literalValueField("value (new secret, write-only)")}
+        <select name="existingSecret" class="form-input" title="Existing secret">${existingSecretOptions(secrets)}</select>
+        ${platformSelect("platform credential (none)")}
+        ${envVarFields()}`;
+}
+
+function renderAddForm(opts: CredentialRoutesCardOptions): string {
+  const action = `/admin/agents/${escapeHtml(opts.agentId)}/credential-routes`;
+  const credential = opts.secrets
+    ? addSecretFields(opts.secrets)
+    : `${literalValueField("secret (write-only)")}
+        ${platformSelect("stored secret (literal)")}`;
+  return `
+      <form method="POST" action="${action}" id="add-credential-route-form"${opts.secrets ? " data-suggest-names" : ""} style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;align-items:flex-start">
+        ${routeFields()}
+        ${credential}
         <button type="submit" class="btn btn-primary">Add route</button>
       </form>
-      <p style="color:var(--vos-text-muted);font-size:12px;margin-top:8px">${escapeHtml(ADD_HELP)}</p>`;
+      <p style="color:var(--vos-text-muted);font-size:12px;margin-top:8px">${escapeHtml(opts.secrets ? ADD_SECRET_HELP : ADD_HELP)}</p>${opts.secrets ? SUGGEST_NAMES_JS : ""}`;
 }
 
 /**
@@ -225,7 +330,7 @@ export function renderCredentialRoutesCard(
   const custom = routes.filter((r) => !r.generated);
   const generated = routes.filter((r) => r.generated);
   const manage = opts?.canManage === true;
-  const cols = manage ? 7 : 6;
+  const cols = manage ? 4 : 3;
   const rows =
     custom.map((r) => renderRow(r, opts, true)).join("\n") ||
     `<tr><td colspan="${cols}" class="empty-state">${NO_CUSTOM_ROUTES}</td></tr>`;
@@ -256,7 +361,7 @@ export function renderCredentialRoutesCard(
             ${rows}
           </tbody>
         </table>
-      </div>${manage && opts ? renderAddForm(opts.agentId) : ""}${platformSection}
+      </div>${manage && opts ? renderAddForm(opts) : ""}${platformSection}
     </div>`;
 }
 
@@ -270,6 +375,15 @@ export interface CredentialRouteFormFields {
   credentialValue?: string;
   /** Platform-held credential name chosen in the add form; blank means a literal. */
   platformCredential?: string;
+  /** Where the add form's credential comes from; absent on older posts. */
+  secretMode?: "new" | "existing" | "platform";
+  /** The secret a `new` or `existing` mode names. */
+  secretName?: string;
+  /** Present only when the form carried the field; "" clears the variable. */
+  urlEnvVar?: string;
+  tokenEnvVar?: string;
+  /** An owner ticked the shared-secret approval. */
+  approveSecret?: boolean;
 }
 
 /** Reads the add/edit form. Validation is left to the service (422). */
@@ -284,6 +398,12 @@ export function readCredentialRouteForm(
       .filter((v) => v !== "");
   const value = text("credentialValue");
   const platform = text("platformCredential").trim();
+  const mode = text("secretMode");
+  const secretMode =
+    mode === "new" || mode === "existing" || mode === "platform" ? mode : null;
+  const secretName = text(
+    secretMode === "existing" ? "existingSecret" : "secretName",
+  ).trim();
   return {
     name: text("name").trim(),
     kind: text("kind").trim(),
@@ -294,5 +414,11 @@ export function readCredentialRouteForm(
     },
     ...(value === "" ? {} : { credentialValue: value }),
     ...(platform === "" ? {} : { platformCredential: platform }),
+    ...(secretMode ? { secretMode, secretName } : {}),
+    ...(form.has("urlEnvVar") ? { urlEnvVar: text("urlEnvVar").trim() } : {}),
+    ...(form.has("tokenEnvVar")
+      ? { tokenEnvVar: text("tokenEnvVar").trim() }
+      : {}),
+    ...(form.has("approveSecret") ? { approveSecret: true } : {}),
   };
 }

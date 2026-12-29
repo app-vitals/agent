@@ -10,8 +10,19 @@
  * Parse errors name a line number, never the line's content.
  */
 
+import {
+  type AgentSecretsView,
+  existingSecretOptions,
+  renderAccess,
+  renderRowSecrets,
+  SUGGEST_NAMES_JS,
+} from "./admin-ui-connections-pages.ts";
 import { escapeHtml } from "./admin-ui-styles.ts";
-import { MASKED_CREDENTIAL } from "./agent-mcp-server-contract.ts";
+import {
+  MASKED_CREDENTIAL,
+  type McpSecretHeaderRef,
+} from "./agent-mcp-server-contract.ts";
+import { mcpAccess, suggestRouteNames } from "./connection-rows.ts";
 import {
   SLACK_BUILTIN_TOOLS,
   type SlackBuiltinSettings,
@@ -29,6 +40,8 @@ export interface McpServerItem {
   enabled: boolean;
   /** Credential names mapped to the masked placeholder. */
   credentials: Record<string, string>;
+  /** http only: headers that send a secret (names, never values). */
+  secretHeaders?: Record<string, McpSecretHeaderRef>;
   /** Who authorized the connection; null for servers added before MCP-1.3. */
   authorizedBy?: string | null;
   /** Free text: the account the server connects as. */
@@ -79,6 +92,8 @@ export interface McpCardOptions {
   oauth?: McpCardOptionsOauth;
   /** The step shown after a probe. */
   probe?: McpProbeStep;
+  /** The agent's secrets; present when the secret store is wired. */
+  secrets?: AgentSecretsView;
 }
 
 const PROBE_AUTH_TYPES = ["none", "oauth", "header"] as const;
@@ -333,8 +348,45 @@ function isNotConnected(s: McpServerItem, oauthEnabled: boolean): boolean {
 
 function sourceBadge(s: McpServerItem): string {
   return s.source === "template"
-    ? `<span data-source="template" class="badge badge-template">Template</span>`
-    : `<span data-source="custom" class="badge badge-gray">Custom</span>`;
+    ? `<span data-row-source="template" data-source="template" class="badge badge-template">Template</span>`
+    : `<span data-row-source="agent" data-source="custom" class="badge badge-gray">Agent</span>`;
+}
+
+/** Who can read the server's credential, and its secrets' controls. */
+function accessCell(
+  agentId: string,
+  s: McpServerItem,
+  canManage: boolean,
+  opts: McpCardOptions | undefined,
+): string {
+  const view = opts?.secrets;
+  const access = mcpAccess({
+    ...s,
+    credentialNames: Object.keys(s.credentials),
+    oauthEnabled: !!opts?.oauth,
+    secrets: new Map(view?.effective.map((e) => [e.name, e])),
+    ...(view?.approvedMcpServerIds
+      ? { approved: view.approvedMcpServerIds.has(s.id) }
+      : {}),
+  });
+  return `${renderAccess(access)}${renderRowSecrets(agentId, access.secrets, view, canManage)}`;
+}
+
+/** Owners approve sending a shared secret by saving with this ticked. */
+function approveSecretField(
+  s: McpServerItem,
+  view: AgentSecretsView | undefined,
+): string {
+  if (!view?.mayUseAccountSecrets || view.approvedMcpServerIds?.has(s.id)) {
+    return "";
+  }
+  const names = Object.values(s.secretHeaders ?? {}).map((r) => r.secret);
+  const shared = view.effective.some(
+    (e) => e.source === "account" && names.includes(e.name),
+  );
+  return shared
+    ? `<label style="font-size:12px"><input type="checkbox" name="approveSecret" value="true" /> Approve sending the shared secret to this server</label>`
+    : "";
 }
 
 function oauthBadge(s: McpServerItem, oauthEnabled = false): string {
@@ -504,6 +556,7 @@ function renderRow(
       <td class="mono">${s.args.map((a) => escapeHtml(a)).join(" ")}</td>
       <td class="mono">${s.toolAllowlist.length === 0 ? (builtin ? `<span data-builtin-inert style="color:var(--vos-text-muted)">inert: no tools allowed</span>` : `<span data-inert style="color:var(--vos-text-muted)">inert: no tools exposed</span>`) : s.toolAllowlist.map((t) => escapeHtml(t)).join(", ")}</td>
       <td>${credentialsCell(s.credentials)}</td>
+      <td data-access>${accessCell(agentId, s, canManage, opts)}</td>
       <td>${identityCell(s, !!opts?.oauth)}</td>
       <td data-backend-status>${backendStatusCell(s)}</td>
       <td>${s.enabled ? badge("enabled", "green") : badge("disabled", "gray")}</td>
@@ -529,7 +582,8 @@ function renderRow(
             ${toolPicker(s)}
             <input name="identityLabel" type="text" class="form-input" placeholder="connected as (e.g. bot account name)" value="${escapeHtml(s.identityLabel ?? "")}" />
             <textarea name="credentials" class="form-input mono" rows="3" placeholder="NAME=value (blank keeps stored credentials)" autocomplete="off"></textarea>
-            <p style="font-size:12px;color:var(--vos-text-muted);margin:0">${escapeHtml(CREDENTIAL_HELP_EDIT)}</p>`
+            <p style="font-size:12px;color:var(--vos-text-muted);margin:0">${escapeHtml(CREDENTIAL_HELP_EDIT)}</p>
+            ${approveSecretField(s, opts?.secrets)}`
             }
             <button type="submit" class="btn btn-primary" style="align-self:flex-start;font-size:12px">Save</button>
           </form>
@@ -567,7 +621,8 @@ function renderAddBuiltinForm(agentId: string): string {
       <form method="POST" action="${action}" id="add-mcp-builtin-slack-form" style="display:flex;flex-direction:column;gap:8px;margin-top:12px;max-width:420px">
         <input type="hidden" name="transport" value="builtin" />
         <input type="hidden" name="builtin" value="slack" />
-        ${builtinSlackFields()}
+        ${SLACK_BUILTIN_TOOLS.map((t) => `<input type="hidden" name="toolAllowlist" value="${t}" />`).join("")}
+        <p style="font-size:12px;color:var(--vos-text-muted);margin:0">Added with every Slack tool allowed. Edit the entry to narrow tools or channels.</p>
         <button type="submit" class="btn btn-primary" style="align-self:flex-start">Add built-in Slack</button>
       </form>`,
   );
@@ -579,7 +634,23 @@ const HTTP_CREDENTIALS_HINT =
 const STDIO_CREDENTIALS_HINT =
   "Environment variables for the command, one NAME=value per line.";
 
-function renderAddForm(agentId: string): string {
+/** Token fields of the HTTP form: saved as a secret the server references. */
+function tokenSecretFields(secrets: AgentSecretsView): string {
+  return `<fieldset style="border:0;padding:0;margin:0;display:flex;gap:8px;flex-wrap:wrap">
+          <legend style="font-size:12px;font-weight:600">Token (stored as a secret)</legend>
+          <select name="secretMode" class="form-input" title="Token secret">
+            <option value="new">new secret</option>
+            <option value="existing">existing secret</option>
+          </select>
+          <input name="secretHeader" type="text" class="form-input mono" value="Authorization" placeholder="header name" />
+          <input name="secretScheme" type="text" class="form-input mono" value="Bearer" placeholder="scheme (optional)" />
+          <input name="secretName" type="text" class="form-input mono" placeholder="secret name" />
+          <input name="secretValue" type="password" class="form-input mono" placeholder="token (blank: no token secret)" autocomplete="new-password" />
+          <select name="existingSecret" class="form-input" title="Existing secret">${existingSecretOptions(secrets)}</select>
+        </fieldset>`;
+}
+
+function renderAddForm(agentId: string, secrets?: AgentSecretsView): string {
   const action = `/admin/agents/${escapeHtml(agentId)}/mcp-servers`;
   const form = (transport: "stdio" | "http") => {
     const http = transport === "http";
@@ -588,10 +659,11 @@ function renderAddForm(agentId: string): string {
     const placeholder = http ? HTTP_CREDENTIALS_EXAMPLE : "NAME=value";
     const cid = `add-mcp-${transport}-credentials`;
     return `
-      <form method="POST" action="${action}" id="add-mcp-${transport}-form" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;align-items:flex-start">
+      <form method="POST" action="${action}" id="add-mcp-${transport}-form"${http && secrets ? " data-suggest-names" : ""} style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;align-items:flex-start">
         <input type="hidden" name="transport" value="${transport}" />
         <input name="name" type="text" class="form-input mono" placeholder="name (e.g. docs)" required />
         ${transportFields(transport)}
+        ${http && secrets ? tokenSecretFields(secrets) : ""}
         <textarea name="toolAllowlist" class="form-input mono" rows="2" placeholder="tool allowlist, one per line (required for tools to be exposed)"></textarea>
         ${toolPicker()}
         <input name="identityLabel" type="text" class="form-input" placeholder="connected as (optional)" />
@@ -604,7 +676,7 @@ function renderAddForm(agentId: string): string {
       </form>`;
   };
   return `${renderAddPanel("add-mcp-http-section", "HTTP server with token", "Use this when the server takes an API key or Bearer header.", form("http"))}${renderAddPanel("add-mcp-stdio-section", "Command (stdio)", "Use this for a local command-line server that the agent runs itself.", form("stdio"))}
-      <p style="color:var(--vos-text-muted);font-size:12px;margin-top:8px">${escapeHtml(CREDENTIAL_HELP_ADD)}</p>`;
+      <p style="color:var(--vos-text-muted);font-size:12px;margin-top:8px">${escapeHtml(CREDENTIAL_HELP_ADD)}</p>${secrets ? SUGGEST_NAMES_JS : ""}`;
 }
 
 function renderProbeForm(agentId: string): string {
@@ -658,6 +730,7 @@ function renderProbeStep(
         <p style="font-size:12px;margin:0">This server needs a token sent as a header. The token is write-only.</p>
         <input name="headerName" type="text" class="form-input mono" value="Authorization" placeholder="header name" required />
         <input name="headerToken" type="password" class="form-input mono" placeholder="token" autocomplete="new-password" required />
+        ${opts.secrets ? `<input name="secretName" type="text" class="form-input mono" title="Name of the secret that stores the token" value="${escapeHtml(suggestRouteNames(step.name).secretName)}" required />` : ""}
         <input name="identityLabel" type="text" class="form-input" placeholder="connected as (optional)" />
         ${SAVE_BUTTON}Save server</button>
       </form>`,
@@ -685,7 +758,7 @@ export function renderMcpServersCard(
   );
   const rows =
     servers.map((s) => renderRow(agentId, s, canManage, opts)).join("\n") ||
-    `<tr><td colspan="10" class="empty-state">No MCP servers.</td></tr>`;
+    `<tr><td colspan="11" class="empty-state">No MCP servers.</td></tr>`;
   return `<div class="card" id="mcp-servers-card">
       <div class="card-title">MCP Servers</div>
       <div class="data-table-wrapper">
@@ -698,6 +771,7 @@ export function renderMcpServersCard(
               <th>Args</th>
               <th>Allowlist</th>
               <th>Credentials</th>
+              <th>Access</th>
               <th>Identity</th>
               <th>Status</th>
               <th>State</th>
@@ -711,7 +785,7 @@ export function renderMcpServersCard(
       </div>
       ${canManage && opts?.oauth ? renderProbeForm(agentId) : ""}
       ${canManage && opts?.oauth && opts.probe ? renderProbeStep(agentId, opts.probe, opts, servers) : ""}
-      ${canManage ? renderAddForm(agentId) : ""}
+      ${canManage ? renderAddForm(agentId, opts?.secrets) : ""}
       ${canManage ? TOOL_PICKER_JS : ""}
       ${canManage && !hasSlack ? renderAddBuiltinForm(agentId) : ""}
     </div>`;

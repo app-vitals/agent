@@ -281,6 +281,38 @@ export class AgentMcpServerService {
   }
 
   /**
+   * The ids of the servers whose secret headers carry an approval for their
+   * current destination: a shared account secret is sent only to these. Reads
+   * names only, never a value.
+   */
+  async secretServerAvailability(agentId: string): Promise<Set<string>> {
+    const rows = await this.prisma.agentMcpServer.findMany({
+      where: { agentId },
+    });
+    const refs = rows.filter((row) => row.secretHeaders);
+    if (refs.length === 0) return new Set();
+    const agent = await this.prisma.agent.findUnique({
+      where: { id: agentId },
+      select: { accountId: true },
+    });
+    if (!agent) return new Set();
+    return new Set(
+      refs
+        .filter(
+          (row) =>
+            row.secretApproval ===
+            serverFingerprint(agent.accountId, {
+              transport: row.transport,
+              url: row.url,
+              toolAllowlist: row.toolAllowlist,
+              secretHeaders: storedSecretHeaders(row.secretHeaders),
+            }),
+        )
+        .map((row) => row.id),
+    );
+  }
+
+  /**
    * Partial update. 404 when the server does not exist for this agent, 403
    * when `scope` may not send a shared secret where the result would.
    */

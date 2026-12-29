@@ -72,6 +72,13 @@ import {
 } from "./admin-ui-allowed-services-pages.ts";
 import { registerAdminAuditEventsRoutes } from "./admin-ui-audit-events.ts";
 import {
+  type AgentSecretsUiStore,
+  registerAgentSecretRoutes,
+  type SecretChoice,
+  withSecret,
+} from "./admin-ui-connections.ts";
+import type { AgentSecretsView } from "./admin-ui-connections-pages.ts";
+import {
   readCredentialRouteForm,
   toCredentialRouteItem,
 } from "./admin-ui-credential-routes.ts";
@@ -151,6 +158,10 @@ import {
   type TemplateSettingClassification,
 } from "./admin-ui-pages.ts";
 import { registerAdminPreferencesRoutes } from "./admin-ui-preferences.ts";
+import {
+  type AdminSecretsRouteDeps,
+  registerAdminSecretsRoutes,
+} from "./admin-ui-secrets.ts";
 import type { AgentSettingLink } from "./admin-ui-setting-link-render.ts";
 import {
   buildSettingsNav,
@@ -164,15 +175,12 @@ import {
   type AdminSlackConfigTokenRouteDeps,
   registerAdminSlackConfigTokenRoutes,
 } from "./admin-ui-slack-config-token.ts";
-import {
-  type AdminSecretsRouteDeps,
-  registerAdminSecretsRoutes,
-} from "./admin-ui-secrets.ts";
 import { registerAdminTemplatesRoutes } from "./admin-ui-templates.ts";
 import type {
   AgentCredentialRouteService,
   CredentialRouteKind,
 } from "./agent-credential-routes.ts";
+import { validateCredentialRouteInput } from "./agent-credential-routes.ts";
 import type { AgentCronJobService } from "./agent-cron-jobs.ts";
 import type { DeleteAgentFullyDeps } from "./agent-deletion.ts";
 import { deleteAgentFully } from "./agent-deletion.ts";
@@ -183,7 +191,11 @@ import {
   type AgentMarketplaceService,
   isUnpinnedMarketplaceRef,
 } from "./agent-marketplaces.ts";
-import { serializeAgentMcpServer } from "./agent-mcp-server-contract.ts";
+import {
+  type CreateAgentMcpServerInput,
+  serializeAgentMcpServer,
+  validateMcpServerInput,
+} from "./agent-mcp-server-contract.ts";
 import type { AgentMcpServerService } from "./agent-mcp-servers.ts";
 import {
   type AgentMemberService,
@@ -767,6 +779,11 @@ export interface AdminUIDeps {
    * accountServices to pick the account).
    */
   secretStore?: AdminSecretsRouteDeps["secretStore"];
+  /**
+   * Secrets on the agent page's Connections tab. Optional (additive); absent
+   * hides the secret controls and 404s their routes.
+   */
+  agentSecretStore?: AgentSecretsUiStore;
   /**
    * AENV-2.4: Settings > Allowed services. Optional; absent → no
    * /admin/settings/allowed-services routes and no nav entry (also needs
@@ -1371,6 +1388,11 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
           >
         >)
     | undefined;
+  const agentSecretStore = deps.agentSecretStore;
+  // Read as optional so the exported dep type stays unchanged.
+  const mcpSecretAvailability = agentMcpServerService as
+    | Partial<Pick<AgentMcpServerService, "secretServerAvailability">>
+    | undefined;
 
   // Push is enabled only when the service was constructed (VAPID fully set) AND
   // a public key is available for the browser. A single derived flag so the
@@ -1640,10 +1662,15 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     try {
       await run(agentId, service, form);
     } catch (err) {
+      if (err instanceof ForbiddenError) {
+        return new Response(err.message, { status: 403 });
+      }
       if (
         err instanceof UnprocessableEntityError ||
         err instanceof ConflictError ||
-        err instanceof NotFoundError
+        err instanceof NotFoundError ||
+        // No encryption key: a secret cannot be saved.
+        (err instanceof ApiError && err.statusCode === 503)
       ) {
         return c.redirect(routesBack(agentId, err.message), 302);
       }
@@ -2326,6 +2353,54 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       agentService.getDetail(agentId),
     ]);
     return scopeCanAdministerAgent(scope, agent?.accountId);
+  }
+
+  /**
+   * Whether the caller may use and attach the agent's account secrets:
+   * platform admins and the account owner. Members may not.
+   */
+  async function accountSecretAccess(
+    c: Context<AdminUIEnv>,
+    agentId: string,
+  ): Promise<{ accountId: string | null; allowed: boolean }> {
+    const accountId =
+      (await agentService.getDetail(agentId))?.accountId ?? null;
+    const allowed =
+      c.var.isAdmin === true ||
+      scopeCanConfigureAccount(
+        await callerScopeResolver(c.var.userEmail, false),
+        accountId ?? undefined,
+      );
+    return { accountId, allowed };
+  }
+
+  // What the Connections tab and the needs-setup list know about the agent's
+  // secrets: names and flags only.
+  async function agentSecretsView(
+    store: AgentSecretsUiStore,
+    agentId: string,
+    accountId: string | null,
+    mayUseAccountSecrets: boolean,
+  ): Promise<AgentSecretsView> {
+    const [effective, all, approved] = await Promise.all([
+      store.listEffectiveSecrets(agentId),
+      mayUseAccountSecrets && accountId
+        ? store.listAccountSecrets(accountId)
+        : Promise.resolve([]),
+      mcpSecretAvailability?.secretServerAvailability?.(agentId),
+    ]);
+    const attached = new Set(
+      effective.filter((s) => s.via === "agent").map((s) => s.secretId),
+    );
+    return {
+      effective,
+      mayUseAccountSecrets,
+      accountId,
+      accountSecrets: all
+        .filter((s) => !attached.has(s.id))
+        .map((s) => ({ id: s.id, name: s.name })),
+      ...(approved ? { approvedMcpServerIds: approved } : {}),
+    };
   }
 
   // Each template `setting` classified for an agent (apply, leave, adopt,
@@ -4021,6 +4096,16 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
           anthropicFederationEnabled: deps.anthropicFederationEnabled,
           githubApp,
           settingLinks,
+          ...(agentSecretStore
+            ? {
+                agentSecrets: await agentSecretsView(
+                  agentSecretStore,
+                  agentId,
+                  agent.accountId ?? null,
+                  canConfigureAccount,
+                ),
+              }
+            : {}),
           ...(githubApps ? { githubApps } : {}),
           ...(githubInstallations ? { githubInstallations } : {}),
           section,
@@ -5352,16 +5437,55 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     try {
       await run(agentId, agentMcpServerService, form);
     } catch (err) {
+      if (err instanceof ForbiddenError) {
+        return new Response(err.message, { status: 403 });
+      }
       if (
         err instanceof UnprocessableEntityError ||
         err instanceof ConflictError ||
-        err instanceof NotFoundError
+        err instanceof NotFoundError ||
+        (err instanceof ApiError && err.statusCode === 503)
       ) {
         return c.redirect(mcpBack(agentId, { error: err.message }), 302);
       }
       throw err;
     }
     return c.redirect(mcpBack(agentId), 302);
+  }
+
+  const secretScope = async (c: Context<AdminUIEnv>, agentId: string) => ({
+    mayUseAccountSecrets: (await accountSecretAccess(c, agentId)).allowed,
+  });
+
+  // The token fields of the HTTP form (or a pasted probe token): the secret to
+  // reference and the header that sends it. Null when there is none.
+  function mcpTokenSecret(
+    form: FormData,
+  ): { choice: SecretChoice; header: string; scheme: string } | null {
+    const text = (k: string) => form.get(k)?.toString() ?? "";
+    const probed = text("headerToken").trim();
+    if (probed !== "") {
+      const header = text("headerName").trim();
+      const name = text("secretName").trim();
+      if (!header || !name) return null;
+      const bare =
+        header.toLowerCase() === "authorization" && !/\s/.test(probed);
+      return {
+        choice: { mode: "new", name, value: probed },
+        header,
+        scheme: bare ? "Bearer" : "",
+      };
+    }
+    const mode = text("secretMode");
+    if (mode !== "new" && mode !== "existing") return null;
+    const value = text("secretValue");
+    const name = text(mode === "new" ? "secretName" : "existingSecret").trim();
+    if (mode === "new" ? value === "" : name === "") return null;
+    return {
+      choice: { mode, name, value },
+      header: text("secretHeader").trim() || "Authorization",
+      scheme: text("secretScheme").trim(),
+    };
   }
 
   app.post("/admin/agents/:id/mcp-servers", requireAuth, (c) =>
@@ -5399,9 +5523,15 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         );
       }
       const fields = readMcpServerForm(form, transport);
+      // With the secret store, a token is saved as a secret the server
+      // references; otherwise it is stored on the server row.
+      const token =
+        transport === "http" && agentSecretStore ? mcpTokenSecret(form) : null;
       // A pasted header token (probe "header" branch) is one credential;
       // otherwise the free-form NAME=value lines.
-      const headerToken = form.get("headerToken")?.toString() ?? "";
+      const headerToken = token
+        ? ""
+        : (form.get("headerToken")?.toString() ?? "");
       const creds =
         headerToken !== ""
           ? buildHeaderCredentials(
@@ -5410,20 +5540,43 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
             )
           : parseCredentialLines(form.get("credentials")?.toString() ?? "");
       if (!creds.ok) throw new UnprocessableEntityError(creds.error);
-      const created = await service.create(
-        agentId,
-        {
-          name: fields.name ?? "",
-          transport,
-          command: fields.command ?? null,
-          args: fields.args ?? [],
-          url: fields.url ?? null,
-          toolAllowlist: fields.toolAllowlist,
-          credentials: creds.credentials,
-          identityLabel: fields.identityLabel,
-        },
-        c.var.userEmail,
-      );
+      const input: CreateAgentMcpServerInput = {
+        name: fields.name ?? "",
+        transport,
+        command: fields.command ?? null,
+        args: fields.args ?? [],
+        url: fields.url ?? null,
+        toolAllowlist: fields.toolAllowlist,
+        credentials: creds.credentials,
+        identityLabel: fields.identityLabel,
+        ...(token
+          ? {
+              secretHeaders: {
+                [token.header]: {
+                  secret: token.choice.name,
+                  ...(token.scheme ? { scheme: token.scheme } : {}),
+                },
+              },
+            }
+          : {}),
+      };
+      const scope = await secretScope(c, agentId);
+      const create = () =>
+        service.create(agentId, input, c.var.userEmail, scope);
+      let created: Awaited<ReturnType<typeof create>>;
+      if (token && agentSecretStore) {
+        // Refused input must not leave a secret behind.
+        validateMcpServerInput(input);
+        created = await withSecret({
+          store: agentSecretStore,
+          agentId,
+          choice: token.choice,
+          ...scope,
+          run: create,
+        });
+      } else {
+        created = await create();
+      }
       // Field names only: never a URL, command argument, credential or header.
       stageConfigAudit(
         c,
@@ -5442,6 +5595,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
             ...(Object.keys(creds.credentials).length > 0
               ? ["credentials"]
               : []),
+            ...(token ? ["secretHeaders"] : []),
           ],
         },
         { targetId: created?.id },
@@ -5489,8 +5643,13 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         {
           ...fields,
           ...(credentials ? { credentials } : {}),
+          // Setting the references again is an owner's approval of them.
+          ...(form.has("approveSecret") && existing.secretHeaders
+            ? { secretHeaders: existing.secretHeaders }
+            : {}),
         },
         c.var.userEmail,
+        await secretScope(c, agentId),
       );
       stageConfigAudit(c, {
         label: existing.name,
@@ -5528,23 +5687,88 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
   app.post("/admin/agents/:id/credential-routes", requireAuth, (c) =>
     credentialRouteRoute(c, async (agentId, service, form) => {
       const f = readCredentialRouteForm(form);
-      const created = await service.create?.(agentId, {
+      const scope = await secretScope(c, agentId);
+      const kind = f.kind as CredentialRouteKind;
+      // Only an http route names variables.
+      const envVars =
+        kind === "http"
+          ? {
+              ...(f.urlEnvVar ? { urlEnvVar: f.urlEnvVar } : {}),
+              ...(f.tokenEnvVar ? { tokenEnvVar: f.tokenEnvVar } : {}),
+            }
+          : {};
+      const base = {
         name: f.name,
-        kind: f.kind as CredentialRouteKind,
+        kind,
         upstream: f.upstream,
-        credentialSource:
-          f.platformCredential !== undefined
-            ? `platform:${f.platformCredential}`
-            : "literal",
-        ...(f.credentialValue !== undefined &&
-        f.platformCredential === undefined
-          ? { credentialValue: f.credentialValue }
-          : {}),
         policy: f.policy,
-      });
+        ...envVars,
+      };
+      // "platform" (and older posts with no mode) names a platform credential
+      // or stores a literal on the route.
+      const secretName =
+        agentSecretStore &&
+        (f.secretMode === "new" || f.secretMode === "existing")
+          ? (f.secretName ?? "")
+          : null;
+      if (
+        agentSecretStore &&
+        f.secretMode === "platform" &&
+        f.platformCredential === undefined
+      ) {
+        throw new UnprocessableEntityError("choose a platform credential");
+      }
+      const create = () =>
+        service.create?.(
+          agentId,
+          {
+            ...base,
+            ...(secretName !== null
+              ? { credentialSource: `secret:${secretName}` }
+              : f.platformCredential !== undefined
+                ? { credentialSource: `platform:${f.platformCredential}` }
+                : {
+                    credentialSource: "literal",
+                    ...(f.credentialValue !== undefined
+                      ? { credentialValue: f.credentialValue }
+                      : {}),
+                  }),
+          },
+          scope,
+        ) ?? Promise.resolve(undefined);
+      let created: Awaited<ReturnType<typeof create>>;
+      if (secretName !== null && agentSecretStore) {
+        // Refused input must not leave a secret behind.
+        validateCredentialRouteInput({
+          ...base,
+          credentialSource: `secret:${secretName}`,
+        });
+        if (kind === "http" && !base.urlEnvVar) {
+          throw new UnprocessableEntityError(
+            "urlEnvVar is required: the agent reaches the service through it",
+          );
+        }
+        created = await withSecret({
+          store: agentSecretStore,
+          agentId,
+          choice: {
+            mode: f.secretMode as "new" | "existing",
+            name: secretName,
+            value: f.credentialValue ?? "",
+          },
+          ...scope,
+          run: create,
+        });
+      } else {
+        created = await create();
+      }
       stageConfigAudit(
         c,
-        { label: f.name, keys: presentKeys(f) },
+        {
+          label: f.name,
+          keys: presentKeys(f),
+          ...(secretName ? { ids: [secretName] } : {}),
+        },
         { targetId: created?.id },
       );
     }),
@@ -5570,17 +5794,37 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         const policy = existing.policy.rules
           ? { ...f.policy, rules: existing.policy.rules }
           : f.policy;
-        await service.update?.(agentId, routeId, {
-          name: f.name,
-          kind: f.kind as CredentialRouteKind,
-          upstream: f.upstream,
-          policy,
-          // Only a literal route takes a value; blank was dropped by the reader.
-          ...(f.credentialValue !== undefined &&
-          existing.credentialSource === "literal"
-            ? { credentialValue: f.credentialValue }
-            : {}),
-        });
+        await service.update?.(
+          agentId,
+          routeId,
+          {
+            name: f.name,
+            kind: f.kind as CredentialRouteKind,
+            upstream: f.upstream,
+            policy,
+            // Only a literal route takes a value; blank was dropped by the reader.
+            ...(f.credentialValue !== undefined &&
+            existing.credentialSource === "literal"
+              ? { credentialValue: f.credentialValue }
+              : {}),
+            // Absent from the form keeps them; a non-http route has none.
+            ...(f.kind !== "http"
+              ? { urlEnvVar: null, tokenEnvVar: null }
+              : {
+                  ...(f.urlEnvVar !== undefined
+                    ? { urlEnvVar: f.urlEnvVar }
+                    : {}),
+                  ...(f.tokenEnvVar !== undefined
+                    ? { tokenEnvVar: f.tokenEnvVar }
+                    : {}),
+                }),
+            // Setting the source again is an owner's approval of it.
+            ...(f.approveSecret
+              ? { credentialSource: existing.credentialSource }
+              : {}),
+          },
+          await secretScope(c, agentId),
+        );
         stageConfigAudit(c, { label: existing.name, keys: presentKeys(f) });
       }),
   );
@@ -6774,6 +7018,14 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
   }
 
   // ─── Account secrets ─────────────────────────────────────────────────────
+
+  registerAgentSecretRoutes(app, {
+    requireAuth,
+    store: agentSecretStore,
+    canManageAgent: (c, agentId) =>
+      assertCanManageAgent(agentId, c.var.userEmail, c.var.isAdmin),
+    accountSecretAccess,
+  });
 
   if (deps.secretStore && accountServices) {
     registerAdminSecretsRoutes(app, {
