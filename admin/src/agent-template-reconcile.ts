@@ -136,6 +136,7 @@ import {
   resolveSpecialtyDefaultSet,
   type SpecialtyDefaultSet,
   specialtyDefaultLayer,
+  TEMPLATE_ITEM_ORDER,
   type TemplateLayerInput,
   templateLayerForScope,
 } from "./agent-template-merge.ts";
@@ -1493,7 +1494,7 @@ export class AgentTemplateReconcileService {
     const templates = accountId
       ? await tx.agentTemplate.findMany({
           where: { accountId, OR: [{ specialty: null }, { specialty }] },
-          include: { items: true },
+          include: { items: { orderBy: TEMPLATE_ITEM_ORDER } },
         })
       : [];
     const layers: TemplateLayerInput[] = [base];

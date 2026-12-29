@@ -33,6 +33,16 @@ export const TEMPLATE_LAYERS = [
 ] as const;
 export type TemplateLayer = (typeof TEMPLATE_LAYERS)[number];
 
+/**
+ * The order a template's items are read in: as they were submitted. Items saved
+ * together share a createdAt, and their ids count up within the save. Repo
+ * order reaches the agent, and Postgres returns rows in any order without this.
+ */
+export const TEMPLATE_ITEM_ORDER: ({ createdAt: "asc" } | { id: "asc" })[] = [
+  { createdAt: "asc" },
+  { id: "asc" },
+];
+
 export interface TemplateLayerItem {
   kind: AgentTemplateItemKind;
   key: string;
