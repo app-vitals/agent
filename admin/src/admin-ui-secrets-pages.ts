@@ -142,7 +142,7 @@ export function renderSecretsPage(o: SecretsPageOptions): string {
   return layout(
     o,
     `<div class="card"><div class="card-title">Secrets</div>
-      <p class="help-text">Values are stored encrypted and never shown again. A new secret reaches no agent until a template or an agent uses it.</p>
+      <p class="help-text">Values are stored encrypted and never shown again. A new secret reaches no agent until a template or an agent uses it. These fields take single-line values: line breaks are removed.</p>
       ${table}</div>
     <div class="card"><div class="card-title">Add a secret</div>
       <form method="POST" action="${BASE}">
