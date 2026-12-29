@@ -31,13 +31,14 @@ import {
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { errorMessage } from "@app-vitals/agent-lib/error-message";
 import { writeCodexConfig } from "./codex-config.ts";
 import {
   buildHardenedChildEnv,
   HardenedChildSupervisor,
 } from "./hardened-child-supervisor.ts";
-import { stripNonProxyMcpEntries } from "./mcp-proxy-namespace.ts";
 import { filterProxyLogLine } from "./mcp-proxy-log-forward.ts";
+import { stripNonProxyMcpEntries } from "./mcp-proxy-namespace.ts";
 import { encodeHandoff } from "./mcp-proxy-protocol.ts";
 
 /** The single MCP entry name Claude sees; tools are `mcp__proxy__{backend}__{tool}`. */
@@ -270,9 +271,7 @@ export class McpProxySupervisor {
         this.log(`[mcp-proxy] registered in Codex config: ${url}`);
       }
     } catch (err) {
-      this.log(
-        `[mcp-proxy] Codex config not updated: ${err instanceof Error ? err.message : String(err)}`,
-      );
+      this.log(`[mcp-proxy] Codex config not updated: ${errorMessage(err)}`);
     }
   }
 }

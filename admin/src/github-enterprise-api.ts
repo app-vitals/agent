@@ -17,6 +17,7 @@
  */
 
 import { createPrivateKey } from "node:crypto";
+import { errorMessage } from "@app-vitals/agent-lib/error-message";
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import type { IsAdminSession } from "./admin-session.ts";
@@ -1320,7 +1321,7 @@ export function createGithubEnterpriseApp(
         );
       }
     } catch (err) {
-      cleanupError = err instanceof Error ? err.message : String(err);
+      cleanupError = errorMessage(err);
     }
     const auditId = await writeAudit(cleanupError);
     if (cleanupError !== undefined) {

@@ -6,6 +6,7 @@
  * removal itself always succeeds. Re-adding a repo never unblocks anything.
  */
 
+import { errorMessage } from "@app-vitals/agent-lib/error-message";
 import type { OpenWorkItem, OpenWorkPort } from "./reconcile-open-work.ts";
 
 export function repoRemovedFromAgentBlockReason(repo: string): string {
@@ -32,7 +33,7 @@ export async function previewRepoRemovalWork(
   try {
     return { openWork: await port.listOpenWork(agentId, repos), warnings: [] };
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
+    const msg = errorMessage(err);
     return {
       openWork: [],
       warnings: [`open work could not be listed: ${msg}`],
@@ -56,7 +57,7 @@ export async function blockRepoRemovalWork(
     try {
       await port.blockOpenWork(agentId, [repo], reason(repo));
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = errorMessage(err);
       warnings.push(`open work for ${repo} was not blocked: ${msg}`);
     }
   }

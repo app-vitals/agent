@@ -33,6 +33,7 @@
 
 import { randomUUID } from "node:crypto";
 import { hostname } from "node:os";
+import { errorMessage } from "@app-vitals/agent-lib/error-message";
 import { type Clock, SystemClock } from "./clock.ts";
 import {
   type AccessBackfillStore,
@@ -349,7 +350,7 @@ export class GithubRepoRefresher {
       return await this.run(started);
     } catch (err) {
       // Defensive: run() catches per target; this covers the planning reads.
-      const error = messageOf(err);
+      const error = errorMessage(err);
       console.error("[github-repo-refresher] tick failed:", error);
       return { error, targets: [] };
     } finally {
@@ -369,7 +370,7 @@ export class GithubRepoRefresher {
     try {
       targets = await this.discover(started);
     } catch (err) {
-      result.error = messageOf(err);
+      result.error = errorMessage(err);
       console.error("[github-repo-refresher] discovery failed:", result.error);
       targets = this.cachedTargets;
     }
@@ -390,7 +391,10 @@ export class GithubRepoRefresher {
           planned.push(p);
         }
       } catch (err) {
-        this.record(result, target, { state: "error", error: messageOf(err) });
+        this.record(result, target, {
+          state: "error",
+          error: errorMessage(err),
+        });
       }
     }
 
@@ -574,7 +578,7 @@ export class GithubRepoRefresher {
       return {
         state: "error",
         steps,
-        error: messageOf(err),
+        error: errorMessage(err),
         ...(outcome === undefined ? {} : { outcome }),
       };
     } finally {
@@ -586,7 +590,7 @@ export class GithubRepoRefresher {
         } catch (err) {
           console.error(
             "[github-repo-refresher] lastTickAt write failed:",
-            messageOf(err),
+            errorMessage(err),
           );
         }
         try {
@@ -595,7 +599,7 @@ export class GithubRepoRefresher {
           // The lease expires on its own.
           console.error(
             "[github-repo-refresher] lease release failed:",
-            messageOf(err),
+            errorMessage(err),
           );
         }
       }
@@ -682,8 +686,4 @@ function mergeUsers(users: BackfillUser[]): Map<string, string[]> {
     out.set(name, set);
   }
   return new Map([...out].map(([k, v]) => [k, [...v]]));
-}
-
-function messageOf(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
 }

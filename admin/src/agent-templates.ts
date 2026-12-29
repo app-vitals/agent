@@ -24,6 +24,7 @@
  * Credential route literals (CFGUX-10.5) follow the same rules.
  */
 
+import { errorMessage } from "@app-vitals/agent-lib/error-message";
 import { z } from "zod";
 import type { PrismaClient } from "../prisma/client/client.ts";
 import type { AccountImageService } from "./account-images.ts";
@@ -361,9 +362,7 @@ export function normalizeTemplateItem(
         (parsed.data as { subagentType: string }).subagentType,
       );
     } catch (err) {
-      throw new UnprocessableEntityError(
-        err instanceof Error ? err.message : String(err),
-      );
+      throw new UnprocessableEntityError(errorMessage(err));
     }
   }
   return { kind: item.kind, key, payload: parsed.data };
@@ -554,10 +553,7 @@ export class AgentTemplateService {
     try {
       await this.fanOut.reconcileScope(scope);
     } catch (err) {
-      console.error(
-        "template fan-out failed:",
-        err instanceof Error ? err.message : String(err),
-      );
+      console.error("template fan-out failed:", errorMessage(err));
     }
   }
 

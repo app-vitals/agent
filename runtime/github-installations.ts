@@ -8,6 +8,7 @@
  * (injected fetchFn) so it's testable without a live GitHub App.
  */
 
+import { errorMessage } from "@app-vitals/agent-lib/error-message";
 import { type Clock, SystemClock } from "./clock.ts";
 import { type FetchFn, GitHubTokenManager } from "./github-app-auth.ts";
 import {
@@ -110,7 +111,7 @@ export async function discoverInstallations(
   } catch (err) {
     return {
       ok: false,
-      error: err instanceof Error ? err.message : String(err),
+      error: errorMessage(err),
     };
   }
 }

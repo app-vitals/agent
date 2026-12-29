@@ -9,6 +9,8 @@
  * needs both.
  */
 
+import { errorMessage } from "@app-vitals/agent-lib/error-message";
+
 interface ResolvedUser {
   name: string;
   email?: string;
@@ -61,7 +63,7 @@ async function resolveUser(
   } catch (err) {
     console.warn(
       `[users] failed to resolve user ${userId}:`,
-      err instanceof Error ? err.message : String(err),
+      errorMessage(err),
     );
     return { name: userId, email: undefined };
   }

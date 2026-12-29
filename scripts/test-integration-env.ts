@@ -8,7 +8,9 @@
  * CI integration job sets, then drops both databases on success, failure,
  * SIGINT and SIGTERM. Never prints a connection string.
  */
+
 import { SQL } from "bun";
+import { errorMessage } from "../lib/error-message.ts";
 import {
   buildRunPlan,
   databaseNameOf,
@@ -62,9 +64,7 @@ async function dropCreated(): Promise<void> {
           `DROP DATABASE IF EXISTS ${quoteIdent(name)} WITH (FORCE)`,
         );
       } catch (err) {
-        log(
-          `failed to drop ${name}: ${err instanceof Error ? err.message : String(err)}`,
-        );
+        log(`failed to drop ${name}: ${errorMessage(err)}`);
       }
     }
   } finally {
@@ -142,9 +142,7 @@ try {
     code = await run(testCmd, plan.test.cwd, plan.env);
   }
 } catch (err) {
-  log(
-    `test:integration:env failed: ${err instanceof Error ? err.message : String(err)}`,
-  );
+  log(`test:integration:env failed: ${errorMessage(err)}`);
   code = 1;
 } finally {
   await cleanup();

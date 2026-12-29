@@ -9,6 +9,8 @@
  * value of a secret-looking env var. Captured output is bounded in size.
  */
 
+import { errorMessage } from "../lib/error-message.ts";
+
 /** Env var that overrides the per-child timeout, in milliseconds. */
 export const CHILD_TIMEOUT_ENV: string = "BREAKING_CHANGE_CHILD_TIMEOUT_MS";
 
@@ -171,11 +173,7 @@ export class Diagnostics {
 
   /** Records a caught error against the phase that was running. */
   failWith(err: unknown, fallbackPhase = "classify") {
-    this.fail(
-      this.current ?? fallbackPhase,
-      undefined,
-      err instanceof Error ? err.message : String(err),
-    );
+    this.fail(this.current ?? fallbackPhase, undefined, errorMessage(err));
   }
 
   /** Removes URLs and secret-looking env values from text, and bounds it. */

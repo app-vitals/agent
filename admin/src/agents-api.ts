@@ -23,6 +23,7 @@
  */
 
 import { CREDENTIAL_ROUTES_NOT_CONFIGURED_MESSAGE } from "@app-vitals/agent-lib/credential-source";
+import { errorMessage } from "@app-vitals/agent-lib/error-message";
 import {
   isPoolTimeoutError,
   type PoolLike,
@@ -3530,7 +3531,7 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
       try {
         await agentCronJobService.reconcileSystemCrons(agentId);
       } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
+        const message = errorMessage(err);
         warnings.push(
           `specialty updated, but reconciling system crons failed: ${message}`,
         );

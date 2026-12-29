@@ -13,7 +13,9 @@
  * supervisor.unit.test.ts): any provider wording reaches it through the
  * adapter or the options below.
  */
+
 import { buildChildEnv } from "@app-vitals/agent-lib/child-env";
+import { errorMessage } from "@app-vitals/agent-lib/error-message";
 import {
   calculateCost,
   normalizeModelToRateKey,
@@ -468,9 +470,7 @@ export function createRunSupervisor(
       // cgroup, latch the mode off for later invocations, and spawn plainly.
       if (!cgroupPath) throw err;
       removeRunCgroup(cgroupPath);
-      markCgroupUnavailable(
-        `spawn with cgroup failed: ${err instanceof Error ? err.message : String(err)}`,
-      );
+      markCgroupUnavailable(`spawn with cgroup failed: ${errorMessage(err)}`);
       cgroupPath = undefined;
       proc = spawnCli(undefined);
     }

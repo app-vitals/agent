@@ -9,6 +9,7 @@
 import { findRepoNameCollisions } from "@app-vitals/agent-lib/clone-plan";
 import { DEFAULT_AGENT_ENV } from "@app-vitals/agent-lib/default-agent-env";
 import { resolveDefaultPlugins } from "@app-vitals/agent-lib/default-plugins";
+import { errorMessage } from "@app-vitals/agent-lib/error-message";
 import {
   githubLoginListError,
   isGithubLogin,
@@ -2110,7 +2111,7 @@ export async function createAgent(
     } catch (err) {
       console.error(
         `[agents] createAgent: failed to mint tools token for agent ${agent.id} (non-fatal):`,
-        err instanceof Error ? err.message : String(err),
+        errorMessage(err),
       );
     }
   }

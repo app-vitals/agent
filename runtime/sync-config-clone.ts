@@ -45,6 +45,7 @@ import {
   computeMissingClones,
   findRepoNameCollisions,
 } from "@app-vitals/agent-lib/clone-plan";
+import { errorMessage } from "@app-vitals/agent-lib/error-message";
 import { ownerOfRepo } from "./gh-helpers.ts";
 
 export interface SyncConfigCloneDeps {
@@ -143,9 +144,7 @@ export async function syncClonedRepos(
       await deps.cloneRepo(repo, dest);
     } catch (err) {
       console.error(
-        `[config-sync] clone failed for ${repo}: ${
-          err instanceof Error ? err.message : String(err)
-        }`,
+        `[config-sync] clone failed for ${repo}: ${errorMessage(err)}`,
       );
       // Clear whatever the failed clone left on disk: a half-written
       // directory still satisfies the planner's existence check and would
@@ -154,9 +153,9 @@ export async function syncClonedRepos(
         deps.removePartialClone(dest);
       } catch (rmErr) {
         console.error(
-          `[config-sync] failed to clean up partial clone at ${dest}: ${
-            rmErr instanceof Error ? rmErr.message : String(rmErr)
-          }`,
+          `[config-sync] failed to clean up partial clone at ${dest}: ${errorMessage(
+            rmErr,
+          )}`,
         );
       }
     } finally {

@@ -40,6 +40,7 @@
     "./default-agent-env": "./default-agent-env.ts",
     "./default-plugins": "./default-plugins.ts",
     "./default-specialty": "./default-specialty.ts",
+    "./error-message": "./error-message.ts",
     "./specialist-type": "./specialist-type.ts",
     "./sentry": "./sentry.ts",
     "./services-validator": "./services-validator.ts",

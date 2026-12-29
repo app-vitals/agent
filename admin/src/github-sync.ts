@@ -35,6 +35,7 @@
  * a warning).
  */
 
+import { errorMessage } from "@app-vitals/agent-lib/error-message";
 import type { GithubAccessPreviewFn } from "./github-access-preview.ts";
 import {
   GITHUB_CAPABILITY_IDS,
@@ -564,7 +565,7 @@ export class GithubSyncService {
       }
       configDone = true;
     } catch (err) {
-      error = err instanceof Error ? err.message : String(err);
+      error = errorMessage(err);
     }
     // Record what actually changed; on failure, only what landed.
     const auditId = await this.deps.audit.write({
@@ -611,7 +612,7 @@ export class GithubSyncService {
         await refresh(agent, org);
       } catch (err) {
         console.error(
-          `[github-sync] snapshot refresh for ${org} failed: ${err instanceof Error ? err.message : String(err)}`,
+          `[github-sync] snapshot refresh for ${org} failed: ${errorMessage(err)}`,
         );
       }
     }

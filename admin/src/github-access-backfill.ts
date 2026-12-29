@@ -20,6 +20,7 @@
  * the run, and later runs before that time make no calls.
  */
 
+import { errorMessage } from "@app-vitals/agent-lib/error-message";
 import type { Clock } from "./clock.ts";
 import { GithubEnterpriseError } from "./github-enterprise-client.ts";
 import {
@@ -310,10 +311,7 @@ export async function backfillAccess(
     const n = (prev?.status === "error" ? prev.attempts : 0) + 1;
     const now = clock.now();
     const terminal = n >= maxAttempts;
-    const lastError = (err instanceof Error ? err.message : String(err)).slice(
-      0,
-      MAX_ERROR_LENGTH,
-    );
+    const lastError = errorMessage(err).slice(0, MAX_ERROR_LENGTH);
     await store.upsertAccess({
       accountId: opts.accountId,
       org: opts.org,

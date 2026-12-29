@@ -29,6 +29,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { errorMessage } from "@app-vitals/agent-lib/error-message";
 import { UnauthorizedError } from "@modelcontextprotocol/sdk/client/auth.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
@@ -260,7 +261,7 @@ export function redactBackendClient(
 function redactedError(err: unknown, credentials: readonly string[]): Error {
   // Fixed message, no details: safe to keep so the proxy can recover from it.
   if (err instanceof BackendUnauthorizedError) return err;
-  const message = err instanceof Error ? err.message : String(err);
+  const message = errorMessage(err);
   return new Error(redactValue(message, credentials));
 }
 

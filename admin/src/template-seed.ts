@@ -32,6 +32,7 @@
  * the next boot. Never throws (like startup-policy-reconcile.ts).
  */
 
+import { errorMessage } from "@app-vitals/agent-lib/error-message";
 import type { AgentTemplateItemKind } from "./agent-template-items.ts";
 import {
   type AgentTemplateService,
@@ -85,9 +86,7 @@ function validated(label: string, item: TemplateItemInput): TemplateItemInput {
     const { kind, key, payload } = normalizeTemplateItem(item);
     return { kind, key, payload };
   } catch (err) {
-    throw new SeedError(
-      `${label}: ${err instanceof Error ? err.message : String(err)}`,
-    );
+    throw new SeedError(`${label}: ${errorMessage(err)}`);
   }
 }
 
@@ -151,7 +150,7 @@ export function parseTemplateSeed(raw: string | undefined): TemplateSeedParse {
   } catch (err) {
     return {
       status: "invalid",
-      error: `not valid JSON (${err instanceof Error ? err.message : String(err)})`,
+      error: `not valid JSON (${errorMessage(err)})`,
     };
   }
   try {
@@ -230,7 +229,7 @@ export async function runTemplateSeed({
     );
     return { status: "applied", result };
   } catch (err) {
-    const error = err instanceof Error ? err.message : String(err);
+    const error = errorMessage(err);
     logger.error(`[template-seed] apply failed, nothing applied: ${error}`);
     return { status: "failed", error };
   }

@@ -26,6 +26,7 @@ import {
   unlink,
 } from "node:fs/promises";
 import { join, relative, resolve, sep } from "node:path";
+import { errorMessage } from "@app-vitals/agent-lib/error-message";
 import { type SessionActivity, sessionActivity } from "./session-activity.ts";
 
 export const DEFAULT_PACKAGE_CACHE_MAX_GB: number = 10;
@@ -238,7 +239,7 @@ export async function runToolCacheCap(
     } catch (err) {
       result.failed.push(cache.path);
       log(
-        `[tool-cache-cap] failed to clear ${cache.path}: ${err instanceof Error ? err.message : String(err)}`,
+        `[tool-cache-cap] failed to clear ${cache.path}: ${errorMessage(err)}`,
       );
       release();
       continue;
@@ -250,7 +251,7 @@ export async function runToolCacheCap(
         await removeTree(trashed);
       } catch (err) {
         log(
-          `[tool-cache-cap] failed to delete ${trashed}: ${err instanceof Error ? err.message : String(err)}`,
+          `[tool-cache-cap] failed to delete ${trashed}: ${errorMessage(err)}`,
         );
       }
     }
@@ -275,9 +276,7 @@ async function sweepTrash(
     try {
       await removeTree(join(trash, name));
     } catch (err) {
-      log(
-        `[tool-cache-cap] failed to sweep ${name}: ${err instanceof Error ? err.message : String(err)}`,
-      );
+      log(`[tool-cache-cap] failed to sweep ${name}: ${errorMessage(err)}`);
     }
   }
 }

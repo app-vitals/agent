@@ -13,6 +13,7 @@
  * stdout carries protocol events only; logs and audit lines go to stderr.
  */
 
+import { errorMessage } from "@app-vitals/agent-lib/error-message";
 import { serveCredentialBroker } from "./credential-broker.ts";
 import { AppTokenStore } from "./credential-broker-app-tokens.ts";
 import {
@@ -109,9 +110,7 @@ export async function startBroker(
       });
       log(`[credential-broker] gh socket listening at ${ghSocket.path}`);
     } catch (err) {
-      log(
-        `[credential-broker] gh socket not started: ${err instanceof Error ? err.message : String(err)}`,
-      );
+      log(`[credential-broker] gh socket not started: ${errorMessage(err)}`);
     }
   }
   return {

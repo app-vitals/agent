@@ -31,6 +31,7 @@ import {
   setRuntimeGhPat,
 } from "@app-vitals/agent-lib/child-env";
 import { DEFAULT_ANTHROPIC_MODEL } from "@app-vitals/agent-lib/default-agent-env";
+import { errorMessage } from "@app-vitals/agent-lib/error-message";
 import { initSentry } from "@app-vitals/agent-lib/sentry";
 import * as Sentry from "@sentry/bun";
 import { WebClient } from "@slack/web-api";
@@ -100,7 +101,6 @@ import {
 } from "./dispatching-runner.ts";
 import { markdownToSlack } from "./format.ts";
 import { applyGhRouting } from "./gh-routing.ts";
-import { GitHubPatHolder } from "./github-pat.ts";
 import {
   type AppTokenSink,
   buildGitHubAuthDeps,
@@ -118,6 +118,7 @@ import {
   HttpGitHubInstallationsReporter,
   NoopGitHubInstallationsReporter,
 } from "./github-installations-reporter.ts";
+import { GitHubPatHolder } from "./github-pat.ts";
 import {
   claudeVersionState,
   cliVersionState,
@@ -531,10 +532,7 @@ export async function startAgent(
       // (shutdown() had no app to stop yet).
       if (runGate.isClosed()) {
         void app.stop().catch((err: unknown) => {
-          console.error(
-            "[agent] app.stop() failed:",
-            err instanceof Error ? err.message : String(err),
-          );
+          console.error("[agent] app.stop() failed:", errorMessage(err));
         });
       }
     },
@@ -889,7 +887,7 @@ export async function startAgent(
         }
         console.error(
           "[config-sync] failed to fetch config bundle:",
-          err instanceof Error ? err.message : String(err),
+          errorMessage(err),
         );
         return false;
       }
@@ -910,10 +908,7 @@ export async function startAgent(
           console.log("[config-sync] Slack app started — running");
         }
       } catch (err) {
-        console.error(
-          "[config-sync] Slack startup failed:",
-          err instanceof Error ? err.message : String(err),
-        );
+        console.error("[config-sync] Slack startup failed:", errorMessage(err));
       }
 
       // ABF-2.1: retry GitHub App auth setup on every successful tick — a
@@ -933,7 +928,7 @@ export async function startAgent(
       } catch (err) {
         console.error(
           "[config-sync] GitHub App auth startup failed:",
-          err instanceof Error ? err.message : String(err),
+          errorMessage(err),
         );
       }
       return true;
@@ -960,7 +955,7 @@ export async function startAgent(
       } catch (err) {
         console.error(
           "[mcp-proxy] start/refresh failed (non-fatal, retried next sync):",
-          err instanceof Error ? err.message : String(err),
+          errorMessage(err),
         );
       }
     }
@@ -1065,7 +1060,7 @@ export async function startAgent(
         onError: (err) =>
           console.error(
             "[credential-broker] start/refresh failed (non-fatal, retried next sync):",
-            err instanceof Error ? err.message : String(err),
+            errorMessage(err),
           ),
       });
     }
@@ -1112,7 +1107,7 @@ export async function startAgent(
       } catch (err) {
         console.error(
           "[config-sync] repo clone sync failed (non-fatal):",
-          err instanceof Error ? err.message : String(err),
+          errorMessage(err),
         );
       }
     }
@@ -1146,7 +1141,7 @@ export async function startAgent(
     } catch (err) {
       console.error(
         "[agent] reconcileTemplate failed (non-fatal):",
-        err instanceof Error ? err.message : String(err),
+        errorMessage(err),
       );
     }
     if (runGate.isClosed()) return;
@@ -1156,7 +1151,7 @@ export async function startAgent(
     } catch (err) {
       console.error(
         "[agent] reconcileSystemCrons failed (non-fatal):",
-        err instanceof Error ? err.message : String(err),
+        errorMessage(err),
       );
     }
     if (runGate.isClosed()) return;
@@ -1280,7 +1275,7 @@ export async function startAgent(
       } catch (err) {
         console.error(
           "[cron-sync] failed to fetch cron jobs:",
-          err instanceof Error ? err.message : String(err),
+          errorMessage(err),
         );
         return;
       }

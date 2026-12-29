@@ -7,6 +7,7 @@
  * made itself non-dumpable; see mcp-proxy-child.ts for the sequence.
  */
 
+import { errorMessage } from "@app-vitals/agent-lib/error-message";
 import {
   captureChildFatal,
   initChildSentry,
@@ -33,9 +34,7 @@ try {
   process.exit(0);
 } catch (err) {
   // Messages from this path never carry the handoff or a credential.
-  console.error(
-    `[mcp-proxy] exiting: ${err instanceof Error ? err.message : String(err)}`,
-  );
+  console.error(`[mcp-proxy] exiting: ${errorMessage(err)}`);
   await captureChildFatal(err);
   process.exit(1);
 }

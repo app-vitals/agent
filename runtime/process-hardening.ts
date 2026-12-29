@@ -13,6 +13,7 @@
  */
 
 import { statSync } from "node:fs";
+import { errorMessage } from "@app-vitals/agent-lib/error-message";
 
 const PR_SET_DUMPABLE = 4;
 
@@ -40,7 +41,7 @@ export function makeProcessNonDumpable(
     rc = (prctl ?? realPrctl())(PR_SET_DUMPABLE, 0);
   } catch (err) {
     throw new Error(
-      `failed to make process non-dumpable: ${err instanceof Error ? err.message : String(err)}`,
+      `failed to make process non-dumpable: ${errorMessage(err)}`,
     );
   }
   if (rc !== 0) {

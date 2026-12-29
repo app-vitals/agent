@@ -46,6 +46,7 @@ import {
 } from "node:fs";
 import { join, dirname as parentDir } from "node:path";
 import { promisify } from "node:util";
+import { errorMessage } from "@app-vitals/agent-lib/error-message";
 import { readCleanupAfterDays } from "./cleanup-after-days-ref.ts";
 import { readCleanupMergedWorktrees } from "./cleanup-merged-worktrees-ref.ts";
 import type { Clock } from "./clock.ts";
@@ -249,7 +250,7 @@ export async function reconcileStaleWorktrees(
     } catch (err) {
       console.error(
         `[worktree-reaper] failed to reconcile worktree ${dirname}:`,
-        err instanceof Error ? err.message : String(err),
+        errorMessage(err),
       );
     }
   }
@@ -276,7 +277,7 @@ async function reapOrphanDir(
   } catch (err) {
     console.error(
       `[worktree-reaper] failed to remove orphan worktree dir ${dirname}:`,
-      err instanceof Error ? err.message : String(err),
+      errorMessage(err),
     );
   }
 }

@@ -50,6 +50,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { errorMessage } from "@app-vitals/agent-lib/error-message";
 
 /** Where the cgroup v2 unified hierarchy is mounted on Linux. */
 export const CGROUP_MOUNT_ROOT: string = "/sys/fs/cgroup";
@@ -92,10 +93,6 @@ export function resolveCgroupBase(
   return rel === "" || rel === "/" ? mountRoot : join(mountRoot, rel);
 }
 
-function describe(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
-}
-
 /**
  * Probe, for real, whether we can create child cgroups. Creates a throwaway
  * directory and removes it again — the only way to tell a delegated subtree
@@ -130,7 +127,7 @@ export function probeCgroupDelegation(base?: string): CgroupSupport {
   } catch (err) {
     return {
       usable: false,
-      reason: `cgroup delegation not writable at ${resolved}: ${describe(err)}`,
+      reason: `cgroup delegation not writable at ${resolved}: ${errorMessage(err)}`,
     };
   }
   try {
@@ -187,7 +184,7 @@ export function createRunCgroup(base?: string): string | undefined {
     return dir;
   } catch (err) {
     markCgroupUnavailable(
-      `run cgroup creation failed under ${support.base}: ${describe(err)}`,
+      `run cgroup creation failed under ${support.base}: ${errorMessage(err)}`,
     );
     return undefined;
   }
