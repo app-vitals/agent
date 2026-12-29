@@ -1,0 +1,365 @@
+{
+  "version": 1,
+  "entries": [
+    {
+      "file": "admin/src/admin-boot.ts",
+      "snippet": "err instanceof Error ? err.message : String(err),"
+    },
+    {
+      "file": "admin/src/admin-boot.ts",
+      "snippet": "err instanceof Error ? err.message : String(err),"
+    },
+    {
+      "file": "admin/src/agent-account-assignment.ts",
+      "snippet": "const message = err instanceof Error ? err.message : String(err);"
+    },
+    {
+      "file": "admin/src/agent-ask.ts",
+      "snippet": "`[agent-ask] poll failed for ask ${row.id}: ${err instanceof Error ? err.message : String(err)}`,"
+    },
+    {
+      "file": "admin/src/agent-deletion.ts",
+      "snippet": "err instanceof Error ? err.message : String(err);"
+    },
+    {
+      "file": "admin/src/agent-github-apps.ts",
+      "snippet": "reason: `could not read GH_APP_* env: ${err instanceof Error ? err.message : String(err)}`,"
+    },
+    {
+      "file": "admin/src/agent-image-map.ts",
+      "snippet": "return fail(err instanceof Error ? err.message : String(err));"
+    },
+    {
+      "file": "admin/src/agent-provisioner.ts",
+      "snippet": "`[provisioner] rollback: failed to ${what}: ${err instanceof Error ? err.message : String(err)}`,"
+    },
+    {
+      "file": "admin/src/agent-provisioner.ts",
+      "snippet": "error: err instanceof Error ? err.message : String(err),"
+    },
+    {
+      "file": "admin/src/agent-provisioner.ts",
+      "snippet": "error: err instanceof Error ? err.message : String(err),"
+    },
+    {
+      "file": "admin/src/agent-template-reconcile.ts",
+      "snippet": "counts.failed = err instanceof Error ? err.message : String(err);"
+    },
+    {
+      "file": "admin/src/agent-template-reconcile.ts",
+      "snippet": "err instanceof Error ? err.message : String(err),"
+    },
+    {
+      "file": "admin/src/agent-templates.ts",
+      "snippet": "err instanceof Error ? err.message : String(err),"
+    },
+    {
+      "file": "admin/src/agent-templates.ts",
+      "snippet": "err instanceof Error ? err.message : String(err),"
+    },
+    {
+      "file": "admin/src/agent-tools-token.ts",
+      "snippet": "const error = err instanceof Error ? err.message : String(err);"
+    },
+    {
+      "file": "admin/src/agents-api.ts",
+      "snippet": "const message = err instanceof Error ? err.message : String(err);"
+    },
+    {
+      "file": "admin/src/agents.ts",
+      "snippet": "err instanceof Error ? err.message : String(err),"
+    },
+    {
+      "file": "admin/src/github-access-backfill.ts",
+      "snippet": "const lastError = (err instanceof Error ? err.message : String(err)).slice("
+    },
+    {
+      "file": "admin/src/github-enterprise-api.ts",
+      "snippet": "cleanupError = err instanceof Error ? err.message : String(err);"
+    },
+    {
+      "file": "admin/src/github-repo-crawler.ts",
+      "snippet": "const error = (err instanceof Error ? err.message : String(err)).slice("
+    },
+    {
+      "file": "admin/src/github-repo-refresh-discovery.ts",
+      "snippet": "return err instanceof Error ? err.message : String(err);"
+    },
+    {
+      "file": "admin/src/github-repo-refresher.ts",
+      "snippet": "return err instanceof Error ? err.message : String(err);"
+    },
+    {
+      "file": "admin/src/github-sync.ts",
+      "snippet": "`[github-sync] snapshot refresh for ${org} failed: ${err instanceof Error ? err.message : String(err)}`,"
+    },
+    {
+      "file": "admin/src/github-sync.ts",
+      "snippet": "error = err instanceof Error ? err.message : String(err);"
+    },
+    {
+      "file": "admin/src/repo-removal-open-work.ts",
+      "snippet": "const msg = err instanceof Error ? err.message : String(err);"
+    },
+    {
+      "file": "admin/src/repo-removal-open-work.ts",
+      "snippet": "const msg = err instanceof Error ? err.message : String(err);"
+    },
+    {
+      "file": "admin/src/template-seed.ts",
+      "snippet": "`${label}: ${err instanceof Error ? err.message : String(err)}`,"
+    },
+    {
+      "file": "admin/src/template-seed.ts",
+      "snippet": "const error = err instanceof Error ? err.message : String(err);"
+    },
+    {
+      "file": "admin/src/template-seed.ts",
+      "snippet": "error: `not valid JSON (${err instanceof Error ? err.message : String(err)})`,"
+    },
+    {
+      "file": "runtime/agent-extension.ts",
+      "snippet": "err instanceof Error ? err.message : String(err),"
+    },
+    {
+      "file": "runtime/agent-run/supervisor.ts",
+      "snippet": "`spawn with cgroup failed: ${err instanceof Error ? err.message : String(err)}`,"
+    },
+    {
+      "file": "runtime/boot.ts",
+      "snippet": "err instanceof Error ? err.message : String(err),"
+    },
+    {
+      "file": "runtime/boot.ts",
+      "snippet": "err instanceof Error ? err.message : String(err),"
+    },
+    {
+      "file": "runtime/boot.ts",
+      "snippet": "err instanceof Error ? err.message : String(err),"
+    },
+    {
+      "file": "runtime/boot.ts",
+      "snippet": "err instanceof Error ? err.message : String(err),"
+    },
+    {
+      "file": "runtime/boot.ts",
+      "snippet": "err instanceof Error ? err.message : String(err),"
+    },
+    {
+      "file": "runtime/boot.ts",
+      "snippet": "err instanceof Error ? err.message : String(err),"
+    },
+    {
+      "file": "runtime/boot.ts",
+      "snippet": "err instanceof Error ? err.message : String(err),"
+    },
+    {
+      "file": "runtime/boot.ts",
+      "snippet": "err instanceof Error ? err.message : String(err),"
+    },
+    {
+      "file": "runtime/boot.ts",
+      "snippet": "err instanceof Error ? err.message : String(err),"
+    },
+    {
+      "file": "runtime/boot.ts",
+      "snippet": "err instanceof Error ? err.message : String(err),"
+    },
+    {
+      "file": "runtime/chat-poller.ts",
+      "snippet": "err instanceof Error ? err.message : String(err),"
+    },
+    {
+      "file": "runtime/chat-poller.ts",
+      "snippet": "err instanceof Error ? err.message : String(err),"
+    },
+    {
+      "file": "runtime/chat-poller.ts",
+      "snippet": "err instanceof Error ? err.message : String(err),"
+    },
+    {
+      "file": "runtime/chat-poller.ts",
+      "snippet": "err instanceof Error ? err.message : String(err),"
+    },
+    {
+      "file": "runtime/chat-poller.ts",
+      "snippet": "err instanceof Error ? err.message : String(err),"
+    },
+    {
+      "file": "runtime/chat-poller.ts",
+      "snippet": "err instanceof Error ? err.message : String(err),"
+    },
+    {
+      "file": "runtime/chat-poller.ts",
+      "snippet": "err instanceof Error ? err.message : String(err),"
+    },
+    {
+      "file": "runtime/chat-poller.ts",
+      "snippet": "err instanceof Error ? err.message : String(err),"
+    },
+    {
+      "file": "runtime/chat-poller.ts",
+      "snippet": "err instanceof Error ? err.message : String(err),"
+    },
+    {
+      "file": "runtime/chat-poller.ts",
+      "snippet": "err instanceof Error ? err.message : String(err),"
+    },
+    {
+      "file": "runtime/chat-poller.ts",
+      "snippet": "err instanceof Error ? err.message : String(err),"
+    },
+    {
+      "file": "runtime/chat-reply-files.ts",
+      "snippet": "err instanceof Error ? err.message : String(err),"
+    },
+    {
+      "file": "runtime/credential-broker-child.ts",
+      "snippet": "`[credential-broker] gh socket not started: ${err instanceof Error ? err.message : String(err)}`,"
+    },
+    {
+      "file": "runtime/credential-broker-main.ts",
+      "snippet": "`[credential-broker] exiting: ${err instanceof Error ? err.message : String(err)}`,"
+    },
+    {
+      "file": "runtime/credential-broker-signed-push.ts",
+      "snippet": "const message = err instanceof Error ? err.message : String(err);"
+    },
+    {
+      "file": "runtime/cron-failure-reporter.ts",
+      "snippet": "const message = err instanceof Error ? err.message : String(err);"
+    },
+    {
+      "file": "runtime/cron-handler.ts",
+      "snippet": "error: err instanceof Error ? err.message : String(err),"
+    },
+    {
+      "file": "runtime/github-installations.ts",
+      "snippet": "error: err instanceof Error ? err.message : String(err),"
+    },
+    {
+      "file": "runtime/mcp-proxy-connectors.ts",
+      "snippet": "const message = err instanceof Error ? err.message : String(err);"
+    },
+    {
+      "file": "runtime/mcp-proxy-main.ts",
+      "snippet": "`[mcp-proxy] exiting: ${err instanceof Error ? err.message : String(err)}`,"
+    },
+    {
+      "file": "runtime/mcp-proxy-supervisor.ts",
+      "snippet": "`[mcp-proxy] Codex config not updated: ${err instanceof Error ? err.message : String(err)}`,"
+    },
+    {
+      "file": "runtime/process-hardening.ts",
+      "snippet": "`failed to make process non-dumpable: ${err instanceof Error ? err.message : String(err)}`,"
+    },
+    {
+      "file": "runtime/process-tree-kill.ts",
+      "snippet": "return err instanceof Error ? err.message : String(err);"
+    },
+    {
+      "file": "runtime/setup-github-auth.ts",
+      "snippet": "err instanceof Error ? err.message : String(err),"
+    },
+    {
+      "file": "runtime/setup-github-auth.ts",
+      "snippet": "err instanceof Error ? err.message : String(err),"
+    },
+    {
+      "file": "runtime/setup-github-auth.ts",
+      "snippet": "err instanceof Error ? err.message : String(err),"
+    },
+    {
+      "file": "runtime/shutdown.ts",
+      "snippet": "return err instanceof Error ? err.message : String(err);"
+    },
+    {
+      "file": "runtime/slack-progress.ts",
+      "snippet": "err instanceof Error ? err.message : String(err),"
+    },
+    {
+      "file": "runtime/slack-progress.ts",
+      "snippet": "err instanceof Error ? err.message : String(err),"
+    },
+    {
+      "file": "runtime/slack-progress.ts",
+      "snippet": "err instanceof Error ? err.message : String(err),"
+    },
+    {
+      "file": "runtime/slack-progress.ts",
+      "snippet": "err instanceof Error ? err.message : String(err),"
+    },
+    {
+      "file": "runtime/slack-progress.ts",
+      "snippet": "err instanceof Error ? err.message : String(err),"
+    },
+    {
+      "file": "runtime/slack-progress.ts",
+      "snippet": "err instanceof Error ? err.message : String(err),"
+    },
+    {
+      "file": "runtime/slack.ts",
+      "snippet": "err instanceof Error ? err.message : String(err),"
+    },
+    {
+      "file": "runtime/slack.ts",
+      "snippet": "err instanceof Error ? err.message : String(err),"
+    },
+    {
+      "file": "runtime/slack.ts",
+      "snippet": "err instanceof Error ? err.message : String(err),"
+    },
+    {
+      "file": "runtime/startup-dm.ts",
+      "snippet": "err instanceof Error ? err.message : String(err),"
+    },
+    {
+      "file": "runtime/sync-config-clone.ts",
+      "snippet": "err instanceof Error ? err.message : String(err)"
+    },
+    {
+      "file": "runtime/sync-config-clone.ts",
+      "snippet": "rmErr instanceof Error ? rmErr.message : String(rmErr)"
+    },
+    {
+      "file": "runtime/tool-cache-cap.ts",
+      "snippet": "`[tool-cache-cap] failed to clear ${cache.path}: ${err instanceof Error ? err.message : String(err)}`,"
+    },
+    {
+      "file": "runtime/tool-cache-cap.ts",
+      "snippet": "`[tool-cache-cap] failed to delete ${trashed}: ${err instanceof Error ? err.message : String(err)}`,"
+    },
+    {
+      "file": "runtime/tool-cache-cap.ts",
+      "snippet": "`[tool-cache-cap] failed to sweep ${name}: ${err instanceof Error ? err.message : String(err)}`,"
+    },
+    {
+      "file": "runtime/users.ts",
+      "snippet": "err instanceof Error ? err.message : String(err),"
+    },
+    {
+      "file": "runtime/worktree-reaper.ts",
+      "snippet": "err instanceof Error ? err.message : String(err),"
+    },
+    {
+      "file": "runtime/worktree-reaper.ts",
+      "snippet": "err instanceof Error ? err.message : String(err),"
+    },
+    {
+      "file": "scripts/check-breaking-change-diag.ts",
+      "snippet": "err instanceof Error ? err.message : String(err),"
+    },
+    {
+      "file": "scripts/signed-push-worker.ts",
+      "snippet": "message: err instanceof Error ? err.message : String(err),"
+    },
+    {
+      "file": "scripts/test-integration-env.ts",
+      "snippet": "`failed to drop ${name}: ${err instanceof Error ? err.message : String(err)}`,"
+    },
+    {
+      "file": "scripts/test-integration-env.ts",
+      "snippet": "`test:integration:env failed: ${err instanceof Error ? err.message : String(err)}`,"
+    }
+  ]
+}

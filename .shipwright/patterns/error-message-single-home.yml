@@ -1,0 +1,19 @@
+id: error-message-single-home
+kind: enforce
+description: "Turning a caught unknown value into a message string has one home: import errorMessage from lib instead of writing the instanceof Error ternary inline."
+canonical_home: lib/error-message.ts
+detector:
+  type: forbidden-pattern
+  pattern: 'instanceof\s+Error\s*\?\s*[\w.]+\.message\s*:\s*String\('
+  exclude:
+    - lib/error-message.ts
+    - "**/*.test.ts"
+    - "**/*.fixtures.ts"
+    - "**/test/**"
+    - "**/test-support/**"
+paths:
+  - "admin/src/**/*.ts"
+  - "chat/src/**/*.ts"
+  - "runtime/**/*.ts"
+  - "scripts/**/*.ts"
+  - "lib/**/*.ts"
