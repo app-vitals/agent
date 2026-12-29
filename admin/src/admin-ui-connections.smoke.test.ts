@@ -1012,6 +1012,23 @@ describe("MCP server forms", () => {
     });
   }
 
+  it("a blank token keeps the credential lines on the server and creates no secret", async () => {
+    const t = setup();
+    const res = await t.post(
+      "member",
+      "/mcp-servers",
+      httpForm({ secretValue: "", credentials: `X-Api-Key=${VALUE}` }),
+    );
+    expect(location(res)).not.toContain("error");
+    expect(t.agentSecret.rows).toEqual([]);
+    expect(t.server.rows).toHaveLength(1);
+    const row = t.server.rows[0];
+    expect(row?.credentialsEncrypted).toBe(
+      `enc:${JSON.stringify({ "X-Api-Key": VALUE })}`,
+    );
+    expect(row?.secretHeaders ?? null).toBeNull();
+  });
+
   it("a refused server leaves no secret behind", async () => {
     const t = setup();
     const res = await t.post(
