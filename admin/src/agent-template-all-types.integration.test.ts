@@ -611,6 +611,47 @@ describeOrSkip("all-types template conversion (integration)", () => {
     expect(merged?.env.get("A")?.layer).toBe("account");
   });
 
+  it("reports a database error by name and code only, and converts the other accounts", async () => {
+    const id = await allTypes([
+      { kind: "env", key: "A", payload: { value: "1" } },
+    ]);
+    const other = await mkAccount("Other");
+    await allTypes([{ kind: "env", key: "B", payload: { value: "2" } }], other);
+    const before = await templateRows({ accountId: account });
+
+    // The oldest template is converted first: only its transaction fails.
+    let calls = 0;
+    const failing = new Proxy(prisma, {
+      get(target, prop) {
+        const value = Reflect.get(target, prop);
+        if (prop !== "$transaction") return value;
+        return (...args: unknown[]) =>
+          calls++ === 0
+            ? Promise.reject(
+                Object.assign(new Error("payload: made-up-stored-value"), {
+                  name: "PrismaClientKnownRequestError",
+                  code: "P2002",
+                }),
+              )
+            : value.apply(target, args);
+      },
+    });
+
+    const { result, lines } = await convert(failing);
+    expect(result.skipped).toEqual([
+      {
+        accountId: account,
+        templateId: id,
+        reason: "PrismaClientKnownRequestError (P2002)",
+      },
+    ]);
+    expect(result.converted.map((c) => c.accountId)).toEqual([other]);
+    const log = lines.join("\n");
+    expect(log).toContain("PrismaClientKnownRequestError (P2002)");
+    expect(log).not.toContain("made-up-stored-value");
+    expect(await templateRows({ accountId: account })).toEqual(before);
+  });
+
   it("records one audit event per account, names only", async () => {
     const id = await allTypes([
       {

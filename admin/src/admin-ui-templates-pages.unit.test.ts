@@ -101,6 +101,24 @@ describe("renderTemplatesPage", () => {
     expect(html).toContain("Delete this template");
     expect(rowOf(html, "env", "K")).toMatch(/name="secret" value="1" checked/);
   });
+
+  it("defaults a new env var to Secret and leaves a plain one unchecked", () => {
+    const html = renderTemplatesPage({
+      ...base,
+      section: "environment",
+      items: [
+        { kind: "env", key: "PLAIN", payload: { value: "v", secret: false } },
+      ],
+    });
+    const card = html.slice(html.indexOf('id="template-env"'));
+    const at = card.indexOf('class="template-add"');
+    expect(at).toBeGreaterThan(-1);
+    const add = card.slice(at, card.indexOf("</form>", at));
+    expect(add).toContain('name="secret" value="1" checked');
+    const row = rowOf(html, "env", "PLAIN");
+    expect(row).toContain('name="secret" value="1"');
+    expect(row).not.toContain('name="secret" value="1" checked');
+  });
 });
 
 describe("renderTemplatesPage settings shell (SGL-2.2)", () => {
