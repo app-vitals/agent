@@ -1,0 +1,25 @@
+id: error-message-single-home
+kind: enforce
+description: >-
+  Turn a caught unknown value into a message with errorMessage from
+  @app-vitals/agent-lib/error-message, not with an inline
+  `x instanceof Error ? x.message : String(x)`. Sites with their own fallback
+  text or output are different behavior and are not flagged.
+canonical_home: lib/error-message.ts
+detector:
+  type: forbidden-pattern
+  # Matched over the whole comment-stripped file, so \s also spans line breaks.
+  # \1 requires the same value in all three places.
+  pattern: '(?<![\w$.])([\w$]+(?:\??\.[\w$]+)*)\s+instanceof\s+Error\s*\?\s*\1\??\.message\s*:\s*String\(\s*\1\s*,?\s*\)'
+  exclude:
+    - lib/error-message.ts
+    - "**/*.test.*"
+    - "**/*.spec.*"
+    - "**/*.fixtures.*"
+    - "**/{test,tests,__tests__,__mocks__,test-helpers,test-support,e2e,fixtures}/**"
+    - "**/dist/**"
+    - admin/prisma/client/**
+paths:
+  - "**/*.{ts,tsx,js,jsx,mjs,cjs,mts,cts}"
+severity: low
+route: auto
