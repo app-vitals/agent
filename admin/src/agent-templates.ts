@@ -30,6 +30,7 @@ import { MCP_TRANSPORTS } from "./agent-mcp-server-contract.ts";
 import type { AgentServicesPreparer } from "./agent-services-preparer.ts";
 import {
   maskCredentialRoutePayload,
+  keepCredentialRouteEnvVars,
   normalizeCredentialRouteTemplateItem,
   sealCredentialRouteLiteralKeepingMasked,
 } from "./agent-template-credential-routes.ts";
@@ -208,6 +209,8 @@ const PAYLOAD_SCHEMAS = {
       enabled: z.boolean().optional(),
       credentialSource: z.string().optional(),
       credentialValue: z.string().optional(),
+      urlEnvVar: z.string().nullable().optional(),
+      tokenEnvVar: z.string().nullable().optional(),
     })
     .strict(),
 } satisfies Record<AgentTemplateItemKind, z.ZodType>;
@@ -559,7 +562,7 @@ export class AgentTemplateService {
         rotated.push(item.key);
       }
       return {
-        ...item.payload,
+        ...keepCredentialRouteEnvVars(item.key, item.payload, prior),
         credentialValue: sealed,
       } as TemplateItemPayload;
     }

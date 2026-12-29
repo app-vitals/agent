@@ -513,4 +513,45 @@ describeOrSkip("template credential routes (integration)", () => {
     });
     expect(literalOf(await rowOf(agentId, "widgets"))).toBe(SECRET);
   });
+
+  it("copies env variable names to agents and keeps them unless cleared", async () => {
+    const names = { urlEnvVar: "WIDGET_URL", tokenEnvVar: "WIDGET_TOKEN" };
+    const { template } = await setItems([route("widgets", names)]);
+    const agentId = await create();
+    expect(await rowOf(agentId, "widgets")).toMatchObject(names);
+
+    // A save that does not name them (the templates form) keeps them.
+    const saved = await templates.putItem(
+      { kind: "admin" },
+      template.id,
+      route("widgets", { credentialValue: "***" }),
+    );
+    expect(saved.items[0]?.payload).toMatchObject(names);
+    expect(await rowOf(agentId, "widgets")).toMatchObject(names);
+    await setItems([route("widgets", { credentialValue: "***" })]);
+    expect(await rowOf(agentId, "widgets")).toMatchObject(names);
+
+    // Names cannot ride along to a kind that has none.
+    await expect(
+      templates.putItem(
+        { kind: "admin" },
+        template.id,
+        route("widgets", { kind: "git", credentialValue: "***" }),
+      ),
+    ).rejects.toThrow("urlEnvVar");
+
+    await templates.putItem(
+      { kind: "admin" },
+      template.id,
+      route("widgets", {
+        credentialValue: "***",
+        urlEnvVar: null,
+        tokenEnvVar: null,
+      }),
+    );
+    expect(await rowOf(agentId, "widgets")).toMatchObject({
+      urlEnvVar: null,
+      tokenEnvVar: null,
+    });
+  });
 });

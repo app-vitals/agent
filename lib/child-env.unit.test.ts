@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import {
   BROKER_PLACEHOLDER_ENV_VARS,
   BROKER_PLACEHOLDER_TOKEN,
+  BROKER_ROUTABLE_URL_VARS,
   buildChildEnv,
   buildRuntimeGhEnv,
   CHILD_ALLOWED_SECRET_ENV_VARS,
@@ -9,12 +10,17 @@ import {
   RUNTIME_ONLY_ENV_VARS,
   RUNTIME_SCOPED_ENV_VARS,
   resetChildEnvWarning,
+  routeEnvVarNameProblem,
   setChildEnvBrokerRouting,
   setChildEnvGhRouting,
   setChildEnvPatHidden,
   setRuntimeGhPat,
 } from "./child-env.ts";
-import { SECRET_ENV_VARS } from "./secret-env-vars.ts";
+import { RECORD_ONLY_CREDENTIAL_NAMES } from "./credential-source.ts";
+import {
+  ADDITIONAL_SECRET_ENV_VARS,
+  SECRET_ENV_VARS,
+} from "./secret-env-vars.ts";
 
 describe("buildChildEnv", () => {
   test("removes every runtime-only key and keeps all others", () => {
@@ -467,5 +473,189 @@ describe("buildChildEnv runtime scoping", () => {
     ];
     expect(lists.filter((l) => l.includes("CODEX_API_KEY")).length).toBe(1);
     expect(RUNTIME_SCOPED_ENV_VARS.codex).toContain("CODEX_API_KEY");
+  });
+});
+
+describe("routeEnvVarNameProblem", () => {
+  test("accepts ordinary env var names", () => {
+    for (const name of [
+      "WIDGET_API_URL",
+      "WIDGET_TOKEN",
+      "_private",
+      "widgetUrl2",
+      "OPENAI_BASE_URL",
+    ]) {
+      expect(routeEnvVarNameProblem(name)).toBeNull();
+    }
+  });
+
+  test("rejects names that are not env var names", () => {
+    for (const name of [
+      "",
+      "1WIDGET",
+      "WIDGET-URL",
+      "WIDGET URL",
+      "A=B",
+      "WIDGET\n",
+      "A".repeat(129),
+    ]) {
+      expect(routeEnvVarNameProblem(name)).toBe("syntax");
+    }
+  });
+
+  test("rejects every name the runtime already manages", () => {
+    for (const name of [
+      ...SECRET_ENV_VARS,
+      ...ADDITIONAL_SECRET_ENV_VARS,
+      ...RUNTIME_ONLY_ENV_VARS,
+      ...RUNTIME_SCOPED_ENV_VARS.claude,
+      ...RUNTIME_SCOPED_ENV_VARS.codex,
+      ...BROKER_PLACEHOLDER_ENV_VARS,
+      ...MAPPED_ENV_VARS,
+      ...BROKER_ROUTABLE_URL_VARS,
+      ...RECORD_ONLY_CREDENTIAL_NAMES,
+    ]) {
+      expect(routeEnvVarNameProblem(name)).toBe("reserved");
+    }
+  });
+
+  test("rejects platform and process-hijacking names, in any case", () => {
+    for (const name of [
+      "SHIPWRIGHT_WIDGET",
+      "shipwright_widget",
+      "GH_HOST",
+      "GH_CONFIG_DIR",
+      "GITHUB_TOKEN",
+      "ANTHROPIC_BASE_URL",
+      "CLAUDE_CONFIG_DIR",
+      "CODEX_HOME",
+      "GIT_CONFIG_COUNT",
+      "GIT_SSH_COMMAND",
+      "LD_PRELOAD",
+      "DYLD_INSERT_LIBRARIES",
+      "NODE_OPTIONS",
+      "BUN_OPTIONS",
+      "NPM_CONFIG_REGISTRY",
+      "XDG_CONFIG_HOME",
+      "PATH",
+      "Path",
+      "HOME",
+      "SHELL",
+      "BASH_ENV",
+      "TMPDIR",
+      "PYTHONPATH",
+      "HTTP_PROXY",
+      "https_proxy",
+      "ALL_PROXY",
+      "NO_PROXY",
+      "SSL_CERT_FILE",
+      "CURL_CA_BUNDLE",
+    ]) {
+      expect(routeEnvVarNameProblem(name)).toBe("reserved");
+    }
+  });
+});
+
+describe("buildChildEnv route env vars", () => {
+  const BASE = "http://127.0.0.1:3462";
+  const env: Record<string, string> = {
+    PATH: "/bin",
+    SHIPWRIGHT_AGENT_TOOLS_API_KEY: "tools",
+  };
+  const route = (name: string, urlEnvVar?: string, tokenEnvVar?: string) => ({
+    name,
+    upstream: `https://${name}.example.com`,
+    tokenVar: null,
+    ...(urlEnvVar ? { urlEnvVar } : {}),
+    ...(tokenEnvVar ? { tokenEnvVar } : {}),
+  });
+  const routed = (...routes: ReturnType<typeof route>[]) =>
+    setChildEnvBrokerRouting({ baseUrl: `${BASE}/`, routes });
+
+  beforeEach(() => resetChildEnvWarning());
+  afterEach(() => setChildEnvBrokerRouting(null));
+
+  test("sets the broker URL and the placeholder, never a real value", () => {
+    routed(route("widgets", "WIDGET_URL", "WIDGET_TOKEN"));
+    const child = buildChildEnv(env);
+    expect(child.WIDGET_URL).toBe(`${BASE}/widgets`);
+    expect(child.WIDGET_TOKEN).toBe(BROKER_PLACEHOLDER_TOKEN);
+    expect("WIDGET_URL" in env).toBe(false);
+  });
+
+  test("the token variable is optional", () => {
+    routed(route("widgets", "WIDGET_URL"));
+    const child = buildChildEnv(env);
+    expect(child.WIDGET_URL).toBe(`${BASE}/widgets`);
+    expect("WIDGET_TOKEN" in child).toBe(false);
+  });
+
+  test("clearing the routing or renaming a variable removes the old one", () => {
+    routed(route("widgets", "WIDGET_URL", "WIDGET_TOKEN"));
+    routed(route("widgets", "GADGET_URL"));
+    const renamed = buildChildEnv(env);
+    expect(renamed.GADGET_URL).toBe(`${BASE}/widgets`);
+    expect("WIDGET_URL" in renamed).toBe(false);
+    expect("WIDGET_TOKEN" in renamed).toBe(false);
+    setChildEnvBrokerRouting(null);
+    expect("GADGET_URL" in buildChildEnv(env)).toBe(false);
+  });
+
+  test("a hand-set variable wins, also when empty", () => {
+    routed(route("widgets", "WIDGET_URL", "WIDGET_TOKEN"));
+    const child = buildChildEnv({ ...env, WIDGET_TOKEN: "hand-set-value" });
+    expect(child.WIDGET_URL).toBe(`${BASE}/widgets`);
+    expect(child.WIDGET_TOKEN).toBe("hand-set-value");
+    expect(buildChildEnv({ ...env, WIDGET_TOKEN: "" }).WIDGET_TOKEN).toBe("");
+  });
+
+  test("a hand-set URL variable also holds back the placeholder", () => {
+    routed(route("widgets", "WIDGET_URL", "WIDGET_TOKEN"));
+    const child = buildChildEnv({
+      ...env,
+      WIDGET_URL: "https://direct.example.com",
+    });
+    expect(child.WIDGET_URL).toBe("https://direct.example.com");
+    expect("WIDGET_TOKEN" in child).toBe(false);
+  });
+
+  test("the first route to name a variable keeps it; the later one sets none", () => {
+    routed(
+      route("alpha", "WIDGET_URL", "WIDGET_TOKEN"),
+      route("beta", "BETA_URL", "WIDGET_URL"),
+      route("gamma", "WIDGET_TOKEN"),
+    );
+    const child = buildChildEnv(env);
+    expect(child.WIDGET_URL).toBe(`${BASE}/alpha`);
+    expect(child.WIDGET_TOKEN).toBe(BROKER_PLACEHOLDER_TOKEN);
+    expect("BETA_URL" in child).toBe(false);
+  });
+
+  test("never sets a reserved or malformed name an admin might send", () => {
+    routed(
+      route("alpha", "NODE_OPTIONS"),
+      route("beta", "BETA_URL", "LD_PRELOAD"),
+      route("gamma", "not a name"),
+    );
+    const child = buildChildEnv(env);
+    expect("NODE_OPTIONS" in child).toBe(false);
+    expect("BETA_URL" in child).toBe(false);
+    expect("LD_PRELOAD" in child).toBe(false);
+    expect("not a name" in child).toBe(false);
+  });
+
+  test("extra still wins", () => {
+    routed(route("widgets", "WIDGET_URL"));
+    expect(buildChildEnv(env, { WIDGET_URL: "x" }).WIDGET_URL).toBe("x");
+  });
+
+  test("the codex child gets the same variables", () => {
+    routed(route("widgets", "WIDGET_URL", "WIDGET_TOKEN"));
+    const child = buildChildEnv({
+      ...env,
+      SHIPWRIGHT_AGENT_RUNTIME: "codex",
+    });
+    expect(child.WIDGET_URL).toBe(`${BASE}/widgets`);
+    expect(child.WIDGET_TOKEN).toBe(BROKER_PLACEHOLDER_TOKEN);
   });
 });

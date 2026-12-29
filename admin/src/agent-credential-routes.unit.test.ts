@@ -1032,3 +1032,78 @@ describe("legacy agent-env rows", () => {
     expect(moved.hasLiteral).toBe(true);
   });
 });
+
+describe("route env variable names", () => {
+  const literal = {
+    ...httpRoute,
+    credentialSource: "literal",
+    credentialValue: SECRET,
+  };
+
+  it("accepts both names, or only the URL one, and omits them when unset", () => {
+    expect(
+      validateCredentialRouteInput({
+        ...literal,
+        urlEnvVar: "WIDGET_URL",
+        tokenEnvVar: "WIDGET_TOKEN",
+      }),
+    ).toMatchObject({
+      urlEnvVar: "WIDGET_URL",
+      tokenEnvVar: "WIDGET_TOKEN",
+    });
+    const urlOnly = validateCredentialRouteInput({
+      ...literal,
+      urlEnvVar: "WIDGET_URL",
+      tokenEnvVar: null,
+    });
+    expect(urlOnly.urlEnvVar).toBe("WIDGET_URL");
+    expect("tokenEnvVar" in urlOnly).toBe(false);
+    for (const unset of [{}, { urlEnvVar: "", tokenEnvVar: null }]) {
+      const v = validateCredentialRouteInput({ ...literal, ...unset });
+      expect("urlEnvVar" in v).toBe(false);
+      expect("tokenEnvVar" in v).toBe(false);
+    }
+  });
+
+  it("rejects malformed and reserved names, naming the field only", () => {
+    for (const field of ["urlEnvVar", "tokenEnvVar"]) {
+      for (const bad of ["not-a-name", 7, "LD_PRELOAD", "SHIPWRIGHT_X"]) {
+        const message = messageOf(() =>
+          validateCredentialRouteInput({
+            ...literal,
+            urlEnvVar: "WIDGET_URL",
+            [field]: bad,
+          }),
+        );
+        expect(message).toContain(field);
+        expect(message).not.toContain(SECRET);
+      }
+    }
+  });
+
+  it("rejects a token variable alone, one equal to the URL variable, and non-http kinds", () => {
+    expect(
+      messageOf(() =>
+        validateCredentialRouteInput({ ...literal, tokenEnvVar: "W_TOKEN" }),
+      ),
+    ).toContain("tokenEnvVar needs urlEnvVar");
+    expect(
+      messageOf(() =>
+        validateCredentialRouteInput({
+          ...literal,
+          urlEnvVar: "W_URL",
+          tokenEnvVar: "W_URL",
+        }),
+      ),
+    ).toContain("must differ");
+    expect(
+      messageOf(() =>
+        validateCredentialRouteInput({
+          ...literal,
+          kind: "git",
+          urlEnvVar: "W_URL",
+        }),
+      ),
+    ).toContain("http routes");
+  });
+});

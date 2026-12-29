@@ -43,6 +43,8 @@ Template system (ATP-2.1): `agent-template-merge.ts` (pure layer merging: specia
 
 Per-agent identity credentials are never templated: the Anthropic API key, runtime credentials, the Slack bot token, task store tokens and GitHub Apps stay excluded (see the table below).
 
+**Route env variables.** A `credentialRoute` item may carry `urlEnvVar` and `tokenEnvVar` ([rules](./credential-broker.md#a-routes-own-variables)), copied to the agent's row. A write that names neither keeps the stored ones (the templates form has no fields for them); send `null` to clear.
+
 **Rejected credential sources for custom routes.** A template `credentialRoute` must use a literal source (omitted or `literal`). The retired `agent-env:KEY` source, `github-app` and `platform:NAME` are rejected with a 422, as is any other non-literal source. A route name used by a platform-generated route (the default, git and gh routes) is also a 422, since a template never creates or changes those.
 
 **Excluded fields and why.**

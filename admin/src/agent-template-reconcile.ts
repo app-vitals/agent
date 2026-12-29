@@ -1933,6 +1933,8 @@ export class AgentTemplateReconcileService {
       enabled: row.enabled,
       literal: literal ?? null,
       literalReadable: literal !== undefined && literal !== null,
+      urlEnvVar: row.urlEnvVar,
+      tokenEnvVar: row.tokenEnvVar,
     };
   }
 
@@ -1943,6 +1945,8 @@ export class AgentTemplateReconcileService {
       upstream: want.upstream,
       sourceKind: "literal",
       sourceRef: null,
+      urlEnvVar: want.urlEnvVar ?? null,
+      tokenEnvVar: want.tokenEnvVar ?? null,
       literalEncrypted:
         want.literal === null ? null : this.crypto.encrypt(want.literal),
       policy: {
