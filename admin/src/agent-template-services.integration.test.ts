@@ -188,9 +188,11 @@ describeOrSkip("template services (integration)", () => {
   };
 
   const setServices = (text: string) =>
-    templates.replace({ kind: "admin" }, { accountId: home }, [
-      { kind: "setting", key: "services", payload: { value: text } },
-    ]);
+    templates.replace(
+      { kind: "admin" },
+      { accountId: home, specialty: "specialist" },
+      [{ kind: "setting", key: "services", payload: { value: text } }],
+    );
 
   const read = (id: string) =>
     prisma.agent.findUniqueOrThrow({
@@ -221,7 +223,7 @@ describeOrSkip("template services (integration)", () => {
       );
       const { template } = await templates.replace(
         { kind: "admin" },
-        { accountId: home },
+        { accountId: home, specialty: "specialist" },
         [{ kind: "setting", key: "minConfidence", payload: { value: 60 } }],
       );
       await expect(
@@ -375,14 +377,18 @@ describeOrSkip("template services (integration)", () => {
       await allow("1", D1);
       await allow("2", D2);
       const setBoth = (text: string, minConfidence: number) =>
-        templates.replace({ kind: "admin" }, { accountId: home }, [
-          { kind: "setting", key: "services", payload: { value: text } },
-          {
-            kind: "setting",
-            key: "minConfidence",
-            payload: { value: minConfidence },
-          },
-        ]);
+        templates.replace(
+          { kind: "admin" },
+          { accountId: home, specialty: "specialist" },
+          [
+            { kind: "setting", key: "services", payload: { value: text } },
+            {
+              kind: "setting",
+              key: "minConfidence",
+              payload: { value: minConfidence },
+            },
+          ],
+        );
       await setBoth(TEXT_V1, 60);
       const agent = await create({ name: "both-settings" });
       await setBoth(TEXT_V2, 70);

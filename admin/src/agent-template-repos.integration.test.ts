@@ -118,7 +118,7 @@ describeOrSkip("template repos (integration)", () => {
   const setRepos = (...repos: string[]) =>
     templates.replace(
       { kind: "admin" },
-      { accountId: home },
+      { accountId: home, specialty: "specialist" },
       repos.map((key) => ({ kind: "repo" as const, key, payload: {} })),
     );
 
@@ -159,14 +159,18 @@ describeOrSkip("template repos (integration)", () => {
   });
 
   it("keeps the repos record when the template also seeds a setting", async () => {
-    await templates.replace({ kind: "admin" }, { accountId: home }, [
-      { kind: "repo" as const, key: "acme/app", payload: {} },
-      {
-        kind: "setting" as const,
-        key: "reviewOnRequest",
-        payload: { value: false },
-      },
-    ]);
+    await templates.replace(
+      { kind: "admin" },
+      { accountId: home, specialty: "specialist" },
+      [
+        { kind: "repo" as const, key: "acme/app", payload: {} },
+        {
+          kind: "setting" as const,
+          key: "reviewOnRequest",
+          payload: { value: false },
+        },
+      ],
+    );
     const agent = await create({ name: "repos-and-setting" });
     expect(await read(agent.id)).toEqual({
       repos: ["acme/app"],
@@ -254,18 +258,21 @@ describeOrSkip("template repos (integration)", () => {
         key: "reviewOnRequest",
         payload: { value: false },
       };
-      await templates.replace({ kind: "admin" }, { accountId: home }, [
-        { kind: "repo" as const, key: "acme/app", payload: {} },
-        setting,
-      ]);
+      await templates.replace(
+        { kind: "admin" },
+        { accountId: home, specialty: "specialist" },
+        [{ kind: "repo" as const, key: "acme/app", payload: {} }, setting],
+      );
       const agent = await create({ name: "prune-record" });
       await prisma.agent.update({
         where: { id: agent.id },
         data: { repos: [] },
       });
-      await templates.replace({ kind: "admin" }, { accountId: home }, [
-        setting,
-      ]);
+      await templates.replace(
+        { kind: "admin" },
+        { accountId: home, specialty: "specialist" },
+        [setting],
+      );
       const sync = await engine.sync(agent.id);
       expect(sync.repos?.add).toEqual([]);
       expect(await read(agent.id)).toEqual({

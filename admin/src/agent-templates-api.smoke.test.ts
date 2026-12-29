@@ -73,7 +73,7 @@ describe("/templates smoke", () => {
     const put = await app.request("/templates", {
       method: "PUT",
       headers: admin,
-      body: JSON.stringify({ items: [] }),
+      body: JSON.stringify({ specialty: "specialist", items: [] }),
     });
     expect(put.status).toBe(201);
 
@@ -116,7 +116,10 @@ describe("/templates smoke", () => {
         await app.request("/templates", {
           method: "PUT",
           headers: admin,
-          body: JSON.stringify({ items: [{ kind: "bogus", key: "x" }] }),
+          body: JSON.stringify({
+            specialty: "specialist",
+            items: [{ kind: "bogus", key: "x" }],
+          }),
         })
       ).status,
     ).toBe(400);

@@ -121,20 +121,27 @@ describeOrSkip("template setting items (integration)", () => {
       scope.accountId
         ? { kind: "account", accountId: scope.accountId }
         : { kind: "admin" },
-      scope.accountId ? {} : { accountId: home },
+      {
+        ...(scope.accountId ? {} : { accountId: home }),
+        specialty: "specialist",
+      },
       [{ kind: "setting", key: SETTING, payload: { value } }],
     );
 
   it("rejects an unknown key and a wrong payload type with 422", async () => {
     await expect(
-      templates.replace({ kind: "admin" }, { accountId: home }, [
-        { kind: "setting", key: "selfHosted", payload: { value: true } },
-      ]),
+      templates.replace(
+        { kind: "admin" },
+        { accountId: home, specialty: "specialist" },
+        [{ kind: "setting", key: "selfHosted", payload: { value: true } }],
+      ),
     ).rejects.toBeInstanceOf(UnprocessableEntityError);
     await expect(
-      templates.replace({ kind: "admin" }, { accountId: home }, [
-        { kind: "setting", key: SETTING, payload: { value: "yes" } },
-      ]),
+      templates.replace(
+        { kind: "admin" },
+        { accountId: home, specialty: "specialist" },
+        [{ kind: "setting", key: SETTING, payload: { value: "yes" } }],
+      ),
     ).rejects.toBeInstanceOf(UnprocessableEntityError);
   });
 

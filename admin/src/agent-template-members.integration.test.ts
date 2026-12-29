@@ -119,7 +119,7 @@ describeOrSkip("template members (integration)", () => {
   const setMembers = (...emails: string[]) =>
     templates.replace(
       { kind: "admin" },
-      { accountId: home },
+      { accountId: home, specialty: "specialist" },
       emails.map((key) => ({ kind: "member" as const, key, payload: {} })),
     );
 

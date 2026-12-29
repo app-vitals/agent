@@ -145,7 +145,7 @@ describeOrSkip("template seed (integration)", () => {
     expect(outcome.status).toBe("applied");
 
     const template = await prisma.agentTemplate.findFirstOrThrow({
-      where: { accountId: BOOTSTRAP_ACCOUNT_ID, specialty: null },
+      where: { accountId: BOOTSTRAP_ACCOUNT_ID, specialty: "specialist" },
     });
     expect(template).toBeDefined();
     expect(await templateItems()).toEqual([
@@ -259,6 +259,62 @@ describeOrSkip("template seed (integration)", () => {
     ]);
   });
 
+  it("writes one template per agent type, never an all-types one, and prunes each", async () => {
+    const reviewer = await mkAgent("reviewer", { specialty: "reviewer" });
+    await seed(SEED);
+    const types = async () =>
+      (
+        await prisma.agentTemplate.findMany({
+          orderBy: { specialty: "asc" },
+          include: { items: { orderBy: { key: "asc" } } },
+        })
+      ).map((t) => [t.specialty, t.items.map((i) => i.key)]);
+    const all = [
+      "example-plugins",
+      "other-plugin@example-plugins",
+      "some-plugin@example-plugins",
+    ];
+    // "reviewer" is not on offer, but an agent of the account names it.
+    expect(await types()).toEqual([
+      ["reviewer", all],
+      ["specialist", all],
+    ]);
+    await prisma.agent.delete({ where: { id: reviewer.id } });
+    await seed({ marketplaces: [], plugins: [] });
+    expect(await types()).toEqual([
+      ["reviewer", []],
+      ["specialist", []],
+    ]);
+  });
+
+  it("creates no template for an empty seed", async () => {
+    await seed({ marketplaces: [], plugins: [] });
+    expect(await prisma.agentTemplate.count()).toBe(0);
+  });
+
+  it("keeps writing to an all-types template that could not be converted", async () => {
+    const { id } = await prisma.agentTemplate.create({
+      data: {
+        accountId: BOOTSTRAP_ACCOUNT_ID,
+        items: {
+          create: {
+            kind: "marketplace",
+            key: "example-plugins",
+            payload: { source: "example-org/fork" },
+          },
+        },
+      },
+    });
+    const { outcome } = await seed(SEED);
+    expect(outcome.status === "applied" && outcome.result).toMatchObject({
+      templateId: id,
+      templateIds: [id],
+      created: 2,
+      skipped: [{ kind: "marketplace", key: "example-plugins" }],
+    });
+    expect(await prisma.agentTemplate.count()).toBe(1);
+  });
+
   it("an unset or blank seed changes nothing", async () => {
     await seed(SEED);
     const before = await templateItems();
@@ -306,7 +362,7 @@ describeOrSkip("template seed (integration)", () => {
   it("never takes over a hand-added item that holds a seeded key", async () => {
     await templates.replace(
       { kind: "admin" },
-      { accountId: BOOTSTRAP_ACCOUNT_ID },
+      { accountId: BOOTSTRAP_ACCOUNT_ID, specialty: "specialist" },
       [
         {
           kind: "marketplace",
@@ -342,7 +398,7 @@ describeOrSkip("template seed (integration)", () => {
     const current = (await templates.get({ kind: "admin" }, id)).items;
     await templates.replace(
       { kind: "admin" },
-      { accountId: BOOTSTRAP_ACCOUNT_ID },
+      { accountId: BOOTSTRAP_ACCOUNT_ID, specialty: "specialist" },
       current.map(({ kind, key, payload }) => ({ kind, key, payload })),
     );
     let mk = (await templateItems()).find((i) => i.kind === "marketplace");
@@ -363,6 +419,7 @@ describeOrSkip("template seed (integration)", () => {
     const again = await seed(SEED);
     expect(again.outcome.status === "applied" && again.outcome.result).toEqual({
       templateId: id,
+      templateIds: [id],
       created: 0,
       updated: 0,
       unchanged: 3,
@@ -407,7 +464,7 @@ describeOrSkip("template seed (integration)", () => {
       expect(b.outcome.status).toBe("applied");
       expect(
         await prisma.agentTemplate.count({
-          where: { accountId: BOOTSTRAP_ACCOUNT_ID, specialty: null },
+          where: { accountId: BOOTSTRAP_ACCOUNT_ID, specialty: "specialist" },
         }),
       ).toBe(1);
       const items = await templateItems();
