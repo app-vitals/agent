@@ -1,6 +1,6 @@
 # App Vitals Agent
 
-![agent readiness: Level 1](docs/readiness-badges/level-1.svg)
+![agent readiness: Level 2](docs/readiness-badges/level-2.svg)
 
 An open-source platform for running always-on AI agents: the agent runtime, the admin service that provisions and configures agents, and the libraries they share.
 
