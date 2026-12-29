@@ -66,15 +66,18 @@ function isUniqueViolation(err: unknown): boolean {
   );
 }
 
+/** What decides where a server's referenced secrets are sent. */
+export interface McpSecretDestination {
+  transport: string;
+  url: string | null;
+  toolAllowlist: readonly string[];
+  secretHeaders: Record<string, McpSecretHeaderRef>;
+}
+
 /** What an approval of a server's secret references covers. */
-function serverFingerprint(
+export function mcpSecretFingerprint(
   accountId: string,
-  server: {
-    transport: string;
-    url: string | null;
-    toolAllowlist: readonly string[];
-    secretHeaders: Record<string, McpSecretHeaderRef>;
-  },
+  server: McpSecretDestination,
 ): string {
   return secretDestinationFingerprint([
     "mcp",
@@ -171,7 +174,7 @@ export class AgentMcpServerService {
         secretApproval: await decideSecretApproval({
           agentId,
           names: secretNames(v.secretHeaders),
-          fingerprint: serverFingerprint(agent.accountId, {
+          fingerprint: mcpSecretFingerprint(agent.accountId, {
             ...v,
             secretHeaders: v.secretHeaders,
           }),
@@ -360,13 +363,13 @@ export class AgentMcpServerService {
       data.secretApproval = await decideSecretApproval({
         agentId,
         names: secretNames(secretHeaders),
-        fingerprint: serverFingerprint(accountId, {
+        fingerprint: mcpSecretFingerprint(accountId, {
           ...merged,
           secretHeaders,
         }),
         previous: {
           approval: existing.secretApproval,
-          fingerprint: serverFingerprint(accountId, {
+          fingerprint: mcpSecretFingerprint(accountId, {
             transport: existing.transport,
             url: existing.url,
             toolAllowlist: existing.toolAllowlist,
@@ -491,7 +494,7 @@ export class AgentMcpServerService {
       const approved =
         !!agent &&
         row.secretApproval ===
-          serverFingerprint(agent.accountId, {
+          mcpSecretFingerprint(agent.accountId, {
             ...row,
             secretHeaders: headers,
           });

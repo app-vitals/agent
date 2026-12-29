@@ -347,6 +347,9 @@ model AccountSecretAttachment {
   templateId String?
   template   AgentTemplate? @relation(fields: [templateId], references: [id], onDelete: Cascade)
   delivery   String         @default("broker") // 'broker' | 'exposed'
+  // "template-item": made by a template item's shared reference and removed
+  // with it. Null: attached by hand.
+  managedBy  String?
   createdAt  DateTime       @default(now())
   updatedAt  DateTime       @updatedAt
 

@@ -4450,6 +4450,13 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       if (typeof result.warning === "string" && result.warning !== "") {
         syncWarning = result.warning;
       }
+      if (result.incomplete) {
+        const names = (result.secrets ?? [])
+          .filter((s) => s.status === "missing")
+          .map((s) => s.name);
+        const missing = `Missing secrets: ${[...new Set(names)].join(", ")}. The template items that need them do not work or were skipped.`;
+        syncWarning = syncWarning ? `${syncWarning}; ${missing}` : missing;
+      }
       const written = result.settings.filter(
         (s) => s.action === "apply" || s.action === "adopt",
       );

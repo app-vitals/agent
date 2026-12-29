@@ -1042,3 +1042,40 @@ describe("collapsible template sections (config-ux 13.4)", () => {
     expect(parseTemplateSection(undefined)).toBeUndefined();
   });
 });
+
+describe("renderTemplatesPage secret items", () => {
+  it("shows items that name secrets read-only, so a save cannot drop them", () => {
+    const html = renderTemplatesPage({
+      ...base,
+      items: [
+        {
+          kind: "credentialRoute",
+          key: "widgets",
+          payload: {
+            kind: "http",
+            upstream: "https://api.example.com",
+            credentialSource: "secret:WIDGET_TOKEN",
+            secretScope: "shared",
+          },
+        },
+        {
+          kind: "mcpServer",
+          key: "docs",
+          payload: {
+            transport: "http",
+            url: "https://mcp.example.com/mcp",
+            secretHeaders: { Authorization: { secret: "DOCS_TOKEN" } },
+            secretScope: "agent",
+          },
+        },
+      ],
+    });
+    expect(html).toContain("<code>WIDGET_TOKEN</code> (shared account secret)");
+    expect(html).toContain("<code>DOCS_TOKEN</code> (each agent supplies");
+    for (const key of ["widgets", "docs"]) {
+      const form = html.split(`data-key="${key}"`)[1]?.split("</form>")[0];
+      expect(form).toContain("Remove");
+      expect(form).not.toContain(">Save<");
+    }
+  });
+});

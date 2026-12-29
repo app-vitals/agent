@@ -16,6 +16,9 @@
  *   while it is not detached). An agent secret overrides an account secret of
  *   the same name. Between account sources: direct attachment, then the
  *   type template, then the all-types template.
+ * - A template item naming a shared secret attaches it to the template
+ *   (syncTemplateSecretAttachments, managedBy "template-item"); the attachment
+ *   goes when no item names it, unless the owner has since chosen its delivery.
  * - Delivery is 'broker' (default: the agent gets a placeholder) or 'exposed'
  *   (the value is in the agent's env). Platform-only names (the child-env
  *   denylist RUNTIME_ONLY_ENV_VARS: chat and voice tokens) can never be
@@ -35,6 +38,7 @@ import {
   NotFoundError,
   UnprocessableEntityError,
 } from "./errors.ts";
+import type { PrismaTransactionClient } from "./prisma-tx.ts";
 import {
   failSecretRead,
   SecretDecryptError,
@@ -299,6 +303,68 @@ export interface SetAgentSecretInput {
 export interface DeleteAccountSecretOptions {
   /** Delete even while agents or templates use it. */
   confirm?: boolean;
+}
+
+// ─── Template item attachments ────────────────────────────────────────────────
+
+/** `managedBy` of an attachment a template item made. */
+export const TEMPLATE_ITEM_ATTACHMENT: string = "template-item";
+
+export interface SyncTemplateSecretAttachmentsOptions {
+  accountId: string;
+  templateId: string;
+  /** Every shared secret name the template's items now reference. */
+  referenced: readonly string[];
+  /** The names set by this write; each must be a secret of the account. */
+  written: readonly string[];
+}
+
+/**
+ * Keeps a template's attachments in step with its items' shared references,
+ * inside the template write's transaction. Attaches the written names
+ * (delivery 'broker') and removes the attachments it made whose name no item
+ * references. Attachments made by hand are never changed. 422 for a written
+ * name the account has no secret for. Authorization is the caller's: the
+ * template service admits admins and the account's owners only.
+ */
+export async function syncTemplateSecretAttachments(
+  db: PrismaTransactionClient,
+  opts: SyncTemplateSecretAttachmentsOptions,
+): Promise<void> {
+  const { accountId, templateId } = opts;
+  const written = [...new Set(opts.written)];
+  const secrets =
+    written.length === 0
+      ? []
+      : await db.accountSecret.findMany({
+          where: { accountId, name: { in: written } },
+          select: { id: true, name: true },
+        });
+  const found = new Set(secrets.map((s) => s.name));
+  const unknown = written.find((name) => !found.has(name));
+  if (unknown !== undefined) {
+    throw new UnprocessableEntityError(
+      `no account secret named ${unknown}; create it before a template shares it`,
+    );
+  }
+  await db.accountSecretAttachment.deleteMany({
+    where: {
+      templateId,
+      managedBy: TEMPLATE_ITEM_ATTACHMENT,
+      secret: { name: { notIn: [...opts.referenced] } },
+    },
+  });
+  if (secrets.length > 0) {
+    await db.accountSecretAttachment.createMany({
+      data: secrets.map((s) => ({
+        secretId: s.id,
+        templateId,
+        delivery: "broker",
+        managedBy: TEMPLATE_ITEM_ATTACHMENT,
+      })),
+      skipDuplicates: true,
+    });
+  }
 }
 
 // ─── Service ──────────────────────────────────────────────────────────────────
@@ -605,7 +671,8 @@ export class SecretStoreService {
     assertDeliveryAllowed(secret.name, valid);
     const { count } = await this.prisma.accountSecretAttachment.updateMany({
       where: { id: attachmentId, secretId },
-      data: { delivery: valid },
+      // Choosing a delivery takes the attachment over from the template item.
+      data: { delivery: valid, managedBy: null },
     });
     if (count === 0) throw new NotFoundError("attachment not found");
     const row = await this.prisma.accountSecretAttachment.findUnique({
