@@ -6172,6 +6172,177 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agents/{id}/secret-moves": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List where an agent keeps credentials
+         * @description Anyone admitted to the agent. Env vars, credential route literals, stored MCP server credentials and runtime credential record entries, each with what can be done with it. Names and destinations only, never a value.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Credential locations */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            items: components["schemas"]["SecretMoveItem"][];
+                        };
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description No encryption key is configured (writes only) */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        /**
+         * Move, restore or discard one old credential copy
+         * @description Server-side: no value is read back. `move` creates or reuses an identical secret, uses it and keeps the old copy unused; `rollback` returns to the old copy; `discard` removes it once the secret is delivered. Env vars: whoever may configure the agent. Routes, MCP headers and `scope: account`: admin or the account owner. Never an agent token.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["SecretMoveBody"];
+                };
+            };
+            responses: {
+                /** @description Done */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SecretMoveResult"];
+                    };
+                };
+                /** @description Bad request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Nothing to do, or a conflict */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Cannot be moved */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description No encryption key is configured (writes only) */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/github-enterprise/apps": {
         parameters: {
             query?: never;
@@ -7297,6 +7468,159 @@ export interface paths {
                 };
             };
         };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/templates/{id}/secret-moves": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the credentials a template stores
+         * @description Admin or the account owner. Env items, credential route literals and MCP server credentials by name; never a value.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Stored credentials */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            items: components["schemas"]["TemplateSecretMoveItem"][];
+                        };
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Forbidden (caller is not an account owner, or names another account) */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Template not found (or not in the caller's account) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        /**
+         * Move a template credential into an account secret
+         * @description Admin or the account owner. Server-side: no value is read back. The item then references the account secret (an env item is replaced by an exposed attachment to the template) and following agents change at once. 409 when an existing secret of the name holds another value.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["TemplateSecretMoveBody"];
+                };
+            };
+            responses: {
+                /** @description Moved */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["TemplateSecretMoveResult"];
+                    };
+                };
+                /** @description Bad request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Forbidden (caller is not an account owner, or names another account) */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Template not found (or not in the caller's account) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description A different value is in the way */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Cannot be moved */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -11814,6 +12138,43 @@ export interface components {
             baseUrl?: string;
             secretId?: string;
         };
+        SecretMoveItem: {
+            /** @enum {string} */
+            kind: "env" | "route" | "mcpHeader" | "runtimeCredential";
+            /** @description Env var, route, MCP server or record entry name. */
+            key: string;
+            header?: string;
+            upstream?: string;
+            /** @enum {string} */
+            state: "to_move" | "moved" | "env_copy" | "stays";
+            reason?: string;
+            secretName?: string;
+            credentialLike?: boolean;
+        };
+        SecretMoveResult: {
+            /** @enum {string} */
+            action: "move" | "rollback" | "discard";
+            /** @enum {string} */
+            kind: "env" | "route" | "mcpHeader";
+            key: string;
+            header?: string;
+            secretName?: string;
+            /** @enum {string} */
+            scope?: "agent" | "account";
+            reused?: boolean;
+        };
+        SecretMoveBody: {
+            /** @enum {string} */
+            action: "move" | "rollback" | "discard";
+            /** @enum {string} */
+            kind: "env" | "route" | "mcpHeader";
+            key: string;
+            header?: string;
+            /** @enum {string} */
+            scope?: "agent" | "account";
+            secretName?: string;
+            scheme?: string;
+        };
         GithubEnterpriseStatus: {
             configured: boolean;
             installer: components["schemas"]["GithubEnterpriseApp"];
@@ -11992,6 +12353,33 @@ export interface components {
             payload?: {
                 [key: string]: unknown;
             };
+        };
+        TemplateSecretMoveItem: {
+            /** @enum {string} */
+            kind: "env" | "credentialRoute" | "mcpServer";
+            key: string;
+            header?: string;
+            upstream?: string;
+            /** @enum {string} */
+            state: "to_move" | "stays";
+            reason?: string;
+            credentialLike?: boolean;
+        };
+        TemplateSecretMoveResult: {
+            /** @enum {string} */
+            kind: "env" | "credentialRoute" | "mcpServer";
+            key: string;
+            header?: string;
+            secretName: string;
+            reused: boolean;
+        };
+        TemplateSecretMoveBody: {
+            /** @enum {string} */
+            kind: "env" | "credentialRoute" | "mcpServer";
+            key: string;
+            header?: string;
+            secretName?: string;
+            scheme?: string;
         };
         PrincipalLookupResponse: {
             principals: components["schemas"]["Principal"][];

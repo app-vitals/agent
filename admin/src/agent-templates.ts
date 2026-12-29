@@ -29,6 +29,7 @@ import type { PrismaClient } from "../prisma/client/client.ts";
 import type { AccountImageService } from "./account-images.ts";
 import { requireSettingAccount } from "./account-scoped-settings.ts";
 import { CREDENTIAL_ROUTE_KINDS } from "./agent-credential-routes.ts";
+import { isCredentialLikeKey } from "./agent-envs.ts";
 import { MCP_TRANSPORTS } from "./agent-mcp-server-contract.ts";
 import type { AgentServicesPreparer } from "./agent-services-preparer.ts";
 import {
@@ -68,7 +69,14 @@ import {
   UnprocessableEntityError,
 } from "./errors.ts";
 import type { PrismaTransactionClient } from "./prisma-tx.ts";
-import { syncTemplateSecretAttachments } from "./secret-store.ts";
+import { envStaysReason } from "./secret-moves.ts";
+import { SECRET_SOURCE_PREFIX } from "./secret-references.ts";
+import {
+  type SecretStoreService,
+  syncTemplateSecretAttachments,
+  validateSecretName,
+  validateSecretValue,
+} from "./secret-store.ts";
 import type { SpecialtyTypeResolver } from "./specialty-types.ts";
 import type { TokenCrypto } from "./token-crypto.ts";
 
@@ -422,6 +430,49 @@ export async function assertTemplateServicesAllowed(
   }
 }
 
+/** One credential a template item stores. Names only, never a value. */
+export interface TemplateSecretMoveItem {
+  kind: "env" | "credentialRoute" | "mcpServer";
+  key: string;
+  /** MCP servers: the credential (header) name. */
+  header?: string;
+  /** Routes and MCP servers: where the credential is sent. */
+  upstream?: string;
+  state: "to_move" | "stays";
+  reason?: string;
+  /** Env items: marked secret, or named like a credential. */
+  credentialLike?: boolean;
+}
+
+export interface TemplateSecretMoveInput {
+  kind: "env" | "credentialRoute" | "mcpServer";
+  key: string;
+  header?: string;
+  /** The account secret to use; an env item's is the variable's name. */
+  secretName?: string;
+  /** MCP headers: an auth scheme to keep out of the secret. */
+  scheme?: string;
+}
+
+export interface TemplateSecretMoveResult {
+  kind: "env" | "credentialRoute" | "mcpServer";
+  key: string;
+  header?: string;
+  secretName: string;
+  /** The account secret already held this value. */
+  reused: boolean;
+}
+
+/** The slice of SecretStoreService a template move uses. */
+// biome-ignore lint/plugin: a slice of one service's methods; listing their signatures again would drift.
+export type TemplateSecretMoveStore = Pick<
+  SecretStoreService,
+  | "matchAccountSecret"
+  | "matchEffectiveSecret"
+  | "createAccountSecret"
+  | "deleteAccountSecret"
+>;
+
 /** The shared account secret names these items reference. */
 function sharedSecretNames(
   items: readonly { kind: string; payload: unknown }[],
@@ -452,6 +503,8 @@ type TemplateRow = {
 };
 
 export class AgentTemplateService {
+  private secretStore?: TemplateSecretMoveStore;
+
   constructor(
     private prisma: PrismaClient,
     private crypto: TokenCrypto,
@@ -846,6 +899,271 @@ export class AgentTemplateService {
       return { ...outcome, template: { ...outcome.template, rotated } };
     }
     return outcome;
+  }
+
+  /** Wires the secret store a template credential can be moved into. */
+  setSecretStore(store: TemplateSecretMoveStore): void {
+    this.secretStore = store;
+  }
+
+  /** The credentials the template's items store. Never a value. */
+  async secretMoveInventory(
+    actor: TemplateActor,
+    templateId: string,
+  ): Promise<TemplateSecretMoveItem[]> {
+    const row = await this.load(actor, templateId);
+    const items: TemplateSecretMoveItem[] = [];
+    for (const it of [...row.items].sort((a, b) =>
+      `${a.kind}:${a.key}`.localeCompare(`${b.kind}:${b.key}`),
+    )) {
+      const payload = (it.payload ?? {}) as Record<string, unknown>;
+      const upstream = payload.upstream ?? payload.url;
+      const sentTo = typeof upstream === "string" ? { upstream } : {};
+      if (it.kind === "env") {
+        const reason = it.managedBy
+          ? "Set by the platform seed, which would add it back."
+          : envStaysReason(it.key);
+        items.push({
+          kind: "env",
+          key: it.key,
+          credentialLike:
+            payload.secret === true || isCredentialLikeKey(it.key),
+          ...(reason ? { state: "stays", reason } : { state: "to_move" }),
+        });
+      } else if (
+        it.kind === "credentialRoute" &&
+        typeof payload.credentialValue === "string"
+      ) {
+        items.push({
+          kind: "credentialRoute",
+          key: it.key,
+          ...sentTo,
+          state: "to_move",
+        });
+      } else if (it.kind === "mcpServer") {
+        for (const header of Object.keys(
+          (payload.credentials ?? {}) as Record<string, unknown>,
+        )) {
+          const base = {
+            kind: "mcpServer" as const,
+            key: it.key,
+            header,
+            ...sentTo,
+          };
+          const reason =
+            payload.transport !== "http"
+              ? "A stdio server's env cannot reference a secret."
+              : payload.secretScope === "agent"
+                ? "The item's secrets are per agent: an item cannot mix them with a shared one."
+                : null;
+          items.push(
+            reason
+              ? { ...base, state: "stays", reason }
+              : { ...base, state: "to_move" },
+          );
+        }
+      }
+    }
+    return items;
+  }
+
+  /**
+   * Moves one stored template credential into an account secret and points the
+   * item at it, without returning the value. An env item is replaced by an
+   * exposed attachment of the secret to the template. 409 when an existing
+   * secret of the name holds another value, here or on a following agent.
+   * Following agents change at once; there is no rollback without the value.
+   */
+  async moveItemToSecret(
+    actor: TemplateActor,
+    templateId: string,
+    input: TemplateSecretMoveInput,
+  ): Promise<TemplateSecretMoveResult> {
+    const store = this.secretStore;
+    if (!store) throw new NotFoundError("the secret store is not available");
+    const template = await this.load(actor, templateId);
+    const candidate = (await this.secretMoveInventory(actor, templateId)).find(
+      (c) =>
+        c.kind === input.kind &&
+        c.key === input.key &&
+        c.header === input.header,
+    );
+    if (!candidate) {
+      throw new NotFoundError("the template stores no such credential");
+    }
+    if (candidate.state !== "to_move") {
+      throw new UnprocessableEntityError(candidate.reason ?? "cannot be moved");
+    }
+    const item = template.items.find(
+      (it) => it.kind === input.kind && it.key === input.key,
+    );
+    if (!item) throw new NotFoundError("item not found");
+    const opened = openTemplateItemPayload(
+      input.kind,
+      item.payload as TemplateItemPayload,
+      this.crypto,
+    ) as Record<string, unknown>;
+
+    let name: string;
+    let value: string;
+    let next: Record<string, unknown> | null = null;
+    if (input.kind === "env") {
+      if (input.secretName !== undefined && input.secretName !== input.key) {
+        throw new UnprocessableEntityError(
+          "an env item's secret keeps the variable's name",
+        );
+      }
+      name = validateSecretName(input.key);
+      value = String(opened.value ?? "");
+    } else if (input.kind === "credentialRoute") {
+      name = validateSecretName(input.secretName);
+      const { credentialValue, ...rest } = opened;
+      value = String(credentialValue);
+      next = {
+        ...rest,
+        credentialSource: `${SECRET_SOURCE_PREFIX}${name}`,
+        secretScope: "shared",
+      };
+    } else {
+      name = validateSecretName(input.secretName);
+      const header = input.header as string;
+      const { [header]: stored, ...rest } = opened.credentials as Record<
+        string,
+        string
+      >;
+      value = stored ?? "";
+      if (input.scheme !== undefined) {
+        if (!value.startsWith(`${input.scheme} `)) {
+          throw new UnprocessableEntityError(
+            "the stored header does not start with that scheme",
+          );
+        }
+        value = value.slice(input.scheme.length + 1);
+      }
+      const { credentials: _old, ...definition } = opened;
+      next = {
+        ...definition,
+        ...(Object.keys(rest).length > 0 ? { credentials: rest } : {}),
+        secretHeaders: {
+          ...((opened.secretHeaders ?? {}) as Record<string, unknown>),
+          [header]: {
+            secret: name,
+            ...(input.scheme !== undefined ? { scheme: input.scheme } : {}),
+          },
+        },
+        secretScope: "shared",
+      };
+    }
+    validateSecretValue(value);
+    const written = next
+      ? normalizeTemplateItem(
+          { kind: input.kind, key: input.key, payload: next },
+          this.phaseMethodology,
+        )
+      : null;
+
+    await this.assertFollowersKeepValue(template, name, value, input.kind);
+    const existing = await store.matchAccountSecret(
+      template.accountId,
+      name,
+      value,
+    );
+    if (existing && !existing.same) {
+      throw new ConflictError(
+        `the account secret ${name} holds a different value: use another name, or resolve which value is right first`,
+      );
+    }
+    const secretId =
+      existing?.secretId ??
+      (await store.createAccountSecret(template.accountId, { name, value })).id;
+    try {
+      await this.prisma.$transaction(async (tx) => {
+        const where = {
+          templateId_kind_key: {
+            templateId,
+            kind: input.kind,
+            key: input.key,
+          },
+        };
+        if (written) {
+          await tx.agentTemplateItem.update({
+            where,
+            data: { payload: this.seal(written, undefined) },
+          });
+        } else {
+          await tx.agentTemplateItem.delete({ where });
+          // Hand-made (managedBy null): no item names it, so it must survive
+          // the next item write.
+          await tx.accountSecretAttachment.upsert({
+            where: { secretId_templateId: { secretId, templateId } },
+            create: { secretId, templateId, delivery: "exposed" },
+            update: { delivery: "exposed", managedBy: null },
+          });
+        }
+        await tx.agentTemplate.update({
+          where: { id: templateId },
+          data: { updatedAt: new Date() },
+        });
+        await this.syncAttachments(tx, template, written ? [written] : []);
+      });
+    } catch (err) {
+      if (!existing) {
+        await store.deleteAccountSecret(template.accountId, secretId, {
+          confirm: true,
+        });
+      }
+      throw err;
+    }
+    await this.propagate(template);
+    return {
+      kind: input.kind,
+      key: input.key,
+      ...(input.header !== undefined ? { header: input.header } : {}),
+      secretName: name,
+      reused: existing !== null,
+    };
+  }
+
+  /**
+   * 409 when a following agent would end up with another value under `name`
+   * (its own secret), or lose an env value (a brokered attachment of its own).
+   */
+  private async assertFollowersKeepValue(
+    template: { accountId: string; specialty: string | null },
+    name: string,
+    value: string,
+    kind: string,
+  ): Promise<void> {
+    const store = this.secretStore as TemplateSecretMoveStore;
+    const followers = await this.prisma.agent.findMany({
+      where: {
+        accountId: template.accountId,
+        templateDetached: false,
+        ...(template.specialty !== null
+          ? { specialty: template.specialty }
+          : {}),
+      },
+      select: { id: true, name: true },
+      orderBy: { name: "asc" },
+    });
+    const blocked: string[] = [];
+    for (const agent of followers) {
+      const found = await store.matchEffectiveSecret(agent.id, name, value);
+      if (!found) continue;
+      const { secret, same } = found;
+      const notExposed =
+        kind === "env" &&
+        secret.delivery !== "exposed" &&
+        secret.via === "agent";
+      if ((secret.source === "agent" && !same) || notExposed) {
+        blocked.push(agent.name);
+      }
+    }
+    if (blocked.length > 0) {
+      throw new ConflictError(
+        `these agents have their own use of ${name} with another value or delivery: ${blocked.join(", ")}`,
+      );
+    }
   }
 
   /** Add or replace one item of a template. */

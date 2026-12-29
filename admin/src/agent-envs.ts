@@ -318,7 +318,12 @@ export class AgentEnvService {
     const rows = await this.prisma.agentEnv.findMany({
       where: { agentId, enabled: true },
     });
-    if (rows.length === 0) return null;
+    const tools = await this.prisma.agentTool.findMany({
+      where: { agentId, enabled: true },
+    });
+    // With every variable gone (moved to secrets), the tools must still reach
+    // the agent.
+    if (rows.length === 0 && tools.length === 0) return null;
 
     let env: Record<string, string>;
     try {
@@ -336,10 +341,6 @@ export class AgentEnvService {
       console.error("[shipwright agent] failed to decrypt agent env vars", err);
       throw new ApiError(500, "failed to decrypt agent env vars");
     }
-
-    const tools = await this.prisma.agentTool.findMany({
-      where: { agentId, enabled: true },
-    });
 
     return {
       env,

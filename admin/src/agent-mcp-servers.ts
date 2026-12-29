@@ -103,16 +103,25 @@ function secretNames(headers: Record<string, McpSecretHeaderRef>): string[] {
 }
 
 /**
- * `credentials` plus each resolvable secret header. A header already there (an
- * OAuth token) is kept, and one that cannot be resolved is left out.
+ * `credentials` plus each resolvable secret header, and one that cannot be
+ * resolved is left out. With `keepExisting` (an OAuth server) a header already
+ * there, the token, is kept. Otherwise a stored credential of the same header
+ * is the old copy a move left behind (secret-moves.ts): it is never sent, so a
+ * working server proves the secret works.
  */
 function addSecretHeaders(
   credentials: Record<string, string>,
   headers: Record<string, McpSecretHeaderRef>,
   secrets: ReadonlyMap<string, ResolvedAgentSecret>,
   approved: boolean,
+  keepExisting: boolean,
 ): Record<string, string> {
-  const out = { ...credentials };
+  const referenced = new Set(Object.keys(headers).map((n) => n.toLowerCase()));
+  const out = Object.fromEntries(
+    Object.entries(credentials).filter(
+      ([n]) => keepExisting || !referenced.has(n.toLowerCase()),
+    ),
+  );
   const taken = new Set(Object.keys(out).map((n) => n.toLowerCase()));
   for (const [header, ref] of Object.entries(headers)) {
     const value = headerSecretValue(secrets.get(ref.secret), approved);
@@ -377,11 +386,16 @@ export class AgentMcpServerService {
       updatedAt: this.clock.now(),
     };
     const secretHeaders = merged.secretHeaders ?? {};
+    // A header already in both is a moved one (secret-moves.ts): an edit that
+    // keeps its reference must not be refused for it.
+    const storedHeaders = storedSecretHeaders(existing.secretHeaders);
     assertNoSecretHeaderClash(
       secretHeaders,
       input.credentials !== undefined
         ? Object.keys(merged.credentials)
-        : existing.credentialKeys,
+        : existing.credentialKeys.filter(
+            (k) => !Object.hasOwn(storedHeaders, k),
+          ),
     );
     data.secretHeaders = merged.secretHeaders
       ? secretHeadersJson(secretHeaders)
@@ -530,7 +544,13 @@ export class AgentMcpServerService {
             ...row,
             secretHeaders: headers,
           });
-      return addSecretHeaders(credentials, headers, secrets, approved);
+      return addSecretHeaders(
+        credentials,
+        headers,
+        secrets,
+        approved,
+        row.authType === "oauth",
+      );
     };
     try {
       return await Promise.all(

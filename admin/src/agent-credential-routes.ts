@@ -1048,7 +1048,19 @@ export class AgentCredentialRouteService {
       source: "custom",
       updatedAt: this.clock.now(),
     };
-    if (merged.sourceKind !== "literal" || merged.secretName !== undefined) {
+    // A literal parked by a move to a secret (secret-moves.ts) survives edits
+    // that leave the source and destination as they are, so it can be restored.
+    const keepParked =
+      merged.secretName !== undefined &&
+      !sourceChanged &&
+      merged.kind === existing.kind &&
+      merged.upstream === existing.upstream;
+    if (keepParked) {
+      // literalEncrypted is left as stored.
+    } else if (
+      merged.sourceKind !== "literal" ||
+      merged.secretName !== undefined
+    ) {
       data.literalEncrypted = null;
     } else if (merged.literal !== null) {
       data.literalEncrypted = this.crypto.encrypt(merged.literal);

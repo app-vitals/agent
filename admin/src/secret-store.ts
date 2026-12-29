@@ -39,6 +39,7 @@ import {
   UnprocessableEntityError,
 } from "./errors.ts";
 import type { PrismaTransactionClient } from "./prisma-tx.ts";
+import { secretsEqual } from "./secrets-equal.ts";
 import {
   failSecretRead,
   SecretDecryptError,
@@ -298,6 +299,18 @@ export interface SetAgentSecretInput {
   value?: string;
   /** Defaults to 'broker' on create; unchanged on replace when omitted. */
   delivery?: SecretDelivery;
+}
+
+/** A stored secret compared with a value, without returning either. */
+export interface AccountSecretMatch {
+  secretId: string;
+  same: boolean;
+}
+
+/** The secret an agent receives under a name, compared with a value. */
+export interface EffectiveSecretMatch {
+  secret: EffectiveSecret;
+  same: boolean;
 }
 
 export interface DeleteAccountSecretOptions {
@@ -588,6 +601,29 @@ export class SecretStoreService {
       where: { id: secretId, accountId },
     });
     return secret;
+  }
+
+  /**
+   * Whether the account's secret of this name holds `value`, compared in
+   * constant time; null when it has none. Server-side only, for moving an
+   * old copy (secret-moves.ts). The caller authorizes: only an admin or the
+   * account owner may learn whether two values match.
+   */
+  async matchAccountSecret(
+    accountId: string,
+    name: string,
+    value: string,
+  ): Promise<AccountSecretMatch | null> {
+    const crypto = this.requireCrypto();
+    const row = await this.prisma.accountSecret.findFirst({
+      where: { accountId, name },
+      select: { id: true, valueEncrypted: true },
+    });
+    if (!row) return null;
+    return {
+      secretId: row.id,
+      same: secretsEqual(crypto.decrypt(row.valueEncrypted), value),
+    };
   }
 
   // ── Attachments ────────────────────────────────────────────────────────────
@@ -904,6 +940,29 @@ export class SecretStoreService {
       if (stored !== undefined) out.set(e, stored); // else deleted since
     }
     return out;
+  }
+
+  /**
+   * The secret the agent receives under `name`, and whether it holds `value`
+   * (constant time); null when it receives none. Server-side only; the caller
+   * authorizes, as for matchAccountSecret().
+   */
+  async matchEffectiveSecret(
+    agentId: string,
+    name: string,
+    value: string,
+  ): Promise<EffectiveSecretMatch | null> {
+    const crypto = this.requireCrypto();
+    const stored = await this.ciphertexts(
+      (await this.effectiveRefs(agentId)).filter((e) => e.name === name),
+    );
+    for (const [secret, ciphertext] of stored) {
+      return {
+        secret,
+        same: secretsEqual(crypto.decrypt(ciphertext), value),
+      };
+    }
+    return null;
   }
 
   /**

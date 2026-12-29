@@ -6383,6 +6383,147 @@
           "method"
         ]
       },
+      "SecretMoveItem": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "env",
+              "route",
+              "mcpHeader",
+              "runtimeCredential"
+            ]
+          },
+          "key": {
+            "type": "string",
+            "description": "Env var, route, MCP server or record entry name."
+          },
+          "header": {
+            "type": "string"
+          },
+          "upstream": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "to_move",
+              "moved",
+              "env_copy",
+              "stays"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          },
+          "secretName": {
+            "type": "string"
+          },
+          "credentialLike": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "kind",
+          "key",
+          "state"
+        ]
+      },
+      "SecretMoveResult": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "move",
+              "rollback",
+              "discard"
+            ]
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "env",
+              "route",
+              "mcpHeader"
+            ]
+          },
+          "key": {
+            "type": "string"
+          },
+          "header": {
+            "type": "string"
+          },
+          "secretName": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "agent",
+              "account"
+            ]
+          },
+          "reused": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "action",
+          "kind",
+          "key"
+        ]
+      },
+      "SecretMoveBody": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "move",
+              "rollback",
+              "discard"
+            ]
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "env",
+              "route",
+              "mcpHeader"
+            ]
+          },
+          "key": {
+            "type": "string",
+            "minLength": 1
+          },
+          "header": {
+            "type": "string",
+            "minLength": 1
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "agent",
+              "account"
+            ]
+          },
+          "secretName": {
+            "type": "string"
+          },
+          "scheme": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "action",
+          "kind",
+          "key"
+        ],
+        "additionalProperties": false
+      },
       "GithubEnterpriseStatus": {
         "type": "object",
         "properties": {
@@ -6931,6 +7072,110 @@
           "kind",
           "key"
         ]
+      },
+      "TemplateSecretMoveItem": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "env",
+              "credentialRoute",
+              "mcpServer"
+            ]
+          },
+          "key": {
+            "type": "string"
+          },
+          "header": {
+            "type": "string"
+          },
+          "upstream": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "to_move",
+              "stays"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          },
+          "credentialLike": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "kind",
+          "key",
+          "state"
+        ]
+      },
+      "TemplateSecretMoveResult": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "env",
+              "credentialRoute",
+              "mcpServer"
+            ]
+          },
+          "key": {
+            "type": "string"
+          },
+          "header": {
+            "type": "string"
+          },
+          "secretName": {
+            "type": "string"
+          },
+          "reused": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "kind",
+          "key",
+          "secretName",
+          "reused"
+        ]
+      },
+      "TemplateSecretMoveBody": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "env",
+              "credentialRoute",
+              "mcpServer"
+            ]
+          },
+          "key": {
+            "type": "string",
+            "minLength": 1
+          },
+          "header": {
+            "type": "string",
+            "minLength": 1
+          },
+          "secretName": {
+            "type": "string"
+          },
+          "scheme": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "kind",
+          "key"
+        ],
+        "additionalProperties": false
       },
       "PrincipalLookupResponse": {
         "type": "object",
@@ -14488,6 +14733,200 @@
         }
       }
     },
+    "/agents/{id}/secret-moves": {
+      "get": {
+        "tags": [
+          "secrets"
+        ],
+        "summary": "List where an agent keeps credentials",
+        "description": "Anyone admitted to the agent. Env vars, credential route literals, stored MCP server credentials and runtime credential record entries, each with what can be done with it. Names and destinations only, never a value.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "example": "clx4jkl"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Credential locations",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/SecretMoveItem"
+                      }
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "No encryption key is configured (writes only)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "secrets"
+        ],
+        "summary": "Move, restore or discard one old credential copy",
+        "description": "Server-side: no value is read back. `move` creates or reuses an identical secret, uses it and keeps the old copy unused; `rollback` returns to the old copy; `discard` removes it once the secret is delivered. Env vars: whoever may configure the agent. Routes, MCP headers and `scope: account`: admin or the account owner. Never an agent token.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "example": "clx4jkl"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SecretMoveBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecretMoveResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Nothing to do, or a conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Cannot be moved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "No encryption key is configured (writes only)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/github-enterprise/apps": {
       "get": {
         "tags": [
@@ -15753,6 +16192,176 @@
           },
           "404": {
             "description": "Template not found (or not in the caller's account)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/templates/{id}/secret-moves": {
+      "get": {
+        "tags": [
+          "templates"
+        ],
+        "summary": "List the credentials a template stores",
+        "description": "Admin or the account owner. Env items, credential route literals and MCP server credentials by name; never a value.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Stored credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/TemplateSecretMoveItem"
+                      }
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (caller is not an account owner, or names another account)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Template not found (or not in the caller's account)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "templates"
+        ],
+        "summary": "Move a template credential into an account secret",
+        "description": "Admin or the account owner. Server-side: no value is read back. The item then references the account secret (an env item is replaced by an exposed attachment to the template) and following agents change at once. 409 when an existing secret of the name holds another value.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TemplateSecretMoveBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Moved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TemplateSecretMoveResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (caller is not an account owner, or names another account)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Template not found (or not in the caller's account)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A different value is in the way",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Cannot be moved",
             "content": {
               "application/json": {
                 "schema": {

@@ -194,6 +194,7 @@ import { PushService } from "./push-service.ts";
 import { resolveDigest } from "./registry-client.ts";
 import { parseRepoAccessConfig } from "./repo-access-config.ts";
 import { mountRequestMetrics } from "./request-metrics.ts";
+import { SecretMoveService } from "./secret-moves.ts";
 import { SecretStoreService } from "./secret-store.ts";
 import { parseSelfServeConfig } from "./self-serve-config.ts";
 import { SlackConfigTokenService } from "./slack-config-token.ts";
@@ -752,6 +753,7 @@ export async function startAdmin(
     accountImageService,
     templateServicesPreparer,
   );
+  templateService.setSecretStore(secretStore);
   // CFGUX-8.5: Sync assigns a template image through the agent image service.
   templateReconcileService.setImageApplier(
     agentImageApplier({ agentService, provisioner }),
@@ -921,6 +923,17 @@ export async function startAdmin(
       ...(accountImagesDeps ? { accountImages: accountImagesDeps } : {}),
       secrets: {
         secrets: secretStore,
+        secretMoves: new SecretMoveService({
+          prisma,
+          crypto,
+          secrets: secretStore,
+          runtimeCredentials: agentRuntimeCredentialService,
+          routes: agentCredentialRouteService,
+          readImageBaseVersion: async ({ accountId, imageId }) =>
+            (await accountImageService.list(accountId)).find(
+              (image) => image.id === imageId,
+            )?.platformBaseVersion ?? null,
+        }),
         modelSignIn: modelSignInService,
         templateSecrets: templateReconcileService,
         callerScopeResolver,
@@ -951,6 +964,7 @@ export async function startAdmin(
       },
       templates: {
         templateService,
+        secretMoves: templateService,
         callerScopeResolver,
         sessionSecret,
         adminApiKeys,
