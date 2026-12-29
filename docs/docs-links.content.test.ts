@@ -46,6 +46,7 @@ const DOCS = [
   "admin-console-glossary.md",
   "audit-trail.md",
   "encryption-at-rest.md",
+  "upgrade-secrets-and-connections.md",
 ];
 
 /** Remove fenced code blocks so links inside examples are not checked. */

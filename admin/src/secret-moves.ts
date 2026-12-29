@@ -24,7 +24,6 @@
  * values are only compared in constant time.
  */
 
-import { RECORD_ONLY_CREDENTIAL_NAMES } from "@app-vitals/agent-lib/credential-source";
 import { Prisma, type PrismaClient } from "../prisma/client/client.ts";
 import {
   type CredentialRoutePolicy,
