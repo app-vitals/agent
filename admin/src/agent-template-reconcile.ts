@@ -52,6 +52,7 @@
  * - Items that reference secrets (agent-template-secrets.ts) write the names,
  *   never a value; a `shared` reference also records the approval of its
  *   destination on the row. Results report which secrets the agent is missing.
+ *   Syncing a detached agent skips an item whose secret it cannot receive.
  * - The specialty is read on every run, so a changed specialty re-resolves:
  *   the old type's template rows become orphans, the new type's are added.
  * - A detached agent (Agent.templateDetached) and an agent whose specialty is
@@ -164,6 +165,7 @@ import type {
   SpecialtyDefaultsResolver,
 } from "./specialty-defaults.ts";
 import type { ReferencedSecretStore } from "./secret-references.ts";
+import type { EffectiveSecret } from "./secret-store.ts";
 import type { SpecialtyTypeResolver } from "./specialty-types.ts";
 import type { TokenCrypto } from "./token-crypto.ts";
 
@@ -475,6 +477,8 @@ interface RunOutput {
 interface RunOptions {
   /** preview()/sync(): reconcile a detached agent too. */
   ignoreDetached?: boolean;
+  /** With ignoreDetached: the secrets the agent receives as it is now. */
+  effective?: readonly EffectiveSecret[];
 }
 
 /** Thrown by preview() to roll its transaction back; carries the payload. */
@@ -721,11 +725,13 @@ export class AgentTemplateReconcileService {
    * transaction that always rolls back. Phase methodology is not previewed.
    */
   async preview(agentId: string): Promise<TemplateReconcilePreview> {
+    const effective = await this.secretStore?.listEffectiveSecrets(agentId);
     try {
       await this.prisma.$transaction(async (tx) => {
         const { out, settings, repos, members } = await this.runWithSettings(
           tx,
           agentId,
+          effective,
         );
         const { merged, defaults } = out;
         const leftAlone =
@@ -753,16 +759,20 @@ export class AgentTemplateReconcileService {
   /**
    * One-off sync: reconcile the agent against its template (a detached agent
    * included) and apply the drifted settings, in one transaction. Custom rows
-   * and tombstones stay; templateDetached is never changed.
+   * and tombstones stay; templateDetached is never changed. A detached agent
+   * does not receive its template's attached secrets, so an item naming a
+   * secret it cannot receive is skipped (an existing row, such as a working
+   * literal, stays) and reported as missing.
    */
   async sync(agentId: string): Promise<TemplateReconcileSyncResult> {
     // Settings with an applier (the image, CFGUX-8.6 services) go through the
     // service the agent API uses after this commit (it writes the same row and
     // reconciles the workload); their record entry is written once applied.
     const viaApplier: { key: string; value: unknown }[] = [];
+    const effective = await this.secretStore?.listEffectiveSecrets(agentId);
     const { out, settings, repos, members } = await this.prisma.$transaction(
       async (tx) => {
-        const r = await this.runWithSettings(tx, agentId);
+        const r = await this.runWithSettings(tx, agentId, effective);
         const viaService = (c: TemplateFieldClassification): boolean =>
           c.action === "apply" &&
           ((c.key === "imageId" && this.imageApplier !== undefined) ||
@@ -862,6 +872,7 @@ export class AgentTemplateReconcileService {
   private async runWithSettings(
     tx: PrismaTransactionClient,
     agentId: string,
+    effective?: readonly EffectiveSecret[],
   ): Promise<{
     out: RunOutput;
     settings: TemplateFieldClassification[];
@@ -872,6 +883,7 @@ export class AgentTemplateReconcileService {
   }> {
     const out = await this.run(tx, agentId, undefined, {
       ignoreDetached: true,
+      effective,
     });
     if (!out.merged) {
       return {
@@ -1320,6 +1332,14 @@ export class AgentTemplateReconcileService {
     if (reset) {
       await this.dropCustomRows(tx, agentId, merged, defaults, reset.only);
     }
+    const requirements = await this.requirementsFor(tx, agentId, merged);
+    const unresolved = new Set(
+      agent.templateDetached
+        ? summarizeTemplateSecrets(requirements, opts.effective ?? [])
+            .secrets.filter((s) => s.status === "missing")
+            .map((s) => `${s.kind}:${s.key}`)
+        : [],
+    );
     const result = emptyResult(agentId, "reconciled");
     // The kinds that encrypt on write (MCP servers, credential routes, env) go last.
     await this.reconcileTools(tx, agentId, merged, result);
@@ -1331,6 +1351,7 @@ export class AgentTemplateReconcileService {
       agentId,
       agent.accountId,
       merged,
+      unresolved,
       result,
     );
     await this.reconcileCredentialRoutes(
@@ -1338,10 +1359,10 @@ export class AgentTemplateReconcileService {
       agentId,
       agent.accountId,
       merged,
+      unresolved,
       result,
     );
     await this.reconcileEnv(tx, agentId, merged, result);
-    const requirements = await this.requirementsFor(tx, agentId, merged);
     return {
       result,
       desired: desiredPhases(merged),
@@ -1860,13 +1881,15 @@ export class AgentTemplateReconcileService {
    * CFGUX-10.3: the MCP server pass (see planTemplateMcpServers). Template
    * credentials arrive decrypted from resolve() and are re-encrypted as the
    * row's JSON map; an `oauth` server is created with no connection. A stored
-   * item that no longer validates is skipped and logged by name only.
+   * item that no longer validates is skipped and logged by name only; an item
+   * in `unresolved` (`kind:key`) is skipped and its row left alone.
    */
   private async reconcileMcpServers(
     tx: PrismaTransactionClient,
     agentId: string,
     accountId: string,
     merged: MergedTemplate,
+    unresolved: ReadonlySet<string>,
     result: TemplateReconcileResult,
   ): Promise<void> {
     const counts = result.counts.mcpServer ?? zeroCounts();
@@ -1874,6 +1897,10 @@ export class AgentTemplateReconcileService {
     const template = new Map<string, McpServerRowFields>();
     const invalid = new Set<string>();
     for (const item of merged.mcpServer?.values() ?? []) {
+      if (unresolved.has(`mcpServer:${item.key}`)) {
+        invalid.add(item.key);
+        continue;
+      }
       try {
         const payload = normalizeMcpServerTemplateItem(item.key, item.payload);
         const want = mcpServerRowFieldsOf({ ...payload });
@@ -2016,13 +2043,15 @@ export class AgentTemplateReconcileService {
    * Template literals arrive decrypted from resolve() and are re-encrypted
    * for the row; a changed literal on a template row is reported in
    * `result.rotated` by key. A stored item that no longer validates is
-   * skipped and logged by name only.
+   * skipped and logged by name only; an item in `unresolved` (`kind:key`) is
+   * skipped and its row left alone.
    */
   private async reconcileCredentialRoutes(
     tx: PrismaTransactionClient,
     agentId: string,
     accountId: string,
     merged: MergedTemplate,
+    unresolved: ReadonlySet<string>,
     result: TemplateReconcileResult,
   ): Promise<void> {
     const counts = result.counts.credentialRoute ?? zeroCounts();
@@ -2030,6 +2059,10 @@ export class AgentTemplateReconcileService {
     const template = new Map<string, CredentialRouteRowFields>();
     const invalid = new Set<string>();
     for (const item of merged.credentialRoute?.values() ?? []) {
+      if (unresolved.has(`credentialRoute:${item.key}`)) {
+        invalid.add(item.key);
+        continue;
+      }
       try {
         const payload = normalizeTemplateCredentialRoute(
           item.key,

@@ -1417,6 +1417,18 @@ export function renderTemplateSyncPage(
             `<li data-kind="${escapeHtml(r.kind)}" data-key="${escapeHtml(r.key)}"><span class="mono">${escapeHtml(r.key)}</span>: credential rotated (the template's value replaces the agent's)</li>`,
         )
         .join("")}</ul>`;
+  const missing = (preview.secrets ?? []).filter((s) => s.status === "missing");
+  const missingHtml =
+    missing.length === 0
+      ? ""
+      : `<h2 style="font-size:15px;margin-top:16px">Missing secrets</h2>
+      <p style="font-size:13px">${opts.detached ? "A detached agent does not receive its template's secrets. These items are skipped and existing rows stay as they are until the agent has the secret." : "These items do not work until the agent has the secret."}</p>
+      <ul id="template-sync-missing-secrets" style="font-size:13px">${missing
+        .map(
+          (s) =>
+            `<li data-kind="${escapeHtml(s.kind)}" data-key="${escapeHtml(s.key)}"><span class="mono">${escapeHtml(s.key)}</span>: needs <span class="mono">${escapeHtml(s.name)}</span></li>`,
+        )
+        .join("")}</ul>`;
   const sc = preview.systemCrons;
   const shown = preview.settings.filter((d) => d.action !== "unchanged");
   const settingsHtml =
@@ -1522,6 +1534,7 @@ export function renderTemplateSyncPage(
       <h2 style="font-size:15px;margin-top:16px">Settings</h2>
       ${settingsHtml}
       ${rotatedHtml}
+      ${missingHtml}
       ${reposHtml}
       ${membersHtml}
       ${conflictsHtml}

@@ -363,8 +363,9 @@ export interface PlanTemplateMcpServersOptions {
   template: ReadonlyMap<string, McpServerRowFields>;
   rows: readonly McpServerRowState[];
   /**
-   * Template names whose stored item failed validation. Their rows are left
-   * alone (never removed as orphans) until the item is fixed.
+   * Template names whose item is skipped: its stored payload failed validation
+   * or names a secret the agent cannot receive. Their rows are left alone
+   * (never removed as orphans).
    */
   invalid?: ReadonlySet<string>;
 }

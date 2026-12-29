@@ -651,6 +651,7 @@ describe("sync with template (preview and apply)", () => {
       noEngine?: boolean;
       throws?: boolean;
       warning?: string;
+      missingSecret?: string;
     } = {},
   ) {
     const syncs: string[] = [];
@@ -696,6 +697,15 @@ describe("sync with template (preview and apply)", () => {
                 ...PREVIEW_RESULT,
                 settings: drift,
                 ...(over.warning ? { warning: over.warning } : {}),
+                ...(over.missingSecret
+                  ? {
+                      incomplete: true,
+                      secrets: [
+                        { name: over.missingSecret, status: "missing" },
+                        { name: "PRESENT_TOKEN", status: "shared" },
+                      ],
+                    }
+                  : {}),
               };
             },
           } as never),
@@ -750,6 +760,16 @@ describe("sync with template (preview and apply)", () => {
     const page = await (await get(app, loc)).text();
     expect(page).toContain("Synced with template.");
     expect(page).toContain("cluster unreachable");
+  });
+
+  it("a sync that leaves a secret missing names it next to the banner", async () => {
+    const { app } = setup({ warning: "first", missingSecret: "WIDGET_TOKEN" });
+    const loc = (await post(app, PREVIEW)).headers.get("Location") ?? "";
+    expect(loc).toContain("success=template_synced");
+    const warning = new URL(loc, "http://x").searchParams.get("warning");
+    expect(warning).toStartWith("first; Missing secrets: WIDGET_TOKEN.");
+    expect(warning).not.toContain("PRESENT_TOKEN");
+    expect(await (await get(app, loc)).text()).toContain("WIDGET_TOKEN");
   });
 
   it("a sync without a warning adds no warning to the redirect", async () => {

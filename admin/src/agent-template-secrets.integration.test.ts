@@ -257,6 +257,82 @@ describeOrSkip("template secrets (integration)", () => {
     expect((await engine.secretStatus(following)).incomplete).toBe(true);
   });
 
+  it("does not send an account secret in a per-agent server header", async () => {
+    await put([
+      {
+        ...sharedServer,
+        payload: { ...sharedServer.payload, secretScope: "agent" },
+      },
+    ]);
+    const secret = await prisma.accountSecret.findFirstOrThrow({
+      where: { accountId: account, name: "DOCS_TOKEN" },
+    });
+    await store.attachAccountSecret(account, secret.id, {
+      agentId: following,
+    });
+
+    const f = await resolved(following);
+    expect(f.servers).toContain("docs");
+    expect(f.header).toBeUndefined();
+    expect(await engine.secretStatus(following)).toMatchObject({
+      secrets: [{ kind: "mcpServer", name: "DOCS_TOKEN", status: "missing" }],
+      incomplete: true,
+    });
+
+    await store.setAgentSecret(following, "DOCS_TOKEN", { value: OWN });
+    expect((await resolved(following)).header).toBe(OWN);
+  });
+
+  it("keeps a detached agent's working rows when Sync cannot supply the secret", async () => {
+    const literal = {
+      kind: "http",
+      upstream: "https://api.example.com",
+      policy: { methods: ["GET"], paths: ["/v1/**"] },
+      credentialValue: LITERAL,
+    };
+    await put([
+      { ...sharedRoute, payload: literal },
+      { ...ownRoute, payload: literal },
+    ]);
+    await engine.sync(detached);
+    await put([sharedRoute, ownRoute, sharedServer]);
+
+    const preview = await engine.preview(detached);
+    expect(preview.incomplete).toBe(true);
+    expect(preview.counts.credentialRoute).toMatchObject({
+      created: 0,
+      updated: 0,
+      deleted: 0,
+    });
+    const synced = await engine.sync(detached);
+    expect(synced.incomplete).toBe(true);
+    expect(synced.secrets?.map((s) => [s.name, s.status])).toEqual([
+      ["GADGET_TOKEN", "missing"],
+      ["WIDGET_TOKEN", "missing"],
+      ["DOCS_TOKEN", "missing"],
+    ]);
+    const before = await resolved(detached);
+    expect(before.route("widgets")).toBe(LITERAL);
+    expect(before.route("gadgets")).toBe(LITERAL);
+    expect(before.servers).toEqual([]);
+
+    // Once the agent has the secrets itself, Sync applies the items.
+    for (const name of ["WIDGET_TOKEN", "DOCS_TOKEN"]) {
+      const secret = await prisma.accountSecret.findFirstOrThrow({
+        where: { accountId: account, name },
+      });
+      await store.attachAccountSecret(account, secret.id, {
+        agentId: detached,
+      });
+    }
+    await store.setAgentSecret(detached, "GADGET_TOKEN", { value: OWN });
+    expect((await engine.sync(detached)).incomplete).toBe(false);
+    const after = await resolved(detached);
+    expect(after.route("widgets")).toBe(SHARED);
+    expect(after.route("gadgets")).toBe(OWN);
+    expect(after.header).toBe(SHARED);
+  });
+
   it("lets an agent's own secret override the shared one, shown as such", async () => {
     await put([sharedRoute]);
     await store.setAgentSecret(following, "WIDGET_TOKEN", { value: OWN });
@@ -332,6 +408,21 @@ describeOrSkip("template secrets (integration)", () => {
 
     expect((await resolved(following)).route("widgets")).toBeNull();
     expect(await attachments()).toEqual([]);
+  });
+
+  it("keeps the other items' attachments when one item is written or deleted", async () => {
+    const { template } = await put([sharedRoute, sharedServer]);
+    const names = async () => (await attachments()).map((a) => a.secret.name);
+
+    await templates.putItem(owner, template.id, ownRoute);
+    expect(await names()).toEqual(["DOCS_TOKEN", "WIDGET_TOKEN"]);
+    const written = await resolved(following);
+    expect(written.route("widgets")).toBe(SHARED);
+    expect(written.header).toBe(SHARED);
+
+    await templates.deleteItem(owner, template.id, "mcpServer", "docs");
+    expect(await names()).toEqual(["WIDGET_TOKEN"]);
+    expect((await resolved(following)).route("widgets")).toBe(SHARED);
   });
 
   it("removes only the attachments a template item made", async () => {
