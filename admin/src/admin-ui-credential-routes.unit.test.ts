@@ -438,7 +438,7 @@ describe("readCredentialRouteForm", () => {
   });
 });
 
-describe("renderCredentialRoutesCard: Template or Custom labels (CFGUX-10.6)", () => {
+describe("renderCredentialRoutesCard: source labels (CFGUX-10.6)", () => {
   const row = (
     name: string,
     source: "template" | "custom" | undefined,
@@ -471,7 +471,7 @@ describe("renderCredentialRoutesCard: Template or Custom labels (CFGUX-10.6)", (
     expect(html).toContain(">Agent</span>");
   });
 
-  it("generated rows carry no label, for an admin", () => {
+  it("generated rows are Default, for an admin", () => {
     const html = renderCredentialRoutesCard(
       [row("a", "template"), row("task-store", undefined, true)],
       true,
@@ -480,7 +480,8 @@ describe("renderCredentialRoutesCard: Template or Custom labels (CFGUX-10.6)", (
       html.indexOf('id="credential-routes-platform"'),
     );
     expect(platform).toContain("task-store");
-    expect(platform).not.toContain("data-source");
+    expect(platform).toContain('data-source="built-in"');
+    expect(platform).toContain(">Default</span>");
   });
 
   it("the label shows the same for admin and non-admin viewers", () => {

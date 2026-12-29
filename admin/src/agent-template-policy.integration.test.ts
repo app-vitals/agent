@@ -129,7 +129,7 @@ describeOrSkip("template policy settings (integration)", () => {
   const setPolicy = (values: Partial<Record<PolicyKey, unknown>>) =>
     templates.replace(
       { kind: "admin" },
-      { accountId: home },
+      { accountId: home, specialty: "specialist" },
       Object.entries(values).map(([key, value]) => ({
         kind: "setting" as const,
         key,

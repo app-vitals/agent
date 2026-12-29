@@ -112,10 +112,14 @@ describeOrSkip("agent template triggers (integration)", () => {
         },
       });
 
-      await templates.replace({ kind: "admin" }, { accountId: home }, [
-        { kind: "env", key: "FLAG", payload: { value: "v1" } },
-        { kind: "tool", key: "Grep" },
-      ]);
+      await templates.replace(
+        { kind: "admin" },
+        { accountId: home, specialty: "specialist" },
+        [
+          { kind: "env", key: "FLAG", payload: { value: "v1" } },
+          { kind: "tool", key: "Grep" },
+        ],
+      );
       expect(await envOf(follower.id, "FLAG")).toEqual({
         value: "v1",
         source: "template",
@@ -130,9 +134,11 @@ describeOrSkip("agent template triggers (integration)", () => {
       ).toBe(0);
 
       // An edit of the template propagates again.
-      await templates.replace({ kind: "admin" }, { accountId: home }, [
-        { kind: "env", key: "FLAG", payload: { value: "v2" } },
-      ]);
+      await templates.replace(
+        { kind: "admin" },
+        { accountId: home, specialty: "specialist" },
+        [{ kind: "env", key: "FLAG", payload: { value: "v2" } }],
+      );
       expect(await envOf(follower.id, "FLAG")).toEqual({
         value: "v2",
         source: "template",
@@ -156,9 +162,11 @@ describeOrSkip("agent template triggers (integration)", () => {
       const inAcct = await mkAgent("in", { accountId: acct.id });
       const outside = await mkAgent("out");
 
-      await templates.replace({ kind: "account", accountId: acct.id }, {}, [
-        { kind: "env", key: "ACCT", payload: { value: "1" } },
-      ]);
+      await templates.replace(
+        { kind: "account", accountId: acct.id },
+        { specialty: "specialist" },
+        [{ kind: "env", key: "ACCT", payload: { value: "1" } }],
+      );
       expect(await envOf(inAcct.id, "ACCT")).not.toBeNull();
       expect(await envOf(outside.id, "ACCT")).toBeNull();
 
@@ -177,7 +185,7 @@ describeOrSkip("agent template triggers (integration)", () => {
       const agent = await mkAgent("a");
       const { template } = await templates.replace(
         { kind: "admin" },
-        { accountId: home },
+        { accountId: home, specialty: "specialist" },
         [],
       );
       await templates.putItem({ kind: "admin" }, template.id, {
@@ -213,9 +221,11 @@ describeOrSkip("agent template triggers (integration)", () => {
       const originalError = console.error;
       console.error = () => {};
       try {
-        await templates.replace({ kind: "admin" }, { accountId: home }, [
-          { kind: "env", key: "K", payload: { value: "1" } },
-        ]);
+        await templates.replace(
+          { kind: "admin" },
+          { accountId: home, specialty: "specialist" },
+          [{ kind: "env", key: "K", payload: { value: "1" } }],
+        );
       } finally {
         console.error = originalError;
       }
@@ -227,11 +237,15 @@ describeOrSkip("agent template triggers (integration)", () => {
   describe("reset to template", () => {
     it("drops custom overrides and tombstones for template keys, restoring template rows", async () => {
       const agent = await mkAgent("a");
-      await templates.replace({ kind: "admin" }, { accountId: home }, [
-        { kind: "env", key: "A", payload: { value: "tpl" } },
-        { kind: "env", key: "B", payload: { value: "tpl" } },
-        { kind: "tool", key: "Grep" },
-      ]);
+      await templates.replace(
+        { kind: "admin" },
+        { accountId: home, specialty: "specialist" },
+        [
+          { kind: "env", key: "A", payload: { value: "tpl" } },
+          { kind: "env", key: "B", payload: { value: "tpl" } },
+          { kind: "tool", key: "Grep" },
+        ],
+      );
       await new AgentEnvService(prisma, crypto).patch(agent.id, {
         A: "edited",
       });
@@ -414,14 +428,18 @@ describeOrSkip("agent template triggers (integration)", () => {
         };
       };
 
-      await templates.replace({ kind: "admin" }, { accountId: home }, [
-        {
-          kind: "marketplace",
-          key: "example-mk",
-          payload: { source: "example-org/plugins", ref: "v1" },
-        },
-        { kind: "plugin", key: "tool@example-mk" },
-      ]);
+      await templates.replace(
+        { kind: "admin" },
+        { accountId: home, specialty: "specialist" },
+        [
+          {
+            kind: "marketplace",
+            key: "example-mk",
+            payload: { source: "example-org/plugins", ref: "v1" },
+          },
+          { kind: "plugin", key: "tool@example-mk" },
+        ],
+      );
       let cfg = await config();
       expect(cfg.marketplaces).toEqual([
         { name: "example-mk", source: "example-org/plugins", ref: "v1" },
@@ -435,14 +453,18 @@ describeOrSkip("agent template triggers (integration)", () => {
       ).toBe(0);
 
       // Editing the template fans out again.
-      await templates.replace({ kind: "admin" }, { accountId: home }, [
-        {
-          kind: "marketplace",
-          key: "example-mk",
-          payload: { source: "example-org/plugins", ref: "v2" },
-        },
-        { kind: "plugin", key: "tool@example-mk" },
-      ]);
+      await templates.replace(
+        { kind: "admin" },
+        { accountId: home, specialty: "specialist" },
+        [
+          {
+            kind: "marketplace",
+            key: "example-mk",
+            payload: { source: "example-org/plugins", ref: "v2" },
+          },
+          { kind: "plugin", key: "tool@example-mk" },
+        ],
+      );
       cfg = await config();
       expect(cfg.marketplaces[0]?.ref).toBe("v2");
 
@@ -453,14 +475,18 @@ describeOrSkip("agent template triggers (integration)", () => {
         where: { agentId_name: { agentId: agent.id, name: "example-mk" } },
       });
       await marketplaces.remove(agent.id, row.id);
-      await templates.replace({ kind: "admin" }, { accountId: home }, [
-        {
-          kind: "marketplace",
-          key: "example-mk",
-          payload: { source: "example-org/plugins", ref: "v3" },
-        },
-        { kind: "plugin", key: "tool@example-mk" },
-      ]);
+      await templates.replace(
+        { kind: "admin" },
+        { accountId: home, specialty: "specialist" },
+        [
+          {
+            kind: "marketplace",
+            key: "example-mk",
+            payload: { source: "example-org/plugins", ref: "v3" },
+          },
+          { kind: "plugin", key: "tool@example-mk" },
+        ],
+      );
       cfg = await config();
       expect(cfg.marketplaces).toEqual([]);
       const tomb = await prisma.agentMarketplace.findUniqueOrThrow({

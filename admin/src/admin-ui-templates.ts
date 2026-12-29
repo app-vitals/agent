@@ -6,6 +6,10 @@
  * admins edit any account's scopes; an account member sees
  * and edits only their own account's scopes; everyone else gets 403. Service
  * errors (denylisted env key, unknown specialty, bad payload) are shown inline.
+ *
+ * A template belongs to one agent type. The account's old template for all
+ * types is offered only while it exists (one that could not be converted), so
+ * it can be emptied and deleted; it can never be created here.
  */
 
 import type { Context, Hono, MiddlewareHandler } from "hono";
@@ -198,7 +202,7 @@ const isKind = (v: string): v is AgentTemplateItemKind =>
 interface Scope {
   /** The account being edited. */
   accountId: string;
-  /** "" = every agent type. */
+  /** "" = the account's leftover template for all types, or none named. */
   specialty: string;
 }
 
@@ -289,19 +293,43 @@ export function registerAdminTemplatesRoutes(
     return accounts.map((a) => ({ value: a.id, label: a.name }));
   }
 
-  function specialtyOptions(): TemplateScopeOption[] {
+  /**
+   * The types to pick from: the registered ones, the selected one, any other
+   * type the account already has a template for, and the leftover template for all types while
+   * it exists.
+   */
+  function specialtyOptions(
+    templates: readonly TemplateView[],
+    selected: string,
+  ): TemplateScopeOption[] {
+    const listed = deps.specialtyRegistry.listTypes();
+    const known = new Set(listed.map((t) => t.name));
+    const others = [
+      selected,
+      ...templates.map((t) => t.specialty ?? ""),
+    ].filter((name) => name !== "" && !known.has(name));
     return [
-      { value: "", label: "All agent types" },
-      ...deps.specialtyRegistry
-        .listTypes()
-        .map((t) => ({ value: t.name, label: t.displayName })),
+      ...listed.map((t) => ({ value: t.name, label: t.displayName })),
+      ...[...new Set(others)].sort().map((name) => ({
+        value: name,
+        label: deps.specialtyRegistry.tryGetType(name)?.displayName ?? name,
+      })),
+      ...(templates.some((t) => t.specialty === null)
+        ? [{ value: "", label: "All agent types (being removed)" }]
+        : []),
     ];
+  }
+
+  /** The type shown when none is named: the default one, else the first. */
+  function defaultType(): string {
+    const types = deps.specialtyRegistry.listTypes();
+    return (types.find((t) => t.isDefault) ?? types[0])?.name ?? "";
   }
 
   async function renderPage(
     c: Context<AdminUIEnv>,
     actor: TemplateActor,
-    scope: Scope,
+    requested: Scope,
     flash: {
       error?: string;
       notice?: string;
@@ -310,7 +338,20 @@ export function registerAdminTemplatesRoutes(
     } = {},
     override?: string,
   ): Promise<Response> {
-    const template = await findTemplate(actor, scope);
+    const templates = (
+      await deps.templateService.list(
+        actor,
+        requested.accountId !== "" ? { accountId: requested.accountId } : {},
+      )
+    ).filter((t) => (t.accountId ?? "") === requested.accountId);
+    const leftover = templates.some((t) => t.specialty === null);
+    const scope: Scope =
+      requested.specialty === "" && !leftover
+        ? { ...requested, specialty: defaultType() }
+        : requested;
+    const template = templates.find(
+      (t) => (t.specialty ?? "") === scope.specialty,
+    );
     const builtinDefaults =
       scope.specialty === ""
         ? undefined
@@ -333,7 +374,7 @@ export function registerAdminTemplatesRoutes(
         isAdmin: c.var.isAdmin === true,
         ...(deps.settingsNav ? { nav: deps.settingsNav } : {}),
         accountOptions: await accountOptions(actor),
-        specialtyOptions: specialtyOptions(),
+        specialtyOptions: specialtyOptions(templates, scope.specialty),
         accountId: scope.accountId,
         specialty: scope.specialty,
         items: (template?.items ?? []) as TemplateItemRow[],
@@ -343,7 +384,8 @@ export function registerAdminTemplatesRoutes(
         ...(override ? { override } : {}),
         ...(flash.error ? { error: flash.error } : {}),
         ...(flash.notice ? { notice: flash.notice } : {}),
-        ...(flash.section ? { openSection: flash.section } : {}),
+        ...(flash.section ? { section: flash.section } : {}),
+        ...(leftover ? { allTypesLeftover: true } : {}),
       }),
       { status: flash.status ?? 200 },
     );
@@ -492,7 +534,7 @@ export function registerAdminTemplatesRoutes(
     }
     const qs = new URLSearchParams({
       ...(scope.accountId !== "" ? { accountId: scope.accountId } : {}),
-      ...(scope.specialty !== "" ? { specialty: scope.specialty } : {}),
+      specialty: scope.specialty,
       notice,
       ...(section ? { section } : {}),
     });
@@ -515,7 +557,7 @@ export function registerAdminTemplatesRoutes(
           actor,
           c.req.query("account")?.trim() ?? c.req.query("accountId")?.trim(),
         ),
-        c.req.query("specialty")?.trim() ?? "",
+        c.req.query("specialty")?.trim() ?? defaultType(),
       );
     } catch {
       return new Response("Forbidden", { status: 403 });

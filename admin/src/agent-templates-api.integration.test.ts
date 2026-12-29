@@ -133,6 +133,7 @@ describeOrSkip("/templates (integration)", () => {
     ])("422 for denylisted env key %s", async (key) => {
       const res = await call("PUT", "/templates", admin, {
         accountId: accountA,
+        specialty: "specialist",
         items: [{ kind: "env", key, payload: { value: "x" } }],
       });
       expect(res.status).toBe(422);
@@ -142,6 +143,7 @@ describeOrSkip("/templates (integration)", () => {
     it("422 for a cron item without a name key", async () => {
       const res = await call("PUT", "/templates", admin, {
         accountId: accountA,
+        specialty: "specialist",
         items: [
           {
             kind: "cron",
@@ -156,6 +158,7 @@ describeOrSkip("/templates (integration)", () => {
     it("422 for a cron item missing schedule or prompt", async () => {
       const res = await call("PUT", "/templates", admin, {
         accountId: accountA,
+        specialty: "specialist",
         items: [{ kind: "cron", key: "brief", payload: { prompt: "x" } }],
       });
       expect(res.status).toBe(422);
@@ -169,6 +172,7 @@ describeOrSkip("/templates (integration)", () => {
       };
       const dup = await call("PUT", "/templates", admin, {
         accountId: accountA,
+        specialty: "specialist",
         items: [cron, cron],
       });
       expect(dup.status).toBe(422);
@@ -176,6 +180,7 @@ describeOrSkip("/templates (integration)", () => {
 
       const ok = await call("PUT", "/templates", admin, {
         accountId: accountA,
+        specialty: "specialist",
         items: [cron, { kind: "tool", key: "brief" }],
       });
       expect(ok.status).toBe(201);
@@ -184,6 +189,7 @@ describeOrSkip("/templates (integration)", () => {
     it("400 for an unknown item kind", async () => {
       const res = await call("PUT", "/templates", admin, {
         accountId: accountA,
+        specialty: "specialist",
         items: [{ kind: "bogus", key: "x" }],
       });
       expect(res.status).toBe(400);
@@ -201,6 +207,7 @@ describeOrSkip("/templates (integration)", () => {
       const item = mkt("example-plugins", { source: "example-org/plugins" });
       const put = await call("PUT", "/templates", admin, {
         accountId: accountA,
+        specialty: "specialist",
         items: [item],
       });
       expect([200, 201]).toContain(put.status);
@@ -223,6 +230,7 @@ describeOrSkip("/templates (integration)", () => {
     it("supports item upsert and delete", async () => {
       const put = await call("PUT", "/templates", admin, {
         accountId: accountA,
+        specialty: "specialist",
         items: [],
       });
       const { id } = (await put.json()) as { id: string };
@@ -250,6 +258,7 @@ describeOrSkip("/templates (integration)", () => {
     ])("422 for %s", async (_label, key, payload) => {
       const res = await call("PUT", "/templates", admin, {
         accountId: accountA,
+        specialty: "specialist",
         items: [mkt(key, payload)],
       });
       expect(res.status).toBe(422);
@@ -260,6 +269,7 @@ describeOrSkip("/templates (integration)", () => {
       const item = mkt("m", { source: "o/r" });
       const res = await call("PUT", "/templates", admin, {
         accountId: accountA,
+        specialty: "specialist",
         items: [item, item],
       });
       expect(res.status).toBe(422);
@@ -269,11 +279,22 @@ describeOrSkip("/templates (integration)", () => {
       const b = await cookie("b@example.com");
       const items = [mkt("m", { source: "o/r" })];
       expect(
-        (await call("PUT", "/templates", b, { accountId: accountA, items }))
-          .status,
+        (
+          await call("PUT", "/templates", b, {
+            accountId: accountA,
+            specialty: "specialist",
+            items,
+          })
+        ).status,
       ).toBe(403);
       expect(
-        (await call("PUT", "/templates", b, { accountId: null, items })).status,
+        (
+          await call("PUT", "/templates", b, {
+            accountId: null,
+            specialty: "specialist",
+            items,
+          })
+        ).status,
       ).toBe(403);
     });
   });
@@ -339,6 +360,7 @@ describeOrSkip("/templates (integration)", () => {
     it("keeps the stored secret when the mask is sent back", async () => {
       const put = await call("PUT", "/templates", admin, {
         accountId: accountA,
+        specialty: "specialist",
         items: [
           {
             kind: "env",
@@ -350,6 +372,7 @@ describeOrSkip("/templates (integration)", () => {
       const { id } = (await put.json()) as { id: string };
       const again = await call("PUT", "/templates", admin, {
         accountId: accountA,
+        specialty: "specialist",
         items: [
           { kind: "env", key: "K", payload: { value: "***", secret: true } },
         ],
@@ -364,6 +387,7 @@ describeOrSkip("/templates (integration)", () => {
 
       const bad = await call("PUT", "/templates", admin, {
         accountId: accountA,
+        specialty: "specialist",
         items: [
           { kind: "env", key: "NEW", payload: { value: "***", secret: true } },
         ],
@@ -447,10 +471,63 @@ describeOrSkip("/templates (integration)", () => {
     });
   });
 
+  describe("all-types templates", () => {
+    const items = [{ kind: "tool", key: "Bash" }];
+
+    it.each([
+      ["omitted", {}],
+      ["null", { specialty: null }],
+    ])("422 creating one with the specialty %s", async (_label, scope) => {
+      for (const headers of [admin, await cookie("a@example.com")]) {
+        const res = await call("PUT", "/templates", headers, {
+          accountId: accountA,
+          ...scope,
+          items,
+        });
+        expect(res.status).toBe(422);
+        expect(((await res.json()) as { error: string }).error).toContain(
+          "needs an agent type",
+        );
+      }
+      expect(await prisma.agentTemplate.count()).toBe(0);
+    });
+
+    it("still edits and deletes one that was not converted", async () => {
+      const { id } = await prisma.agentTemplate.create({
+        data: { accountId: accountA },
+      });
+      const put = await call("PUT", "/templates", admin, {
+        accountId: accountA,
+        items,
+      });
+      expect(put.status).toBe(200);
+      expect(((await put.json()) as { id: string }).id).toBe(id);
+      expect((await call("DELETE", `/templates/${id}`, admin)).status).toBe(
+        204,
+      );
+    });
+  });
+
+  it("creates a template for an agent type an extension declares", async () => {
+    const service = new AgentTemplateService(prisma, crypto, {
+      tryGetType: () => undefined,
+      hasExtensionType: (s) => s === "helper",
+    });
+    const create = (specialty: string) =>
+      service.replace(
+        { kind: "admin" },
+        { accountId: accountA, specialty },
+        [],
+      );
+    expect((await create("helper")).created).toBe(true);
+    await expect(create("nope")).rejects.toThrow("unknown specialty nope");
+  });
+
   describe("authz", () => {
     it("account caller defaults to and manages only its own account", async () => {
       const h = await cookie("a@example.com");
       const put = await call("PUT", "/templates", h, {
+        specialty: "specialist",
         items: [{ kind: "tool", key: "Bash" }],
       });
       expect(put.status).toBe(201);
@@ -465,12 +542,9 @@ describeOrSkip("/templates (integration)", () => {
     });
 
     it("cross-account access is refused", async () => {
-      const aTemplate = (await (
-        await call("PUT", "/templates", admin, {
-          accountId: accountA,
-          items: [],
-        })
-      ).json()) as { id: string };
+      const aTemplate = await prisma.agentTemplate.create({
+        data: { accountId: accountA },
+      });
       const aSpecialty = await prisma.agentTemplate.create({
         data: { accountId: accountA, specialty: "specialist" },
       });
@@ -497,12 +571,22 @@ describeOrSkip("/templates (integration)", () => {
 
       // Naming another account, or explicitly no account: 403.
       expect(
-        (await call("PUT", "/templates", b, { accountId: accountA, items: [] }))
-          .status,
+        (
+          await call("PUT", "/templates", b, {
+            accountId: accountA,
+            specialty: "specialist",
+            items: [],
+          })
+        ).status,
       ).toBe(403);
       expect(
-        (await call("PUT", "/templates", b, { accountId: null, items: [] }))
-          .status,
+        (
+          await call("PUT", "/templates", b, {
+            accountId: null,
+            specialty: "specialist",
+            items: [],
+          })
+        ).status,
       ).toBe(403);
       expect(
         (await call("GET", `/templates?accountId=${accountA}`, b)).status,
@@ -530,7 +614,10 @@ describeOrSkip("/templates (integration)", () => {
     it("an admin must name an account: no deployment-wide template, even with one account", async () => {
       await prisma.account.delete({ where: { id: accountB } });
       const h = await cookie("root@example.com", true);
-      for (const body of [{ items: [] }, { accountId: null, items: [] }]) {
+      for (const body of [
+        { specialty: "specialist", items: [] },
+        { accountId: null, specialty: "specialist", items: [] },
+      ]) {
         const res = await call("PUT", "/templates", h, body);
         expect(res.status).toBe(422);
         expect(((await res.json()) as { error: string }).error).toContain(
@@ -540,6 +627,7 @@ describeOrSkip("/templates (integration)", () => {
       expect(await prisma.agentTemplate.count()).toBe(0);
       const own = await call("PUT", "/templates", h, {
         accountId: accountA,
+        specialty: "specialist",
         items: [],
       });
       expect(own.status).toBe(201);
@@ -551,6 +639,7 @@ describeOrSkip("/templates (integration)", () => {
     expect((await call("GET", "/templates", member)).status).toBe(403);
     const put = await call("PUT", "/templates", member, {
       accountId: accountA,
+      specialty: "specialist",
       items: [{ kind: "env", key: "FOO", payload: { value: "x" } }],
     });
     expect(put.status).toBe(403);
@@ -597,7 +686,7 @@ describeOrSkip("/templates phaseMethodology items (integration)", () => {
         Authorization: "Bearer tok-admin",
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({ accountId, items }),
+      body: JSON.stringify({ accountId, specialty: "specialist", items }),
     });
 
   beforeEach(async () => {

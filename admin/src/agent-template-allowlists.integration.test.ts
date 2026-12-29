@@ -126,7 +126,7 @@ describeOrSkip("template author allowlists (integration)", () => {
   const setLists = (values: Record<string, unknown>) =>
     templates.replace(
       { kind: "admin" },
-      { accountId: home },
+      { accountId: home, specialty: "specialist" },
       Object.entries(values).map(([key, value]) => ({
         kind: "setting" as const,
         key,

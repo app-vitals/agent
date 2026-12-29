@@ -2,10 +2,10 @@
  * admin/e2e/real/template-sync.real.e2e.ts
  *
  * Real-service e2e: the template journey in a browser. An account owner adds
- * template items on the grouped template page, overrides a Built-in row,
+ * template items on the tabbed template page, overrides a Default row,
  * previews and applies Sync with template on a following agent and on a
- * detached agent, and reads the Built-in, Template and Custom labels on the
- * agent tabs. A Custom row and a deliberate deletion survive the sync, and
+ * detached agent, and reads the Default, Template and Agent labels on the
+ * agent tabs. An Agent row and a deliberate deletion survive the sync, and
  * Reset to template, Stop following and Follow again still work.
  *
  * Page structure and copy are covered by the smoke tests; this spec only walks
@@ -39,8 +39,8 @@ const DELETED_KEY = "TPL_DELETED";
 const NEW_KEY = "TPL_NEW";
 const CUSTOM_KEY = "MY_CUSTOM";
 
-const templatePage = () =>
-  `${harness.adminUrl}/admin/settings/templates?accountId=${ACCOUNTS.one.id}&specialty=${TYPE}`;
+const templatePage = (section: string) =>
+  `${harness.adminUrl}/admin/settings/templates?accountId=${ACCOUNTS.one.id}&specialty=${TYPE}&section=${section}`;
 
 /** Seeded agents of Account One: alpha follows its template, beta is detached. */
 const ids: Record<"following" | "detached", string> = {
@@ -53,14 +53,13 @@ const row = (page: Page, key: string) =>
   page.locator("tr", { hasText: key }).first();
 
 async function addTemplateEnv(page: Page, key: string, value: string) {
-  await page.goto(templatePage());
-  await page.getByRole("button", { name: "Expand all" }).click();
+  await page.goto(templatePage("environment"));
   const add = page.locator("#template-env form.template-add");
   await add.locator('input[name="key"]').fill(key);
   await add.locator('input[name="value"]').fill(value);
   await add.getByRole("button", { name: "Add env" }).click();
   await expect(
-    page.locator(`#template-env form.template-item[data-key="${key}"]`),
+    page.locator(`#template-env tr.template-row[data-key="${key}"]`),
   ).toBeVisible();
 }
 
@@ -113,14 +112,14 @@ test.describe("template page, sync and labels", () => {
     ).toBeVisible();
   });
 
-  test("adds template items on the grouped page", async ({ page, context }) => {
+  test("adds template items on their tab", async ({ page, context }) => {
     await harness.signIn(context, EMAILS.owner1);
     await addTemplateEnv(page, KEPT_KEY, "kept-value");
     await addTemplateEnv(page, DELETED_KEY, "deleted-value");
   });
 
   for (const which of ["following", "detached"] as const) {
-    test(`first sync on the ${which} agent adds Built-in and Template rows`, async ({
+    test(`first sync on the ${which} agent adds Default and Template rows`, async ({
       page,
       context,
     }) => {
@@ -135,7 +134,7 @@ test.describe("template page, sync and labels", () => {
     });
   }
 
-  test("a Custom row and a deliberate deletion on the following agent", async ({
+  test("an Agent row and a deliberate deletion on the following agent", async ({
     page,
     context,
   }) => {
@@ -153,27 +152,28 @@ test.describe("template page, sync and labels", () => {
     await expect(page.locator("tr", { hasText: DELETED_KEY })).toHaveCount(0);
   });
 
-  test("overrides a Built-in row and adds another item on the template page", async ({
+  test("overrides a Default row and adds another item on the template page", async ({
     page,
     context,
   }) => {
     await harness.signIn(context, EMAILS.owner1);
-    await page.goto(templatePage());
-    await page.getByRole("button", { name: "Expand all" }).click();
-    const builtin = page.locator(
-      '#template-tool .template-builtin[data-key="Bash"]',
+    await page.goto(templatePage("tools"));
+    const bash = page.locator(
+      '#template-tool tr.template-row[data-key="Bash"]',
     );
-    await expect(builtin).toContainText("Built-in");
-    await builtin.getByRole("link", { name: "Override" }).click();
+    await expect(bash.locator('[data-source="built-in"]')).toHaveText(
+      "Default",
+    );
+    await bash.getByRole("link", { name: "Override" }).click();
     const add = page.locator("#template-tool form.template-add");
     await expect(add.locator('input[name="key"]')).toHaveValue("Bash");
     await add.getByRole("button", { name: "Add tool" }).click();
-    await expect(
-      page.locator('#template-tool .template-builtin[data-key="Bash"]'),
-    ).toContainText("Overridden");
-    await expect(
-      page.locator('#template-tool form.template-item[data-key="Bash"]'),
-    ).toBeVisible();
+    // One row per key: the template's row now replaces the default.
+    await expect(bash).toHaveCount(1);
+    await expect(bash.locator('[data-source="template"]')).toHaveText(
+      "Template",
+    );
+    await expect(bash).toContainText("replaces the default");
 
     await addTemplateEnv(page, NEW_KEY, "new-value");
   });
@@ -194,7 +194,7 @@ test.describe("template page, sync and labels", () => {
     });
   }
 
-  test("the Custom row and the deletion are left alone after sync", async ({
+  test("the Agent row and the deletion are left alone after sync", async ({
     page,
     context,
   }) => {

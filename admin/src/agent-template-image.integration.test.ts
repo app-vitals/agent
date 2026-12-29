@@ -186,9 +186,11 @@ describeOrSkip("template agent image (integration)", () => {
   };
 
   const setImage = (imageId: string, accountId = home) =>
-    templates.replace({ kind: "admin" }, { accountId }, [
-      { kind: "setting", key: "imageId", payload: { value: imageId } },
-    ]);
+    templates.replace(
+      { kind: "admin" },
+      { accountId, specialty: "specialist" },
+      [{ kind: "setting", key: "imageId", payload: { value: imageId } }],
+    );
 
   const read = (id: string) =>
     prisma.agent.findUniqueOrThrow({
@@ -221,7 +223,7 @@ describeOrSkip("template agent image (integration)", () => {
       const foreign = await image("9.9", other);
       const { template } = await templates.replace(
         { kind: "admin" },
-        { accountId: home },
+        { accountId: home, specialty: "specialist" },
         [{ kind: "setting", key: "minConfidence", payload: { value: 60 } }],
       );
       await expect(
@@ -314,14 +316,18 @@ describeOrSkip("template agent image (integration)", () => {
       const v1 = await image("1.0");
       const v2 = await image("2.0");
       const setBoth = (imageId: string, minConfidence: number) =>
-        templates.replace({ kind: "admin" }, { accountId: home }, [
-          { kind: "setting", key: "imageId", payload: { value: imageId } },
-          {
-            kind: "setting",
-            key: "minConfidence",
-            payload: { value: minConfidence },
-          },
-        ]);
+        templates.replace(
+          { kind: "admin" },
+          { accountId: home, specialty: "specialist" },
+          [
+            { kind: "setting", key: "imageId", payload: { value: imageId } },
+            {
+              kind: "setting",
+              key: "minConfidence",
+              payload: { value: minConfidence },
+            },
+          ],
+        );
       await setBoth(v1, 60);
       const agent = await create({ name: "both-settings" });
       await inCluster(agent.id);

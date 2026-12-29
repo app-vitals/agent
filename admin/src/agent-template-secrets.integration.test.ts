@@ -135,7 +135,7 @@ describeOrSkip("template secrets (integration)", () => {
   });
 
   const put = (items: unknown[], service = templates) =>
-    service.replace(owner, {}, items as never);
+    service.replace(owner, { specialty: "specialist" }, items as never);
 
   async function resolved(agentId: string) {
     const route = await routes.listResolved(agentId);
@@ -468,7 +468,7 @@ describeOrSkip("template secrets (integration)", () => {
     });
     const { template: otherTemplate } = await templates.replace(
       { kind: "account", accountId: other },
-      {},
+      { specialty: "specialist" },
       [{ ...sharedRoute, payload: routeRef("OTHER_TOKEN", "shared") }] as never,
     );
     const expectOtherIntact = async () => {
@@ -620,7 +620,10 @@ describeOrSkip("template secrets (integration)", () => {
       }).request("/templates", {
         method: "PUT",
         headers: { ...headers, "Content-Type": "application/json" },
-        body: JSON.stringify({ items: [sharedRoute, ownRoute, sharedServer] }),
+        body: JSON.stringify({
+          specialty: "specialist",
+          items: [sharedRoute, ownRoute, sharedServer],
+        }),
       });
 
     it("lets an owner write references and returns no value", async () => {

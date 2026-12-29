@@ -181,6 +181,17 @@ export function getTemplateField(key: string): TemplateField | undefined {
   return FIELDS_BY_KEY.get(key);
 }
 
+/**
+ * The value a new agent has for `key` when no template sets it (the column
+ * default), as the editor and the source labels show it. `read` counts an
+ * unset Slack restriction as on, but the column starts off.
+ */
+export function templateFieldDefault(key: string): TemplateFieldValue {
+  return key === "restrictSlackToMembers"
+    ? false
+    : getTemplateField(key)?.read({});
+}
+
 /** Structural equality for JSON-shaped values (key order ignored). */
 export function templateValuesEqual(a: unknown, b: unknown): boolean {
   if (a === b) return true;

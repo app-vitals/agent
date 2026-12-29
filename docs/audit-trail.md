@@ -31,7 +31,7 @@ Each row is the Prisma model `AdminAuditEvent` (`admin/prisma/schema/schema.pris
 | Field | Meaning |
 |---|---|
 | `id`, `createdAt` | Cuid id; time of the write. |
-| `actorKind` | `admin`, `platform-read`, `platform-ops`, `agent`, `session` (console user) or `system` (anonymous). |
+| `actorKind` | `admin`, `platform-read`, `platform-ops`, `agent`, `session` (console user) or `system` (anonymous, or the platform itself: `template-conversion` at boot). |
 | `actorName`, `actorEmail`, `actorScope` | Caller label, session email (when there is one) and auth scope. |
 | `action` | Dotted name, e.g. `agent.token.revoke`, `agent.env.replace`, `template.upsert`. |
 | `targetType`, `targetId` | Kind of record and its id, from the route path or a staged create. |
@@ -51,6 +51,7 @@ Event detail is typed and carries names and ids, never values. `audit-detail.ts`
 - **Admin chat API** (`/chat-api`, actions `chat.thread.start`, `chat.thread.rename`, `chat.message.send`, `chat.message.cancel`) records the acting person's email in `member` and the surface in `origin` (`mcp`), on success and on refusal alike. The actor is the chat key: `actorKind` `system`, `actorScope` `chat`, `actorName` the key's name.
 - **Credential routes** (`admin/src/audit-actions-credential-routes.ts`) record no detail: the route id is the target id, and the request body (credential source or literal) is never read.
 - **Secret store** (`admin/src/audit-actions-secrets.ts`: `account.secret.create`, `.replace`, `.delete`, `.attach`, `.delivery`, `.detach`, `agent.secret.set`, `agent.secret.delete`) records the secret name (`label`), and attachment and target ids (`ids`). Delivery is in `changed.delivery` for API writes to agent secrets and attachments, and in `ids` for agent-page writes. Value replacements, and API agent-secret sets that send a value, record the field name `value` in `keys`. The request body (which holds the value) is never read. Settings > Secrets records the same create, replace and delete actions under the account.
+- **Template conversion** (`template.convert`) is the one event not caused by a request: the boot step that splits an account's template for every agent type records the item kinds and keys it copied, never a value.
 - **Configuration actions** (plugins, marketplaces, tools, MCP servers, crons, templates) stage field names, record names and ids, and allowlisted before and after scalars through `audit-config-detail.ts`. A marketplace source, prompt, URL, header, credential or client secret is never recorded.
 
 ## Failure policy
