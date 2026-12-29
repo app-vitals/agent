@@ -545,6 +545,7 @@ export function registerAdminTemplatesRoutes(
         item.kind === "setting" &&
         (item.key === "imageId" ||
           item.key === "services" ||
+          item.key === "modelSignIn" ||
           getTemplateField(item.key)?.type === "list") &&
         (value === "" || (Array.isArray(value) && value.length === 0))
       ) {

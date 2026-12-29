@@ -16,6 +16,7 @@ import {
   policyBooleanError,
   policyIntegerError,
 } from "./agent-policy-validators.ts";
+import { isModelSignInMethod } from "./model-sign-in.ts";
 
 export type TemplateFieldType =
   | "boolean"
@@ -128,6 +129,23 @@ function servicesField(): TemplateField & { key: "services" } {
   };
 }
 
+/**
+ * The model sign-in method. A template carries the method only, never a value
+ * or a secret. Writing it drops the secret chosen for the previous method.
+ */
+function modelSignInField(): TemplateField & { key: "modelSignIn" } {
+  return {
+    key: "modelSignIn",
+    type: "text",
+    parse: (v) => (isModelSignInMethod(v) ? v : undefined),
+    read: (agent) => {
+      const v = agent.modelSignIn;
+      return typeof v === "string" ? v : null;
+    },
+    toUpdate: (v) => ({ modelSignIn: v, modelSignInSecret: null }),
+  };
+}
+
 /** The author allowlist columns a template may carry (CFGUX-10.1). */
 export type AllowlistKey = "reviewAuthorAllowlist" | "patchAuthorAllowlist";
 
@@ -169,6 +187,7 @@ export const TEMPLATE_FIELDS = [
   policyIntegerField("reviewRetentionDays", 30),
   imageIdField(),
   servicesField(),
+  modelSignInField(),
   allowlistField("reviewAuthorAllowlist"),
   allowlistField("patchAuthorAllowlist"),
 ] as const satisfies readonly TemplateField[];

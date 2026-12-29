@@ -32,6 +32,8 @@ export interface AgentSecretsView {
   accountId: string | null;
   /** Account secrets not yet attached to the agent; owners and admins only. */
   accountSecrets: readonly AttachableSecret[];
+  /** Every account secret, attached or not, for the model sign-in picker. */
+  allAccountSecrets?: readonly AttachableSecret[];
   /** MCP servers whose shared secrets are approved. */
   approvedMcpServerIds?: ReadonlySet<string>;
   /** Names whose value the agent never receives, even when exposed. */

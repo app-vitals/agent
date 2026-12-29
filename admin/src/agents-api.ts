@@ -22,6 +22,7 @@
  * Cookie name: admin_session.
  */
 
+import type { ModelSignInService } from "./model-sign-in-service.ts";
 import { CREDENTIAL_ROUTES_NOT_CONFIGURED_MESSAGE } from "@app-vitals/agent-lib/credential-source";
 import {
   isPoolTimeoutError,
@@ -528,6 +529,8 @@ export interface AdminDeps {
     ChatServiceProvisioningClient,
     "mintToken" | "revokeToken" | "listTokensForAgent"
   >;
+  /** Saves `modelSignIn` on create; absent, a create naming one is rejected. */
+  modelSignInService?: Pick<ModelSignInService, "save">;
   /** WIF-2.1: Anthropic federation is enabled; defaults to false. */
   anthropicFederationEnabled?: boolean;
   /**
@@ -661,6 +664,10 @@ const GetAgentResultSchema = z
      * (secrets_in_logs). Always present; informational only (ATS-4.2).
      */
     missingRequiredEnv: z.array(z.string()),
+    modelSignIn: z.string().nullable().openapi({
+      description: "The chosen model sign-in method; null when never chosen.",
+      example: "claude_api_key",
+    }),
     /**
      * Non-blocking warning surfaced when restrictSlackToMembers is set to
      * true on an agent with zero AgentMember rows — the save still succeeds,
@@ -1091,7 +1098,7 @@ const getAgentRoute = createRoute({
   path: "/agents/{id}",
   summary: "Get an agent",
   description:
-    "Admin or a `platform.read` / `platform.ops` key. Returns the full agent record including `selfHosted`, `repos`, `reviewAuthorAllowlist`, `patchAuthorAllowlist`, `restrictSlackToMembers`, `specialty`, `accountId`, and `missingRequiredEnv` — required env entries declared by the agent's type with no corresponding AgentEnv row yet (informational only); each entry is either an env key or an `A or B` any-of group (e.g. `CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY`) satisfied when any listed key is set.",
+    "Admin or a `platform.read` / `platform.ops` key. Returns the full agent record including `selfHosted`, `repos`, `reviewAuthorAllowlist`, `patchAuthorAllowlist`, `restrictSlackToMembers`, `specialty`, `accountId`, and `missingRequiredEnv` — required env entries declared by the agent's type with no corresponding AgentEnv row yet (informational only); each entry is either an env key or an `A or B` any-of group (e.g. `CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY`) satisfied when any listed key is set. Model credentials are checked for the chosen sign-in method only (`modelSignIn`), and not at all for an agent whose method is inferred from what it has.",
   request: { params: AgentIdParamSchema },
   responses: {
     200: {
@@ -3791,6 +3798,9 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
         specialtyRegistry,
         specialtyDefaults,
         anthropicFederationEnabled: deps.anthropicFederationEnabled,
+        ...(deps.modelSignInService
+          ? { modelSignInService: deps.modelSignInService }
+          : {}),
         ...(deps.toolsTokenService
           ? { toolsTokenService: deps.toolsTokenService }
           : {}),
@@ -3856,6 +3866,16 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
         ...(body.codexApiKey ? { codexApiKey: body.codexApiKey } : {}),
         ...(body.codexModel ? { codexModel: body.codexModel } : {}),
         memberCreator,
+        ...(body.modelSignIn !== undefined
+          ? {
+              modelSignIn: body.modelSignIn,
+              modelSignInValue: body.modelSignInValue,
+              modelSignInBaseUrl: body.modelSignInBaseUrl,
+              modelSignInSecretId: body.modelSignInSecretId,
+              // Only admins and account owners get past the check above.
+              mayUseAccountSecrets: true,
+            }
+          : {}),
         ...(body.templateDetached ? { templateDetached: true } : {}),
         ...(body.env ? { env: body.env } : {}),
       },
@@ -5531,6 +5551,7 @@ function serializeAgent(
     anthropicIdentityName?: string | null;
     anthropicServiceAccountId?: string | null;
     anthropicFederationRuleId?: string | null;
+    modelSignIn?: string | null;
   },
   warning?: string,
 ): z.infer<typeof GetAgentResultSchema> {
@@ -5572,6 +5593,7 @@ function serializeAgent(
     anthropicIdentityName: agent.anthropicIdentityName ?? null,
     anthropicServiceAccountId: agent.anthropicServiceAccountId ?? null,
     anthropicFederationRuleId: agent.anthropicFederationRuleId ?? null,
+    modelSignIn: agent.modelSignIn ?? null,
     ...(warning !== undefined ? { warning } : {}),
   };
 }

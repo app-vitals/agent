@@ -8,6 +8,7 @@
  * the stored secret.
  */
 
+import { MODEL_SIGN_IN_METHODS } from "./model-sign-in.ts";
 import { renderHelpTip } from "./admin-ui-help-catalogue.ts";
 import { renderAdminPage } from "./admin-ui-layout.ts";
 import {
@@ -360,6 +361,7 @@ type SettingGroup =
   | "policy-settings"
   | "image"
   | "services"
+  | "model-sign-in"
   | "allowlists";
 
 /** The policy fields the Policy section's settings card edits (CFGUX-8.3). */
@@ -415,6 +417,14 @@ const SETTING_CARDS: Record<
     key: "Setting",
     ph: "services",
     keys: ["services"],
+  },
+  "model-sign-in": {
+    id: "template-setting-model-sign-in",
+    title:
+      "Model sign-in (applied at creation; Sync updates agents that still hold the last applied method)",
+    key: "Setting",
+    ph: "modelSignIn",
+    keys: ["modelSignIn"],
   },
   allowlists: {
     id: "template-setting-allowlists",
@@ -773,6 +783,32 @@ function servicesCard(o: TemplatesPageOpts): string {
 }
 
 /**
+ * The model sign-in method on the Connections section. A template carries the
+ * method only; each agent supplies the value. Saving "Not set" removes it.
+ */
+function modelSignInCard(o: TemplatesPageOpts): string {
+  const card = SETTING_CARDS["model-sign-in"];
+  const current = str(
+    o.items.find((i) => i.kind === "setting" && i.key === "modelSignIn")
+      ?.payload.value,
+  );
+  const options = MODEL_SIGN_IN_METHODS.map(
+    (m) =>
+      `<option value="${m.id}"${m.id === current ? " selected" : ""}>${escapeHtml(m.label)}</option>`,
+  ).join("");
+  return `<div class="card" id="${card.id}">
+      <div class="card-title">${card.title}</div>
+      <form method="POST" action="${BASE}/items" class="template-item" data-kind="setting" data-key="modelSignIn" style="display:grid;gap:6px;max-width:480px">
+        ${scopeFields(o)}<input type="hidden" name="kind" value="setting" /><input type="hidden" name="key" value="modelSignIn" />
+        <label class="form-label" for="template-model-sign-in">${escapeHtml(settingLabel("modelSignIn"))}</label>
+        <select id="template-model-sign-in" name="value" class="form-input"><option value=""${current === "" ? " selected" : ""}>Not set</option>${options}</select>
+        <p class="help-text">Only the method: each agent supplies its own value or has an account secret chosen.</p>
+        <div><button type="submit" class="btn btn-primary">Save sign-in method</button></div>
+      </form>
+    </div>`;
+}
+
+/**
  * CFGUX-10.1: the author allowlist editors on the Policy section:
  * one login per line, the same rule as an agent's allowlists (an invalid login
  * is a 422 on save). Saving a list empty removes the item.
@@ -815,6 +851,7 @@ const TEMPLATE_SECTIONS: {
   {
     section: "connections",
     cards: [
+      { kind: "setting", group: "model-sign-in" },
       { kind: "setting", group: "github-app" },
       { kind: "setting", group: "restrict-slack" },
       { kind: "mcpServer" },
@@ -884,6 +921,7 @@ export function summarizeTemplateSection(
       addCount(count("cron"), "cron");
       break;
     case "connections":
+      addSet(hasSetting("modelSignIn"), "sign-in method");
       addCount(
         settingCount(isTemplateProvisioningSettingKey),
         "GitHub App permission",
@@ -973,13 +1011,15 @@ function cardHtml(o: TemplatesPageOpts, c: TemplateCardSpec): string {
     ? imageCard(o)
     : c.group === "services"
       ? servicesCard(o)
-      : c.group === "allowlists"
-        ? allowlistCard(o)
-        : c.kind === "mcpServer"
-          ? `${mcpServersCard(o)}\n${slackCard(o)}`
-          : c.kind === "credentialRoute"
-            ? credentialRoutesCard(o)
-            : kindCard(o, c.kind, c.group);
+      : c.group === "model-sign-in"
+        ? modelSignInCard(o)
+        : c.group === "allowlists"
+          ? allowlistCard(o)
+          : c.kind === "mcpServer"
+            ? `${mcpServersCard(o)}\n${slackCard(o)}`
+            : c.kind === "credentialRoute"
+              ? credentialRoutesCard(o)
+              : kindCard(o, c.kind, c.group);
 }
 
 function sectionsHtml(o: TemplatesPageOpts): string {

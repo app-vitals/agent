@@ -10,6 +10,16 @@
  * coding/ (AEP-3.2) and are mounted by the coding AdminExtension.
  */
 
+import {
+  type ModelSignInSecretOption,
+  renderModelSignInCard,
+  renderModelSignInFields,
+} from "./admin-ui-model-sign-in.ts";
+import {
+  MODEL_SIGN_IN_METHODS,
+  modelSignInDefinition,
+  undeliveredByModelSignIn,
+} from "./model-sign-in.ts";
 import { RECORD_ONLY_CREDENTIAL_NAMES } from "@app-vitals/agent-lib/credential-source";
 import { PROGRESS_LABELS } from "@app-vitals/agent-lib/progress-phases";
 import { getOwnerAgentSpecialty } from "./account-agent-create.ts";
@@ -226,6 +236,8 @@ export interface AgentDetail {
   servicesCount?: number;
   /** CFGUX-8.3: template values last applied per setting key; drives the Template/Custom label on the Policy card. */
   templateApplied?: unknown;
+  modelSignIn?: string | null;
+  modelSignInSecret?: string | null;
 }
 
 export interface CronJobItem {
@@ -750,6 +762,8 @@ export interface RenderNewLocalAgentPageOptions {
   canProvision?: boolean;
   /** WIF-2.1: hide the Claude credential fields (federation supplies auth). */
   anthropicFederationEnabled?: boolean;
+  /** Account secrets the caller may sign the new agent in with. */
+  accountSecrets?: ModelSignInSecretOption[];
   /** SCT-4.1: a stored Slack config token resolves; the xoxpToken field is optional. */
   slackConfigTokenStored?: boolean;
   /**
@@ -777,65 +791,45 @@ export function renderNewLocalAgentPage(
 ): string {
   const error = opts?.error;
   const selfServe = opts?.selfServe;
-  // WIF-2.1: with Anthropic federation enabled the server rejects these
-  // credentials for in-cluster agents, so don't offer the fields at all.
-  const claudeCredentialFields = opts?.anthropicFederationEnabled
-    ? ""
-    : `        <div class="form-group">
-          <label class="form-label" for="claudeCodeOauthToken">Claude Code OAuth Token (optional)</label>
-          <input
-            id="claudeCodeOauthToken"
-            name="claudeCodeOauthToken"
-            type="password"
-            class="form-input"
-            placeholder="sk-ant-oat01-..."
-          />
-          <p style="font-size:12px;color:var(--vos-text-muted);margin-top:4px">
-            Stored as the agent's <span class="mono">CLAUDE_CODE_OAUTH_TOKEN</span>. Required for the agent
-            to run — set it here or from the agent detail page.
-          </p>
-        </div>
-        <div class="form-group">
-          <label class="form-label" for="anthropicApiKey">Anthropic API Key (optional)</label>
-          <input
-            id="anthropicApiKey"
-            name="anthropicApiKey"
-            type="password"
-            class="form-input"
-            placeholder="sk-ant-..."
-          />
-          <p style="font-size:12px;color:var(--vos-text-muted);margin-top:4px">
-            Stored as the agent's <span class="mono">ANTHROPIC_API_KEY</span>.
-          </p>
-        </div>`;
+  // One sign-in setting. With Anthropic federation enabled the server rejects
+  // Claude credentials for in-cluster agents, so those methods are not offered.
+  const signInFields = renderModelSignInFields({
+    methods: MODEL_SIGN_IN_METHODS.filter((m) =>
+      opts?.anthropicFederationEnabled
+        ? m.credentialEnv === null || m.runtime !== "claude"
+        : m.id !== "workload_identity",
+    ),
+    selected: "",
+    accountSecrets: opts?.accountSecrets ?? [],
+    emptyLabel:
+      "Default (handled by the host for self-hosted agents; else set it later)",
+  });
   // Agent runtime selector: each runtime's credential fields come from the
   // per-runtime table and are shown only while that runtime is selected.
   const runtimeToggle =
-    "document.querySelectorAll('[data-runtime-fields]').forEach(function(e){e.style.display=e.getAttribute('data-runtime-fields')===(document.querySelector('input[name=agentRuntime]:checked')||{}).value?'block':'none'})";
+    "document.querySelectorAll('[data-runtime-fields]').forEach(function(e){e.style.display=e.getAttribute('data-runtime-fields')===(document.querySelector('input[name=agentRuntime]:checked')||{}).value?'block':'none'});var r=this.value,s=document.getElementById('modelSignIn');Array.prototype.forEach.call(s.options,function(o){var w=o.getAttribute('data-runtime');o.hidden=o.disabled=!!w&&w!==r});if(s.selectedOptions[0].disabled){s.value='';s.dispatchEvent(new Event('change'))}";
   const runtimeOptions = RUNTIME_DEFINITIONS.map(
     (r) =>
       `<label style="margin-right:16px"><input type="radio" name="agentRuntime" value="${escapeHtml(r.id)}"${r.id === "claude" ? " checked" : ""} onchange="${runtimeToggle}" /> ${escapeHtml(r.label)}</label>`,
   ).join("");
   const codexFieldsHtml = runtimeFields("codex")
-    .map((f) => {
-      const name = f.secret ? "codexApiKey" : "codexModel";
-      return `<div class="form-group">
-          <label class="form-label" for="${name}">${escapeHtml(f.label)} (optional)</label>
-          <input id="${name}" name="${name}" type="${f.secret ? "password" : "text"}" class="form-input" placeholder="${escapeHtml(f.placeholder ?? "")}" />
+    .filter((f) => !f.secret)
+    .map(
+      (f) => `<div class="form-group">
+          <label class="form-label" for="codexModel">${escapeHtml(f.label)} (optional)</label>
+          <input id="codexModel" name="codexModel" type="text" class="form-input" placeholder="${escapeHtml(f.placeholder ?? "")}" />
           <p style="font-size:12px;color:var(--vos-text-muted);margin-top:4px">Stored as the agent's <span class="mono">${escapeHtml(f.key)}</span>.</p>
-        </div>`;
-    })
+        </div>`,
+    )
     .join("\n");
   const agentRuntimeFields = `        <div class="form-group">
           <label class="form-label" for="agentRuntime">Agent runtime</label>
           <div id="agentRuntime">${runtimeOptions}</div>
         </div>
-        <div data-runtime-fields="claude">
-${claudeCredentialFields}
-        </div>
         <div data-runtime-fields="codex" style="display:none">
 ${codexFieldsHtml}
-        </div>`;
+        </div>
+        ${signInFields}`;
   // Whether the admin service can actually create cluster resources. When it
   // can't (NoopAgentProvisioner — SHIPWRIGHT_K8S_PROVISIONING unset), offering
   // "in-cluster" would silently produce an agent row with no pod, so the option
@@ -1696,6 +1690,7 @@ export const AGENT_POST_SECTIONS: Readonly<Record<string, AgentSection>> = {
   "/tools/:toolId/delete": "tools",
   "/marketplaces": "tools",
   "/marketplaces/delete": "tools",
+  "/model-sign-in": "connections",
   "/credential-routes": "connections",
   "/credential-routes/:routeId/update": "connections",
   "/credential-routes/:routeId/delete": "connections",
@@ -1760,6 +1755,8 @@ export interface RenderAgentDetailPageOptionsTemplate {
 
 export interface RenderAgentDetailPageOptions {
   /** Anthropic federation is enabled: the Runtime card hides the Claude credential fields. */
+  /** Show the model sign-in card (its route is wired). */
+  modelSignInForm?: boolean;
   anthropicFederationEnabled?: boolean;
   /**
    * The agent's primary AgentGitHubApp row (multi-github-apps 1.5). When
@@ -1943,6 +1940,7 @@ export const TEMPLATE_SETTING_LABELS: Record<TemplateSettingKey, string> = {
   maxFindings: "Max findings",
   cleanupAfterDays: "Cleanup after days",
   reviewRetentionDays: "Review retention days",
+  modelSignIn: "Model sign-in",
   imageId: "Agent image",
   services: "Services",
   reviewAuthorAllowlist: "Review author allowlist",
@@ -2942,9 +2940,10 @@ export function renderAgentDetailPage(
         </div>
       </form>`;
   const runtimeGroups = RUNTIME_DEFINITIONS.map((def) => {
-    const views = runtimeFieldViews(def.id, envVars, {
-      anthropicFederationEnabled: opts?.anthropicFederationEnabled,
-    });
+    // Credentials are set by the model sign-in card on Connections.
+    const views = runtimeFieldViews(def.id, envVars).filter(
+      (v) => !v.field.secret,
+    );
     return `<div id="runtime-fields-${def.id}" data-runtime-group="${def.id}" style="display:${def.id === runtimeValue ? "" : "none"}">${views.map(runtimeFieldForm).join("")}
       </div>`;
   }).join("\n      ");
@@ -2966,6 +2965,7 @@ export function renderAgentDetailPage(
         </div>
       </form>
       ${runtimeGroups}
+      <p style="font-size:12px;color:var(--vos-text-muted);margin:0">The model credential is set under <a href="${escapeHtml(agentSectionPath(agent.id, "connections"))}#model-sign-in">Model sign-in</a>.</p>
     </div>`;
 
   const toolsSection = `${runtimeSection}<div class="card">
@@ -3372,12 +3372,31 @@ export function renderAgentDetailPage(
     escapeHtml,
   );
 
+  const signInMethod = modelSignInDefinition(agent.modelSignIn);
+  const signInCard = opts?.modelSignInForm
+    ? renderModelSignInCard({
+        agentId: agent.id,
+        method: agent.modelSignIn ?? null,
+        secretName: agent.modelSignInSecret ?? null,
+        selfHosted: agent.selfHosted,
+        federated:
+          Boolean(agent.anthropicFederationRuleId) ||
+          (Boolean(opts.anthropicFederationEnabled) && !agent.selfHosted),
+        env: envVars,
+        secrets: opts.agentSecrets?.effective ?? [],
+        accountSecrets: opts.agentSecrets?.allAccountSecrets ?? [],
+        mayUseAccountSecrets: opts.agentSecrets?.mayUseAccountSecrets ?? false,
+        canManage,
+      })
+    : "";
+
   // Connections: one row per connection, then the secrets tied to none.
   const secretsView: AgentSecretsView | undefined = opts?.agentSecrets && {
     ...opts.agentSecrets,
     unreadableNames: new Set([
       ...unreadableEnvNames(envVars),
       ...federationStripped,
+      ...(signInMethod ? undeliveredByModelSignIn(signInMethod.id) : []),
     ]),
   };
   const envKeys = new Set(Object.keys(envVars));
@@ -3425,6 +3444,7 @@ export function renderAgentDetailPage(
     }),
   );
   const referencedSecrets = new Set([
+    ...(agent.modelSignInSecret ? [agent.modelSignInSecret] : []),
     ...(opts?.credentialRoutes ?? []).flatMap((r) =>
       r.credentialSource.startsWith(SECRET_SOURCE_PREFIX)
         ? [r.credentialSource.slice(SECRET_SOURCE_PREFIX.length)]
@@ -3502,7 +3522,7 @@ export function renderAgentDetailPage(
 
     ${dangerZoneSection}`,
     automation: cronJobsSection,
-    connections: `${githubSection}${slackSection}${
+    connections: `${signInCard}${githubSection}${slackSection}${
       opts?.mcpServers
         ? renderMcpServersCard(agent.id, opts.mcpServers, canManage, {
             ...opts.mcpCard,

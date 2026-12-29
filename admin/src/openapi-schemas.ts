@@ -208,6 +208,17 @@ export const PatchAgentBodySchema = z
   })
   .openapi("PatchAgentBody");
 
+export const ModelSignInMethodSchema = z
+  .enum([
+    "claude_subscription",
+    "claude_api_key",
+    "gateway",
+    "codex_api_key",
+    "workload_identity",
+    "host",
+  ])
+  .openapi("ModelSignInMethod");
+
 /**
  * POST /agents request body — mirrors createAgent()'s CreateAgentFormInput
  * (admin/src/agents.ts, APA-1.1) field for field: raw, unparsed strings.
@@ -257,6 +268,17 @@ export const CreateAgentBodySchema = z
     codexApiKey: z.string().optional(),
     /** Codex model (stored as CODEX_MODEL). Used with agentRuntime `codex`. */
     codexModel: z.string().optional(),
+    /**
+     * How the agent signs in to its model. Omitted: the template's method,
+     * else none. `codex_api_key` and the Claude methods set the agent runtime.
+     */
+    modelSignIn: ModelSignInMethodSchema.optional(),
+    /** The pasted credential of `modelSignIn`; format-checked, never returned. */
+    modelSignInValue: z.string().optional(),
+    /** Gateway address (`gateway` only). */
+    modelSignInBaseUrl: z.string().optional(),
+    /** An account secret to sign in with instead of a pasted value. */
+    modelSignInSecretId: z.string().optional(),
     /**
      * Account for the new agent. Platform admins only: with one account it is
      * used when omitted, with several it must be given. Ignored for account

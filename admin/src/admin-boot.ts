@@ -32,6 +32,7 @@
  * that wires a concrete extension in.
  */
 
+import { ModelSignInService } from "./model-sign-in-service.ts";
 import { join } from "node:path";
 import { registerGracefulShutdown } from "@app-vitals/agent-lib/graceful-shutdown";
 import type { PoolLike } from "@app-vitals/agent-lib/pool-observability";
@@ -318,6 +319,12 @@ export async function startAdmin(
   // One secret store for the API, Settings > Secrets, MCP secret headers and
   // credential routes. Strict crypto: without a key, writes answer 503.
   const secretStore = new SecretStoreService(prisma, makeStrictTokenCrypto());
+  const modelSignInService = new ModelSignInService({
+    agents: agentService,
+    env: agentEnvService,
+    secrets: secretStore,
+    anthropicFederationEnabled,
+  });
   const agentMcpServerService = new AgentMcpServerService(
     prisma,
     crypto,
@@ -790,6 +797,7 @@ export async function startAdmin(
         agentPluginService,
         agentMarketplaceService,
         agentSecretService: secretStore,
+        modelSignInSecretStore: secretStore,
         ...(resolvedExtensions.agentPhaseMethodologyService
           ? {
               agentPhaseMethodologyService:
@@ -806,6 +814,7 @@ export async function startAdmin(
         repoAccessCheckEnabled: repoAccessConfig.enabled,
       },
       adminApi: {
+        modelSignInService,
         accountImageService,
         accountImageListService: accountImageService,
         ...(accountRegistryService ? { accountRegistryService } : {}),
@@ -909,6 +918,7 @@ export async function startAdmin(
       ...(accountImagesDeps ? { accountImages: accountImagesDeps } : {}),
       secrets: {
         secrets: secretStore,
+        modelSignIn: modelSignInService,
         templateSecrets: templateReconcileService,
         callerScopeResolver,
         getAgentAccountId: async (id) =>
@@ -1015,6 +1025,7 @@ export async function startAdmin(
   }
 
   const adminUIApp = createAdminUIApp({
+    modelSignInService,
     prisma: prisma as never,
     auditEvents: new AuditEventReader(prisma),
     agentEnvService,

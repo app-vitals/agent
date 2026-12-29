@@ -323,6 +323,12 @@ export const TOOLS_TOKEN_POLICY: readonly ToolsTokenPolicyRule[] = [
     note: "secret write; the handler also refuses every agent token",
   },
   {
+    method: "PUT",
+    path: "/agents/{id}/model-sign-in",
+    decision: D,
+    note: "credential write; the handler also refuses every agent token",
+  },
+  {
     method: "POST",
     path: "/agents/{id}/mcp-oauth/probe",
     decision: D,
