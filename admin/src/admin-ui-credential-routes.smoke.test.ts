@@ -404,6 +404,27 @@ describe("Credential routes card: managing custom routes", () => {
     expect(card).toContain("upstream is required");
   });
 
+  it("redirects route errors back to the connections tab", async () => {
+    const { app } = manageSetup();
+    const res = await app.request(
+      base,
+      post(base, {
+        name: "bad",
+        kind: "http",
+        upstream: "",
+        methods: "GET",
+        paths: "/**",
+        credentialValue: NEW_SECRET,
+      }),
+    );
+    expect(res.status).toBe(302);
+    const loc = new URL(res.headers.get("location") ?? "", "http://localhost");
+    expect(loc.pathname).toBe(`/admin/agents/${AGENT_ID}/connections`);
+    expect(loc.searchParams.get("routeError")).toContain(
+      "upstream is required",
+    );
+  });
+
   it("shows a 409 for a duplicate route name inline and keeps the secret out of the redirect", async () => {
     const { app, calls } = manageSetup();
     const res = await app.request(
