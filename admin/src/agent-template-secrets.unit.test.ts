@@ -81,11 +81,14 @@ describe("secret credential route items", () => {
   });
 
   it("still normalizes a literal route", () => {
+    const {
+      credentialSource: _source,
+      secretScope: _scope,
+      ...literal
+    } = route();
     expect(
       normalizeTemplateCredentialRoute("widgets", {
-        ...route(),
-        credentialSource: undefined,
-        secretScope: undefined,
+        ...literal,
         credentialValue: "made-up-value",
       }),
     ).toMatchObject({ credentialValue: "made-up-value" });

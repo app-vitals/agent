@@ -37,6 +37,7 @@ import {
   type SpecialtyDefaultSet,
   specialtyDefaultLayer,
 } from "./agent-template-merge.ts";
+import { templateSecretRefs } from "./agent-template-secrets.ts";
 import {
   SLACK_BUILTIN_NAME,
   SLACK_BUILTIN_TOOLS,
@@ -587,6 +588,26 @@ function kindCard(
 }
 
 /**
+ * A route or server item that names secrets, shown read-only: these forms have
+ * no secret fields, so saving through them would drop the reference. Edit it
+ * through the API.
+ */
+function secretItemRow(o: TemplatesPageOpts, i: TemplateItemRow): string {
+  const refs = templateSecretRefs(i.kind, i.payload)
+    .map(
+      (ref) =>
+        `<code>${escapeHtml(ref.name)}</code> (${ref.scope === "shared" ? "shared account secret" : "each agent supplies its own"})`,
+    )
+    .join(", ");
+  return `<form method="POST" action="${BASE}/items/delete" class="template-item" data-kind="${escapeHtml(i.kind)}" data-key="${escapeHtml(i.key)}" style="display:grid;gap:6px;padding:8px 0;border-bottom:1px solid var(--vos-border)">
+        ${scopeFields(o)}<input type="hidden" name="kind" value="${escapeHtml(i.kind)}" /><input type="hidden" name="key" value="${escapeHtml(i.key)}" />
+        <strong>${escapeHtml(i.key)}${managedByBadge(i)}</strong>
+        <div class="help-text" data-secret-item>Uses ${refs}. Edit it through the API.</div>
+        <div><button type="submit" class="btn btn-danger" style="font-size:12px;padding:4px 10px">Remove</button></div>
+      </form>`;
+}
+
+/**
  * CFGUX-10.4: the MCP servers editor (stdio and http servers; the built-in
  * Slack entry has its own card). Saved header credentials show names only.
  */
@@ -595,10 +616,10 @@ function mcpServersCard(o: TemplatesPageOpts): string {
     .filter(
       (i) => i.kind === "mcpServer" && str(i.payload.transport) !== "builtin",
     )
-    .map(
-      (
-        i,
-      ) => `<form method="POST" action="${BASE}/items" class="template-item" data-kind="mcpServer" data-key="${escapeHtml(i.key)}" style="display:grid;gap:6px;padding:8px 0;border-bottom:1px solid var(--vos-border)">
+    .map((i) =>
+      templateSecretRefs(i.kind, i.payload).length > 0
+        ? secretItemRow(o, i)
+        : `<form method="POST" action="${BASE}/items" class="template-item" data-kind="mcpServer" data-key="${escapeHtml(i.key)}" style="display:grid;gap:6px;padding:8px 0;border-bottom:1px solid var(--vos-border)">
         ${scopeFields(o)}<input type="hidden" name="kind" value="mcpServer" /><input type="hidden" name="key" value="${escapeHtml(i.key)}" />
         <strong>${escapeHtml(i.key)}${managedByBadge(i)}</strong>
         ${mcpServerFields(i.payload, false)}
@@ -626,10 +647,10 @@ function mcpServersCard(o: TemplatesPageOpts): string {
 function credentialRoutesCard(o: TemplatesPageOpts): string {
   const rows = o.items
     .filter((i) => i.kind === "credentialRoute")
-    .map(
-      (
-        i,
-      ) => `<form method="POST" action="${BASE}/items" class="template-item" data-kind="credentialRoute" data-key="${escapeHtml(i.key)}" style="display:grid;gap:6px;padding:8px 0;border-bottom:1px solid var(--vos-border)">
+    .map((i) =>
+      templateSecretRefs(i.kind, i.payload).length > 0
+        ? secretItemRow(o, i)
+        : `<form method="POST" action="${BASE}/items" class="template-item" data-kind="credentialRoute" data-key="${escapeHtml(i.key)}" style="display:grid;gap:6px;padding:8px 0;border-bottom:1px solid var(--vos-border)">
         ${scopeFields(o)}<input type="hidden" name="kind" value="credentialRoute" /><input type="hidden" name="key" value="${escapeHtml(i.key)}" />
         <strong>${escapeHtml(i.key)}${managedByBadge(i)}</strong>
         ${credentialRouteFields(i.payload, false)}
