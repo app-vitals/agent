@@ -414,6 +414,46 @@ describe("fetchEnabledHttpCredentialRoutes", () => {
   });
 });
 
+describe("refreshChildEnvRouting route env vars", () => {
+  it("carries a route's URL and token variable names into the routing", async () => {
+    const route = {
+      name: "widgets",
+      kind: "http",
+      enabled: true,
+      upstream: "https://api.widgets.test",
+      credentialSource: "literal",
+    };
+    const f = fakeFetch(() =>
+      Response.json({
+        routes: [
+          { ...route, urlEnvVar: "WIDGET_URL", tokenEnvVar: "WIDGET_TOKEN" },
+          { ...route, name: "off", enabled: false, urlEnvVar: "OFF_URL" },
+          { ...route, name: "plain", urlEnvVar: 7, tokenEnvVar: null },
+        ],
+      }),
+    );
+    const applied: Array<ChildEnvBrokerRouting | null> = [];
+    await refreshChildEnvRouting({
+      apiUrl: "http://admin.test",
+      agentId: "a1",
+      apiKey: KEY,
+      fetch: f.fn,
+      port: 3462,
+      apply: (r) => applied.push(r),
+    });
+    expect(applied[0]?.routes).toEqual([
+      {
+        name: "widgets",
+        upstream: "https://api.widgets.test",
+        tokenVar: null,
+        urlEnvVar: "WIDGET_URL",
+        tokenEnvVar: "WIDGET_TOKEN",
+      },
+      { name: "plain", upstream: "https://api.widgets.test", tokenVar: null },
+    ]);
+  });
+});
+
 describe("refreshChildEnvRouting", () => {
   const base = { apiUrl: "http://admin.test", agentId: "a1", apiKey: KEY };
   const ROUTE = {

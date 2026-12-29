@@ -270,15 +270,36 @@ interface EnabledCredentialRoute {
   credentialSource?: string;
 }
 
-interface EnabledHttpRoute {
+/** The variables a route asks the runtime to set (lib/child-env). */
+interface RouteEnvVars {
+  urlEnvVar?: string;
+  tokenEnvVar?: string;
+}
+
+interface EnabledHttpRoute extends RouteEnvVars {
   name: string;
   upstream: string;
   credentialSource: string;
 }
 
-interface MaskedEnabledRoute extends EnabledCredentialRoute {
+interface MaskedEnabledRoute extends EnabledCredentialRoute, RouteEnvVars {
   upstream: string;
   credentialSource: string;
+}
+
+/** The route's variable names, absent when unset (older admins send none). */
+function routeEnvVars(r: {
+  urlEnvVar?: unknown;
+  tokenEnvVar?: unknown;
+}): RouteEnvVars {
+  return {
+    ...(typeof r.urlEnvVar === "string" && r.urlEnvVar
+      ? { urlEnvVar: r.urlEnvVar }
+      : {}),
+    ...(typeof r.tokenEnvVar === "string" && r.tokenEnvVar
+      ? { tokenEnvVar: r.tokenEnvVar }
+      : {}),
+  };
 }
 
 /** Whether a 503 is the admin's own "routes not configured" answer. */
@@ -338,6 +359,7 @@ async function fetchEnabledCredentialRoutes(
           upstream: typeof o.upstream === "string" ? o.upstream : "",
           credentialSource:
             typeof o.credentialSource === "string" ? o.credentialSource : "",
+          ...routeEnvVars(o),
         });
       }
     }
@@ -389,6 +411,7 @@ export async function fetchEnabledHttpCredentialRoutes(
       name: r.name,
       upstream: r.upstream,
       credentialSource: r.credentialSource,
+      ...routeEnvVars(r),
     }));
 }
 
@@ -424,6 +447,7 @@ export function toChildEnvRouting(
       name: r.name,
       upstream: r.upstream,
       tokenVar: credentialSourceTokenVar(r.credentialSource),
+      ...routeEnvVars(r),
     })),
   };
 }

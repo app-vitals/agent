@@ -8,7 +8,8 @@
  * skills read directly, and an allowlist would silently break them.
  */
 
-import type { SECRET_ENV_VARS } from "./secret-env-vars.ts";
+import { RECORD_ONLY_CREDENTIAL_NAMES } from "./credential-source.ts";
+import { allSecretEnvVars, type SECRET_ENV_VARS } from "./secret-env-vars.ts";
 
 type SecretEnvVar = (typeof SECRET_ENV_VARS)[number];
 
@@ -128,6 +129,10 @@ export interface ChildEnvBrokerRoute {
   upstream: string;
   /** Env var named by the route's `platform:NAME` credential source. */
   tokenVar: string | null;
+  /** The route's own variable to set to its broker address. */
+  urlEnvVar?: string;
+  /** The route's own variable to set to the placeholder token. */
+  tokenEnvVar?: string;
 }
 
 export interface ChildEnvBrokerRouting {
@@ -150,6 +155,134 @@ export function setChildEnvBrokerRouting(
 
 function normalizeUrl(url: string): string {
   return url.trim().replace(/\/+$/, "");
+}
+
+/** Longest env var name a route may ask for. */
+const ROUTE_ENV_VAR_MAX: number = 128;
+
+const ENV_VAR_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/**
+ * Name families owned by the platform or able to change what a process runs,
+ * loads or connects through. Upper-case; names are compared upper-cased.
+ */
+const RESERVED_ROUTE_ENV_PREFIXES: readonly string[] = [
+  "SHIPWRIGHT_",
+  "ANTHROPIC_",
+  "CLAUDE_",
+  "CODEX_",
+  "GH_",
+  "GITHUB_",
+  "GIT_",
+  "LD_",
+  "DYLD_",
+  "NODE_",
+  "BUN_",
+  "NPM_CONFIG_",
+  "XDG_",
+  "SSL_",
+];
+
+/** Shell, interpreter, proxy and certificate vars outside those families. */
+const RESERVED_ROUTE_ENV_NAMES: readonly string[] = [
+  "PATH",
+  "HOME",
+  "SHELL",
+  "USER",
+  "LOGNAME",
+  "PWD",
+  "TMPDIR",
+  "IFS",
+  "ENV",
+  "BASH_ENV",
+  "ZDOTDIR",
+  "CDPATH",
+  "SHELLOPTS",
+  "BASHOPTS",
+  "PROMPT_COMMAND",
+  "PS4",
+  "EDITOR",
+  "VISUAL",
+  "PAGER",
+  "SSH_ASKPASS",
+  "SSH_AUTH_SOCK",
+  "PYTHONHOME",
+  "PYTHONPATH",
+  "PYTHONSTARTUP",
+  "PERL5LIB",
+  "PERL5OPT",
+  "RUBYLIB",
+  "RUBYOPT",
+  "JAVA_TOOL_OPTIONS",
+  "CURL_CA_BUNDLE",
+  "REQUESTS_CA_BUNDLE",
+  "HTTP_PROXY",
+  "HTTPS_PROXY",
+  "ALL_PROXY",
+  "NO_PROXY",
+];
+
+/** Why a credential route may not set a variable name. */
+export type RouteEnvVarNameProblem = "syntax" | "reserved";
+
+/**
+ * Checks a variable name a credential route asks the runtime to set: null when
+ * it may be set. Every name the runtime already manages is reserved.
+ */
+export function routeEnvVarNameProblem(
+  name: string,
+): RouteEnvVarNameProblem | null {
+  if (name.length > ROUTE_ENV_VAR_MAX || !ENV_VAR_NAME_RE.test(name)) {
+    return "syntax";
+  }
+  const upper = name.toUpperCase();
+  const managed = [
+    ...allSecretEnvVars(),
+    ...RECORD_ONLY_CREDENTIAL_NAMES,
+    ...RUNTIME_ONLY_ENV_VARS,
+    ...RUNTIME_SCOPED_ENV_VARS.claude,
+    ...RUNTIME_SCOPED_ENV_VARS.codex,
+    ...BROKER_PLACEHOLDER_ENV_VARS,
+    ...MAPPED_ENV_VARS,
+    ...BROKER_ROUTABLE_URL_VARS,
+    ...RESERVED_ROUTE_ENV_NAMES,
+  ];
+  return managed.includes(upper) ||
+    RESERVED_ROUTE_ENV_PREFIXES.some((p) => upper.startsWith(p))
+    ? "reserved"
+    : null;
+}
+
+/**
+ * Sets each route's own variables: the URL to the route's broker address, the
+ * token to the placeholder. A variable the child already has (set by hand)
+ * wins, and without the URL variable set here no placeholder is added, so it
+ * is never sent to some other address. A name belongs to the first route that
+ * asks for it; a later route asking for it sets nothing.
+ */
+function applyRouteEnvVars(
+  child: Record<string, string | undefined>,
+  routing: ChildEnvBrokerRouting,
+): void {
+  const base = normalizeUrl(routing.baseUrl);
+  const claimed = new Set<string>();
+  const handSet = (name: string) =>
+    Object.hasOwn(child, name) && child[name] !== undefined;
+  for (const { name, urlEnvVar, tokenEnvVar } of routing.routes) {
+    if (!urlEnvVar) continue;
+    const names = tokenEnvVar ? [urlEnvVar, tokenEnvVar] : [urlEnvVar];
+    if (
+      names.some((n) => routeEnvVarNameProblem(n) !== null || claimed.has(n))
+    ) {
+      continue;
+    }
+    for (const n of names) claimed.add(n);
+    if (handSet(urlEnvVar)) continue;
+    child[urlEnvVar] = `${base}/${name}`;
+    if (tokenEnvVar && !handSet(tokenEnvVar)) {
+      child[tokenEnvVar] = BROKER_PLACEHOLDER_TOKEN;
+    }
+  }
 }
 
 /** Points routed URL vars at the broker and blanks their tokens in place. */
@@ -266,7 +399,8 @@ export function resetChildEnvWarning(): void {
  * still wins.
  *
  * While broker routing is set, routed upstream URLs become broker URLs and
- * their tokens a placeholder; with none set the output is unchanged. While gh
+ * their tokens a placeholder, and each route's own variables are set
+ * (applyRouteEnvVars); with none set the output is unchanged. While gh
  * routing is set, gh gets the socket config dir and a placeholder GH_TOKEN
  * and no token file. While a PAT is hidden (setChildEnvPatHidden) GH_TOKEN is
  * the placeholder, also when the env has none.
@@ -300,7 +434,10 @@ export function buildChildEnv(
       ? "claude"
       : "codex";
   for (const key of RUNTIME_SCOPED_ENV_VARS[other]) delete child[key];
-  if (brokerRouting) applyBrokerRouting(child, brokerRouting);
+  if (brokerRouting) {
+    applyBrokerRouting(child, brokerRouting);
+    applyRouteEnvVars(child, brokerRouting);
+  }
   if (patHidden) child.GH_TOKEN = BROKER_PLACEHOLDER_TOKEN;
   if (ghRouting) applyGhRouting(child, ghRouting, BROKER_PLACEHOLDER_TOKEN);
   return { ...child, ...extra };
