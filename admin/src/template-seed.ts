@@ -1,6 +1,6 @@
 /**
  * admin/src/template-seed.ts
- * TMK-3.2: seed the bootstrap account's all-specialties agent template from
+ * TMK-3.2: seed the bootstrap account's agent templates, one per agent type, from
  * SHIPWRIGHT_TEMPLATE_SEED, the JSON the agent-platform chart renders from
  * `admin.templateSeed` Helm values:
  *

@@ -2,8 +2,11 @@
  * admin/src/agent-templates.ts
  * AgentTemplateService (ATP-1.3) — CRUD for agent templates and their items.
  *
- * A template is the default env/tool/plugin/cron set for one scope:
- * (accountId, specialty | null = every specialty). Templates are per account
+ * A template is the default env/tool/plugin/cron set for one account and agent
+ * type (specialty). A template for every type (specialty null) can no longer
+ * be created: admin boot converts existing ones (agent-template-all-types.ts),
+ * and one that could not be converted stays readable, editable and in use.
+ * Templates are per account
  * (account-consistency-6.3): there is no deployment-wide template, and an
  * account with none of its own inherits nothing. Items are keyed by (kind,
  * key): env var name, tool pattern, plugin name or cron name.
@@ -117,10 +120,15 @@ export interface TemplateView {
   rotated?: string[];
 }
 
-/** Outcome of AgentTemplateService.applyManagedItems() (TMK-3.2). */
+/**
+ * Outcome of AgentTemplateService.applyManagedItems() (TMK-3.2). Counts are
+ * summed over the templates written.
+ */
 export interface ManagedItemsResult {
-  /** The account's all-specialties template; null when none existed and none was needed. */
+  /** The first template written; null when none existed and none was needed. */
   templateId: string | null;
+  /** Every template written, one per agent type. */
+  templateIds?: string[];
   created: number;
   updated: number;
   unchanged: number;
@@ -135,6 +143,40 @@ export interface ManagedItemsResult {
  * on the same lock.
  */
 export const MANAGED_ITEMS_LOCK_KEY: number = 0x544d4b32;
+
+/** Which agent types exist; the optional parts are absent on a bare resolver. */
+export type TemplateTypeSource = Partial<
+  // biome-ignore lint/plugin: the resolver's own optional views, not a contract of this module.
+  Pick<SpecialtyTypeResolver, "listTypes" | "hasExtensionType">>;
+
+/**
+ * The agent types an account's templates cover: every type on offer plus any
+ * an agent or template of the account names (a type no longer on offer keeps
+ * its agents). Sorted.
+ */
+export async function templateTypesForAccount(
+  db: Pick<PrismaTransactionClient, "agent" | "agentTemplate">,
+  accountId: string,
+  registry: TemplateTypeSource,
+): Promise<string[]> {
+  const agents = await db.agent.findMany({
+    where: { accountId },
+    select: { specialty: true },
+    distinct: ["specialty"],
+  });
+  const templates = await db.agentTemplate.findMany({
+    where: { accountId, specialty: { not: null } },
+    select: { specialty: true },
+  });
+  return [
+    ...new Set([
+      ...(registry.listTypes?.() ?? []).map((t) => t.name),
+      ...[...agents, ...templates].flatMap((r) =>
+        r.specialty === null ? [] : [r.specialty],
+      ),
+    ]),
+  ].sort((a, b) => a.localeCompare(b));
+}
 
 /** Deep JSON equality that ignores object key order (jsonb reorders keys). */
 function sameJson(a: unknown, b: unknown): boolean {
@@ -400,6 +442,7 @@ type TemplateRow = {
   createdAt: Date;
   updatedAt: Date;
   items: {
+    id: string;
     kind: string;
     key: string;
     payload: unknown;
@@ -412,7 +455,8 @@ export class AgentTemplateService {
   constructor(
     private prisma: PrismaClient,
     private crypto: TokenCrypto,
-    private specialtyRegistry: Pick<SpecialtyTypeResolver, "tryGetType">,
+    private specialtyRegistry: Pick<SpecialtyTypeResolver, "tryGetType"> &
+      TemplateTypeSource,
     /**
      * ATP-2.2: applies a template write to the agents that follow it. Optional
      * (additive); absent means template writes are not propagated.
@@ -540,8 +584,20 @@ export class AgentTemplateService {
     }
   }
 
-  private validateSpecialty(specialty: string | null): void {
-    if (specialty !== null && !this.specialtyRegistry.tryGetType(specialty)) {
+  /**
+   * A new template needs a known agent type (built in or from an extension).
+   * One that exists stays editable, also when its type is no longer known.
+   */
+  private assertCreatable(specialty: string | null): void {
+    if (specialty === null) {
+      throw new UnprocessableEntityError(
+        "a template needs an agent type: templates for all types can no longer be created",
+      );
+    }
+    if (
+      !this.specialtyRegistry.tryGetType(specialty) &&
+      !this.specialtyRegistry.hasExtensionType?.(specialty)
+    ) {
       throw new UnprocessableEntityError(`unknown specialty ${specialty}`);
     }
   }
@@ -684,7 +740,7 @@ export class AgentTemplateService {
 
   /**
    * Create the template for the scope, or replace the items of the existing
-   * one. A secret env item sent with the mask "***" keeps the stored value of
+   * one. A scope with no agent type is a 422 unless its template exists. A secret env item sent with the mask "***" keeps the stored value of
    * the same key (so a GET → edit → PUT round trip does not need the secret).
    */
   async replace(
@@ -708,7 +764,6 @@ export class AgentTemplateService {
       );
     }
     const specialty = scopeInput.specialty ?? null;
-    this.validateSpecialty(specialty);
 
     const seen = new Set<string>();
     const items = itemsInput.map((raw) => {
@@ -739,6 +794,7 @@ export class AgentTemplateService {
           where: { accountId, specialty },
           include: { items: true },
         });
+        if (!existing) this.assertCreatable(specialty);
         const stored = new Map(
           (existing?.items ?? []).map((it) => [`${it.kind}:${it.key}`, it]),
         );
@@ -863,11 +919,15 @@ export class AgentTemplateService {
   }
 
   /**
-   * TMK-3.2: make `accountId`'s all-specialties template hold exactly
+   * TMK-3.2: make each of `accountId`'s per-type templates hold exactly
    * `itemsInput` among the items `managedBy` owns for `kinds`, creating the
-   * template if absent. The account must exist (422 otherwise); the template
-   * seed passes the bootstrap account (template-seed.ts). In one transaction under a constant advisory lock, so
-   * concurrent admin replicas serialize and end with one copy of each item:
+   * missing templates (templateTypesForAccount(); none when there is nothing
+   * to add). While the account still has an unconverted all-types template the
+   * items go there instead, so its hand-added items keep winning. The account
+   * must exist (422 otherwise); the template seed passes the bootstrap account
+   * (template-seed.ts). In one transaction under a constant advisory lock, so
+   * concurrent admin replicas serialize and end with one copy of each item.
+   * In each template:
    *
    * - each item is created, or updated in place, with `managedBy`;
    * - items owned by `managedBy` of a listed kind that are not in
@@ -914,77 +974,41 @@ export class AgentTemplateService {
     const result = await this.prisma.$transaction(
       async (tx) => {
         await tx.$queryRaw`SELECT pg_advisory_xact_lock(${MANAGED_ITEMS_LOCK_KEY}::bigint)::text`;
-        const scope = { accountId, specialty: null };
-        const existing = await tx.agentTemplate.findFirst({
-          where: scope,
+        const existing = await tx.agentTemplate.findMany({
+          where: { accountId },
           include: { items: true },
         });
+        const bySpecialty = new Map(existing.map((t) => [t.specialty, t]));
+        const specialties = bySpecialty.has(null)
+          ? [null]
+          : items.length === 0
+            ? [...bySpecialty.keys()]
+            : await templateTypesForAccount(
+                tx,
+                accountId,
+                this.specialtyRegistry,
+              );
+        const templateIds: string[] = [];
         const out: ManagedItemsResult = {
-          templateId: existing?.id ?? null,
+          templateId: null,
+          templateIds,
           created: 0,
           updated: 0,
           unchanged: 0,
           deleted: 0,
           skipped: [],
         };
-        if (!existing && items.length === 0) return out;
-        const templateId =
-          existing?.id ?? (await tx.agentTemplate.create({ data: scope })).id;
-        out.templateId = templateId;
-        const stored = new Map(
-          (existing?.items ?? []).map((it) => [`${it.kind}:${it.key}`, it]),
-        );
-
-        for (const item of items) {
-          const prior = stored.get(`${item.kind}:${item.key}`);
-          if (prior && prior.managedBy === null) {
-            out.skipped.push({ kind: item.kind, key: item.key });
-            continue;
-          }
-          const payload = this.seal(item, prior?.payload);
-          if (!prior) {
-            await tx.agentTemplateItem.create({
-              data: {
-                templateId,
-                kind: item.kind,
-                key: item.key,
-                payload,
-                managedBy,
-              },
-            });
-            out.created++;
-          } else if (
-            prior.managedBy === managedBy &&
-            sameJson(prior.payload, payload)
-          ) {
-            out.unchanged++;
-          } else {
-            await tx.agentTemplateItem.update({
-              where: { id: prior.id },
-              data: { payload, managedBy },
-            });
-            out.updated++;
-          }
+        for (const specialty of specialties) {
+          templateIds.push(
+            await this.applyManagedToTemplate(
+              tx,
+              { managedBy, kinds, items, accountId, specialty },
+              bySpecialty.get(specialty),
+              out,
+            ),
+          );
         }
-
-        const stale = (existing?.items ?? []).filter(
-          (it) =>
-            it.managedBy === managedBy &&
-            (kinds as readonly string[]).includes(it.kind) &&
-            !seen.has(`${it.kind}:${it.key}`),
-        );
-        if (stale.length > 0) {
-          await tx.agentTemplateItem.deleteMany({
-            where: { id: { in: stale.map((it) => it.id) } },
-          });
-          out.deleted = stale.length;
-        }
-        if (existing && out.created + out.updated + out.deleted > 0) {
-          await tx.agentTemplate.update({
-            where: { id: templateId },
-            data: { updatedAt: new Date() },
-          });
-        }
+        out.templateId = templateIds[0] ?? null;
         return out;
       },
       { timeout: 30_000, maxWait: 30_000 },
@@ -993,6 +1017,90 @@ export class AgentTemplateService {
       await this.propagate({ accountId, specialty: null });
     }
     return result;
+  }
+
+  /** One template's share of applyManagedItems(); adds its counts to `out`. */
+  private async applyManagedToTemplate(
+    tx: PrismaTransactionClient,
+    want: {
+      managedBy: string;
+      kinds: readonly AgentTemplateItemKind[];
+      items: readonly (TemplateItemInput & {
+        payload: Record<string, unknown>;
+      })[];
+      accountId: string;
+      specialty: string | null;
+    },
+    existing: TemplateRow | undefined,
+    out: ManagedItemsResult,
+  ): Promise<string> {
+    const { managedBy, kinds, items, accountId, specialty } = want;
+    const templateId =
+      existing?.id ??
+      (await tx.agentTemplate.create({ data: { accountId, specialty } })).id;
+    const stored = new Map(
+      (existing?.items ?? []).map((it) => [`${it.kind}:${it.key}`, it]),
+    );
+    let changed = false;
+    for (const item of items) {
+      const prior = stored.get(`${item.kind}:${item.key}`);
+      if (prior && !prior.managedBy) {
+        if (
+          !out.skipped.some((s) => s.kind === item.kind && s.key === item.key)
+        ) {
+          out.skipped.push({ kind: item.kind, key: item.key });
+        }
+        continue;
+      }
+      const payload = this.seal(item, prior?.payload);
+      if (!prior) {
+        await tx.agentTemplateItem.create({
+          data: {
+            templateId,
+            kind: item.kind,
+            key: item.key,
+            payload,
+            managedBy,
+          },
+        });
+        out.created++;
+        changed = true;
+      } else if (
+        prior.managedBy === managedBy &&
+        sameJson(prior.payload, payload)
+      ) {
+        out.unchanged++;
+      } else {
+        await tx.agentTemplateItem.update({
+          where: { id: prior.id },
+          data: { payload, managedBy },
+        });
+        out.updated++;
+        changed = true;
+      }
+    }
+
+    const wanted = new Set(items.map((i) => `${i.kind}:${i.key}`));
+    const stale = (existing?.items ?? []).filter(
+      (it) =>
+        it.managedBy === managedBy &&
+        (kinds as readonly string[]).includes(it.kind) &&
+        !wanted.has(`${it.kind}:${it.key}`),
+    );
+    if (stale.length > 0) {
+      await tx.agentTemplateItem.deleteMany({
+        where: { id: { in: stale.map((it) => it.id) } },
+      });
+      out.deleted += stale.length;
+      changed = true;
+    }
+    if (existing && changed) {
+      await tx.agentTemplate.update({
+        where: { id: templateId },
+        data: { updatedAt: new Date() },
+      });
+    }
+    return templateId;
   }
 
   /** Delete a template and (by cascade) its items. */

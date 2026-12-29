@@ -23,7 +23,7 @@ function assertOrdered(markers: string[]): void {
 }
 
 describe("admin-boot.ts boot sequence", () => {
-  it("keeps the documented boot order: DB, services, routes, sweepers, serve, template seed, startup policy reconcile", () => {
+  it("keeps the documented boot order: DB, services, routes, sweepers, serve, template conversion, template seed, startup policy reconcile", () => {
     assertOrdered([
       'initSentry({ service: "admin" })',
       "await runMigrations();",
@@ -48,7 +48,8 @@ describe("admin-boot.ts boot sequence", () => {
       "startBackgroundPasses(resolvedExtensions.backgroundPasses)",
       "const server = Bun.serve(",
       "const shutdown = registerGracefulShutdown(",
-      "void runTemplateSeed(",
+      "void convertAllTypesTemplates(",
+      "runTemplateSeed(",
       "void backfillAgentGitHubAppsFromEnv(",
       "void runStartupPolicyReconcile(",
     ]);
@@ -95,15 +96,18 @@ describe("admin-boot.ts boot sequence", () => {
     ]);
   });
 
-  it("applies the template seed after migrations, through the template service, without blocking serving (TMK-3.2)", () => {
+  it("converts all-types templates, then applies the template seed, after migrations, through the template service, without blocking serving (TMK-3.2)", () => {
     assertOrdered([
       "await runMigrations();",
       "const templateService = new AgentTemplateService(",
       "const server = Bun.serve(",
-      "void runTemplateSeed(",
+      "void convertAllTypesTemplates(",
+      "}).then(() =>",
+      "runTemplateSeed(",
     ]);
     expect(source).toContain("raw: process.env.SHIPWRIGHT_TEMPLATE_SEED");
     expect(source).not.toContain("await runTemplateSeed(");
+    expect(source).not.toContain("await convertAllTypesTemplates(");
   });
 
   it("mounts the console origin check on /admin/* after the audit middleware and before the console routes", () => {

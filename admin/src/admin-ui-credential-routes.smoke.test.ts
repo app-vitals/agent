@@ -121,7 +121,7 @@ describe("Credential routes card labels (CFGUX-10.6)", () => {
     }),
   ];
 
-  it("shows Template or Custom on custom rows for every viewer, never on platform routes", async () => {
+  it("shows Template or Agent on custom rows for every viewer, Default on platform routes", async () => {
     const cases = [
       { c: cookie, admin: true, scope: undefined },
       ...(["owner", "member"] as const).map((role) => ({
@@ -145,7 +145,8 @@ describe("Credential routes card labels (CFGUX-10.6)", () => {
       expect(card).toMatch(
         /data-credential-route="by-hand"[\s\S]*?data-source="custom"/,
       );
-      expect(card.match(/data-source=/g)?.length).toBe(2);
+      expect(card.match(/data-source="(template|custom)"/g)?.length).toBe(2);
+      expect(card.includes('data-source="built-in"')).toBe(admin);
       expect(card.includes("Platform-managed routes")).toBe(admin);
       expect(html).not.toContain(LITERAL_SECRET);
     }

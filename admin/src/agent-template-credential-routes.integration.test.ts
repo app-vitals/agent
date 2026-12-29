@@ -160,7 +160,11 @@ describeOrSkip("template credential routes (integration)", () => {
   };
 
   const setItems = (items: TemplateItemInput[]) =>
-    templates.replace({ kind: "admin" }, { accountId: home }, items);
+    templates.replace(
+      { kind: "admin" },
+      { accountId: home, specialty: "specialist" },
+      items,
+    );
 
   const rowsOf = (agentId: string) =>
     prisma.agentCredentialRoute.findMany({

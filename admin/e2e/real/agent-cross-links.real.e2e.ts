@@ -47,7 +47,7 @@ test.describe("agent cross-links", () => {
     await expect(page).toHaveURL(new RegExp(`accountId=${ACCOUNTS.one.id}`));
   });
 
-  test("an owner follows the Env Vars link to the template with Environment open", async ({
+  test("an owner follows the Env Vars link to the template on the Environment tab", async ({
     page,
     context,
   }) => {
@@ -59,15 +59,9 @@ test.describe("agent cross-links", () => {
       .click();
     await expect(page).toHaveURL(/\/admin\/settings\/templates\?/);
     await expect(page).toHaveURL(new RegExp(`accountId=${ACCOUNTS.one.id}`));
-    await expect(page.locator("#template-section-environment")).toHaveAttribute(
-      "open",
-      "",
-    );
+    await expect(page.locator("#template-section-environment")).toBeVisible();
     await expect(page.locator("#template-env")).toBeVisible();
-    await expect(page.locator("#template-section-policy")).not.toHaveAttribute(
-      "open",
-      /.*/,
-    );
+    await expect(page.locator("#template-section-policy")).toHaveCount(0);
   });
 
   test("a member of the agent sees no cross-links on any tab", async ({

@@ -58,7 +58,12 @@ function fakeService() {
       const accountId =
         actor.kind === "account" ? actor.accountId : (scope.accountId ?? null);
       const specialty = scope.specialty ?? null;
-      if (specialty !== null && !SPECIALTIES.includes(specialty)) {
+      if (specialty === null) {
+        throw new UnprocessableEntityError(
+          "a template needs an agent type: templates for all types can no longer be created",
+        );
+      }
+      if (!SPECIALTIES.includes(specialty)) {
         throw new UnprocessableEntityError(`unknown specialty ${specialty}`);
       }
       const t: TemplateView = {
@@ -193,6 +198,32 @@ const form = (fields: Record<string, string>) => ({
   headers: { "Content-Type": "application/x-www-form-urlencoded" },
   body: new URLSearchParams(fields).toString(),
 });
+const SECTIONS = [
+  "general",
+  "automation",
+  "connections",
+  "environment",
+  "tools",
+  "policy",
+] as const;
+type Section = (typeof SECTIONS)[number];
+type App = ReturnType<typeof setup>["app"];
+
+/** One tab of an account's specialist template. */
+const tab = async (
+  app: App,
+  section: Section,
+  query = "accountId=acct-1&specialty=specialist",
+): Promise<string> => {
+  const res = await app.request(`${BASE}?${query}&section=${section}`);
+  expect(res.status).toBe(200);
+  return res.text();
+};
+
+/** Every tab, joined. */
+const allTabs = async (app: App, query?: string): Promise<string> =>
+  (await Promise.all(SECTIONS.map((s) => tab(app, s, query)))).join("\n");
+
 const ownerScope: CallerScope = {
   kind: "scoped",
   accountId: "acct-1",
@@ -200,7 +231,7 @@ const ownerScope: CallerScope = {
 };
 
 describe("/admin/settings/templates smoke", () => {
-  it("renders the page with the scope picker for an admin", async () => {
+  it("opens the default type's Overview tab with the type picker", async () => {
     const { app } = setup();
     const res = await app.request(BASE);
     expect(res.status).toBe(200);
@@ -208,8 +239,11 @@ describe("/admin/settings/templates smoke", () => {
     expect(html).not.toContain("Deployment-wide");
     expect(html).not.toContain('<select name="accountId"');
     expect(html).toContain("Acme");
-    expect(html).toContain("All agent types");
+    expect(html).toContain(
+      '<option value="specialist" selected>Type specialist</option>',
+    );
     expect(html).toContain("Type reviewer");
+    expect(html).toContain('id="template-section-general"');
     for (const h of [
       "Overview",
       "Automation",
@@ -218,15 +252,8 @@ describe("/admin/settings/templates smoke", () => {
       "Tools &amp; plugins",
       "Policy",
     ]) {
-      expect(html).toContain(`<span>${h}</span>`);
-      expect(html).not.toMatch(/<h2[^>]*template-section/);
+      expect(html).toContain(`>${h}</a>`);
     }
-    expect(html.indexOf('id="template-cron"')).toBeLessThan(
-      html.indexOf('id="template-env"'),
-    );
-    expect(html.indexOf('id="template-setting-restrict-slack"')).toBeLessThan(
-      html.indexOf('id="template-setting-review-on-request"'),
-    );
   });
 
   it("creates an account secret env var and shows it masked", async () => {
@@ -235,15 +262,19 @@ describe("/admin/settings/templates smoke", () => {
       `${BASE}/items`,
       form({
         accountId: "acct-1",
-        specialty: "",
+        specialty: "specialist",
         kind: "env",
         key: "API_KEY",
         value: "s3cr3t",
         secret: "1",
+        section: "environment",
       }),
     );
     expect(res.status).toBe(302);
-    expect(rows[0]).toMatchObject({ accountId: "acct-1", specialty: null });
+    expect(rows[0]).toMatchObject({
+      accountId: "acct-1",
+      specialty: "specialist",
+    });
     expect(secrets.get("t1:API_KEY")).toBe("s3cr3t");
     const page = await app.request(res.headers.get("location") as string);
     const html = await page.text();
@@ -282,7 +313,7 @@ describe("/admin/settings/templates smoke", () => {
       `${BASE}/items`,
       form({
         accountId: "acct-1",
-        specialty: "",
+        specialty: "specialist",
         kind: "cron",
         key: "digest",
         schedule: "0 9 * * *",
@@ -303,7 +334,7 @@ describe("/admin/settings/templates smoke", () => {
       `${BASE}/items`,
       form({
         accountId: "acct-1",
-        specialty: "",
+        specialty: "specialist",
         kind: "env",
         key: "SLACK_BOT_TOKEN",
         value: "x",
@@ -343,13 +374,23 @@ describe("/admin/settings/templates smoke", () => {
     const { app, rows } = setup({ isAdmin: false, scope: ownerScope });
     const ok = await app.request(
       `${BASE}/items`,
-      form({ accountId: "", specialty: "", kind: "tool", key: "Bash" }),
+      form({
+        accountId: "",
+        specialty: "specialist",
+        kind: "tool",
+        key: "Bash",
+      }),
     );
     expect(ok.status).toBe(302);
     expect(rows[0]?.accountId).toBe("acct-1");
     const other = await app.request(
       `${BASE}/items`,
-      form({ accountId: "acct-2", specialty: "", kind: "tool", key: "Bash" }),
+      form({
+        accountId: "acct-2",
+        specialty: "specialist",
+        kind: "tool",
+        key: "Bash",
+      }),
     );
     expect(other.status).toBe(403);
     expect((await app.request(`${BASE}?accountId=acct-2`)).status).toBe(403);
@@ -360,7 +401,7 @@ describe("/admin/settings/templates smoke", () => {
     rows.push({
       id: "t-seed",
       accountId: "acct-1",
-      specialty: null,
+      specialty: "specialist",
       createdAt: now,
       updatedAt: now,
       items: [
@@ -379,15 +420,11 @@ describe("/admin/settings/templates smoke", () => {
         },
       ],
     });
-    const res = await app.request(BASE);
-    expect(res.status).toBe(200);
-    const html = await res.text();
+    const html = await tab(app, "tools");
     // The header help text and its tooltip also name the badge; count only badge spans.
     expect(html.match(/badge-template">from Helm values</g)).toHaveLength(1);
-    const seeded = html.slice(
-      html.indexOf('data-key="seeded@example-plugins"'),
-      html.indexOf('data-key="manual@example-plugins"'),
-    );
+    const at = html.indexOf('data-key="seeded@example-plugins"');
+    const seeded = html.slice(at, html.indexOf("</tr>", at));
     expect(seeded).toContain("from Helm values");
     // Still editable: the seeded row keeps its Save and Remove buttons.
     expect(seeded).toContain("Save");
@@ -420,7 +457,12 @@ describe("/admin/settings/templates smoke", () => {
     for (const path of ["items", "items/delete", "delete"]) {
       const res = await app.request(
         `${BASE}/${path}`,
-        form({ accountId: "acct-1", specialty: "", kind: "tool", key: "Bash" }),
+        form({
+          accountId: "acct-1",
+          specialty: "specialist",
+          kind: "tool",
+          key: "Bash",
+        }),
       );
       expect(res.status).toBe(403);
     }
@@ -443,7 +485,7 @@ describe("/admin/settings/templates smoke", () => {
 });
 
 describe("/admin/settings/templates marketplace items (TMK-3.1)", () => {
-  const scope = { accountId: "acct-1", specialty: "" };
+  const scope = { accountId: "acct-1", specialty: "specialist" };
 
   it("creates a marketplace item with name, source and ref and lists it", async () => {
     const { app, rows } = setup({ accounts: 1 });
@@ -463,7 +505,7 @@ describe("/admin/settings/templates marketplace items (TMK-3.1)", () => {
       key: "acme-plugins",
       payload: { source: "acme/plugins", ref: "v1" },
     });
-    const html = await (await app.request(BASE)).text();
+    const html = await tab(app, "tools");
     expect(html).toContain('data-kind="marketplace" data-key="acme-plugins"');
     expect(html).toContain('value="acme/plugins"');
     expect(html).toContain('value="v1"');
@@ -570,7 +612,7 @@ describe("/admin/settings/templates with several accounts", () => {
     await app.request(`${BASE}/items`, {
       ...form({
         accountId: "acct-2",
-        specialty: "",
+        specialty: "specialist",
         kind: "tool",
         key: "Bash",
       }),
@@ -588,7 +630,7 @@ describe("/admin/settings/templates with several accounts", () => {
       `${BASE}/items`,
       form({
         accountId: "acct-gone",
-        specialty: "",
+        specialty: "specialist",
         kind: "tool",
         key: "Bash",
       }),
@@ -603,22 +645,22 @@ describe("/admin/settings/templates with several accounts", () => {
       `${BASE}/items`,
       form({
         accountId: "acct-2",
-        specialty: "",
+        specialty: "specialist",
         kind: "tool",
         key: "ZedTool",
       }),
     );
     expect(rows).toHaveLength(1);
     expect(rows[0]?.accountId).toBe("acct-2");
-    const one = await (await app.request(`${BASE}?accountId=acct-1`)).text();
-    const two = await (await app.request(`${BASE}?accountId=acct-2`)).text();
+    const one = await tab(app, "tools", "accountId=acct-1");
+    const two = await tab(app, "tools", "accountId=acct-2");
     expect(one).not.toContain("ZedTool");
     expect(two).toContain("ZedTool");
   });
 });
 
 describe("/admin/settings/templates phaseMethodology items", () => {
-  const scope = { accountId: "acct-1", specialty: "" };
+  const scope = { accountId: "acct-1", specialty: "specialist" };
 
   it("adds, edits and removes a phaseMethodology item", async () => {
     const { app, rows } = setup({ accounts: 1 });
@@ -637,7 +679,7 @@ describe("/admin/settings/templates phaseMethodology items", () => {
       key: "review",
       payload: { subagentType: "base:code-reviewer" },
     });
-    let html = await (await app.request(BASE)).text();
+    let html = await tab(app, "policy");
     expect(html).toContain('data-kind="phaseMethodology" data-key="review"');
     expect(html).toContain('value="base:code-reviewer"');
 
@@ -655,7 +697,7 @@ describe("/admin/settings/templates phaseMethodology items", () => {
     expect(rows[0]?.items[0]?.payload).toEqual({
       subagentType: "base:code-reviewer,extra:deploy-reviewer@opus",
     });
-    html = await (await app.request(BASE)).text();
+    html = await tab(app, "policy");
     expect(html).toContain(
       'value="base:code-reviewer,extra:deploy-reviewer@opus"',
     );
@@ -686,7 +728,7 @@ describe("/admin/settings/templates phaseMethodology items", () => {
   });
 });
 
-describe("/admin/settings/templates Built-in specialist defaults", () => {
+describe("/admin/settings/templates Default rows of a type", () => {
   const q = (extra = "") =>
     `${BASE}?accountId=acct-1&specialty=specialist${extra}`;
 
@@ -697,24 +739,26 @@ describe("/admin/settings/templates Built-in specialist defaults", () => {
       { withDefaults: true, isAdmin: false, scope: ownerScope },
     ],
   ] as const) {
-    it(`shows Built-in rows with Override for a ${label}, none without a type`, async () => {
+    it(`shows Default rows with Override for a ${label}, none of them for another type`, async () => {
       const { app } = setup(opts);
-      const html = await (await app.request(q())).text();
+      const html = await allTabs(app);
       expect(html).toContain('data-kind="cron" data-key="daily-digest"');
       expect(html).toContain('data-kind="tool" data-key="Bash(ls *)"');
       expect(html).toContain('data-kind="plugin" data-key="demo@market"');
-      expect(html).toContain("Built-in");
+      expect(
+        html.match(/data-source="built-in">Default</g)?.length,
+      ).toBeGreaterThanOrEqual(3);
       expect(html).toContain("Summarize &lt;b&gt;work&lt;/b&gt;");
       expect(html).toContain("override=cron%3Adaily-digest");
-      const none = await (await app.request(`${BASE}?accountId=acct-1`)).text();
-      expect(none).not.toContain("template-builtin");
+      const none = await allTabs(app, "accountId=acct-1&specialty=reviewer");
+      expect(none).not.toContain("demo@market");
     });
   }
 
   it("prefills the add form from Override and saving creates an account item", async () => {
     const { app, rows } = setup({ withDefaults: true });
     const html = await (
-      await app.request(q("&override=cron:daily-digest"))
+      await app.request(q("&section=automation&override=cron:daily-digest"))
     ).text();
     expect(html).toContain('name="key" class="form-input" required');
     expect(html).toContain('value="daily-digest"');
@@ -733,23 +777,33 @@ describe("/admin/settings/templates Built-in specialist defaults", () => {
     );
     expect(res.status).toBe(302);
     expect(rows[0]?.items.map((i) => i.key)).toEqual(["daily-digest"]);
-    const after = await (await app.request(q())).text();
-    expect(after).toContain("Overridden");
+    const after = await tab(app, "automation");
+    expect(after).toContain("data-replaces-default");
     expect(after).not.toContain("override=cron%3Adaily-digest");
   });
 
   it("ignores an unknown override", async () => {
     const { app } = setup({ withDefaults: true });
-    const html = await (await app.request(q("&override=cron:nope&x=1"))).text();
+    const html = await (
+      await app.request(q("&section=automation&override=cron:nope&x=1"))
+    ).text();
     expect(html).not.toContain('value="nope"');
-    const bad = await (await app.request(q("&override=env:K"))).text();
+    const bad = await (
+      await app.request(q("&section=environment&override=env:K"))
+    ).text();
     expect(bad).not.toContain('value="K"');
   });
 });
 
 describe("/admin/settings/templates policy settings (CFGUX-8.3)", () => {
   const save = (key: string, value: string) =>
-    form({ accountId: "acct-1", specialty: "", kind: "setting", key, value });
+    form({
+      accountId: "acct-1",
+      specialty: "specialist",
+      kind: "setting",
+      key,
+      value,
+    });
 
   it("saves an integer policy field as a number and a boolean as a flag", async () => {
     const { app, rows } = setup();
@@ -787,19 +841,17 @@ describe("/admin/settings/templates policy settings (CFGUX-8.3)", () => {
   it("renders the saved values in the Policy section's policy card", async () => {
     const { app } = setup();
     await app.request(`${BASE}/items`, save("minConfidence", "80"));
-    const html = await (
-      await app.request(`${BASE}?accountId=acct-1&specialty=`)
-    ).text();
+    const html = await allTabs(app);
     const policy = html.slice(html.indexOf('id="template-section-policy"'));
     const card = policy.slice(policy.indexOf('id="template-setting-policy"'));
-    expect(card).toContain('data-key="minConfidence"');
+    expect(card).toContain('data-setting="minConfidence"');
     expect(card).toMatch(/type="number"[^>]*name="value"[^>]*value="80"/);
   });
 });
 
 describe("/admin/settings/templates repos (CFGUX-8.4)", () => {
   const save = (key: string) =>
-    form({ accountId: "acct-1", specialty: "", kind: "repo", key });
+    form({ accountId: "acct-1", specialty: "specialist", kind: "repo", key });
 
   it("saves a repo item and renders it in the Environment & repos section", async () => {
     const { app, rows } = setup();
@@ -809,9 +861,7 @@ describe("/admin/settings/templates repos (CFGUX-8.4)", () => {
     expect(rows[0]?.items).toMatchObject([
       { kind: "repo", key: "acme/app", payload: {} },
     ]);
-    const html = await (
-      await app.request(`${BASE}?accountId=acct-1&specialty=`)
-    ).text();
+    const html = await allTabs(app);
     const env = html.slice(html.indexOf('id="template-section-environment"'));
     const card = env.slice(env.indexOf('id="template-repo"'));
     expect(card).toContain('data-kind="repo" data-key="acme/app"');
@@ -836,12 +886,12 @@ describe("/admin/settings/templates image select (CFGUX-8.5)", () => {
   ];
   const envSection = (html: string) => {
     const from = html.slice(html.indexOf('id="template-section-environment"'));
-    return from.slice(0, from.indexOf('id="template-section-tools"'));
+    return from.slice(0, from.indexOf("</section>"));
   };
   const saveImage = (value: string) =>
     form({
       accountId: "acct-1",
-      specialty: "",
+      specialty: "specialist",
       kind: "setting",
       key: "imageId",
       value,
@@ -849,9 +899,7 @@ describe("/admin/settings/templates image select (CFGUX-8.5)", () => {
 
   it("lists the account's resolved images plus the platform default on the Environment card", async () => {
     const { app } = setup({ images: IMAGES });
-    const html = await (
-      await app.request(`${BASE}?accountId=acct-1&specialty=`)
-    ).text();
+    const html = await allTabs(app);
     const card = envSection(html);
     expect(card).toContain('id="template-setting-image"');
     expect(card).toContain(
@@ -870,9 +918,7 @@ describe("/admin/settings/templates image select (CFGUX-8.5)", () => {
     expect(rows[0]?.items).toMatchObject([
       { key: "imageId", payload: { value: "img-1" } },
     ]);
-    const html = await (
-      await app.request(`${BASE}?accountId=acct-1&specialty=`)
-    ).text();
+    const html = await allTabs(app);
     expect(envSection(html)).toContain(
       '<option value="img-1" selected>acme/agent:1.0</option>',
     );
@@ -896,17 +942,13 @@ describe("/admin/settings/templates image select (CFGUX-8.5)", () => {
   it("marks a saved image that was since deleted from the account", async () => {
     const { app } = setup({ images: [IMAGES[0] as (typeof IMAGES)[number]] });
     await app.request(`${BASE}/items`, saveImage("img-gone"));
-    const html = await (
-      await app.request(`${BASE}?accountId=acct-1&specialty=`)
-    ).text();
+    const html = await allTabs(app);
     expect(envSection(html)).toContain("Deleted image (img-gone)");
   });
 
   it("hides the select when no image service is wired", async () => {
     const { app } = setup();
-    const html = await (
-      await app.request(`${BASE}?accountId=acct-1&specialty=`)
-    ).text();
+    const html = await allTabs(app);
     expect(html).not.toContain("template-setting-image");
   });
 });
@@ -915,18 +957,17 @@ describe("/admin/settings/templates services editor (CFGUX-8.6)", () => {
   const TEXT = "services:\n  db:\n    image: ghcr.io/acme/db:1\n";
   const envSection = (html: string) => {
     const from = html.slice(html.indexOf('id="template-section-environment"'));
-    return from.slice(0, from.indexOf('id="template-section-tools"'));
+    return from.slice(0, from.indexOf("</section>"));
   };
   const saveServices = (value: string) =>
     form({
       accountId: "acct-1",
-      specialty: "",
+      specialty: "specialist",
       kind: "setting",
       key: "services",
       value,
     });
-  const page = async (app: ReturnType<typeof setup>["app"]) =>
-    (await app.request(`${BASE}?accountId=acct-1&specialty=`)).text();
+  const page = (app: App) => tab(app, "environment");
 
   it("shows an empty services editor on the Environment card", async () => {
     const { app } = setup();
@@ -958,7 +999,13 @@ describe("/admin/settings/templates services editor (CFGUX-8.6)", () => {
 
 describe("/admin/settings/templates author allowlists (CFGUX-10.1)", () => {
   const save = (key: string, value: string) =>
-    form({ accountId: "acct-1", specialty: "", kind: "setting", key, value });
+    form({
+      accountId: "acct-1",
+      specialty: "specialist",
+      kind: "setting",
+      key,
+      value,
+    });
 
   it("saves one login per line as a list and renders it under Policy", async () => {
     const { app, rows } = setup();
@@ -976,20 +1023,16 @@ describe("/admin/settings/templates author allowlists (CFGUX-10.1)", () => {
         payload: { value: ["octocat", "hubot"] },
       },
     ]);
-    const html = await (
-      await app.request(`${BASE}?accountId=acct-1&specialty=`)
-    ).text();
+    const html = await allTabs(app);
     const policy = html.slice(html.indexOf('id="template-section-policy"'));
     const card = policy.slice(
-      policy.indexOf('id="template-setting-allowlists"'),
+      policy.indexOf('id="template-setting-reviewAuthorAllowlist"'),
     );
+    expect(card).toContain('<td class="mono">octocat</td>');
     expect(card).toContain('data-key="reviewAuthorAllowlist"');
     expect(card).toContain('data-key="patchAuthorAllowlist"');
     expect(card).toMatch(
       /<textarea[^>]*name="value"[^>]*>octocat\nhubot<\/textarea>/,
-    );
-    expect(html.indexOf('id="template-setting-allowlists"')).toBeGreaterThan(
-      html.indexOf('id="template-section-policy"'),
     );
   });
 
@@ -1022,7 +1065,7 @@ describe("/admin/settings/templates author allowlists (CFGUX-10.1)", () => {
 
 describe("/admin/settings/templates members (CFGUX-10.2)", () => {
   const save = (key: string) =>
-    form({ accountId: "acct-1", specialty: "", kind: "member", key });
+    form({ accountId: "acct-1", specialty: "specialist", kind: "member", key });
 
   it("saves a lowercased member and renders the editor with a warning in Overview", async () => {
     const { app, rows } = setup();
@@ -1032,9 +1075,7 @@ describe("/admin/settings/templates members (CFGUX-10.2)", () => {
     expect(rows[0]?.items).toMatchObject([
       { kind: "member", key: "pat@example.com", payload: {} },
     ]);
-    const html = await (
-      await app.request(`${BASE}?accountId=acct-1&specialty=`)
-    ).text();
+    const html = await allTabs(app);
     const overview = html.slice(html.indexOf('id="template-section-general"'));
     const card = overview.slice(overview.indexOf('id="template-member"'));
     expect(card).toContain('data-kind="member" data-key="pat@example.com"');
@@ -1055,82 +1096,35 @@ describe("/admin/settings/templates members (CFGUX-10.2)", () => {
   });
 });
 
-describe("/admin/settings/templates collapsible sections (config-ux 13.4)", () => {
-  const SECTIONS = [
-    "general",
-    "automation",
-    "connections",
-    "environment",
-    "tools",
-    "policy",
-  ];
+describe("/admin/settings/templates tabs", () => {
   const viewers: { name: string; opts: Parameters<typeof setup>[0] }[] = [
     { name: "admin", opts: { isAdmin: true } },
     { name: "owner", opts: { isAdmin: false, scope: ownerScope, accounts: 1 } },
   ];
-  const openIds = (html: string): string[] =>
-    [...html.matchAll(/<details id="template-section-(\w+)"[^>]*? open/g)].map(
+  /** Ids of the tabs a page renders. */
+  const openTabs = (html: string): string[] =>
+    [...html.matchAll(/id="template-section-(\w+)"/g)].map(
       (m) => m[1] as string,
     );
 
   for (const v of viewers) {
     describe(v.name, () => {
-      it("loads all sections collapsed with summary lines", async () => {
+      it("serves each tab by its section query, and Overview for an unknown one", async () => {
         const { app } = setup(v.opts);
-        const html = await (await app.request(BASE)).text();
         for (const s of SECTIONS) {
-          expect(html).toContain(`<details id="template-section-${s}"`);
+          expect(openTabs(await tab(app, s))).toEqual([s]);
         }
-        expect(openIds(html)).toEqual([]);
-        expect(html).toContain(
-          'class="help-text template-section-summary">empty<',
-        );
-        expect(html).toContain('data-template-sections="expand"');
-        expect(html).toContain("location.hash");
+        const bad = await (await app.request(`${BASE}?section=nope`)).text();
+        expect(openTabs(bad)).toEqual(["general"]);
       });
 
-      // The URL fragment never reaches the server, so this only checks the
-      // markup the hash opener relies on; e2e/real/template-sections.real.e2e.ts
-      // proves in a browser that the hash opens the section.
-      it("serves every section anchor collapsed, with the hash opener script", async () => {
-        const { app } = setup(v.opts);
-        const html = await (await app.request(BASE)).text();
-        for (const s of SECTIONS) {
-          expect(html).toContain(`id="template-section-${s}"`);
-        }
-        expect(openIds(html)).toEqual([]);
-        expect(html).toContain('el.closest("details.template-section")');
-        expect(html).toContain('addEventListener("hashchange", openHash)');
-      });
-
-      it("shows populated summary lines and still saves from a card", async () => {
-        const { app, rows } = setup(v.opts);
-        const scope = { accountId: "acct-1", specialty: "" };
-        for (const [kind, key, extra] of [
-          ["env", "A", { value: "1" }],
-          ["env", "B", { value: "2" }],
-          ["repo", "o/r", {}],
-        ] as const) {
-          const res = await app.request(
-            `${BASE}/items`,
-            form({ ...scope, kind, key, section: "environment", ...extra }),
-          );
-          expect(res.status).toBe(302);
-        }
-        expect(rows[0]?.items.length).toBe(3);
-        const html = await (
-          await app.request(`${BASE}?accountId=acct-1`)
-        ).text();
-        expect(html).toContain("2 env vars, 1 repo<");
-      });
-
-      it("opens the section a save landed in (post-save redirect)", async () => {
+      it("returns to the tab a save was made on, with the row there", async () => {
         const { app } = setup(v.opts);
         const res = await app.request(
           `${BASE}/items`,
           form({
             accountId: "acct-1",
-            specialty: "",
+            specialty: "reviewer",
             kind: "tool",
             key: "Bash",
             enabled: "1",
@@ -1139,29 +1133,23 @@ describe("/admin/settings/templates collapsible sections (config-ux 13.4)", () =
         );
         expect(res.status).toBe(302);
         const loc = res.headers.get("location") as string;
-        expect(new URL(loc, "http://x").searchParams.get("section")).toBe(
-          "tools",
-        );
+        const params = new URL(loc, "http://x").searchParams;
+        expect(params.get("section")).toBe("tools");
+        expect(params.get("specialty")).toBe("reviewer");
         const html = await (await app.request(loc)).text();
-        expect(openIds(html)).toEqual(["tools"]);
-        expect(html).toContain("1 tool<");
+        expect(openTabs(html)).toEqual(["tools"]);
+        expect(html).toContain('data-kind="tool" data-key="Bash"');
+        expect(html).toContain('data-source="template">Template<');
+        expect(html).toContain('<option value="reviewer" selected>');
       });
 
-      it("opens a section named by the section query, ignoring unknown values", async () => {
-        const { app } = setup(v.opts);
-        const html = await (await app.request(`${BASE}?section=policy`)).text();
-        expect(openIds(html)).toEqual(["policy"]);
-        const bad = await (await app.request(`${BASE}?section=nope`)).text();
-        expect(openIds(bad)).toEqual([]);
-      });
-
-      it("opens the section of a card that fails to save", async () => {
+      it("stays on the tab of a card that fails to save", async () => {
         const { app } = setup(v.opts);
         const res = await app.request(
           `${BASE}/items`,
           form({
             accountId: "acct-1",
-            specialty: "",
+            specialty: "specialist",
             kind: "env",
             key: "bad key!",
             value: "x",
@@ -1172,17 +1160,109 @@ describe("/admin/settings/templates collapsible sections (config-ux 13.4)", () =
         expect(res.status).toBeLessThan(500);
         const html = await res.text();
         expect(html).toContain("alert-error");
-        expect(openIds(html)).toEqual(["environment"]);
+        expect(openTabs(html)).toEqual(["environment"]);
+      });
+
+      it("Use default drops a setting from the template", async () => {
+        const { app, rows } = setup(v.opts);
+        const scope = { accountId: "acct-1", specialty: "specialist" };
+        const item = { ...scope, kind: "setting", key: "maxFindings" };
+        await app.request(`${BASE}/items`, form({ ...item, value: "9" }));
+        expect(await tab(app, "policy")).toContain("Use default");
+        await app.request(`${BASE}/items/delete`, form(item));
+        expect(rows[0]?.items).toEqual([]);
+        expect(await tab(app, "policy")).not.toContain("Use default");
       });
     });
   }
+});
 
-  it("puts the section value in every card form of the page", async () => {
-    const { app } = setup();
-    const html = await (await app.request(BASE)).text();
-    expect(html).toContain(
-      '<input type="hidden" name="section" value="environment" />',
+describe("/admin/settings/templates: no template for all types", () => {
+  const leftover = (rows: TemplateView[]) =>
+    rows.push({
+      id: "t-all",
+      accountId: "acct-1",
+      specialty: null,
+      createdAt: now,
+      updatedAt: now,
+      items: [{ kind: "tool", key: "SharedTool", payload: {}, updatedAt: now }],
+    });
+  const save = (specialty: string) =>
+    form({ accountId: "acct-1", specialty, kind: "tool", key: "Bash" });
+
+  for (const [name, opts] of [
+    ["admin", {}],
+    ["account owner", { isAdmin: false, scope: ownerScope }],
+  ] as const) {
+    it(`does not offer it to an ${name}, and an empty type opens the default one`, async () => {
+      const { app } = setup(opts);
+      const html = await (await app.request(`${BASE}?specialty=`)).text();
+      expect(html).not.toContain("All agent types");
+      expect(html).not.toContain('<option value=""');
+      expect(html).not.toContain("template-all-types-notice");
+      expect(html).toContain('<option value="specialist" selected>');
+      expect(html).toContain('name="specialty" value="specialist"');
+    });
+
+    it(`answers 422 to an ${name} posting an item without a type`, async () => {
+      const { app, rows } = setup(opts);
+      const res = await app.request(`${BASE}/items`, save(""));
+      expect(res.status).toBe(422);
+      const html = await res.text();
+      expect(html).toContain("alert-error");
+      expect(html).toContain("can no longer be created");
+      expect(rows).toEqual([]);
+    });
+  }
+
+  it("shows a leftover one with a notice, lets it be edited and deleted, then drops it", async () => {
+    const { app, rows } = setup();
+    leftover(rows);
+    // A type's page still opens by default and links to it.
+    const typed = await tab(app, "tools", "accountId=acct-1");
+    expect(typed).toContain('id="template-all-types-notice"');
+    expect(typed).not.toContain("SharedTool");
+    expect(typed).toContain('<option value="">All agent types (being removed)');
+
+    const own = await tab(app, "tools", "accountId=acct-1&specialty=");
+    expect(own).toContain('data-key="SharedTool"');
+    expect(own).toContain("applies to every agent type");
+
+    const removed = await app.request(
+      `${BASE}/items/delete`,
+      form({
+        accountId: "acct-1",
+        specialty: "",
+        kind: "tool",
+        key: "SharedTool",
+      }),
     );
-    expect(html).toContain('id="template-not-included"');
+    expect(removed.status).toBe(302);
+    expect(rows[0]?.items).toEqual([]);
+    const del = await app.request(
+      `${BASE}/delete`,
+      form({ accountId: "acct-1", specialty: "" }),
+    );
+    expect(del.status).toBe(302);
+    expect(rows).toEqual([]);
+    const after = await app.request(del.headers.get("location") as string);
+    expect(await after.text()).not.toContain("All agent types");
+  });
+
+  it("does not show another account's leftover", async () => {
+    const { app, rows } = setup();
+    leftover(rows);
+    const html = await tab(app, "tools", "accountId=acct-2");
+    expect(html).not.toContain("template-all-types-notice");
+    expect(html).not.toContain("All agent types");
+  });
+
+  it("offers a type the account has a template for that is no longer registered", async () => {
+    const { app, rows } = setup();
+    leftover(rows);
+    (rows[0] as TemplateView).specialty = "retired";
+    const html = await tab(app, "tools", "accountId=acct-1&specialty=retired");
+    expect(html).toContain('<option value="retired" selected>retired</option>');
+    expect(html).toContain('data-key="SharedTool"');
   });
 });

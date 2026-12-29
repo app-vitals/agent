@@ -15,6 +15,7 @@ import {
   makeSessionCookie,
 } from "./admin-ui.fixtures.ts";
 import { type AdminUIEnv, createAdminUIApp } from "./admin-ui.ts";
+import { AGENT_SECTIONS } from "./admin-ui-pages.ts";
 import { registerAdminTemplatesRoutes } from "./admin-ui-templates.ts";
 import type { AgentCredentialRouteView } from "./agent-credential-routes.ts";
 import type { AgentMcpServerView } from "./agent-mcp-server-contract.ts";
@@ -33,7 +34,7 @@ const now = new Date("2026-11-14T00:00:00Z");
 const template: TemplateView = {
   id: "t1",
   accountId: "acct-1",
-  specialty: null,
+  specialty: "specialist",
   createdAt: now,
   updatedAt: now,
   items: [
@@ -125,12 +126,17 @@ describe("secret sentinel on template and agent pages (smoke)", () => {
       },
       html: (content, o) => new Response(content, { status: o?.status ?? 200 }),
     });
-    const tpl = await editor.request(
-      "/admin/settings/templates?accountId=acct-1",
-    );
-    const tplHtml = await tpl.text();
-    out.keep(`template editor ${tpl.status}`, tplHtml);
-    expect(tpl.status).toBe(200);
+    // Every tab, so a credential cannot hide on one this test skips.
+    let tplHtml = "";
+    for (const section of AGENT_SECTIONS) {
+      const tpl = await editor.request(
+        `/admin/settings/templates?accountId=acct-1&section=${section}`,
+      );
+      const text = await tpl.text();
+      out.keep(`template editor ${section} ${tpl.status}`, text);
+      expect(tpl.status).toBe(200);
+      tplHtml += text;
+    }
     expect(tplHtml).toContain("docs");
     expect(tplHtml).toContain("widgets");
 

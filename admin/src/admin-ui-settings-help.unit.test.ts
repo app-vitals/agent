@@ -41,9 +41,10 @@ describe("settings page help tooltips", () => {
     const base: TemplatesPageOpts = {
       userEmail: "a@x.com",
       accountOptions: [{ value: "a1", label: "Account one" }],
-      specialtyOptions: [{ value: "", label: "All agent types" }],
+      specialtyOptions: [{ value: "specialist", label: "Specialist" }],
       accountId: "a1",
-      specialty: "",
+      specialty: "specialist",
+      section: "environment",
       items: [
         { kind: "env", key: "A", payload: {}, managedBy: "helm" },
         { kind: "env", key: "B", payload: {}, managedBy: "helm" },

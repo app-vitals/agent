@@ -21,6 +21,7 @@ import {
   type SettingsNav,
 } from "./admin-ui-settings-layout.ts";
 import { escapeHtml } from "./admin-ui-styles.ts";
+import { sourceValueBadge } from "./agent-source-label.ts";
 
 export const ADMIN_REGISTRIES_PATH: string = "/admin/settings/registries";
 export const ADMIN_IMAGES_PATH: string = "/admin/settings/images";
@@ -251,12 +252,12 @@ export interface AgentImageCardOpts {
   links?: readonly AgentSettingLink[];
 }
 
-/** The Template/Custom label of the agent's image. */
-export type AgentImageSource = "template" | "custom";
+/** Where the agent's image comes from; "built-in" is the platform default. */
+export type AgentImageSource = "built-in" | "template" | "custom";
 
 /**
  * Template when the agent still holds the image the template last applied,
- * Custom otherwise (also with no image or no applied record).
+ * built-in when it has no image and none was ever applied, custom otherwise.
  */
 export function agentImageSource(
   imageId: string | null,
@@ -268,7 +269,10 @@ export function agentImageSource(
     !Array.isArray(templateApplied)
       ? (templateApplied as Record<string, unknown>)
       : {};
-  return imageId !== null && record.imageId === imageId ? "template" : "custom";
+  if (imageId === null) {
+    return record.imageId === undefined ? "built-in" : "custom";
+  }
+  return record.imageId === imageId ? "template" : "custom";
 }
 
 /** The image selector card on the agent settings page. */
@@ -289,7 +293,7 @@ export function renderAgentImageCard(o: AgentImageCardOpts): string {
     ? renderDriftFlag(current.platformBaseVersion, o.latestVersion)
     : "";
   const sourceBadge = o.source
-    ? ` <span class="badge ${o.source === "template" ? "badge-template" : "badge-custom"}" data-image-source="${o.source}">${o.source === "template" ? "Template" : "Custom"}</span>`
+    ? sourceValueBadge("data-image-source", o.source)
     : "";
   return `<div class="card" id="agent-image-card">
       <div class="card-title">Agent image${renderHelpTip("agent-image", "agent image")}${sourceBadge}</div>

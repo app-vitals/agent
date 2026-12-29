@@ -38,7 +38,7 @@ function prismaDouble() {
   const template = {
     id: "t1",
     accountId: "acct-1",
-    specialty: null as string | null,
+    specialty: "specialist" as string | null,
     createdAt: now,
     updatedAt: now,
   };
@@ -268,7 +268,8 @@ describe("mcpServer template credentials smoke", () => {
       `${base}/items`,
       form({
         accountId: "acct-1",
-        specialty: "",
+        specialty: "specialist",
+        section: "connections",
         kind: "mcpServer",
         key: "docs",
         transport: "http",
@@ -291,7 +292,8 @@ describe("mcpServer template credentials smoke", () => {
       `${base}/items`,
       form({
         accountId: "acct-1",
-        specialty: "",
+        specialty: "specialist",
+        section: "connections",
         kind: "mcpServer",
         key: "chat",
         transport: "builtin",
@@ -307,7 +309,8 @@ describe("MCP editor routes per viewer (CFGUX-10.4)", () => {
   const base = "/admin/settings/templates";
   const httpFields = {
     accountId: "acct-1",
-    specialty: "",
+    specialty: "specialist",
+    section: "connections",
     kind: "mcpServer",
     key: "docs",
     transport: "http",
@@ -317,7 +320,8 @@ describe("MCP editor routes per viewer (CFGUX-10.4)", () => {
   };
   const slackFields = (extra: Record<string, string> = {}) => ({
     accountId: "acct-1",
-    specialty: "",
+    specialty: "specialist",
+    section: "connections",
     kind: "mcpServer",
     key: "slack",
     transport: "builtin",
@@ -344,7 +348,8 @@ describe("MCP editor routes per viewer (CFGUX-10.4)", () => {
       let html = await (await ui.request(pageUrl)).text();
       expect(html).toContain('id="template-mcp-credential-notice"');
       expect(html).toContain("<code>Authorization</code>");
-      expect(html).toContain("Save Slack entry");
+      expect(html).toContain('data-kind="mcpServer" data-key="slack"');
+      expect(html).not.toContain("Add Slack entry");
       expect(html).toContain("C012ABC");
       expect(html).not.toContain(SECRET);
       expect(html).not.toContain("Authorization=");

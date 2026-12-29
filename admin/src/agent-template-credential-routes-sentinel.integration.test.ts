@@ -242,6 +242,7 @@ describeOrSkip("template credential route sentinel sweep (integration)", () => {
           "/templates",
           {
             accountId: home,
+            specialty: "specialist",
             items: [item],
           },
         );
@@ -249,7 +250,11 @@ describeOrSkip("template credential route sentinel sweep (integration)", () => {
       }
       for (const item of rejected) {
         const err = await templates
-          .replace({ kind: "admin" }, { accountId: home }, [item as never])
+          .replace(
+            { kind: "admin" },
+            { accountId: home, specialty: "specialist" },
+            [item as never],
+          )
           .catch((e: unknown) => e);
         expect(err).toBeInstanceOf(Error);
         keep(
@@ -261,6 +266,7 @@ describeOrSkip("template credential route sentinel sweep (integration)", () => {
       // 2. The template, then agent creation seeded from it.
       const saved = await call("PUT /templates", "PUT", "/templates", {
         accountId: home,
+        specialty: "specialist",
         items: [routeItem(SENTINEL)],
       });
       expect(saved.status).toBe(201);

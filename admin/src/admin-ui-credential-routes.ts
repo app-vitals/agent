@@ -174,10 +174,10 @@ function envVarFields(r?: CredentialRouteItem): string {
         <input name="tokenEnvVar" type="text" class="form-input mono" title="Token variable: set to a placeholder (optional)" placeholder="token variable (e.g. WIDGETS_TOKEN)" value="${escapeHtml(r?.tokenEnvVar ?? "")}" />`;
 }
 
-/** CFGUX-10.6: template or agent label of a row; generated rows are default. */
+/** CFGUX-10.6: Template or Agent label of a row; generated rows are Default. */
 function sourceBadge(r: CredentialRouteItem): string {
   if (r.generated) {
-    return ` <span data-row-source="default" class="badge badge-gray">Default</span>`;
+    return ` <span data-row-source="default" data-source="built-in" class="badge badge-template">Default</span>`;
   }
   return r.source === "template"
     ? ` <span data-row-source="template" data-source="template" class="badge badge-template">Template</span>`

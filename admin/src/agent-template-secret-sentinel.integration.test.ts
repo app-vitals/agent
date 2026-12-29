@@ -19,6 +19,7 @@ import type { PrismaClient } from "../prisma/client/client.ts";
 import { makeMockDeps, makeSessionCookie } from "./admin-ui.fixtures.ts";
 import type { AdminUIEnv } from "./admin-ui.ts";
 import { createAdminUIApp } from "./admin-ui.ts";
+import { AGENT_SECTIONS } from "./admin-ui-pages.ts";
 import { registerAdminTemplatesRoutes } from "./admin-ui-templates.ts";
 import { AgentCredentialRouteService } from "./agent-credential-routes.ts";
 import { AgentCronJobService } from "./agent-cron-jobs.ts";
@@ -296,12 +297,20 @@ describeOrSkip("template secret sentinel sweep (integration)", () => {
         return { status: res.status, text };
       };
       const editorGet = async (label: string, qs = "") => {
-        const res = await editor.request(
-          `/admin/settings/templates?accountId=${home}${qs}`,
-        );
-        const text = await res.text();
-        out.keep(`template editor page ${label} ${res.status}`, text);
-        expect(res.status).toBe(200);
+        // Every tab, so a credential cannot hide on one this test skips.
+        let text = "";
+        for (const section of AGENT_SECTIONS) {
+          const res = await editor.request(
+            `/admin/settings/templates?accountId=${home}${qs}&section=${section}`,
+          );
+          const html = await res.text();
+          out.keep(
+            `template editor page ${label} ${section} ${res.status}`,
+            html,
+          );
+          expect(res.status).toBe(200);
+          text += html;
+        }
         expect(text).toContain("docs");
         expect(text).toContain("widgets");
         return text;
@@ -314,7 +323,11 @@ describeOrSkip("template secret sentinel sweep (integration)", () => {
         const res = await editor.request(`/admin/settings/templates${path}`, {
           method: "POST",
           headers: { "Content-Type": "application/x-www-form-urlencoded" },
-          body: new URLSearchParams({ accountId: home, ...fields }).toString(),
+          body: new URLSearchParams({
+            accountId: home,
+            specialty: "specialist",
+            ...fields,
+          }).toString(),
         });
         out.keep(
           `template editor post ${label} ${res.status}`,
@@ -389,11 +402,15 @@ describeOrSkip("template secret sentinel sweep (integration)", () => {
           "PUT /templates (invalid)",
           "PUT",
           "/templates",
-          { accountId: home, items: [item] },
+          { accountId: home, specialty: "specialist", items: [item] },
         );
         expect(res.status).toBe(422);
         const err = await templates
-          .replace({ kind: "admin" }, { accountId: home }, [item as never])
+          .replace(
+            { kind: "admin" },
+            { accountId: home, specialty: "specialist" },
+            [item as never],
+          )
           .catch((e: unknown) => e);
         expect(err).toBeInstanceOf(Error);
         out.keepError("captured error", err);
@@ -431,6 +448,7 @@ describeOrSkip("template secret sentinel sweep (integration)", () => {
       //    their pages and API views.
       const saved = await call("PUT /templates", "PUT", "/templates", {
         accountId: home,
+        specialty: "specialist",
         items: [mcpItem(MCP), routeItem(ROUTE)],
       });
       expect(saved.status).toBe(201);
@@ -581,7 +599,7 @@ describeOrSkip("template secret sentinel sweep (integration)", () => {
     const labels = out.captured.map((c) => c.label).join("\n");
     expect(labels).toContain("POST /agents (following) 200");
     expect(labels).toContain("sync preview page 200");
-    expect(labels).toContain("template editor page final 200");
+    expect(labels).toContain("template editor page final connections 200");
     out.assertClean(ALL);
   });
 });
