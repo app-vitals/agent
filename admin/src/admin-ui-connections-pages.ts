@@ -16,7 +16,7 @@ import {
   SOURCE_LABELS,
   type StandaloneSecret,
 } from "./connection-rows.ts";
-import type { EffectiveSecret } from "./secret-store.ts";
+import type { EffectiveSecret, SecretDelivery } from "./secret-store.ts";
 
 /** An account secret an owner may attach: its id and name only. */
 export interface AttachableSecret {
@@ -91,6 +91,71 @@ function sharedNote(view: AgentSecretsView, name: string): string {
   return `<div style="${MUTED}">${escapeHtml(name)}: shared secret${manage}</div>`;
 }
 
+/** What the delivery, delete and detach buttons of one secret need. */
+interface SecretControlTarget {
+  name: string;
+  owner: "agent" | "account";
+  delivery: SecretDelivery;
+  /** Set, with attachmentId, for a shared secret attached to this agent. */
+  secretId?: string;
+  attachmentId?: string;
+}
+
+/**
+ * Delivery and delete (own) or detach (shared, for owners and admins) buttons.
+ * Empty when the viewer may do neither: a member on a shared secret, or anyone
+ * on one a template attaches.
+ */
+function secretButtons(
+  agentId: string,
+  s: SecretControlTarget,
+  view: AgentSecretsView,
+): string {
+  const next = s.delivery === "exposed" ? "broker" : "exposed";
+  const nextLabel =
+    next === "exposed"
+      ? "Expose to the agent (it can read the value)"
+      : "Use the broker";
+  const button = (action: string, label: string, hidden: string, cls: string) =>
+    `<form method="POST" action="${action}" style="display:inline">${hidden}
+          <button type="submit" class="btn ${cls}" ${SMALL_BTN}>${label}</button>
+        </form>`;
+  const delivery = `<input type="hidden" name="delivery" value="${next}" />`;
+  if (s.owner === "agent") {
+    const base = `${agentBase(agentId)}/secrets/${escapeHtml(s.name)}`;
+    return `${button(`${base}/delivery`, nextLabel, delivery, "btn-secondary")}
+        ${button(`${base}/delete`, "Delete", "", "btn-danger")}`;
+  }
+  if (!view.mayUseAccountSecrets || !s.secretId || !s.attachmentId) return "";
+  const base = `${agentBase(agentId)}/secret-attachments/${escapeHtml(s.attachmentId)}`;
+  const id = `<input type="hidden" name="secretId" value="${escapeHtml(s.secretId)}" />`;
+  return `${button(`${base}/delivery`, nextLabel, id + delivery, "btn-secondary")}
+        ${button(`${base}/delete`, "Detach", id, "btn-danger")}`;
+}
+
+/** The buttons of the secret a connection names, when the agent has it. */
+function rowButtons(
+  agentId: string,
+  name: string,
+  view: AgentSecretsView,
+  canManage: boolean,
+): string {
+  const s = view.effective.find((e) => e.name === name);
+  if (!canManage || !s) return "";
+  return secretButtons(
+    agentId,
+    {
+      name,
+      owner: s.source,
+      delivery: s.delivery,
+      ...(s.source === "account" && s.via === "agent"
+        ? { secretId: s.secretId, attachmentId: s.attachmentId }
+        : {}),
+    },
+    view,
+  );
+}
+
 /** The secret controls on a connection's row. */
 export function renderRowSecrets(
   agentId: string,
@@ -101,10 +166,13 @@ export function renderRowSecrets(
   if (!view) return "";
   return secrets
     .map((s) => {
-      if (s.owner === "account") return sharedNote(view, s.name);
+      const buttons = rowButtons(agentId, s.name, view, canManage);
+      if (s.owner === "account") {
+        return `${sharedNote(view, s.name)}${buttons}`;
+      }
       if (!canManage) return "";
       return s.owner === "agent"
-        ? replaceForm(agentId, s.name)
+        ? `${replaceForm(agentId, s.name)}${buttons}`
         : addMissingForm(agentId, s.name);
     })
     .join("");
@@ -154,34 +222,18 @@ function deliverySelect(selected: string): string {
         </select>`;
 }
 
-/** Delivery, delete and replace controls of a secret tied to no connection. */
+/** Replace, delivery and delete controls of a secret tied to no connection. */
 function standaloneActions(
   agentId: string,
   s: StandaloneSecret,
   view: AgentSecretsView,
 ): string {
-  const next = s.delivery === "exposed" ? "broker" : "exposed";
-  const nextLabel =
-    next === "exposed" ? "Expose to the agent" : "Use the broker";
-  const button = (action: string, label: string, hidden: string, cls: string) =>
-    `<form method="POST" action="${action}" style="display:inline">${hidden}
-          <button type="submit" class="btn ${cls}" ${SMALL_BTN}>${label}</button>
-        </form>`;
-  const delivery = `<input type="hidden" name="delivery" value="${next}" />`;
-  if (s.owner === "agent") {
-    const base = `${agentBase(agentId)}/secrets/${escapeHtml(s.name)}`;
-    return `${replaceForm(agentId, s.name)}
-        ${button(`${base}/delivery`, nextLabel, delivery, "btn-secondary")}
-        ${button(`${base}/delete`, "Delete", "", "btn-danger")}`;
-  }
-  if (!view.mayUseAccountSecrets || !s.secretId || !s.attachmentId) {
-    return sharedNote(view, s.name);
-  }
-  const base = `${agentBase(agentId)}/secret-attachments/${escapeHtml(s.attachmentId)}`;
-  const id = `<input type="hidden" name="secretId" value="${escapeHtml(s.secretId)}" />`;
-  return `${sharedNote(view, s.name)}
-        ${button(`${base}/delivery`, nextLabel, id + delivery, "btn-secondary")}
-        ${button(`${base}/delete`, "Detach", id, "btn-danger")}`;
+  const buttons = secretButtons(agentId, s, view);
+  return s.owner === "agent"
+    ? `${replaceForm(agentId, s.name)}
+        ${buttons}`
+    : `${sharedNote(view, s.name)}
+        ${buttons}`;
 }
 
 export interface StandaloneSecretsCardOptions {

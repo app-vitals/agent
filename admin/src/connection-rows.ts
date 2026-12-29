@@ -246,12 +246,16 @@ export interface GithubAccessInput {
 export function githubAccess(input: GithubAccessInput): ConnectionAccess {
   const connected = input.hasApp || input.hasPat;
   const delivery: ConnectionDelivery = connected ? "broker" : "none";
+  // The broker hides the credential only while it serves a GitHub route.
+  const reader = connected
+    ? "Credential broker: while it serves GitHub the agent gets a placeholder, not the value."
+    : READERS.none;
   return {
     delivery,
     source: connected ? "agent" : "default",
     state: connected ? "ready" : "needs-setup",
     status: connected ? "Connected" : "Not connected",
-    reader: READERS[delivery],
+    reader,
     origin: input.hasApp
       ? "GitHub App (tokens minted by the platform)"
       : input.hasPat
@@ -347,6 +351,8 @@ export interface NeedsSetupInput {
   connections: readonly NeedsSetupConnection[];
   /** Required env vars the agent has not set. */
   missingEnv: readonly string[];
+  /** The agent's effective secrets; an exposed one supplies its variable. */
+  secrets?: readonly EffectiveSecret[];
   envHref: string;
 }
 
@@ -357,6 +363,11 @@ export interface NeedsSetupItem {
 }
 
 export function buildNeedsSetup(input: NeedsSetupInput): NeedsSetupItem[] {
+  const exposed = new Set(
+    (input.secrets ?? [])
+      .filter((s) => s.delivery === "exposed")
+      .map((s) => s.name),
+  );
   return [
     ...input.connections
       .filter((c) => c.access.state === "needs-setup")
@@ -365,11 +376,13 @@ export function buildNeedsSetup(input: NeedsSetupInput): NeedsSetupItem[] {
         reason: c.access.status,
         href: c.href,
       })),
-    ...input.missingEnv.map((name) => ({
-      label: name,
-      reason: "Required variable is not set",
-      href: input.envHref,
-    })),
+    ...input.missingEnv
+      .filter((name) => !exposed.has(name))
+      .map((name) => ({
+        label: name,
+        reason: "Required variable is not set",
+        href: input.envHref,
+      })),
   ];
 }
 

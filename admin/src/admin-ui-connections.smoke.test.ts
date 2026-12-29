@@ -487,6 +487,37 @@ describe("generic brokered service form", () => {
     expect(row).toContain('data-credential="available"');
   });
 
+  it("a shared secret on a row: owner changes delivery and detaches, member cannot", async () => {
+    const t = setup();
+    await t.shared("ORG_TOKEN");
+    await t.post(
+      "owner",
+      "/credential-routes",
+      routeForm({
+        secretMode: "existing",
+        existingSecret: "ORG_TOKEN",
+        credentialValue: "",
+      }),
+    );
+    const attachment = `${BASE}/secret-attachments/${t.attachment.rows[0]?.id}`;
+    const marker = 'data-credential-route="widgets"';
+    const owner = slice(await t.get("owner"), marker);
+    expect(owner).toContain(`action="${attachment}/delivery"`);
+    expect(owner).toContain(`action="${attachment}/delete"`);
+    const member = slice(await t.get("member"), marker);
+    expect(member).not.toContain(attachment);
+  });
+
+  it("an own secret on a row has delivery and delete controls", async () => {
+    const t = setup();
+    await t.post("member", "/credential-routes", routeForm());
+    const row = slice(await t.get("member"), 'data-credential-route="widgets"');
+    for (const action of ["replace", "delivery", "delete"]) {
+      expect(row).toContain(`${BASE}/secrets/WIDGETS_TOKEN/${action}`);
+    }
+    expect(row).toContain("it can read the value");
+  });
+
   it("member: cannot move an approved shared-secret route elsewhere", async () => {
     const t = setup();
     await t.shared("ORG_TOKEN");
@@ -731,6 +762,27 @@ describe("MCP server forms", () => {
     expect(row).not.toContain("/secrets/ORG_TOKEN/replace");
   });
 
+  it("only an owner approves a shared secret attached after the server was written", async () => {
+    const t = setup();
+    await t.post("member", "/mcp-servers", httpForm());
+    const id = t.server.rows[0]?.id as string;
+    await t.store.deleteAgentSecret(AGENT_ID, "DOCS_TOKEN");
+    await t.shared("DOCS_TOKEN");
+    const marker = 'data-mcp-server="docs"';
+    expect(slice(await t.get("owner"), marker)).toContain("approve");
+    expect(await t.get("member")).not.toContain('name="approveSecret"');
+
+    const update = `/mcp-servers/${id}/update`;
+    const fields = {
+      url: "https://mcp.example.com/mcp",
+      approveSecret: "true",
+    };
+    await t.post("member", update, fields);
+    expect(t.server.rows[0]?.secretApproval).toBeNull();
+    await t.post("owner", update, fields);
+    expect(t.server.rows[0]?.secretApproval).toEqual(expect.any(String));
+  });
+
   it("outsider: 403, nothing written", async () => {
     const t = setup();
     const res = await t.post("outsider", "/mcp-servers", httpForm());
@@ -767,6 +819,17 @@ describe("GitHub and Slack forms", () => {
 });
 
 describe("Overview needs-setup list", () => {
+  it("leaves out a required variable an exposed secret supplies", async () => {
+    const t = setup({ requiredEnvMissing: ["API_URL", "API_KEY"] });
+    await t.store.setAgentSecret(AGENT_ID, "API_KEY", {
+      value: VALUE,
+      delivery: "exposed",
+    });
+    const list = slice(await t.get("member", ""), 'id="needs-setup"', "</ul>");
+    expect(list).toContain("API_URL");
+    expect(list).not.toContain("API_KEY");
+  });
+
   for (const role of ["admin", "owner", "member"] as const) {
     it(`${role}: lists unfinished connections and missing variables`, async () => {
       const t = setup({ requiredEnvMissing: ["API_URL"] });

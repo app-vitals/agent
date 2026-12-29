@@ -3385,6 +3385,7 @@ export function renderAgentDetailPage(
         })),
       ],
       missingEnv: agent.missingRequiredEnv,
+      secrets: secretsView?.effective,
       envHref: agentSectionPath(agent.id, "environment"),
     }),
   );
