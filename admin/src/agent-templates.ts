@@ -1129,7 +1129,9 @@ export class AgentTemplateService {
 
   /**
    * 409 when a following agent would end up with another value under `name`
-   * (its own secret), or lose an env value (a brokered attachment of its own).
+   * (its own secret), lose an env value (a brokered attachment of its own), or
+   * be given a variable it removed (a disabled env row: the template item skips
+   * it, an exposed attachment would not).
    */
   private async assertFollowersKeepValue(
     template: { accountId: string; specialty: string | null },
@@ -1149,9 +1151,29 @@ export class AgentTemplateService {
       select: { id: true, name: true },
       orderBy: { name: "asc" },
     });
+    const removedBy = new Set(
+      kind === "env"
+        ? (
+            await this.prisma.agentEnv.findMany({
+              where: {
+                agentId: { in: followers.map((a) => a.id) },
+                key: name,
+                source: "custom",
+                enabled: false,
+              },
+              select: { agentId: true },
+            })
+          ).map((row) => row.agentId)
+        : [],
+    );
     const blocked: string[] = [];
+    const removed: string[] = [];
     for (const agent of followers) {
       const found = await store.matchEffectiveSecret(agent.id, name, value);
+      // A disabled row next to an exposed secret is a moved copy, not a removal.
+      if (removedBy.has(agent.id) && found?.secret.delivery !== "exposed") {
+        removed.push(agent.name);
+      }
       if (!found) continue;
       const { secret, same } = found;
       const notExposed =
@@ -1165,6 +1187,11 @@ export class AgentTemplateService {
     if (blocked.length > 0) {
       throw new ConflictError(
         `these agents have their own use of ${name} with another value or delivery: ${blocked.join(", ")}`,
+      );
+    }
+    if (removed.length > 0) {
+      throw new ConflictError(
+        `these agents removed the variable ${name} and would be given it again: ${removed.join(", ")}`,
       );
     }
   }

@@ -104,7 +104,12 @@ An account secret cannot be used while the agent has its own secret of that name
 
 The secret keeps the variable's name and is delivered `exposed`, so the agent reads it as before. A disabled template-sourced variable becomes the agent's own, including after a rollback; **Reset to template** restores template ownership.
 
-**To stop the agent reading it** (optional, after discarding): add a [credential route](./credential-broker.md) on the **Connections** tab that uses the existing secret and sets the URL and token variables, then switch the secret's delivery to the broker (`PUT /agents/{id}/secrets/{name}` with `{"delivery":"broker"}`). Switching back to `exposed` undoes it.
+**To stop the agent reading it** (optional, after discarding): add a [credential route](./credential-broker.md) on the **Connections** tab that uses the existing secret and sets the URL and token variables, then switch the secret's delivery to the broker by sending `{"delivery":"broker"}`:
+
+- **The agent's own secret** (`scope` `agent`): `PUT /agents/{id}/secrets/{name}`.
+- **An account secret** (`scope` `account`): `PATCH /accounts/{accountId}/secrets/{secretId}/attachments/{attachmentId}`, as an admin or the account owner. The agent's `effective` entry in `GET /agents/{id}/secrets` has both ids. With `"via":"template"` the attachment is the template's, so the change reaches every following agent.
+
+Switching back to `exposed` undoes it.
 
 **Model sign-in values** (`CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CODEX_API_KEY`) move the same way. You can then record the method, with no value: `PUT /agents/{id}/model-sign-in` with `{"method":"claude_subscription"}` (or `claude_api_key`, `gateway`, `codex_api_key`). A chosen method stops delivering the other methods' credentials, so verify again. `ANTHROPIC_BASE_URL` is not a secret and stays a variable.
 
@@ -168,7 +173,7 @@ api -X POST "$ADMIN_URL/templates/$TEMPLATE/secret-moves" -d '{"kind":"credentia
 | MCP header | `{"kind":"mcpServer","key":"docs","header":"Authorization","secretName":"DOCS_TOKEN","scheme":"Bearer"}` | The item references the shared secret |
 | Env value | `{"kind":"env","key":"WIDGET_TOKEN"}` | The item is removed and the secret is attached to the template as `exposed` (see **Settings > Secrets** for its use) |
 
-A move is refused when the account secret, or a following agent's own secret, holds a different value under that name. Items set by the platform seed, `stdio` server env and items whose secrets are per agent stay. A detached agent is not touched: move its copies on the agent.
+A move is refused when the account secret, or a following agent's own secret, holds a different value under that name. An env move is also refused (409, naming the agents) when a following agent receives the secret through the broker only, or removed the variable and would be given it again. For a removed variable, detach the agent, or accept the variable by resetting it to the template there (`POST /agents/{id}/template/reset` with `{"kind":"env","key":"WIDGET_TOKEN"}`). Items set by the platform seed, `stdio` server env and items whose secrets are per agent stay. A detached agent is not touched: move its copies on the agent.
 
 Verify a following agent that you did not move in step 1 the same way as [above](#verify).
 

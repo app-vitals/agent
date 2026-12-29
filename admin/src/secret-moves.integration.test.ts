@@ -586,6 +586,26 @@ describeOrSkip("moving old credential copies into secrets", () => {
       );
     });
 
+    it("never overwrites a record entry with the env copy", async () => {
+      await envs.patch(agentA, { GROQ_API_KEY: VALUE });
+      await record.set(agentA, { GROQ_API_KEY: OTHER });
+      await move("owner", agentA, { kind: "env", key: "GROQ_API_KEY" }, 409);
+      expect(await record.resolve(agentA)).toEqual({ GROQ_API_KEY: OTHER });
+    });
+
+    it("never discards the only copy of a record name", async () => {
+      await envs.patch(agentA, { GROQ_API_KEY: VALUE });
+      await move(
+        "owner",
+        agentA,
+        { action: "discard", kind: "env", key: "GROQ_API_KEY" },
+        409,
+      );
+      expect((await envs.getConfigBundle(agentA))?.env.GROQ_API_KEY).toBe(
+        VALUE,
+      );
+    });
+
     it("keeps the GitHub PAT env copy an agent still needs", async () => {
       // No brokered gh or git route (the test has no platform routes for gh
       // without repos), and self-hosted: the runtime may read the env.
@@ -1034,6 +1054,65 @@ describeOrSkip("moving old credential copies into secrets", () => {
       );
       expect(body.error).toContain("Doo B");
       expect(await store.listAccountSecrets(acct)).toEqual([]);
+    });
+
+    const itemState = async (key: string) =>
+      (
+        await call("owner", "GET", `/templates/${templateId}/secret-moves`, 200)
+      ).items.find((i: { key: string }) => i.key === key)?.state;
+
+    it("refuses when the account secret holds a different value", async () => {
+      await store.createAccountSecret(acct, {
+        name: "WIDGET_TOKEN",
+        value: OTHER,
+      });
+      await moveItem(
+        {
+          kind: "credentialRoute",
+          key: "widgets",
+          secretName: "WIDGET_TOKEN",
+        },
+        409,
+      );
+      expect(await itemState("widgets")).toBe("to_move");
+      expect(await routeCredential(agentA, "widgets")).toBe(VALUE);
+      expect(await routeCredential(agentB, "widgets")).toBe(VALUE);
+    });
+
+    it("refuses an env move a follower's brokered attachment would hide", async () => {
+      const shared = await store.createAccountSecret(acct, {
+        name: "GADGET_TOKEN",
+        value: VALUE,
+      });
+      await store.attachAccountSecret(acct, shared.id, {
+        agentId: agentB,
+        delivery: "broker",
+      });
+      const body = await moveItem({ kind: "env", key: "GADGET_TOKEN" }, 409);
+      expect(body.error).toContain("Doo B");
+      expect(await itemState("GADGET_TOKEN")).toBe("to_move");
+      expect((await bundleEnv(agentB)).GADGET_TOKEN).toBe(VALUE);
+    });
+
+    it("refuses an env move that gives back a variable an agent removed", async () => {
+      await envs.deleteKey(agentB, "GADGET_TOKEN");
+      const body = await moveItem({ kind: "env", key: "GADGET_TOKEN" }, 409);
+      expect(body.error).toContain("Doo B");
+      expect(body.error).not.toContain("Doo A");
+      expect(await bundleEnv(agentB)).not.toHaveProperty("GADGET_TOKEN");
+      expect(await store.listAccountSecrets(acct)).toEqual([]);
+    });
+
+    it("moves an env item over an agent's own moved copy", async () => {
+      await move("owner", agentA, {
+        kind: "env",
+        key: "GADGET_TOKEN",
+        scope: "account",
+      });
+      const result = await moveItem({ kind: "env", key: "GADGET_TOKEN" });
+      expect(result.reused).toBe(true);
+      expect((await bundleEnv(agentA)).GADGET_TOKEN).toBe(VALUE);
+      expect((await bundleEnv(agentB)).GADGET_TOKEN).toBe(VALUE);
     });
   });
 });
