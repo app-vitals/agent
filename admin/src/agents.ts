@@ -1042,12 +1042,6 @@ export class AgentService {
     });
   }
 
-  /**
-   * Generic partial-field update for an agent's
-   * name/repos/reviewAuthorAllowlist/patchAuthorAllowlist/
-   * restrictSlackToMembers/selfHosted/slackId. Only fields present in the
-   * input are touched. Returns the full updated detail record.
-   */
   /** Records the model sign-in choice (model-sign-in-service.ts). */
   async setModelSignIn(
     id: string,
@@ -1060,6 +1054,12 @@ export class AgentService {
     });
   }
 
+  /**
+   * Generic partial-field update for an agent's
+   * name/repos/reviewAuthorAllowlist/patchAuthorAllowlist/
+   * restrictSlackToMembers/selfHosted/slackId. Only fields present in the
+   * input are touched. Returns the full updated detail record.
+   */
   async updateFields(
     id: string,
     input: UpdateAgentFieldsInput,
