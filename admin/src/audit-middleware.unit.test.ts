@@ -95,7 +95,7 @@ describe("auditOutcome", () => {
     }
   });
   it("a console redirect is success", () => {
-    expect(o(302, "/admin/agents/a1/access")).toBe("success");
+    expect(o(302, "/admin/agents/a1/connections")).toBe("success");
     expect(o(303, "http://localhost/admin/agents/a1")).toBe("success");
   });
   it("a redirect to login is skipped (unauthenticated)", () => {
