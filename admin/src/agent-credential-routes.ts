@@ -5,7 +5,11 @@
  *
  * A route has a name, a kind (http|git|gh), an upstream URL, a credential
  * source and a method/path policy. The source is `platform:NAME`,
- * `github-app`, or a write-only literal. Literals are
+ * `github-app`, `secret:NAME` or a write-only literal. A `secret:NAME` route
+ * (http and git) is resolved by listResolved() from the agent's effective
+ * secrets and served as a `literal`, so any runtime can use it; unresolved it
+ * has no value and the broker refuses the call. See secret-references.ts for
+ * who may point a route at a shared secret. Literals are
  * encrypted with the same TokenCrypto (AES-256-GCM via
  * SHIPWRIGHT_ENCRYPTION_KEY) as AgentEnvService and AgentMcpServerService;
  * reads show them as `***`; only listResolved() decrypts, for the
@@ -60,6 +64,17 @@ import {
   NotFoundError,
   UnprocessableEntityError,
 } from "./errors.ts";
+import {
+  decideSecretApproval,
+  headerSecretValue,
+  loadReferencedSecrets,
+  NO_ACCOUNT_SECRET_SCOPE,
+  type ReferencedSecretStore,
+  SECRET_SOURCE_PREFIX,
+  type SecretReferenceScope,
+  secretDestinationFingerprint,
+} from "./secret-references.ts";
+import { validateSecretName } from "./secret-store.ts";
 import {
   failSecretRead,
   SecretDecryptError,
@@ -116,7 +131,7 @@ export interface CreateAgentCredentialRouteInput {
   name: string;
   kind: CredentialRouteKind;
   upstream: string;
-  /** `platform:NAME`, `github-app` or `literal`. */
+  /** `platform:NAME`, `github-app`, `secret:NAME` or `literal`. */
   credentialSource: string;
   /** Write-only; required with (and only allowed for) `literal`. */
   credentialValue?: string;
@@ -142,6 +157,11 @@ export interface ValidatedCredentialRoute {
   literal: string | null;
   policy: CredentialRoutePolicy;
   enabled: boolean;
+  /**
+   * Set for a `secret:NAME` source (stored with sourceKind `secret`);
+   * `sourceKind` then reads `literal`, which is how it is served.
+   */
+  secretName?: string;
 }
 
 export interface ValidateCredentialRouteOptions {
@@ -171,6 +191,7 @@ interface AgentCredentialRouteRow {
   literalEncrypted: string | null;
   policy: unknown;
   enabled: boolean;
+  secretApproval?: string | null;
   /** CFGUX-10.5: "template" | "custom". */
   source?: string;
   createdAt: Date;
@@ -469,23 +490,36 @@ export function validateCredentialRouteInput(
   }
   const routeKind = kind as CredentialRouteKind;
   const upstream = validateUpstream(routeKind, input.upstream);
+  const secretName =
+    typeof input.credentialSource === "string" &&
+    input.credentialSource.startsWith(SECRET_SOURCE_PREFIX)
+      ? validateSecretName(
+          input.credentialSource.slice(SECRET_SOURCE_PREFIX.length),
+        )
+      : undefined;
+  if (secretName !== undefined && routeKind === "gh") {
+    // The gh socket never sends a route's own credential.
+    fail("a secret credentialSource is only allowed for http and git routes");
+  }
   const source: {
     kind: ValidatedCredentialRoute["sourceKind"];
     ref: string | null;
   } =
-    opts.keepLegacySource !== undefined &&
-    input.credentialSource ===
-      sourceString(LEGACY_SOURCE_KIND, opts.keepLegacySource)
-      ? { kind: LEGACY_SOURCE_KIND, ref: opts.keepLegacySource }
-      : parseCredentialSource(input.credentialSource, {
-          allowPlatform: opts.allowPlatform,
-        });
+    secretName !== undefined
+      ? { kind: "literal", ref: null }
+      : opts.keepLegacySource !== undefined &&
+          input.credentialSource ===
+            sourceString(LEGACY_SOURCE_KIND, opts.keepLegacySource)
+        ? { kind: LEGACY_SOURCE_KIND, ref: opts.keepLegacySource }
+        : parseCredentialSource(input.credentialSource, {
+            allowPlatform: opts.allowPlatform,
+          });
   if (source.kind === "github-app" && routeKind === "http") {
     fail("credentialSource github-app is only allowed for git and gh routes");
   }
   const value = input.credentialValue;
   let literal: string | null = null;
-  if (source.kind === "literal") {
+  if (source.kind === "literal" && secretName === undefined) {
     if (value === undefined || value === null) {
       if (!opts.keepLiteral) {
         fail("credentialValue is required for a literal credentialSource");
@@ -513,15 +547,49 @@ export function validateCredentialRouteInput(
     literal,
     policy: parseCredentialRoutePolicy(input.policy),
     enabled: enabled ?? true,
+    ...(secretName !== undefined ? { secretName } : {}),
   };
 }
 
 // ─── Serializers ──────────────────────────────────────────────────────────────
 
 function sourceString(kind: string, ref: string | null): string {
-  return kind === "platform" || kind === LEGACY_SOURCE_KIND
+  return kind === "platform" || kind === "secret" || kind === LEGACY_SOURCE_KIND
     ? `${kind}:${ref ?? ""}`
     : kind;
+}
+
+/** What an approval of a route's secret reference covers. */
+function routeFingerprint(
+  accountId: string,
+  route: {
+    kind: string;
+    upstream: string;
+    policy: CredentialRoutePolicy;
+    secretName: string | null;
+  },
+): string {
+  const { methods, paths, rules } = route.policy;
+  return secretDestinationFingerprint([
+    "route",
+    accountId,
+    route.kind,
+    route.upstream,
+    methods,
+    paths,
+    (rules ?? []).map((r) => [r.method, r.path]),
+    route.secretName,
+  ]);
+}
+
+/** The stored source columns of a validated route. */
+function sourceColumns(v: ValidatedCredentialRoute): {
+  sourceKind: string;
+  sourceRef: string | null;
+} {
+  return v.secretName === undefined
+    ? { sourceKind: v.sourceKind, sourceRef: v.sourceRef }
+    : { sourceKind: "secret", sourceRef: v.secretName };
 }
 
 /** The policy as the JSON column value. */
@@ -604,6 +672,8 @@ export class AgentCredentialRouteService {
     private envs?: CredentialRouteEnvLookup,
     private platform?: AgentCredentialRoutePlatformOptions,
     private runtimeCredentials?: Pick<AgentRuntimeCredentialService, "resolve">,
+    /** Absent: `secret:NAME` routes are stored but resolve to no value. */
+    private secrets?: ReferencedSecretStore,
   ) {}
 
   /** The agent's repos and marketplace sources, for the git group. */
@@ -685,17 +755,36 @@ export class AgentCredentialRouteService {
     );
   }
 
-  /** Create a route. 409 when the agent already has this name. */
+  /**
+   * Create a route. 409 when the agent already has this name, 403 when `scope`
+   * may not point it at the shared secret it names.
+   */
   async create(
     agentId: string,
     input: CreateAgentCredentialRouteInput,
+    scope: SecretReferenceScope = NO_ACCOUNT_SECRET_SCOPE,
   ): Promise<AgentCredentialRouteView> {
     const v = validateCredentialRouteInput(input);
     const agent = await this.prisma.agent.findUnique({
       where: { id: agentId },
-      select: { id: true },
+      select: { id: true, accountId: true },
     });
     if (!agent) fail("agent not found");
+    const secretApproval =
+      v.secretName === undefined
+        ? null
+        : await decideSecretApproval({
+            agentId,
+            names: [v.secretName],
+            fingerprint: routeFingerprint(agent.accountId, {
+              ...v,
+              secretName: v.secretName,
+            }),
+            previous: null,
+            referenceSet: true,
+            scope,
+            store: this.secrets,
+          });
     const now = this.clock.now();
     try {
       const row = await this.prisma.agentCredentialRoute.create({
@@ -704,8 +793,8 @@ export class AgentCredentialRouteService {
           name: v.name,
           kind: v.kind,
           upstream: v.upstream,
-          sourceKind: v.sourceKind,
-          sourceRef: v.sourceRef,
+          ...sourceColumns(v),
+          secretApproval,
           literalEncrypted:
             v.literal === null ? null : this.crypto.encrypt(v.literal),
           policy: policyJson(v.policy),
@@ -737,11 +826,15 @@ export class AgentCredentialRouteService {
     );
   }
 
-  /** Partial update. 404 when the route does not exist for this agent. */
+  /**
+   * Partial update. 404 when the route does not exist for this agent, 403 when
+   * `scope` may not send a shared secret where the result would.
+   */
   async update(
     agentId: string,
     id: string,
     input: UpdateAgentCredentialRouteInput,
+    scope: SecretReferenceScope = NO_ACCOUNT_SECRET_SCOPE,
   ): Promise<AgentCredentialRouteView> {
     if (!isPlainObject(input)) fail("body must be an object");
     rejectUnknownFields(input, INPUT_FIELDS);
@@ -778,12 +871,40 @@ export class AgentCredentialRouteService {
           : {}),
       },
     );
+    let secretApproval: string | null = null;
+    if (merged.secretName !== undefined) {
+      const { accountId } = await this.prisma.agent.findUniqueOrThrow({
+        where: { id: agentId },
+        select: { accountId: true },
+      });
+      secretApproval = await decideSecretApproval({
+        agentId,
+        names: [merged.secretName],
+        fingerprint: routeFingerprint(accountId, {
+          ...merged,
+          secretName: merged.secretName,
+        }),
+        previous: {
+          approval: existing.secretApproval,
+          fingerprint: routeFingerprint(accountId, {
+            kind: existing.kind,
+            upstream: existing.upstream,
+            policy: storedPolicy(existing.policy),
+            secretName:
+              existing.sourceKind === "secret" ? existing.sourceRef : null,
+          }),
+        },
+        referenceSet: input.credentialSource !== undefined,
+        scope,
+        store: this.secrets,
+      });
+    }
     const data: Record<string, unknown> = {
       name: merged.name,
       kind: merged.kind,
       upstream: merged.upstream,
-      sourceKind: merged.sourceKind,
-      sourceRef: merged.sourceRef,
+      ...sourceColumns(merged),
+      secretApproval,
       policy: policyJson(merged.policy),
       enabled: merged.enabled,
       // CFGUX-10.5: an edit takes ownership; the template reconcile never
@@ -791,8 +912,9 @@ export class AgentCredentialRouteService {
       source: "custom",
       updatedAt: this.clock.now(),
     };
-    if (merged.sourceKind !== "literal") data.literalEncrypted = null;
-    else if (merged.literal !== null) {
+    if (merged.sourceKind !== "literal" || merged.secretName !== undefined) {
+      data.literalEncrypted = null;
+    } else if (merged.literal !== null) {
       data.literalEncrypted = this.crypto.encrypt(merged.literal);
     }
     try {
@@ -855,6 +977,7 @@ export class AgentCredentialRouteService {
       rows.map(toAgentCredentialRouteView),
       await this.platformViews(agentId),
     );
+    const secretValues = await this.secretRouteValues(agentId, rows);
     try {
       return await Promise.all(
         views.map(async (view) => ({
@@ -863,10 +986,13 @@ export class AgentCredentialRouteService {
           kind: view.kind,
           upstream: view.upstream,
           policy: view.policy,
-          credential: {
-            source: view.credentialSource,
-            value: await this.resolveValue(agentId, view, byId),
-          },
+          // A reference is served as a literal, which every runtime knows.
+          credential: secretValues.has(view.id)
+            ? { source: "literal", value: secretValues.get(view.id) ?? null }
+            : {
+                source: view.credentialSource,
+                value: await this.resolveValue(agentId, view, byId),
+              },
         })),
       );
     } catch (err) {
@@ -880,6 +1006,44 @@ export class AgentCredentialRouteService {
       }
       throw new ApiError(500, "failed to resolve credential routes");
     }
+  }
+
+  /**
+   * The value of each `secret:NAME` row by route id, null when it has none for
+   * this route. Empty, with no lookup, when no row references a secret.
+   */
+  private async secretRouteValues(
+    agentId: string,
+    rows: readonly AgentCredentialRouteRow[],
+  ): Promise<Map<string, string | null>> {
+    const refs = rows.filter((r) => r.sourceKind === "secret");
+    if (refs.length === 0) return new Map();
+    const secrets = await loadReferencedSecrets(
+      this.secrets,
+      agentId,
+      refs.map((r) => r.sourceRef ?? ""),
+    );
+    const agent = await this.prisma.agent.findUnique({
+      where: { id: agentId },
+      select: { accountId: true },
+    });
+    return new Map(
+      refs.map((row) => {
+        const approved =
+          !!agent &&
+          row.secretApproval ===
+            routeFingerprint(agent.accountId, {
+              kind: row.kind,
+              upstream: row.upstream,
+              policy: storedPolicy(row.policy),
+              secretName: row.sourceRef,
+            });
+        return [
+          row.id,
+          headerSecretValue(secrets.get(row.sourceRef ?? ""), approved),
+        ];
+      }),
+    );
   }
 
   /** A stored route reads its row; a generated one its (validated) source. */

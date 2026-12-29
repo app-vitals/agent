@@ -315,11 +315,14 @@ export async function startAdmin(
     flow: { fetch, resolve: systemDnsResolver },
     clock: SystemClock(),
   });
+  // Secret store: strict crypto; without a key, writes answer 503.
+  const secretStore = new SecretStoreService(prisma, makeStrictTokenCrypto());
   const agentMcpServerService = new AgentMcpServerService(
     prisma,
     crypto,
     SystemClock(),
     mcpOAuthTokenResolver,
+    secretStore,
   );
   const agentRuntimeCredentialService = new AgentRuntimeCredentialService(
     prisma,
@@ -394,6 +397,7 @@ export async function startAdmin(
     agentEnvService,
     { urls: platformCredentialRouteUrls(process.env, serviceIntegrations) },
     agentRuntimeCredentialService,
+    secretStore,
   );
 
   // Real K8s provisioner when SHIPWRIGHT_K8S_PROVISIONING=enabled, else Noop.
@@ -783,6 +787,7 @@ export async function startAdmin(
         agentService,
         agentPluginService,
         agentMarketplaceService,
+        agentSecretService: secretStore,
         ...(resolvedExtensions.agentPhaseMethodologyService
           ? {
               agentPhaseMethodologyService:
@@ -900,9 +905,8 @@ export async function startAdmin(
       // Registry credentials need the strict key: without it these routes stay
       // unmounted rather than storing a pull credential in plain text.
       ...(accountImagesDeps ? { accountImages: accountImagesDeps } : {}),
-      // Secret store: strict crypto; without a key, writes answer 503.
       secrets: {
-        secrets: new SecretStoreService(prisma, makeStrictTokenCrypto()),
+        secrets: secretStore,
         callerScopeResolver,
         getAgentAccountId: async (id) =>
           (await agentService.getDetail(id))?.accountId,

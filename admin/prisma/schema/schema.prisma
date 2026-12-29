@@ -225,6 +225,12 @@ model AgentMcpServer {
   // every existing row) is never modified by it. A deleted template row
   // becomes a disabled 'custom' tombstone so it is not re-added.
   source               String   @default("custom")
+  // Headers whose value is a stored secret: {header: {secret, scheme?}}. Names
+  // only, never a value; resolved on the server for the runtime.
+  secretHeaders        Json?
+  // Fingerprint of the destination an account owner or admin approved for a
+  // shared account secret; anything else gets no shared value.
+  secretApproval       String?
   oauthConnection      McpOAuthConnection?
   oauthRequests        McpOAuthRequest[]
   backendStatus        AgentMcpServerBackendStatus?
@@ -250,8 +256,8 @@ model AgentCredentialRoute {
   name             String
   kind             String   // 'http' | 'git' | 'gh'
   upstream         String
-  sourceKind       String   // 'agent-env' | 'github-app' | 'literal'
-  sourceRef        String?  // AgentEnv key for 'agent-env'
+  sourceKind       String   // 'agent-env' | 'github-app' | 'literal' | 'platform' | 'secret'
+  sourceRef        String?  // AgentEnv key for 'agent-env'; secret name for 'secret'
   literalEncrypted String?
   policy           Json
   enabled          Boolean  @default(true)
@@ -260,6 +266,8 @@ model AgentCredentialRoute {
   // every existing row) is never modified by it. A deleted template row
   // becomes a disabled 'custom' tombstone so it is not re-added.
   source           String   @default("custom")
+  // For sourceKind 'secret': like AgentMcpServer.secretApproval.
+  secretApproval   String?
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
 

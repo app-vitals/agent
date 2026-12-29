@@ -44,9 +44,14 @@ import {
   RuntimeErrorSchema,
 } from "./openapi-schemas.ts";
 import {
+  composeBundleEnv,
+  type ExposedSecretStore,
+} from "./secret-references.ts";
+import {
   blankAppsForToolsToken,
   blankEnvForToolsToken,
   canReadConfigSecrets,
+  canReceiveExposedSecrets,
   configCallerKind,
   isToolsKindScope,
   type ToolsTokenPolicyRule,
@@ -264,6 +269,11 @@ export interface AgentRuntimeDeps {
   agentService: AgentServiceLike;
   agentPluginService: AgentPluginServiceLike;
   /**
+   * Optional (additive): supplies the exposed secrets added to the config env
+   * for the agent's own runtime identity. Absent, none are added.
+   */
+  agentSecretService?: ExposedSecretStore;
+  /**
    * PMK-1.2: optional. Absent → GET /agents/:id/config reports
    * `marketplaces: []`.
    */
@@ -432,6 +442,13 @@ export function createAgentRuntimeApp(deps: AgentRuntimeDeps): OpenAPIHono {
     let env = secretsAllowed
       ? blankEnvForToolsToken(scope, bundle?.env ?? {})
       : {};
+    if (canReceiveExposedSecrets(scope, id)) {
+      env = await composeBundleEnv({
+        agentId: id,
+        env,
+        store: deps.agentSecretService,
+      });
+    }
     if (deps.anthropicFederationEnabled && !agent.selfHosted) {
       const blocked = anthropicCredentialKeysIn(Object.keys(env));
       if (blocked.length > 0) {

@@ -10577,6 +10577,10 @@ export interface components {
             credentials: {
                 [key: string]: string;
             };
+            /** @description Secret references by header name (names only); absent when there are none. */
+            secretHeaders?: {
+                [key: string]: components["schemas"]["McpSecretHeaderRef"];
+            };
             /**
              * @description The user who authorized the connection. Set by the server from the authenticated caller; never accepted from a request body.
              * @example admin@example.com
@@ -10641,6 +10645,18 @@ export interface components {
              */
             updatedAt: string;
         };
+        McpSecretHeaderRef: {
+            /**
+             * @description Name of one of the agent's secrets.
+             * @example WIDGET_TOKEN
+             */
+            secret: string;
+            /**
+             * @description Auth scheme sent before the value.
+             * @example Bearer
+             */
+            scheme?: string;
+        };
         /**
          * @description `connected`: exposes at least one allowlisted tool. `zero_tools`: connected, but no advertised tool is allowlisted (a blank allowlist exposes none). `failed`: connecting or listing tools failed. `needs_reconnect`: the server answered 401 and re-resolving did not help.
          * @enum {string}
@@ -10665,6 +10681,10 @@ export interface components {
             /** @description Credential name to value (env for stdio, headers for http). Write-only: encrypted at rest, never returned. */
             credentials?: {
                 [key: string]: string;
+            };
+            /** @description http only: header name to the secret sent under it, resolved on the server with the current value. A header that cannot be resolved is not sent. Only the account owner or an admin can point a server at a shared account secret (403 otherwise). */
+            secretHeaders?: {
+                [key: string]: components["schemas"]["McpSecretHeaderRef"];
             };
             /** @description Optional free text: the account the server connects as. */
             identityLabel?: string | null;
@@ -10761,6 +10781,10 @@ export interface components {
             credentials?: {
                 [key: string]: string;
             };
+            /** @description Replaces the whole set of references; `{}` clears it. http only: header name to the secret sent under it, resolved on the server with the current value. A header that cannot be resolved is not sent. Only the account owner or an admin can point a server at a shared account secret (403 otherwise). */
+            secretHeaders?: {
+                [key: string]: components["schemas"]["McpSecretHeaderRef"];
+            };
             /** @description Free text; `null` clears it. */
             identityLabel?: string | null;
             /**
@@ -10788,7 +10812,7 @@ export interface components {
             /** @example https://api.example.com/ */
             upstream: string;
             /**
-             * @description `platform:slack-bot`, `platform:groq` or `platform:elevenlabs` (a platform-held runtime credential), `github-app` (git and gh routes only) or `literal` (the value is sent in `credentialValue`).
+             * @description `platform:slack-bot`, `platform:groq` or `platform:elevenlabs` (a platform-held runtime credential), `github-app` (git and gh routes only), `secret:NAME` (one of the agent's secrets; http and git routes only; the resolved endpoint serves it as a `literal`, with no value when it cannot be resolved; only the account owner or an admin can point a route at a shared account secret) or `literal` (the value is sent in `credentialValue`).
              * @example literal
              */
             credentialSource: string;
@@ -10852,7 +10876,7 @@ export interface components {
             kind: "http" | "git" | "gh";
             /** @example https://api.example.com */
             upstream: string;
-            /** @description `platform:slack-bot`, `platform:groq` or `platform:elevenlabs` (a platform-held runtime credential), `github-app` (git and gh routes only) or `literal` (the value is sent in `credentialValue`). */
+            /** @description `platform:slack-bot`, `platform:groq` or `platform:elevenlabs` (a platform-held runtime credential), `github-app` (git and gh routes only), `secret:NAME` (one of the agent's secrets; http and git routes only; the resolved endpoint serves it as a `literal`, with no value when it cannot be resolved; only the account owner or an admin can point a route at a shared account secret) or `literal` (the value is sent in `credentialValue`). */
             credentialSource: string;
             /** @description Required with (and only allowed for) a `literal` source. Write-only: encrypted at rest, shown as `***`. */
             credentialValue?: string;
@@ -10890,7 +10914,7 @@ export interface components {
              */
             kind?: "http" | "git" | "gh";
             upstream?: string;
-            /** @description `platform:slack-bot`, `platform:groq` or `platform:elevenlabs` (a platform-held runtime credential), `github-app` (git and gh routes only) or `literal` (the value is sent in `credentialValue`). */
+            /** @description `platform:slack-bot`, `platform:groq` or `platform:elevenlabs` (a platform-held runtime credential), `github-app` (git and gh routes only), `secret:NAME` (one of the agent's secrets; http and git routes only; the resolved endpoint serves it as a `literal`, with no value when it cannot be resolved; only the account owner or an admin can point a route at a shared account secret) or `literal` (the value is sent in `credentialValue`). */
             credentialSource?: string;
             /** @description Rotates a stored literal. Write-only. Changing `credentialSource` away from `literal` clears the stored value. */
             credentialValue?: string;

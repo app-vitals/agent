@@ -1808,6 +1808,7 @@ export class AgentTemplateReconcileService {
       settings: (row.settings ?? null) as McpServerRowFields["settings"],
       credentials,
       credentialsReadable,
+      hasSecretHeaders: Boolean(row.secretHeaders),
     };
   }
 

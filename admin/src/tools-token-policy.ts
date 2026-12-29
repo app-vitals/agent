@@ -840,6 +840,18 @@ export function canReadConfigSecrets(
   return scope.tokenKind === undefined || scope.tokenKind === "runtime";
 }
 
+/**
+ * Who gets exposed secrets in the config bundle env: the agent's own runtime
+ * identity only (its runtime-kind token or an env key scoped to it). Secrets
+ * are write-only to everyone else, admins included.
+ */
+export function canReceiveExposedSecrets(
+  scope: AdminScope | undefined,
+  agentId: string,
+): boolean {
+  return scope?.kind === "agent" && canReadConfigSecrets(scope, false, agentId);
+}
+
 export interface ResolveMintKindOptions {
   isAdmin: boolean;
   selfHosted: boolean;

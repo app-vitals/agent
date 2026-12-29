@@ -7,9 +7,9 @@
  * - Values are encrypted with the strict TokenCrypto (makeStrictTokenCrypto).
  *   Without SHIPWRIGHT_ENCRYPTION_KEY the store is closed: every write and
  *   every resolve answers 503 and nothing is stored in plain text.
- * - No read returns a value. Only resolveAgentSecrets() decrypts, for the
- *   server-side config composition. Messages and logs carry names, ids and
- *   failure classes, never a value.
+ * - No read returns a value. Only the resolve*Secrets() methods decrypt, for
+ *   the server-side config composition (secret-references.ts). Messages and
+ *   logs carry names, ids and failure classes, never a value.
  * - A new account secret reaches no agent. It reaches an agent through a
  *   direct attachment, or through an attachment to a template the agent
  *   follows (its account's template for its type or the all-types template,
@@ -805,15 +805,10 @@ export class SecretStoreService {
     return this.effectiveRefs(agentId);
   }
 
-  /**
-   * The secrets the agent receives with their decrypted values, for the
-   * server-side config composition only (never an API response). 503 with no
-   * key; a value that cannot be decrypted fails the call with a 500 that
-   * names the store and agent only.
-   */
-  async resolveAgentSecrets(agentId: string): Promise<ResolvedAgentSecret[]> {
-    const crypto = this.requireCrypto();
-    const effective = await this.effectiveRefs(agentId);
+  /** The stored ciphertext of each effective secret still present. */
+  private async ciphertexts(
+    effective: readonly EffectiveSecret[],
+  ): Promise<Map<EffectiveSecret, string>> {
     const ownIds = effective
       .map((e) => e.agentSecretId)
       .filter((id): id is string => !!id);
@@ -834,16 +829,30 @@ export class SecretStoreService {
     for (const r of ownRows) cipher.set(`agent:${r.id}`, r.valueEncrypted);
     for (const r of accountRows)
       cipher.set(`account:${r.id}`, r.valueEncrypted);
-    const resolved: ResolvedAgentSecret[] = [];
+    const out = new Map<EffectiveSecret, string>();
     for (const e of effective) {
-      const key = e.agentSecretId
-        ? `agent:${e.agentSecretId}`
-        : `account:${e.secretId}`;
-      const stored = cipher.get(key);
-      if (stored === undefined) continue; // deleted since the read
+      const stored = cipher.get(
+        e.agentSecretId ? `agent:${e.agentSecretId}` : `account:${e.secretId}`,
+      );
+      if (stored !== undefined) out.set(e, stored); // else deleted since
+    }
+    return out;
+  }
+
+  /**
+   * The secrets the agent receives with their decrypted values, for the
+   * server-side config composition only (never an API response). 503 with no
+   * key; a value that cannot be decrypted fails the call with a 500 that
+   * names the store and agent only.
+   */
+  async resolveAgentSecrets(agentId: string): Promise<ResolvedAgentSecret[]> {
+    const crypto = this.requireCrypto();
+    const stored = await this.ciphertexts(await this.effectiveRefs(agentId));
+    const resolved: ResolvedAgentSecret[] = [];
+    for (const [e, ciphertext] of stored) {
       let value: string;
       try {
-        value = crypto.decrypt(stored);
+        value = crypto.decrypt(ciphertext);
       } catch (err) {
         failSecretRead(
           err instanceof SecretDecryptError
@@ -857,6 +866,55 @@ export class SecretStoreService {
       resolved.push({ ...e, value });
     }
     return resolved;
+  }
+
+  /**
+   * Like resolveAgentSecrets() for the selected secrets only, leaving out what
+   * cannot be read instead of failing: nothing without a key, and no secret
+   * whose value does not decrypt. Each is logged by name.
+   */
+  private async resolveReadable(
+    agentId: string,
+    select: (e: EffectiveSecret) => boolean,
+  ): Promise<ResolvedAgentSecret[]> {
+    const selected = (await this.effectiveRefs(agentId)).filter(select);
+    if (selected.length === 0) return [];
+    if (!this.crypto) {
+      console.warn(
+        `[secrets] ${selected.length} secret(s) of agent ${agentId} not delivered: ${STORE_UNAVAILABLE}`,
+      );
+      return [];
+    }
+    const resolved: ResolvedAgentSecret[] = [];
+    for (const [e, ciphertext] of await this.ciphertexts(selected)) {
+      try {
+        resolved.push({ ...e, value: this.crypto.decrypt(ciphertext) });
+      } catch {
+        console.error(
+          `[secrets] secret ${e.name} of agent ${agentId} not delivered: it could not be decrypted`,
+        );
+      }
+    }
+    return resolved;
+  }
+
+  /**
+   * The effective secrets of these names, whatever their delivery, with their
+   * values: for routes and headers that reference them. Server-side only.
+   */
+  async resolveReferencedSecrets(
+    agentId: string,
+    names: readonly string[],
+  ): Promise<ResolvedAgentSecret[]> {
+    return this.resolveReadable(agentId, (e) => names.includes(e.name));
+  }
+
+  /**
+   * The effective secrets delivered as 'exposed', with their values: for the
+   * config bundle env. A brokered value is not even decrypted.
+   */
+  async resolveExposedSecrets(agentId: string): Promise<ResolvedAgentSecret[]> {
+    return this.resolveReadable(agentId, (e) => e.delivery === "exposed");
   }
 }
 

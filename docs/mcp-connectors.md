@@ -37,6 +37,10 @@ The list shows each server's status (connected, needs reconnect, sign-in pending
 
 Probing an OAuth server creates its registration row first, because the row id is part of the callback URL. An abandoned probe leaves an unconnected server that still offers Connect.
 
+### Headers from a stored secret
+
+Through the API, an `http` server can name a stored secret instead of carrying a token: `secretHeaders: {"Authorization": {"secret": "WIDGET_TOKEN", "scheme": "Bearer"}}`. The proxy receives the current value, so replacing the secret needs no edit here. A header that cannot be resolved is left out. See [Delivery to the agent](./admin-service-api.md#delivery-to-the-agent) for who can point a server at a shared account secret.
+
 ## Who the agent acts as
 
 Whoever completes the provider sign-in decides the identity. Connections are per agent.
