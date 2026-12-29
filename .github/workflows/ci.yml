@@ -214,6 +214,52 @@ jobs:
             exit 1
           fi
 
+      # SAST: Semgrep CE, pinned and hash-locked (.github/tools/semgrep). The
+      # public registry ruleset p/default is fetched at run time, so rules are
+      # not version-pinned. Every finding goes into the SARIF report; a PR fails
+      # only on high-severity findings it adds (--baseline-commit against the
+      # merge commit's first parent). Pushes report findings without gating. An
+      # ignore comment without a rule id and reason fails PRs and pushes.
+      - name: Install Semgrep
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/semgrep-venv"
+          "$RUNNER_TEMP/semgrep-venv/bin/pip" install --require-hashes --only-binary=:all: -r .github/tools/semgrep/requirements.txt
+
+      - name: Semgrep SAST scan
+        id: semgrep
+        env:
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          semgrep="$RUNNER_TEMP/semgrep-venv/bin/semgrep"
+          out="$RUNNER_TEMP/semgrep"
+          mkdir -p "$out"
+          "$semgrep" scan --config p/default --metrics=off --disable-version-check --sarif-output="$out/semgrep.sarif" .
+          bun scripts/check-semgrep-ignores.ts "$out/semgrep.sarif"
+          if [ -n "$PR_HEAD_SHA" ]; then
+            if [ "$(git rev-parse 'HEAD^2')" != "$PR_HEAD_SHA" ]; then
+              echo "::error::expected the checkout to be the PR merge commit"
+              exit 1
+            fi
+            base="$(git rev-parse 'HEAD^1')"
+            "$semgrep" scan --config p/default --metrics=off --disable-version-check --baseline-commit "$base" --json-output="$out/new.json" .
+            high="$(jq -r '.results[] | select(.extra.severity | IN("ERROR", "HIGH", "CRITICAL")) | "\(.path):\(.start.line) \(.check_id)"' "$out/new.json")"
+            if [ -n "$high" ]; then
+              echo "::error::this pull request adds high-severity Semgrep findings"
+              printf '%s\n' "$high"
+              exit 1
+            fi
+          fi
+
+      - name: Upload Semgrep SARIF
+        if: always() && steps.semgrep.outcome != 'skipped'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: semgrep-sarif
+          path: ${{ runner.temp }}/semgrep/semgrep.sarif
+          if-no-files-found: warn
+
   # Layer 1. No database or browser: unit tests mock Prisma and only read the
   # DATABASE_URL_* names as strings (verified by grep over *.unit.test.ts).
   # Timeout decision: the plan sets the layer budget as suite target x 1.5
