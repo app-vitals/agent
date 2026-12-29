@@ -775,6 +775,60 @@ describeOrSkip("moving old credential copies into secrets", () => {
       expect(await stateOf(agentA, "widgets")).toBe("moved");
     });
 
+    it("leaves seed-managed items for the seed to own", async () => {
+      await prisma.agentTemplateItem.updateMany({
+        where: { templateId },
+        data: { managedBy: "seed" },
+      });
+      const { items } = await call(
+        "owner",
+        "GET",
+        `/templates/${templateId}/secret-moves`,
+        200,
+      );
+      expect(items.map((i: { state: string }) => i.state)).toEqual([
+        "stays",
+        "stays",
+        "stays",
+      ]);
+      await moveItem(
+        {
+          kind: "credentialRoute",
+          key: "widgets",
+          secretName: "WIDGET_TOKEN",
+        },
+        422,
+      );
+    });
+
+    it("refuses a scheme that is not a single auth word", async () => {
+      await templates.putItem(
+        { kind: "account", accountId: acct },
+        templateId,
+        {
+          kind: "mcpServer",
+          key: "docs",
+          payload: {
+            transport: "http",
+            url: "https://mcp.example.com/mcp",
+            // The scheme below is a real prefix, so only its shape refuses it.
+            credentials: { Authorization: `Token ${MARK} ${OTHER}` },
+          },
+        },
+      );
+      await moveItem(
+        {
+          kind: "mcpServer",
+          key: "docs",
+          header: "Authorization",
+          secretName: "DOCS_TOKEN",
+          scheme: `Token ${MARK}`,
+        },
+        422,
+      );
+      expect(await store.listAccountSecrets(acct)).toEqual([]);
+    });
+
     it("refuses when a following agent's own secret differs", async () => {
       await store.setAgentSecret(agentB, "WIDGET_TOKEN", { value: OTHER });
       const body = await moveItem(

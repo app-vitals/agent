@@ -69,7 +69,7 @@ import {
   UnprocessableEntityError,
 } from "./errors.ts";
 import type { PrismaTransactionClient } from "./prisma-tx.ts";
-import { envStaysReason } from "./secret-moves.ts";
+import { envStaysReason, stripAuthScheme } from "./secret-moves.ts";
 import { SECRET_SOURCE_PREFIX } from "./secret-references.ts";
 import {
   type SecretStoreService,
@@ -430,9 +430,12 @@ export async function assertTemplateServicesAllowed(
   }
 }
 
+/** The item kinds that can store a credential. */
+export type TemplateSecretMoveKind = "env" | "credentialRoute" | "mcpServer";
+
 /** One credential a template item stores. Names only, never a value. */
 export interface TemplateSecretMoveItem {
-  kind: "env" | "credentialRoute" | "mcpServer";
+  kind: TemplateSecretMoveKind;
   key: string;
   /** MCP servers: the credential (header) name. */
   header?: string;
@@ -445,7 +448,7 @@ export interface TemplateSecretMoveItem {
 }
 
 export interface TemplateSecretMoveInput {
-  kind: "env" | "credentialRoute" | "mcpServer";
+  kind: TemplateSecretMoveKind;
   key: string;
   header?: string;
   /** The account secret to use; an env item's is the variable's name. */
@@ -455,7 +458,7 @@ export interface TemplateSecretMoveInput {
 }
 
 export interface TemplateSecretMoveResult {
-  kind: "env" | "credentialRoute" | "mcpServer";
+  kind: TemplateSecretMoveKind;
   key: string;
   header?: string;
   secretName: string;
@@ -919,10 +922,12 @@ export class AgentTemplateService {
       const payload = (it.payload ?? {}) as Record<string, unknown>;
       const upstream = payload.upstream ?? payload.url;
       const sentTo = typeof upstream === "string" ? { upstream } : {};
+      // The seed rewrites its items at boot, which would undo a move.
+      const seeded = it.managedBy
+        ? "Set by the platform seed, which would add it back."
+        : null;
       if (it.kind === "env") {
-        const reason = it.managedBy
-          ? "Set by the platform seed, which would add it back."
-          : envStaysReason(it.key);
+        const reason = seeded ?? envStaysReason(it.key);
         items.push({
           kind: "env",
           key: it.key,
@@ -938,7 +943,9 @@ export class AgentTemplateService {
           kind: "credentialRoute",
           key: it.key,
           ...sentTo,
-          state: "to_move",
+          ...(seeded
+            ? { state: "stays", reason: seeded }
+            : { state: "to_move" }),
         });
       } else if (it.kind === "mcpServer") {
         for (const header of Object.keys(
@@ -951,11 +958,12 @@ export class AgentTemplateService {
             ...sentTo,
           };
           const reason =
-            payload.transport !== "http"
+            seeded ??
+            (payload.transport !== "http"
               ? "A stdio server's env cannot reference a secret."
               : payload.secretScope === "agent"
                 ? "The item's secrets are per agent: an item cannot mix them with a shared one."
-                : null;
+                : null);
           items.push(
             reason
               ? { ...base, state: "stays", reason }
@@ -1033,12 +1041,7 @@ export class AgentTemplateService {
       >;
       value = stored ?? "";
       if (input.scheme !== undefined) {
-        if (!value.startsWith(`${input.scheme} `)) {
-          throw new UnprocessableEntityError(
-            "the stored header does not start with that scheme",
-          );
-        }
-        value = value.slice(input.scheme.length + 1);
+        value = stripAuthScheme(value, input.scheme);
       }
       const { credentials: _old, ...definition } = opened;
       next = {

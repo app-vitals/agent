@@ -187,6 +187,19 @@ const hasHeader = (
 ): boolean =>
   Object.keys(headers).some((h) => h.toLowerCase() === name.toLowerCase());
 
+/**
+ * `value` without its auth scheme. 422 unless `scheme` is one word the value
+ * starts with: the scheme stays readable, so it must hold no part of the secret.
+ */
+export function stripAuthScheme(value: string, scheme: string): string {
+  if (!SCHEME_RE.test(scheme) || !value.startsWith(`${scheme} `)) {
+    throw new UnprocessableEntityError(
+      "the stored header does not start with that scheme",
+    );
+  }
+  return value.slice(scheme.length + 1);
+}
+
 /** Why an env var is not moved into the secret store, or null. */
 export function envStaysReason(key: string): string | null {
   if (GH_APP_ENV_NAMES.includes(key)) {
@@ -695,15 +708,7 @@ export class SecretMoveService {
       const name = validateSecretName(input.secretName);
       let value = credentials[header] ?? "";
       if (input.scheme !== undefined) {
-        if (
-          !SCHEME_RE.test(input.scheme) ||
-          !value.startsWith(`${input.scheme} `)
-        ) {
-          throw new UnprocessableEntityError(
-            "the stored header does not start with that scheme",
-          );
-        }
-        value = value.slice(input.scheme.length + 1);
+        value = stripAuthScheme(value, input.scheme);
       }
       const ensured = await this.ensureSecret(
         agent,
