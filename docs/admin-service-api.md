@@ -33,6 +33,7 @@ All paths are under `admin/src/`.
 - **Precedence.** An agent's own secret overrides an account secret of the same name. Between account sources: direct attachment, then the type template, then the all-types template (that source's delivery applies).
 - **Delivery** is per attachment and per agent secret: `broker` (default) or `exposed`. Platform-only names (the child-env denylist `RUNTIME_ONLY_ENV_VARS` in `lib/child-env.ts`: the Slack, voice and task-store admin tokens) cannot be exposed (422 on attach, delivery change and agent secret writes), and a stored `exposed` on such a name still resolves to `broker`.
 - **Deleting** an account secret that agents or templates use answers 409 naming them unless `?confirm=true`.
+- **Template references.** A template item that names a secret (`secret:NAME` route source or `secretHeaders`, see [templates](admin-service-templates.md)) attaches the account secret to that template with `managedBy` set to the item, so the attachment is removed with the item.
 
 | Method and path | Who |
 |---|---|
