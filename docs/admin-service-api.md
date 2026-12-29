@@ -42,6 +42,8 @@ All paths are under `admin/src/`.
 | `GET /agents/{id}/secrets` (own secrets and the effective list, names only) | Anyone the agent auth admits |
 | `PUT`/`DELETE /agents/{id}/secrets/{name}` | Admin, the owner of the agent's account, a member of the agent; never an agent token, agent-scoped key or platform key |
 
+Settings > Secrets (`/admin/settings/secrets`, `admin-ui-secrets.ts`) is the console over the account side of the store: admins and the account owner list, add, replace and delete an account's secrets. It does not attach them.
+
 The secrets app is mounted before the accounts app (`platform-routes.ts`): the accounts app's admin-only `/accounts/*` middleware would otherwise answer 403 to an owner's session before the owner-aware check runs.
 
 ## Tools-kind token policy

@@ -164,6 +164,10 @@ import {
   type AdminSlackConfigTokenRouteDeps,
   registerAdminSlackConfigTokenRoutes,
 } from "./admin-ui-slack-config-token.ts";
+import {
+  type AdminSecretsRouteDeps,
+  registerAdminSecretsRoutes,
+} from "./admin-ui-secrets.ts";
 import { registerAdminTemplatesRoutes } from "./admin-ui-templates.ts";
 import type {
   AgentCredentialRouteService,
@@ -757,6 +761,12 @@ export interface AdminUIDeps {
     AgentTemplateService,
     "list" | "replace" | "putItem" | "deleteItem" | "delete"
   >;
+  /**
+   * The secret store behind Settings > Secrets. Optional; absent → no
+   * /admin/settings/secrets routes and no nav entry (also needs
+   * accountServices to pick the account).
+   */
+  secretStore?: AdminSecretsRouteDeps["secretStore"];
   /**
    * AENV-2.4: Settings > Allowed services. Optional; absent → no
    * /admin/settings/allowed-services routes and no nav entry (also needs
@@ -1390,6 +1400,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     githubEnterprise: Boolean(githubEnterpriseApi),
     images: Boolean(accountImagesApi && accountServices),
     templates: Boolean(templateService),
+    secrets: Boolean(deps.secretStore && accountServices),
     allowedServices: Boolean(allowedServices && accountServices),
     auditEvents: Boolean(deps.auditEvents),
     slackConfigToken: Boolean(slackConfigToken),
@@ -6753,6 +6764,22 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       specialtyRegistry,
       specialtyDefaults,
       ...(accountImageService ? { accountImages: accountImageService } : {}),
+      html,
+    });
+  }
+
+  // ─── Account secrets ─────────────────────────────────────────────────────
+
+  if (deps.secretStore && accountServices) {
+    registerAdminSecretsRoutes(app, {
+      requireAuth,
+      secretStore: deps.secretStore,
+      callerScopeResolver,
+      accounts: accountServices.accounts,
+      accountCookieName: deps.accountCookieName,
+      specialtyRegistry,
+      settingsNav,
+      timezone,
       html,
     });
   }

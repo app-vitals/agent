@@ -75,6 +75,8 @@ function makeApp(): SweepApp {
     serviceIntegrations: unreachable(),
     chatService: unreachable(),
     slack: unreachable(),
+    secretStore: unreachable(),
+    accountServices: unreachable(),
     decrypt: () => "",
     sessionSecret,
     googleClient: unreachable(),
@@ -263,6 +265,7 @@ function makeMatrixApp(): MatrixApp {
     githubEnterpriseApi: () => {
       throw new Error("github enterprise api reached");
     },
+    secretStore: unreachable(),
   } as unknown as AdminUIDeps;
   return createAdminUIApp(deps);
 }
@@ -364,6 +367,31 @@ const PAGES: PageRoute[] = [
   },
   {
     method: "GET",
+    pattern: "/admin/settings/secrets",
+    path: `/admin/settings/secrets${q}`,
+  },
+  {
+    method: "POST",
+    pattern: "/admin/settings/secrets",
+    path: `/admin/settings/secrets${q}`,
+  },
+  {
+    method: "POST",
+    pattern: "/admin/settings/secrets/:secretId/replace",
+    path: `/admin/settings/secrets/s1/replace${q}`,
+  },
+  {
+    method: "GET",
+    pattern: "/admin/settings/secrets/:secretId/delete",
+    path: `/admin/settings/secrets/s1/delete${q}`,
+  },
+  {
+    method: "POST",
+    pattern: "/admin/settings/secrets/:secretId/delete",
+    path: `/admin/settings/secrets/s1/delete${q}`,
+  },
+  {
+    method: "GET",
     pattern: "/admin/audit-events",
     path: "/admin/audit-events",
     ownAccountOnly: true,
@@ -408,7 +436,7 @@ describe("owner-settings pages: caller allow/deny matrix", () => {
         .filter(
           (r) =>
             r.method !== "ALL" &&
-            /^\/admin\/(settings\/(registries|images|allowed-services|github-enterprise)|audit-events)/.test(
+            /^\/admin\/(settings\/(registries|images|allowed-services|github-enterprise|secrets)|audit-events)/.test(
               r.path,
             ),
         )

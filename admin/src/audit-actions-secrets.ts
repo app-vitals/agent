@@ -1,6 +1,7 @@
 /**
  * admin/src/audit-actions-secrets.ts
- * Audit action map: the secret store (secrets-api.ts). Detail carries the
+ * Audit action map: the secret store (secrets-api.ts and the console page,
+ * admin-ui-secrets.ts, which stages the account itself). Detail carries the
  * secret name, attachment and target ids and the delivery, staged by the
  * handlers; the request body (which holds the value) is never read.
  */
@@ -70,5 +71,25 @@ export const AUDIT_ACTIONS_SECRETS: readonly AuditActionEntry[] = [
     targetType: "agent-secret",
     targetParam: "name",
     agentParam: "id",
+  },
+  {
+    method: "POST",
+    path: "/admin/settings/secrets",
+    action: "account.secret.create",
+    targetType: "account-secret",
+  },
+  {
+    method: "POST",
+    path: "/admin/settings/secrets/:secretId/replace",
+    action: "account.secret.replace",
+    targetType: "account-secret",
+    targetParam: "secretId",
+  },
+  {
+    method: "POST",
+    path: "/admin/settings/secrets/:secretId/delete",
+    action: "account.secret.delete",
+    targetType: "account-secret",
+    targetParam: "secretId",
   },
 ];

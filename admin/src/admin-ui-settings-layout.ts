@@ -133,6 +133,7 @@ export const SETTINGS_GHE_PATH: string = "/admin/settings/github-enterprise";
 export const SETTINGS_ACCOUNT_PATH: string = "/admin/account";
 export const SETTINGS_ACCOUNTS_PATH: string = "/admin/accounts";
 export const SETTINGS_TEMPLATES_PATH: string = "/admin/settings/templates";
+export const SETTINGS_SECRETS_PATH: string = "/admin/settings/secrets";
 export const SETTINGS_REGISTRIES_PATH: string = "/admin/settings/registries";
 export const SETTINGS_IMAGES_PATH: string = "/admin/settings/images";
 export const SETTINGS_AUDIT_EVENTS_PATH: string = "/admin/audit-events";
@@ -149,6 +150,8 @@ export interface BuildSettingsNavOptions {
   accounts?: boolean;
   /** Include the Templates item (its routes are registered). */
   templates?: boolean;
+  /** Include the account Secrets item (its routes are registered). */
+  secrets?: boolean;
   /** Include the admin-only Registries and Images items (routes registered). */
   images?: boolean;
   /** Include the owner-visible Audit events item (its route is registered). */
@@ -174,7 +177,7 @@ const SETTINGS_SECTION_ORDER: readonly string[] = [
 
 /**
  * Base settings nav, grouped by audience: Personal (Preferences), Account
- * (Account, Templates, Registries, Images, Allowed services, GitHub
+ * (Account, Templates, Secrets, Registries, Images, Allowed services, GitHub
  * Enterprise, Slack config token, Audit events; owners and platform admins)
  * and Platform (All accounts; platform admins only), plus extension items
  * merged into the section they name. Empty sections are dropped; built-in
@@ -195,6 +198,13 @@ export function buildSettingsNav(
     account.push({
       label: "Templates",
       path: SETTINGS_TEMPLATES_PATH,
+      ownerOnly: true,
+    });
+  }
+  if (opts.secrets) {
+    account.push({
+      label: "Secrets",
+      path: SETTINGS_SECRETS_PATH,
       ownerOnly: true,
     });
   }
