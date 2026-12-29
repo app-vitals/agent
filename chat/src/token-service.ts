@@ -8,6 +8,7 @@
 
 import { createHash, randomBytes } from "node:crypto";
 import { type Clock, SystemClock } from "./clock.ts";
+import { BadRequestError } from "./errors.ts";
 import type { PrismaClient, ChatToken } from "./index.ts";
 
 export type { ChatToken };
@@ -43,6 +44,17 @@ function generateRawToken(): string {
   return randomBytes(32).toString("hex");
 }
 
+/**
+ * A token's agentId is its scope. Omitted means "no value sent": an admin token
+ * on create, no change on update. Anything else must name an agent.
+ */
+export function assertAgentId(agentId: unknown): void {
+  if (agentId === undefined) return;
+  if (typeof agentId !== "string" || agentId === "") {
+    throw new BadRequestError("agentId must be a non-empty string");
+  }
+}
+
 export class ChatTokenService implements ChatTokenServiceLike {
   constructor(
     private prisma: PrismaClient,
@@ -57,6 +69,7 @@ export class ChatTokenService implements ChatTokenServiceLike {
     label?: string,
     agentId?: string,
   ): Promise<{ token: ChatToken; rawToken: string }> {
+    assertAgentId(agentId);
     const rawToken = generateRawToken();
     const hashed = hashToken(rawToken);
     const token = await this.prisma.chatToken.create({
@@ -103,7 +116,8 @@ export class ChatTokenService implements ChatTokenServiceLike {
   }
 
   /**
-   * Update a token's label and/or agentId. Returns the updated record, or null if not found.
+   * Update a token's label and/or agentId; an omitted or undefined field is left
+   * unchanged, and an agent scope cannot be removed. Returns the updated record, or null if not found.
    * Throws an error if the token is already revoked.
    * Re-throws all errors other than Prisma's "record not found" (P2025).
    */
@@ -111,6 +125,7 @@ export class ChatTokenService implements ChatTokenServiceLike {
     tokenId: string,
     data: { label?: string; agentId?: string },
   ): Promise<ChatToken | null> {
+    assertAgentId(data.agentId);
     try {
       const existing = await this.prisma.chatToken.findUnique({
         where: { id: tokenId },
@@ -124,17 +139,12 @@ export class ChatTokenService implements ChatTokenServiceLike {
         throw err;
       }
 
-      const updateData: { label?: string | null; agentId?: string | null } = {};
-      if ("label" in data) {
-        updateData.label = data.label ?? null;
-      }
-      if ("agentId" in data) {
-        updateData.agentId = data.agentId ?? null;
-      }
-
       return await this.prisma.chatToken.update({
         where: { id: tokenId },
-        data: updateData,
+        data: {
+          ...(data.label !== undefined ? { label: data.label } : {}),
+          ...(data.agentId !== undefined ? { agentId: data.agentId } : {}),
+        },
       });
     } catch (err: unknown) {
       if (

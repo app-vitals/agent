@@ -61,6 +61,15 @@ describeOrSkip("ChatTokenService (integration)", () => {
       expect(read?.agentId).toBe("agent-1");
     });
 
+    it("rejects a null or empty agentId and writes nothing", async () => {
+      for (const agentId of [null, ""]) {
+        await expect(
+          service.create("label", agentId as unknown as string),
+        ).rejects.toThrow("agentId must be a non-empty string");
+      }
+      expect(await prisma.chatToken.count()).toBe(0);
+    });
+
     it("generates a distinct raw token and hash on every call", async () => {
       const first = await service.create();
       const second = await service.create();
@@ -129,7 +138,16 @@ describeOrSkip("ChatTokenService (integration)", () => {
       expect(updated?.agentId).toBe("agent-1");
     });
 
-    it("clears label and agentId to null when the key is present with an undefined value", async () => {
+    it("leaves label unchanged on an agentId-only update", async () => {
+      const { token } = await service.create("original", "agent-1");
+
+      const updated = await service.update(token.id, { agentId: "agent-2" });
+
+      expect(updated?.label).toBe("original");
+      expect(updated?.agentId).toBe("agent-2");
+    });
+
+    it("treats a key with an undefined value as not sent", async () => {
       const { token } = await service.create("has label", "agent-1");
 
       const updated = await service.update(token.id, {
@@ -137,8 +155,27 @@ describeOrSkip("ChatTokenService (integration)", () => {
         agentId: undefined,
       });
 
-      expect(updated?.label).toBeNull();
-      expect(updated?.agentId).toBeNull();
+      expect(updated?.label).toBe("has label");
+      expect(updated?.agentId).toBe("agent-1");
+    });
+
+    it("rejects a null, non-string or empty agentId and writes nothing", async () => {
+      const { token } = await service.create("original", "agent-1");
+
+      for (const agentId of [null, 7, ""]) {
+        await expect(
+          service.update(token.id, {
+            label: "renamed",
+            agentId: agentId as unknown as string,
+          }),
+        ).rejects.toThrow("agentId must be a non-empty string");
+      }
+
+      const read = await prisma.chatToken.findUnique({
+        where: { id: token.id },
+      });
+      expect(read?.label).toBe("original");
+      expect(read?.agentId).toBe("agent-1");
     });
 
     it("returns null for a nonexistent id", async () => {
