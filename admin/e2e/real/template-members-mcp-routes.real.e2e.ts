@@ -449,7 +449,7 @@ test.describe("template members, allowlists, MCP servers and credential routes",
     await page.goto(`${agentUrl}/connections`);
     await expect(
       routeRow(page, "gadgets").locator('[data-source="custom"]'),
-    ).toContainText("Custom");
+    ).toContainText("Agent");
     await expect(routeRow(page, "gadgets")).toContainText(GADGETS_OWN_URL);
     await expect(
       routeRow(page, "widgets").locator('[data-source="template"]'),
