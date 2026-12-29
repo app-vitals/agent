@@ -8,7 +8,6 @@
  * the stored secret.
  */
 
-import { MODEL_SIGN_IN_METHODS } from "./model-sign-in.ts";
 import { renderHelpTip } from "./admin-ui-help-catalogue.ts";
 import { renderAdminPage } from "./admin-ui-layout.ts";
 import {
@@ -43,6 +42,7 @@ import {
   SLACK_BUILTIN_NAME,
   SLACK_BUILTIN_TOOLS,
 } from "./mcp-builtin-slack.ts";
+import { MODEL_SIGN_IN_METHODS } from "./model-sign-in.ts";
 import { AGENT_PHASES } from "./openapi-schemas.ts";
 
 export const ADMIN_TEMPLATES_PATH: string = "/admin/settings/templates";

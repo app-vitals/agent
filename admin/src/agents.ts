@@ -23,10 +23,6 @@ import type { AgentEnvService } from "./agent-envs.ts";
 import { AgentMemberService } from "./agent-members.ts";
 import type { AgentPluginService } from "./agent-plugins.ts";
 import {
-  type AgentRuntimeCredentialService,
-  mirrorEnvWriteToRuntimeCredentials,
-} from "./agent-runtime-credentials.ts";
-import {
   POLICY_BOOLEAN_KEYS,
   POLICY_INTEGER_BOUNDS,
   type PolicyIntegerKey,
@@ -34,6 +30,16 @@ import {
   policyIntegerError,
 } from "./agent-policy-validators.ts";
 import type { AgentProvisioner } from "./agent-provisioner.ts";
+import {
+  type AgentRuntimeCredentialService,
+  mirrorEnvWriteToRuntimeCredentials,
+} from "./agent-runtime-credentials.ts";
+import {
+  AGENT_RUNTIMES,
+  CODEX_API_KEY_ENV_KEY,
+  CODEX_MODEL_ENV_KEY,
+  RUNTIME_ENV_KEY,
+} from "./agent-runtime-fields.ts";
 import { TEMPLATE_MEMBERS_RECORD_KEY } from "./agent-template-members.ts";
 import type { AgentTemplateReconcileService } from "./agent-template-reconcile.ts";
 import {
@@ -42,12 +48,6 @@ import {
 } from "./agent-template-repos.ts";
 import type { AgentToolService } from "./agent-tools.ts";
 import type { ToolsTokenEnsurer } from "./agent-tools-token.ts";
-import {
-  AGENT_RUNTIMES,
-  CODEX_API_KEY_ENV_KEY,
-  CODEX_MODEL_ENV_KEY,
-  RUNTIME_ENV_KEY,
-} from "./agent-runtime-fields.ts";
 import {
   ANTHROPIC_CREDENTIAL_KEYS,
   ANTHROPIC_CREDENTIALS_BLOCKED_CODE,
@@ -63,8 +63,8 @@ import { deleteAgentMembersOutsideAccount } from "./member-rows.ts";
 import {
   inferModelSignIn,
   MODEL_CREDENTIAL_ENV_NAMES,
-  modelSignInDefinition,
   type ModelSignInFit,
+  modelSignInDefinition,
   modelSignInRequiredEnv,
   modelSignInUnfit,
 } from "./model-sign-in.ts";

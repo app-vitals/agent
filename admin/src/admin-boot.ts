@@ -32,7 +32,6 @@
  * that wires a concrete extension in.
  */
 
-import { ModelSignInService } from "./model-sign-in-service.ts";
 import { join } from "node:path";
 import { registerGracefulShutdown } from "@app-vitals/agent-lib/graceful-shutdown";
 import type { PoolLike } from "@app-vitals/agent-lib/pool-observability";
@@ -181,6 +180,7 @@ import { storeDcrClientCache } from "./mcp-oauth-dcr.ts";
 import { systemDnsResolver } from "./mcp-oauth-ssrf.ts";
 import { McpOAuthStore } from "./mcp-oauth-store.ts";
 import { McpOAuthTokenResolver } from "./mcp-oauth-token-resolver.ts";
+import { ModelSignInService } from "./model-sign-in-service.ts";
 import { HttpOktaAuthClient } from "./okta-auth-client.ts";
 import { collectPageHelp } from "./page-help.ts";
 import { mountPlatformApis } from "./platform-routes.ts";

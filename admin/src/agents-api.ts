@@ -22,7 +22,6 @@
  * Cookie name: admin_session.
  */
 
-import type { ModelSignInService } from "./model-sign-in-service.ts";
 import { CREDENTIAL_ROUTES_NOT_CONFIGURED_MESSAGE } from "@app-vitals/agent-lib/credential-source";
 import {
   isPoolTimeoutError,
@@ -169,6 +168,7 @@ import type { GithubSyncService } from "./github-sync.ts";
 import { normalizeGithubUsername } from "./github-username.ts";
 import type { InstallationReposService } from "./installation-repos-service.ts";
 import type { McpOAuthConnectService } from "./mcp-oauth-connect.ts";
+import type { ModelSignInService } from "./model-sign-in-service.ts";
 import {
   AddAgentReposBodySchema,
   AgentChatTokenUsageDailySchema,

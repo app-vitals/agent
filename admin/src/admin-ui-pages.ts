@@ -10,16 +10,6 @@
  * coding/ (AEP-3.2) and are mounted by the coding AdminExtension.
  */
 
-import {
-  type ModelSignInSecretOption,
-  renderModelSignInCard,
-  renderModelSignInFields,
-} from "./admin-ui-model-sign-in.ts";
-import {
-  MODEL_SIGN_IN_METHODS,
-  modelSignInDefinition,
-  undeliveredByModelSignIn,
-} from "./model-sign-in.ts";
 import { RECORD_ONLY_CREDENTIAL_NAMES } from "@app-vitals/agent-lib/credential-source";
 import { PROGRESS_LABELS } from "@app-vitals/agent-lib/progress-phases";
 import { getOwnerAgentSpecialty } from "./account-agent-create.ts";
@@ -69,6 +59,11 @@ import {
   type McpServerItem,
   renderMcpServersCard,
 } from "./admin-ui-mcp-servers.ts";
+import {
+  type ModelSignInSecretOption,
+  renderModelSignInCard,
+  renderModelSignInFields,
+} from "./admin-ui-model-sign-in.ts";
 import { renderSettingLinks } from "./admin-ui-setting-link-render.ts";
 import { renderSettingsLayout } from "./admin-ui-settings-layout.ts";
 import {
@@ -131,6 +126,11 @@ import type {
   MessageTokens,
   ThreadStats,
 } from "./http-chat-client.ts";
+import {
+  MODEL_SIGN_IN_METHODS,
+  modelSignInDefinition,
+  undeliveredByModelSignIn,
+} from "./model-sign-in.ts";
 import { type PageHelp, renderPageHelpTip } from "./page-help.ts";
 import { renderPushToggle } from "./push-toggle.ts";
 import { SECRET_SOURCE_PREFIX } from "./secret-references.ts";

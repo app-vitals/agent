@@ -22,14 +22,6 @@
  * Allowed users are controlled by the adminAllowedEmails allowlist in deps.
  */
 
-import {
-  modelSignInFromForm,
-  registerModelSignInRoute,
-} from "./admin-ui-model-sign-in.ts";
-import type {
-  ModelSignInInput,
-  ModelSignInService,
-} from "./model-sign-in-service.ts";
 import { join } from "node:path";
 import { isGithubLogin } from "@app-vitals/agent-lib/github-login";
 import { isOrgRepo } from "@app-vitals/agent-lib/org-repo";
@@ -138,6 +130,10 @@ import {
   readBuiltinSlackForm,
   readMcpServerForm,
 } from "./admin-ui-mcp-servers.ts";
+import {
+  modelSignInFromForm,
+  registerModelSignInRoute,
+} from "./admin-ui-model-sign-in.ts";
 import {
   AGENT_SECTIONS,
   type AgentDetail,
@@ -302,6 +298,10 @@ import { SLACK_BUILTIN_NAME } from "./mcp-builtin-slack.ts";
 import { CIMD_CALLBACK_PATH, parseCimdState } from "./mcp-oauth-cimd.ts";
 import type { McpOAuthConnectService } from "./mcp-oauth-connect.ts";
 import type { McpOAuthStore } from "./mcp-oauth-store.ts";
+import type {
+  ModelSignInInput,
+  ModelSignInService,
+} from "./model-sign-in-service.ts";
 import {
   googleKeySource as defaultGoogleKeySource,
   GOOGLE_ISSUERS,
