@@ -5,7 +5,7 @@ How to move the credentials of existing agents and templates into the [secret st
 ## Before you start
 
 - Admin must run with `SHIPWRIGHT_ENCRYPTION_KEY`. Without it every move answers 503 and nothing changes.
-- The agent's runtime must read its config with its own identity: its runtime-kind token, or an API key scoped to it. A runtime that uses an admin key is given env vars but **not** exposed secrets ([who receives them](./admin-service-api.md#delivery-into-the-config-bundle)). Fix its key before moving env vars.
+- The agent's runtime must read its config with its own identity: its runtime-kind token, or an API key scoped to it. A runtime that uses an admin key is given env vars but **not** exposed secrets ([who receives them](./admin-service-api.md#delivery-to-the-agent)). Fix its key before moving env vars.
 - Resolution is server-side, so an older runtime needs no update to use a moved credential.
 - Who can do what: env vars, anyone who can configure the agent. Route literals, MCP headers, templates and anything that creates or uses an account secret, a platform admin or the account owner. Agent tokens can do none of it.
 
