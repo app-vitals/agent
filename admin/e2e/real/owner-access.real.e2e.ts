@@ -91,9 +91,10 @@ for (const mode of MODES) {
         context,
       }) => {
         await harness.signIn(context, EMAILS.owner1);
-        await expectSixTabs(page, harness.adminUrl, AGENTS.beta.id, {
-          "Access & identity": ["Members"],
-        });
+        await expectSixTabs(page, harness.adminUrl, AGENTS.beta.id);
+        await page.goto(
+          `${harness.adminUrl}/admin/agents/${AGENTS.beta.id}/connections`,
+        );
         await expect(page.getByText("Platform-managed routes")).toHaveCount(0);
         await page.goto(`${harness.adminUrl}/admin/agents/${AGENTS.beta.id}`);
         await expect(page.getByText("Danger Zone").first()).toBeVisible();
@@ -106,7 +107,7 @@ for (const mode of MODES) {
       }) => {
         await harness.signIn(context, EMAILS.owner1);
         const res = await page.goto(
-          `${harness.adminUrl}/admin/agents/${AGENTS.alpha.id}/access`,
+          `${harness.adminUrl}/admin/agents/${AGENTS.alpha.id}`,
         );
         expect(res?.status()).toBe(200);
         await expect(page.getByText("Owner email")).toBeVisible();
@@ -118,7 +119,7 @@ for (const mode of MODES) {
           await expect(page.getByText(label)).toHaveCount(0);
         }
         await page.goto(
-          `${harness.adminUrl}/admin/agents/${AGENTS.alpha.id}/environment`,
+          `${harness.adminUrl}/admin/agents/${AGENTS.alpha.id}/connections`,
         );
         await expect(page.getByText("Platform-managed routes")).toHaveCount(0);
       });

@@ -64,7 +64,7 @@ describe("admin UI — GitHub cache Refresh (GLC-2.4)", () => {
   it("shows the Refresh button on the agent GitHub card", async () => {
     const { app } = setup();
     const html = await (
-      await app.request(`/admin/agents/${AGENT_ID}/access`, {
+      await app.request(`/admin/agents/${AGENT_ID}/connections`, {
         headers: h(admin),
       })
     ).text();

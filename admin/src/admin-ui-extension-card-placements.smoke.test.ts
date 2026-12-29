@@ -75,13 +75,17 @@ describe("extension card placements", () => {
     );
   });
 
-  for (const section of ["integrations", "access", "policy"] as const) {
-    it(`${section} renders only its own card`, async () => {
-      expect(present(await page(`/${section}`))).toEqual([section]);
+  for (const [tab, placement] of [
+    ["connections", "access"],
+    ["tools", "integrations"],
+    ["policy", "policy"],
+  ] as const) {
+    it(`${tab} renders only the ${placement} card`, async () => {
+      expect(present(await page(`/${tab}`))).toEqual([placement]);
     });
   }
 
-  it("token-created page (POST /tokens) renders only the access card", async () => {
+  it("token-created page (POST /tokens) renders only the header card", async () => {
     rendered.length = 0;
     const html = await page("/tokens", {
       method: "POST",
@@ -90,8 +94,8 @@ describe("extension card placements", () => {
     });
     // Sanity: this is the token-created page, not a redirect target.
     expect(html).toContain("sw_raw123456");
-    expect(present(html)).toEqual(["access"]);
+    expect(present(html)).toEqual(["header"]);
     // Cards for other placements are never rendered, not just hidden.
-    expect(rendered).toEqual(["access"]);
+    expect(rendered).toEqual(["header"]);
   });
 });

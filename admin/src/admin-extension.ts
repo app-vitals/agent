@@ -205,8 +205,8 @@ export interface AgentDetailCardContext {
  * Where a card lands on the agent detail page:
  *   header        — above the stat strip, after the page's alerts (default)
  *   environment   — end of the Environment & repos tab
- *   integrations  — end of the Integrations tab
- *   access        — end of the Access & identity tab
+ *   integrations  — end of the Tools & plugins tab
+ *   access        — end of the Connections tab
  *   policy        — end of the Policy tab
  *   configuration — DEPRECATED alias for "environment" (the old Configuration
  *                   group became Environment & repos); renders there, after

@@ -53,7 +53,7 @@ export interface ConfiguredCardInput {
   toolsCount: number;
   pluginsCount: number;
   mcpServers: readonly ConfiguredMcpServerInput[];
-  /** OAuth connect is set up (the Integrations tab's Connect action exists). */
+  /** OAuth connect is set up (the Connections tab's Connect action exists). */
   mcpOAuthEnabled: boolean;
   membersCount: number;
   reviewAllowlistSet: boolean;
@@ -150,7 +150,7 @@ export function cronsRow(
 
 /**
  * An enabled MCP server that still needs the user to authorize it. A server
- * with no OAuth connection counts only under the Integrations tab's own
+ * with no OAuth connection counts only under the Connections tab's own
  * "not connected" rule (`isNotConnected` in admin-ui-mcp-servers.ts): OAuth
  * is set up, the transport is http and the auth type is oauth. Otherwise the
  * tab shows no badge or Connect action, so the warning could never clear.
@@ -171,9 +171,20 @@ export function mcpNeedsAuthorization(
   );
 }
 
-export function integrationsRow(
+export function toolsRow(
   toolsCount: number,
   pluginsCount: number,
+  href: ConfiguredSectionHref,
+): ConfiguredRow {
+  return {
+    label: "Tools & plugins",
+    text: `${plural(toolsCount, "tool")}, ${plural(pluginsCount, "plugin")}`,
+    status: toolsCount + pluginsCount === 0 ? "neutral" : "ok",
+    href: href("tools"),
+  };
+}
+
+export function mcpRow(
   servers: readonly ConfiguredMcpServerInput[],
   oauthEnabled: boolean,
   href: ConfiguredSectionHref,
@@ -181,39 +192,45 @@ export function integrationsRow(
   const needAuth = servers.filter((s) =>
     mcpNeedsAuthorization(s, oauthEnabled),
   ).length;
-  const parts = [
-    plural(toolsCount, "tool"),
-    plural(pluginsCount, "plugin"),
-    plural(servers.length, "MCP server"),
-  ];
-  const base = { label: "Integrations", href: href("integrations") };
+  const base = { label: "MCP servers", href: href("connections") };
+  const count = plural(servers.length, "MCP server");
   if (needAuth > 0) {
     return {
       ...base,
-      text: `${parts.join(", ")}; ${plural(needAuth, "server")} to authorize`,
+      text: `${count}; ${plural(needAuth, "server")} to authorize`,
       status: "attention",
     };
   }
-  const empty = toolsCount + pluginsCount + servers.length === 0;
   return {
     ...base,
-    text: parts.join(", "),
-    status: empty ? "neutral" : "ok",
+    text: count,
+    status: servers.length === 0 ? "neutral" : "ok",
   };
 }
 
-export function accessRow(
+export function membersRow(
   membersCount: number,
+  href: ConfiguredSectionHref,
+): ConfiguredRow {
+  return {
+    label: "Members",
+    text: plural(membersCount, "member"),
+    status: "neutral",
+    href: `${href("general")}#people`,
+  };
+}
+
+export function allowlistsRow(
   reviewAllowlistSet: boolean,
   patchAllowlistSet: boolean,
   href: ConfiguredSectionHref,
 ): ConfiguredRow {
   const list = (set: boolean) => (set ? "set" : "not set");
   return {
-    label: "Access",
-    text: `${plural(membersCount, "member")}; review allowlist ${list(reviewAllowlistSet)}, patch allowlist ${list(patchAllowlistSet)}`,
+    label: "Author allowlists",
+    text: `review ${list(reviewAllowlistSet)}, patch ${list(patchAllowlistSet)}`,
     status: "neutral",
-    href: href("access"),
+    href: href("policy"),
   };
 }
 
@@ -228,19 +245,10 @@ export function buildConfiguredRows(
     envRow(input.envCount, input.missingRequiredEnv, href),
     imageServicesRow(input.imageId, input.servicesCount, href),
     cronsRow(input.cronsActive, input.cronsTotal, href),
-    integrationsRow(
-      input.toolsCount,
-      input.pluginsCount,
-      input.mcpServers,
-      input.mcpOAuthEnabled,
-      href,
-    ),
-    accessRow(
-      input.membersCount,
-      input.reviewAllowlistSet,
-      input.patchAllowlistSet,
-      href,
-    ),
+    toolsRow(input.toolsCount, input.pluginsCount, href),
+    mcpRow(input.mcpServers, input.mcpOAuthEnabled, href),
+    membersRow(input.membersCount, href),
+    allowlistsRow(input.reviewAllowlistSet, input.patchAllowlistSet, href),
   ];
 }
 

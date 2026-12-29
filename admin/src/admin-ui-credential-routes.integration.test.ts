@@ -83,7 +83,7 @@ describeOrSkip("Credential routes card (real DB)", () => {
   });
 
   const card = async () => {
-    const res = await get(`/admin/agents/${agentId}/environment`);
+    const res = await get(`/admin/agents/${agentId}/connections`);
     expect(res.status).toBe(200);
     const html = await res.text();
     expect(html).not.toContain(ENV_SECRET);
@@ -131,7 +131,7 @@ describeOrSkip("Credential routes card (real DB)", () => {
     expect(row?.literalEncrypted).not.toBeNull();
     expect(row?.literalEncrypted).not.toContain(secret);
     const html = await (
-      await get(`/admin/agents/${agentId}/environment`)
+      await get(`/admin/agents/${agentId}/connections`)
     ).text();
     expect(html).toContain("gadgets-api");
     expect(html).not.toContain(secret);
@@ -144,7 +144,7 @@ describeOrSkip("Credential routes card (real DB)", () => {
     expect(loc).toContain("routeError=");
     const html = await (
       await get(
-        `/admin/agents/${agentId}/environment${loc.slice(loc.indexOf("?"))}`,
+        `/admin/agents/${agentId}/connections${loc.slice(loc.indexOf("?"))}`,
       )
     ).text();
     expect(html).toContain('id="credential-routes-error"');

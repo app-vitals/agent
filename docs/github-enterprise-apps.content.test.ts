@@ -23,8 +23,8 @@ describe("docs/github-enterprise-apps.md", () => {
     },
   );
 
-  it("names the Access & identity and Environment & repos tabs in the placement map", () => {
-    for (const tab of ["Access & identity", "Environment & repos"]) {
+  it("names the Connections and Environment & repos tabs in the placement map", () => {
+    for (const tab of ["Connections", "Environment & repos"]) {
       expect(DOC).toContain(`| ${tab} |`);
     }
   });

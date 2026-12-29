@@ -104,7 +104,7 @@ function setup(
 }
 
 const page = (app: ReturnType<typeof setup>["app"], c = cookie) =>
-  app.request(`/admin/agents/${AGENT_ID}/environment`, {
+  app.request(`/admin/agents/${AGENT_ID}/connections`, {
     headers: { Cookie: `admin_session=${c}` },
   });
 
@@ -313,7 +313,7 @@ describe("Credential routes card: managing custom routes", () => {
   }
 
   const envPage = (app: ReturnType<typeof manageSetup>["app"], q = "") =>
-    app.request(`/admin/agents/${AGENT_ID}/environment${q}`, {
+    app.request(`/admin/agents/${AGENT_ID}/connections${q}`, {
       headers: { Cookie: `admin_session=${cookie}` },
     });
 

@@ -19,7 +19,10 @@ interface Handler {
 function agentHandlers(method: "post" | "get"): Handler[] {
   const re = /app\.(get|post)\(\s*"(\/admin\/agents\/:id(\/[^"]*)?)"/g;
   const hits = [...source.matchAll(re)];
-  const all = [...source.matchAll(/\n {2}app\.(get|post|put|delete)\(/g)];
+  // A handler's body ends at the next route or the next section divider.
+  const all = [
+    ...source.matchAll(/\n {2}(app\.(get|post|put|delete)\(|\/\/ ───)/g),
+  ];
   return hits
     .filter((m) => m[1] === method)
     .map((m) => {
@@ -98,9 +101,9 @@ describe("agent POST handler to section table (SGL-1.3)", () => {
     expect([...AGENT_SECTIONS]).toEqual([
       "general",
       "automation",
+      "connections",
       "environment",
-      "integrations",
-      "access",
+      "tools",
       "policy",
     ]);
   });
@@ -113,17 +116,23 @@ describe("agent POST handler to section table (SGL-1.3)", () => {
     expect(AGENT_POST_SECTIONS["/template/detach"]).toBe("general");
     expect(AGENT_POST_SECTIONS["/template/sync"]).toBe("general");
     expect(AGENT_POST_SECTIONS).not.toHaveProperty("/template/apply-settings");
-    expect(AGENT_POST_SECTIONS["/tools"]).toBe("integrations");
-    expect(AGENT_POST_SECTIONS["/plugins"]).toBe("integrations");
-    expect(AGENT_POST_SECTIONS["/mcp-servers"]).toBe("integrations");
+    expect(AGENT_POST_SECTIONS["/tools"]).toBe("tools");
+    expect(AGENT_POST_SECTIONS["/plugins"]).toBe("tools");
+    expect(AGENT_POST_SECTIONS["/mcp-servers"]).toBe("connections");
+    expect(AGENT_POST_SECTIONS["/credential-routes"]).toBe("connections");
+    expect(AGENT_POST_SECTIONS["/connect-slack"]).toBe("connections");
     expect(AGENT_POST_SECTIONS["/settings"]).toBe("policy");
-    expect(AGENT_POST_SECTIONS["/members"]).toBe("access");
+    expect(AGENT_POST_SECTIONS["/members"]).toBe("general");
+    expect(AGENT_POST_SECTIONS["/tokens"]).toBe("general");
+    expect(AGENT_POST_SECTIONS["/review-author-allowlist/add"]).toBe("policy");
   });
 
-  test("retired paths map to environment and integrations", () => {
+  test("retired paths map to the tab that holds their cards", () => {
     expect(RETIRED_AGENT_SECTION_REDIRECTS).toEqual({
       configuration: "environment",
-      extensions: "integrations",
+      extensions: "tools",
+      integrations: "tools",
+      access: "connections",
     });
     for (const k of Object.keys(RETIRED_AGENT_SECTION_REDIRECTS)) {
       expect(AGENT_SECTIONS as readonly string[]).not.toContain(k);

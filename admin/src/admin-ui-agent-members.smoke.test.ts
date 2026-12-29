@@ -118,7 +118,7 @@ async function post(
   });
 }
 
-const OK_PATH = `/admin/agents/${AGENT_ID}/access`;
+const OK_PATH = `/admin/agents/${AGENT_ID}`;
 
 describe("POST /admin/agents/:id/members ensures an account member", () => {
   it("creates the record under the agent's account and adds the member", async () => {

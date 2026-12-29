@@ -82,12 +82,10 @@ for (const mode of MODES) {
         expect(res?.status()).toBe(200);
         await expect(page.getByText(alpha.name).first()).toBeVisible();
         await expect(page.getByText("Danger Zone")).toHaveCount(0);
-        await expect(page.locator(`form[action$="/delete"]`)).toHaveCount(0);
+        await expect(
+          page.locator(`form[action="/admin/agents/${alpha.id}/delete"]`),
+        ).toHaveCount(0);
 
-        const access = await page.goto(
-          `${base}/admin/agents/${alpha.id}/access`,
-        );
-        expect(access?.status()).toBe(200);
         await expect(
           page.locator(`form[action="/admin/agents/${alpha.id}/members"]`),
         ).not.toHaveCount(0);
@@ -257,8 +255,9 @@ for (const mode of MODES) {
         await page.goto(`${harness.adminUrl}/admin/agents/new`);
         await expect(page.locator(".form-section-title")).toHaveText([
           "Overview",
+          "Connections",
           "Environment & repos",
-          "Access & identity",
+          "Policy",
         ]);
         await page
           .locator('[data-form-section="overview"] input[name="name"]')
@@ -349,17 +348,11 @@ for (const mode of MODES) {
           const res = await page.goto(`${base}/admin/agents/${alpha.id}`);
           expect(res?.status()).toBe(200);
           await expect(page.getByText("Danger Zone").first()).toBeVisible();
-          const access = await page.goto(
-            `${base}/admin/agents/${alpha.id}/access`,
-          );
-          expect(access?.status()).toBe(200);
           await expect(
             page.locator(`form[action="/admin/agents/${alpha.id}/members"]`),
           ).toHaveCount(1);
 
-          await expectSixTabs(page, base, alpha.id, {
-            "Access & identity": ["Members"],
-          });
+          await expectSixTabs(page, base, alpha.id);
           await expectRetiredUrlsRedirect(page, base, alpha.id);
 
           const patch = await context.request.patch(

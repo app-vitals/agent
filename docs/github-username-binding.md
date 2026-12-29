@@ -4,7 +4,7 @@ An agent can be bound to a GitHub username, and the resolver can compute which r
 
 ## The binding
 
-`Agent.githubUsername` is a nullable, non-unique column (several agents may name the same account). It is stored lower-cased. Set or clear it with `PATCH /agents/{id}` (a string, or `null` to clear) or from the agent detail page ("Owner & identities" card, GitHub username row). Syntax is validated only (1-39 letters, digits and single hyphens, no leading or trailing hyphen) and GitHub is never called when saving; an invalid login is a `422`. Existence is checked only by the resolver.
+`Agent.githubUsername` is a nullable, non-unique column (several agents may name the same account). It is stored lower-cased. Set or clear it with `PATCH /agents/{id}` (a string, or `null` to clear) or from the agent detail page (Overview, "People" card, GitHub username row). Syntax is validated only (1-39 letters, digits and single hyphens, no leading or trailing hyphen) and GitHub is never called when saving; an invalid login is a `422`. Existence is checked only by the resolver.
 
 ## Who can set it, and why
 

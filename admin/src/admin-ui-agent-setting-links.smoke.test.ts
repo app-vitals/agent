@@ -135,7 +135,7 @@ const get = (app: ReturnType<typeof build>, viewer: Viewer, path: string) =>
     headers: { Cookie: `admin_session=${cookies[viewer]}` },
   });
 
-const PAGES = [base, `${base}/environment`, `${base}/access`];
+const PAGES = [base, `${base}/environment`, `${base}/connections`];
 
 /** Every `data-setting-link` paragraph on the agent pages: key -> hrefs. */
 async function renderedLinks(

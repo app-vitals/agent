@@ -66,7 +66,7 @@ test.afterAll(() => {
 
 const SECRET = "e2e-client-secret-456";
 const TOKEN = "e2e-pasted-token-789";
-const EXTENSIONS = `${BASE_URL}/admin/agents/${AGENT_ID}/integrations`;
+const EXTENSIONS = `${BASE_URL}/admin/agents/${AGENT_ID}/connections`;
 const table = (page: Page) => page.locator("#mcp-servers-table");
 
 async function loadExtensions(page: Page, context: BrowserContext) {
@@ -132,7 +132,7 @@ test("OAuth: probe, Connect, callback, list shows connected as the authorizer", 
   await step.getByRole("button", { name: "Connect" }).click();
 
   // Provider approves, redirects to the callback, which returns to the list.
-  await page.waitForURL(/\/integrations\?success=mcp_connected$/);
+  await page.waitForURL(/\/connections\?success=mcp_connected$/);
   await expect(page.locator(".alert-success")).toContainText("connected");
   const row = table(page).locator('tr[data-mcp-server="oauth-docs"]');
   await expect(row.locator('[data-oauth-status="connected"]')).toContainText(
