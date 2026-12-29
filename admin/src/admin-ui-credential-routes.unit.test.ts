@@ -167,6 +167,49 @@ describe("toCredentialRouteItem: env-backed sources", () => {
   });
 });
 
+describe("toCredentialRouteItem: secret references", () => {
+  const secretView = (id: string): AgentCredentialRouteView =>
+    ({
+      id,
+      agentId: "a1",
+      name: "widgets",
+      kind: "http",
+      upstream: "https://api.widgets.test",
+      credentialSource: "secret:WIDGET_TOKEN",
+      hasLiteral: false,
+      policy: { methods: ["GET"], paths: ["/**"] },
+      enabled: true,
+      createdAt: new Date(0),
+      updatedAt: new Date(0),
+    }) as AgentCredentialRouteView;
+
+  it("is available when the service reports the route's secret would be sent", () => {
+    const item = toCredentialRouteItem(secretView("r1"), {
+      envKeys: new Set(),
+      hasGithubApp: false,
+      availableSecretRouteIds: new Set(["r1"]),
+    });
+    expect(item.available).toBe(true);
+    expect(item.credentialSource).toBe("secret:WIDGET_TOKEN");
+  });
+
+  it("is missing when it is not reported, even with an env var of the name", () => {
+    const input = {
+      envKeys: new Set(["WIDGET_TOKEN"]),
+      hasGithubApp: false,
+    };
+    expect(toCredentialRouteItem(secretView("r1"), input).available).toBe(
+      false,
+    );
+    expect(
+      toCredentialRouteItem(secretView("r1"), {
+        ...input,
+        availableSecretRouteIds: new Set(["r2"]),
+      }).available,
+    ).toBe(false);
+  });
+});
+
 describe("renderCredentialRoutesCard: viewer-dependent listing", () => {
   const custom: CredentialRouteItem = {
     name: "widgets",

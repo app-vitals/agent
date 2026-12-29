@@ -178,6 +178,47 @@ describe("Credential routes card", () => {
     expect(html).not.toContain(ENV_SECRET);
   });
 
+  it("shows a secret route available only when the service reports it", async () => {
+    const secretRoutes = [
+      view({
+        id: "r-s1",
+        name: "sent",
+        credentialSource: "secret:WIDGET_TOKEN",
+        hasLiteral: false,
+      }),
+      view({
+        id: "r-s2",
+        name: "unsent",
+        credentialSource: "secret:OTHER_TOKEN",
+        hasLiteral: false,
+      }),
+    ];
+    const asked: string[] = [];
+    const app = createAdminUIApp(
+      makeMockDeps({
+        agentEnvService: makeMockDeps().agentEnvService,
+        agentCredentialRouteService: {
+          list: async () => secretRoutes,
+          secretRouteAvailability: async (agentId: string) => {
+            asked.push(agentId);
+            return new Set(["r-s1"]);
+          },
+        } as unknown as AgentCredentialRouteService,
+      }),
+    );
+    const html = await (await page(app)).text();
+    const card = html.slice(html.indexOf('id="credential-routes-card"'));
+    expect(asked).toEqual([AGENT_ID]);
+    expect(card).toContain("secret:WIDGET_TOKEN");
+    const row = (name: string) =>
+      card.slice(
+        card.indexOf(`data-credential-route="${name}"`),
+        card.indexOf("</tr>", card.indexOf(`data-credential-route="${name}"`)),
+      );
+    expect(row("sent")).toContain('data-credential="available"');
+    expect(row("unsent")).toContain('data-credential="missing"');
+  });
+
   it("renders no group switch, for an admin or anyone else", async () => {
     const { app } = setup();
     const html = await (await page(app)).text();

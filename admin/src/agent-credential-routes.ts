@@ -582,6 +582,23 @@ function routeFingerprint(
   ]);
 }
 
+/** The row's recorded approval matches its current destination. */
+function routeSecretApproved(
+  accountId: string | null,
+  row: AgentCredentialRouteRow,
+): boolean {
+  return (
+    accountId !== null &&
+    row.secretApproval ===
+      routeFingerprint(accountId, {
+        kind: row.kind,
+        upstream: row.upstream,
+        policy: storedPolicy(row.policy),
+        secretName: row.sourceRef,
+      })
+  );
+}
+
 /** The stored source columns of a validated route. */
 function sourceColumns(v: ValidatedCredentialRoute): {
   sourceKind: string;
@@ -1023,27 +1040,54 @@ export class AgentCredentialRouteService {
       agentId,
       refs.map((r) => r.sourceRef ?? ""),
     );
+    const accountId = await this.accountIdOf(agentId);
+    return new Map(
+      refs.map((row) => [
+        row.id,
+        headerSecretValue(
+          secrets.get(row.sourceRef ?? ""),
+          routeSecretApproved(accountId, row),
+        ),
+      ]),
+    );
+  }
+
+  /**
+   * The ids of the agent's `secret:NAME` routes whose secret would be sent:
+   * the agent receives a secret of that name, and a shared account secret has
+   * an approval for this destination. Reads names only, never a value.
+   */
+  async secretRouteAvailability(agentId: string): Promise<Set<string>> {
+    const refs = await this.prisma.agentCredentialRoute.findMany({
+      where: { agentId, sourceKind: "secret" },
+    });
+    if (refs.length === 0 || !this.secrets) return new Set();
+    const effective = new Map(
+      (await this.secrets.listEffectiveSecrets(agentId)).map((s) => [
+        s.name,
+        s,
+      ]),
+    );
+    const accountId = await this.accountIdOf(agentId);
+    return new Set(
+      refs
+        .filter((row) => {
+          const secret = effective.get(row.sourceRef ?? "");
+          if (!secret) return false;
+          return (
+            secret.source === "agent" || routeSecretApproved(accountId, row)
+          );
+        })
+        .map((row) => row.id),
+    );
+  }
+
+  private async accountIdOf(agentId: string): Promise<string | null> {
     const agent = await this.prisma.agent.findUnique({
       where: { id: agentId },
       select: { accountId: true },
     });
-    return new Map(
-      refs.map((row) => {
-        const approved =
-          !!agent &&
-          row.secretApproval ===
-            routeFingerprint(agent.accountId, {
-              kind: row.kind,
-              upstream: row.upstream,
-              policy: storedPolicy(row.policy),
-              secretName: row.sourceRef,
-            });
-        return [
-          row.id,
-          headerSecretValue(secrets.get(row.sourceRef ?? ""), approved),
-        ];
-      }),
-    );
+    return agent?.accountId ?? null;
   }
 
   /** A stored route reads its row; a generated one its (validated) source. */

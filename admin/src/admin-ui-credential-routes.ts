@@ -27,6 +27,7 @@ import {
   type CredentialRoutePolicy,
 } from "./agent-credential-routes.ts";
 import { PLATFORM_CREDENTIAL_ROUTE_ID_PREFIX } from "./default-credential-routes.ts";
+import { SECRET_SOURCE_PREFIX } from "./secret-references.ts";
 
 /** One route as the card renders it. Carries no credential value. */
 export interface CredentialRouteItem {
@@ -39,7 +40,7 @@ export interface CredentialRouteItem {
   name: string;
   kind: CredentialRouteKind;
   upstream: string;
-  /** `platform:NAME`, `github-app` or `literal`. */
+  /** `platform:NAME`, `github-app`, `secret:NAME` or `literal`. */
   credentialSource: string;
   /** Generated from code (a platform group) rather than stored. */
   generated: boolean;
@@ -57,6 +58,8 @@ export interface CredentialAvailabilityInput {
   runtimeCredentialNames?: ReadonlySet<string>;
   /** The agent has a GitHub App. */
   hasGithubApp: boolean;
+  /** Ids of `secret:NAME` routes whose secret would be sent. Optional. */
+  availableSecretRouteIds?: ReadonlySet<string>;
 }
 
 export function toCredentialRouteItem(
@@ -72,6 +75,10 @@ export function toCredentialRouteItem(
       input.hasGithubApp ||
       input.runtimeCredentialNames?.has("GH_TOKEN") === true;
   else if (source === "literal") available = view.hasLiteral;
+  else if (source.startsWith(SECRET_SOURCE_PREFIX))
+    // The service decides: the agent receives the secret and, for a shared
+    // account secret, its destination is approved.
+    available = input.availableSecretRouteIds?.has(view.id) === true;
   else {
     // `platform:NAME`: a record-backed source (slack-bot, groq, elevenlabs,
     // admin) is resolved from the runtime credential record only, so a

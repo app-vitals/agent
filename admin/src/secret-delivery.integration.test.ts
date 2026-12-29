@@ -11,12 +11,16 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import type { Hono } from "hono";
 import type { PrismaClient } from "../prisma/client/client.ts";
+import { AgentCredentialRouteService } from "./agent-credential-routes.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
+import { SecretStoreService } from "./secret-store.ts";
 import {
   createSecretDeliveryHarness,
+  HARNESS_KEY,
   type HarnessCaller,
   type SecretDeliveryHarness,
 } from "./test-support/secret-delivery-harness.ts";
+import { makeTokenCrypto } from "./token-crypto.ts";
 
 const TEST_DB = process.env.DATABASE_URL_ADMIN_TEST;
 const describeOrSkip = TEST_DB ? describe : describe.skip;
@@ -376,6 +380,50 @@ describeOrSkip("secret delivery", () => {
       ).text();
       expect(list).toContain("secret:WIDGET_TOKEN");
       expect(list).not.toContain(SHARED_2);
+    });
+
+    it("reports which secret routes would send a value, reading no value", async () => {
+      await accountSecret("WIDGET_TOKEN");
+      await h.store.setAgentSecret(h.agentId, "WIDGET_OWN", { value: OWN });
+      const approved = await createRoute("owner", routeBody("WIDGET_TOKEN"));
+      const own = await createRoute(
+        "member",
+        routeBody("WIDGET_OWN", { name: "own" }),
+      );
+      const later = await createRoute(
+        "member",
+        routeBody("WIDGET_LATER", { name: "later" }),
+      );
+      await accountSecret("WIDGET_LATER");
+      const dangling = await createRoute(
+        "owner",
+        routeBody("MISSING", { name: "dangling" }),
+      );
+      const service = (secrets?: SecretStoreService) =>
+        new AgentCredentialRouteService(
+          prisma,
+          makeTokenCrypto(HARNESS_KEY),
+          undefined,
+          h.envs,
+          undefined,
+          undefined,
+          secrets,
+        );
+      const available = await service(h.store).secretRouteAvailability(
+        h.agentId,
+      );
+      expect([...available].sort()).toEqual([approved.id, own.id].sort());
+      expect(available.has(later.id)).toBe(false);
+      expect(available.has(dangling.id)).toBe(false);
+      // It agrees with what the runtime is served.
+      expect((await routeNamed("later")).credential.value).toBeNull();
+      expect((await routeNamed("own")).credential.value).toBe(OWN);
+      // Names only: a store with no key still answers.
+      const closed = new SecretStoreService(prisma, null);
+      expect(
+        [...(await service(closed).secretRouteAvailability(h.agentId))].sort(),
+      ).toEqual([approved.id, own.id].sort());
+      expect((await service().secretRouteAvailability(h.agentId)).size).toBe(0);
     });
 
     it("lets a member reference the agent's own secret, which overrides the account's", async () => {
