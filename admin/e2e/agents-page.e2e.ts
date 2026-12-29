@@ -475,6 +475,29 @@ test.describe("GET /admin/agents/new — type picker", () => {
       ).toBeEditable();
     }
   });
+
+  test("changing the runtime drops a sign-in method of the other runtime", async ({
+    page,
+    context,
+  }) => {
+    await loadNewAgentPage(page, context);
+    const select = page.locator('select[name="modelSignIn"]');
+    const claude = select.locator('option[value="claude_api_key"]');
+    const codex = select.locator('option[value="codex_api_key"]');
+    await select.selectOption("claude_api_key");
+    await expect(claude).toBeEnabled();
+
+    await page.check('input[name="agentRuntime"][value="codex"]');
+    await expect(select).toHaveValue("");
+    await expect(
+      page.locator("fieldset[data-sign-in-fields]").filter({ visible: true }),
+    ).toHaveCount(0);
+    await expect(
+      page.locator("fieldset[data-sign-in-fields]:not([disabled])"),
+    ).toHaveCount(0);
+    await expect(claude).toBeDisabled();
+    await expect(codex).toBeEnabled();
+  });
 });
 
 test.describe("POST /admin/agents — create-with-type journey", () => {

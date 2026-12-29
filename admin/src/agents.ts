@@ -1356,6 +1356,8 @@ export function describeRepoNameCollision(repos: string[]): string | null {
 export interface TemplateReconcileDep {
   reconcile: AgentTemplateReconcileService["reconcile"];
   resolveSettings?: AgentTemplateReconcileService["resolveSettings"];
+  /** The runtime the template's env gives a new agent. */
+  resolveRuntime?: AgentTemplateReconcileService["resolveRuntime"];
   /** CFGUX-8.4: the template's repos a new agent gets. */
   resolveRepos?: AgentTemplateReconcileService["resolveRepos"];
   /** CFGUX-10.2: the template's default members a new agent gets. */
@@ -1782,6 +1784,21 @@ export async function createAgent(
             { accountId, specialty },
             tx,
           );
+          // The runtime the agent will have: a request writes its runtime only
+          // for codex, so otherwise a template's env row decides.
+          let effectiveRuntime = agentRuntime ?? "claude";
+          if (
+            settings.modelSignIn !== undefined &&
+            effectiveRuntime !== "codex"
+          ) {
+            effectiveRuntime =
+              input.env?.[RUNTIME_ENV_KEY] ||
+              (await deps.templateReconcile.resolveRuntime?.(
+                { accountId, specialty },
+                tx,
+              )) ||
+              "claude";
+          }
           const applied: Record<string, unknown> = {};
           if (
             explicitRestrictSlack === undefined &&
@@ -1799,7 +1816,7 @@ export async function createAgent(
               (signInInput ||
                 hasRequestCredential ||
                 !templateSignInFits(value, {
-                  runtime: agentRuntime ?? "claude",
+                  runtime: effectiveRuntime,
                   selfHosted: !inCluster,
                   federated:
                     Boolean(deps.anthropicFederationEnabled) && inCluster,

@@ -17,6 +17,7 @@ import { AgentCronJobService } from "./agent-cron-jobs.ts";
 import { AgentMemberService } from "./agent-members.ts";
 import { AgentPluginService } from "./agent-plugins.ts";
 import { NoopAgentProvisioner } from "./agent-provisioner.ts";
+import { sealTemplateItemPayload } from "./agent-template-items.ts";
 import { AgentTemplateReconcileService } from "./agent-template-reconcile.ts";
 import { AgentTokenService } from "./agent-tokens.ts";
 import { AgentToolService } from "./agent-tools.ts";
@@ -413,6 +414,46 @@ describeOrSkip("model sign-in", () => {
   });
 
   describe("permissions and checks", () => {
+    it("a chosen account secret is delivered to the agent's runtime only", async () => {
+      const id = await accountSecret("TEAM_KEY");
+      await signIn.save(
+        h.agentId,
+        { method: "claude_api_key", secretId: id },
+        OWNER_SCOPE,
+      );
+      expect(await configEnv()).toEqual({ ANTHROPIC_API_KEY: SHARED });
+      for (const caller of ["admin", "tools"] as const) {
+        const res = await h.request(
+          caller,
+          "GET",
+          `/agents/${h.agentId}/config`,
+        );
+        expect(res.status).toBe(200);
+        const text = await res.text();
+        expect(text).not.toContain(SHARED);
+        expect(JSON.parse(text).env).not.toHaveProperty("ANTHROPIC_API_KEY");
+      }
+    });
+
+    it("refuses an account secret the agent's own secret overrides", async () => {
+      const id = await accountSecret("TEAM_KEY");
+      await h.store.setAgentSecret(h.agentId, "TEAM_KEY", {
+        value: API_KEY,
+        delivery: "broker",
+      });
+      await expect(
+        signIn.save(
+          h.agentId,
+          { method: "claude_api_key", secretId: id },
+          OWNER_SCOPE,
+        ),
+      ).rejects.toMatchObject({
+        statusCode: 409,
+        message: expect.stringContaining("TEAM_KEY overrides"),
+      });
+      expect((await agents.getById(h.agentId))?.modelSignIn).toBeNull();
+    });
+
     it("a rejected save writes nothing", async () => {
       await expect(
         signIn.save(
@@ -529,7 +570,7 @@ describeOrSkip("model sign-in", () => {
       new SpecialtyTypes(),
     );
 
-  const templateMethod = async (method: string) => {
+  const templateMethod = async (method: string, runtime?: string) => {
     const template = await prisma.agentTemplate.create({
       data: { accountId: h.accountId, specialty: "specialist" },
     });
@@ -539,6 +580,19 @@ describeOrSkip("model sign-in", () => {
         kind: "setting",
         key: "modelSignIn",
         payload: { value: method },
+      },
+    });
+    if (runtime === undefined) return;
+    await prisma.agentTemplateItem.create({
+      data: {
+        templateId: template.id,
+        kind: "env",
+        key: "SHIPWRIGHT_AGENT_RUNTIME",
+        payload: sealTemplateItemPayload(
+          "env",
+          { value: runtime },
+          makeTokenCrypto(HARNESS_KEY),
+        ),
       },
     });
   };
@@ -578,6 +632,29 @@ describeOrSkip("model sign-in", () => {
         modelSignIn: "claude_subscription",
       });
     });
+
+    it.each([
+      ["codex_api_key", "claude", undefined, "codex_api_key"],
+      ["claude_api_key", "claude", undefined, null],
+      ["codex_api_key", "claude", "claude", null],
+      ["claude_api_key", "codex", undefined, null],
+    ])(
+      "fits a Codex template's %s to the runtime the agent gets (form: %s, env: %s)",
+      async (method, agentRuntime, envRuntime, expected) => {
+        await templateMethod(method, "codex");
+        const result = await create({
+          agentRuntime,
+          ...(envRuntime
+            ? { env: { SHIPWRIGHT_AGENT_RUNTIME: envRuntime } }
+            : {}),
+        });
+        expect(result.ok).toBe(true);
+        const [agent] = await created();
+        expect(agent?.modelSignIn).toBe(expected);
+        const { env } = (await h.envs.getByAgentId(agent?.id as string)) ?? {};
+        expect(env?.SHIPWRIGHT_AGENT_RUNTIME).toBe(envRuntime ?? "codex");
+      },
+    );
 
     it("leaves a template's method out when the request has a credential", async () => {
       await templateMethod("claude_subscription");
