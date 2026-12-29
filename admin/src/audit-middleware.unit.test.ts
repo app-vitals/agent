@@ -391,12 +391,16 @@ describe("auditMiddleware", () => {
 });
 
 describe("recorder ownership", () => {
-  it("the audit middleware is the only caller of the recorder", () => {
+  // A second caller inside a request would audit it twice. The all-types
+  // template conversion runs at boot, outside any request.
+  const NOT_REQUESTS = ["agent-template-all-types.ts"];
+  it("the audit middleware is the only caller of the recorder for requests", () => {
     const dir = import.meta.dir;
     const offenders: string[] = [];
     for (const f of readdirSync(dir)) {
       if (!f.endsWith(".ts") || f.includes(".test.")) continue;
       if (f === "audit-middleware.ts" || f === "audit-recorder.ts") continue;
+      if (NOT_REQUESTS.includes(f)) continue;
       const src = readFileSync(join(dir, f), "utf8");
       if (src.includes("audit-recorder") && /\.record\(/.test(src)) {
         offenders.push(f);

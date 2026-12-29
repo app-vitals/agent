@@ -43,7 +43,7 @@ function prismaDouble() {
   const template = {
     id: "t1",
     accountId: "acct-1",
-    specialty: null as string | null,
+    specialty: "specialist" as string | null,
     createdAt: now,
     updatedAt: now,
   };
@@ -374,9 +374,13 @@ describe("credentialRoute template literal smoke", () => {
     const put = await api.request("/templates/t1/items", putItem(ROUTE_ITEM));
     expect(put.status).toBe(200);
     const base = "/admin/settings/templates";
-    const page = await ui.request(`${base}?account=acct-1`);
+    const page = await ui.request(
+      `${base}?account=acct-1&specialty=specialist&section=connections`,
+    );
     expect(page.status).toBe(200);
-    expect(await page.text()).not.toContain(SECRET);
+    const html = await page.text();
+    expect(html).toContain('data-kind="credentialRoute"');
+    expect(html).not.toContain(SECRET);
 
     // A rejected post (a platform-generated name) is a 422 that does not
     // echo the submitted value.
@@ -384,7 +388,8 @@ describe("credentialRoute template literal smoke", () => {
       `${base}/items`,
       form({
         accountId: "acct-1",
-        specialty: "",
+        specialty: "specialist",
+        section: "connections",
         kind: "credentialRoute",
         key: "task-store",
         ...ROUTE_FIELDS,
@@ -400,7 +405,8 @@ describe("credential route editor routes per viewer (CFGUX-10.6)", () => {
   const base = "/admin/settings/templates";
   const fields = (extra: Record<string, string> = {}) => ({
     accountId: "acct-1",
-    specialty: "",
+    specialty: "specialist",
+    section: "connections",
     kind: "credentialRoute",
     key: "widgets",
     ...ROUTE_FIELDS,

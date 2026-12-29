@@ -5885,7 +5885,7 @@ describe("renderAgentDetailSection — source labels", () => {
       },
     );
 
-  test("system crons are Built-in; template and custom crons use the new strings", () => {
+  test("system crons are Default; template and custom crons use the new strings", () => {
     const html = render(
       "automation",
       (kind, key) =>
@@ -5893,19 +5893,86 @@ describe("renderAgentDetailSection — source labels", () => {
           ? "account"
           : undefined) as never,
     );
-    expect(html).toContain('data-source="built-in">Built-in<');
+    expect(html).toContain('data-source="built-in">Default<');
     expect(html).toContain('data-source="template">Template<');
-    expect(html).toContain('data-source="custom">Custom<');
+    expect(html).toContain('data-source="custom">Agent<');
     expect(html).not.toContain(">template</span>");
     expect(html).not.toContain(">custom</span>");
   });
 
-  test("a template tool won by the specialist default is Built-in", () => {
+  test("a nested phase cron row shows its own label", () => {
+    const phase = { ...SYSTEM_CRON, id: "p1", parentCronId: SYSTEM_CRON.id };
+    const html = renderAgentDetailSection(
+      AGENT,
+      {},
+      [
+        SYSTEM_CRON,
+        { ...phase, name: "sys-phase" },
+        { ...phase, id: "p2", name: "tpl", system: false, source: "template" },
+        { ...phase, id: "p3", name: "dflt", system: false, source: "template" },
+        { ...phase, id: "p4", name: "own", system: false, source: "custom" },
+      ],
+      [],
+      [],
+      [],
+      [],
+      USER_NAME,
+      true,
+      {
+        timezone: "UTC",
+        section: "automation",
+        template: {
+          detached: false,
+          layerOf: (kind, key) =>
+            kind === "cron" && key === "dflt" ? "specialty-default" : "account",
+        },
+      },
+    );
+    const phases = html.slice(html.indexOf("Phases of health-check"));
+    const labelOf = (name: string) =>
+      new RegExp(`>${name}: [^\\n]*?data-source="([\\w-]+)"`).exec(phases)?.[1];
+    expect(labelOf("sys-phase")).toBe("built-in");
+    expect(labelOf("tpl")).toBe("template");
+    expect(labelOf("dflt")).toBe("built-in");
+    expect(labelOf("own")).toBe("custom");
+  });
+
+  test("the Slack restriction row shows its label on the connections tab", () => {
+    const labelFor = (
+      restrictSlackToMembers: boolean,
+      templateApplied: Record<string, unknown> | null,
+    ) => {
+      const html = renderAgentDetailSection(
+        { ...AGENT, restrictSlackToMembers, templateApplied },
+        {},
+        [],
+        [],
+        [],
+        [],
+        [],
+        USER_NAME,
+        true,
+        {
+          timezone: "UTC",
+          section: "connections",
+          template: { detached: false },
+        },
+      );
+      return /for="restrictSlackToMembers"[^\n]*?data-policy-source="([\w-]+)" data-policy-field="restrictSlackToMembers"/.exec(
+        html,
+      )?.[1];
+    };
+    expect(labelFor(false, null)).toBe("built-in");
+    expect(labelFor(true, null)).toBe("custom");
+    expect(labelFor(true, { restrictSlackToMembers: true })).toBe("template");
+  });
+
+  test("a template tool won by the specialist default is Default", () => {
     const html = render(
       "tools",
       (kind) => (kind === "tool" ? "specialty-default" : undefined) as never,
     );
-    expect(html).toContain('data-source="built-in">Built-in<');
+    expect(html).toContain('data-source="built-in">Default<');
   });
 });
 

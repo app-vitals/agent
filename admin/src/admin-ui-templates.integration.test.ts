@@ -13,6 +13,10 @@ import type { PrismaClient } from "../prisma/client/client.ts";
 import type { AdminUIEnv } from "./admin-ui.ts";
 import { registerAdminTemplatesRoutes } from "./admin-ui-templates.ts";
 import {
+  TEMPLATE_FIELDS,
+  templateFieldDefault,
+} from "./agent-template-fields.ts";
+import {
   mergeTemplateLayers,
   resolveSpecialtyDefaultSet,
   specialtyDefaultLayer,
@@ -86,7 +90,7 @@ describeOrSkip("Templates page Override (integration)", () => {
     expect(before.cron.get("digest")?.layer).toBe("specialty-default");
 
     const page = await app.request(
-      `${BASE}?accountId=${accountId}&specialty=specialist&override=cron:digest`,
+      `${BASE}?accountId=${accountId}&specialty=specialist&section=automation&override=cron:digest`,
     );
     expect(await page.text()).toContain('value="digest"');
 
@@ -126,5 +130,16 @@ describeOrSkip("Templates page Override (integration)", () => {
     expect(after.cron.get("digest")?.layer).toBe("account-specialty");
     expect(after.cron.get("digest")?.payload.prompt).toBe("mine");
     expect(after.tool.get("Read")?.layer).toBe("specialty-default");
+  });
+
+  it("the defaults the editor shows are what a new agent gets", async () => {
+    const agent = await prisma.agent.create({
+      data: { name: "fresh", accountId, specialty: "specialist" },
+    });
+    for (const field of TEMPLATE_FIELDS) {
+      expect({ [field.key]: templateFieldDefault(field.key) }).toEqual({
+        [field.key]: field.read(agent as unknown as Record<string, unknown>),
+      });
+    }
   });
 });

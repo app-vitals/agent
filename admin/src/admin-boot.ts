@@ -10,8 +10,9 @@
  *   Sentry → migrations → Prisma → platform services → resolve extensions →
  *   routes (health, runtime API, admin API, accounts API, extension APIs,
  *   admin UI, extension UI) → platform sweepers → extension background
- *   passes → Bun.serve → graceful shutdown → template seed → tools-token and
- *   GitHub App backfills → startup policy reconcile.
+ *   passes → Bun.serve → graceful shutdown → all-types template conversion →
+ *   template seed → tools-token and GitHub App backfills → startup policy
+ *   reconcile.
  *
  * Route mount order (important — avoids shadowing):
  *   GET  /health                 — liveness check (no auth, DB-independent)
@@ -111,6 +112,7 @@ import { AgentPluginService } from "./agent-plugins.ts";
 import { AgentRuntimeCredentialService } from "./agent-runtime-credentials.ts";
 import { agentServicesApplier } from "./agent-services-assignment.ts";
 import { AgentServicesPreparer } from "./agent-services-preparer.ts";
+import { convertAllTypesTemplates } from "./agent-template-all-types.ts";
 import { AgentTemplateReconcileService } from "./agent-template-reconcile.ts";
 import { AgentTemplateService } from "./agent-templates.ts";
 import { AgentTokenService } from "./agent-tokens.ts";
@@ -640,13 +642,14 @@ export async function startAdmin(
   // Admin audit trail: one event per mutating request to a mapped route of the
   // admin API and console apps, after the response is built (see
   // audit-middleware.ts and the action map in audit-actions.ts).
+  const auditRecorder = new AuditRecorder({
+    prisma,
+    ...(sentryClient ? { reporter: sentryClient } : {}),
+  });
   root.use(
     "*",
     auditMiddleware({
-      recorder: new AuditRecorder({
-        prisma,
-        ...(sentryClient ? { reporter: sentryClient } : {}),
-      }),
+      recorder: auditRecorder,
       actions: AUDIT_ACTIONS,
       resolveAgentAccountId: async (agentId) =>
         (
@@ -1330,16 +1333,25 @@ export async function startAdmin(
 
   console.log(`[admin] admin service listening on port ${port}`);
 
-  // Template seed (TMK-3.2): apply SHIPWRIGHT_TEMPLATE_SEED (Helm
-  // admin.templateSeed) to the bootstrap account's template through the
+  // All-types templates become per-type ones (agent-template-all-types.ts),
+  // then the template seed (TMK-3.2) applies SHIPWRIGHT_TEMPLATE_SEED (Helm
+  // admin.templateSeed) to the bootstrap account's templates through the
   // template service, whose fan-out reconciles the agents. Migrations already ran
-  // above. Fire-and-forget: it never throws (an invalid seed logs one error
-  // and writes nothing) and must not delay serving.
-  void runTemplateSeed({
-    raw: process.env.SHIPWRIGHT_TEMPLATE_SEED,
-    templateService,
+  // above. Fire-and-forget: neither throws (an account that cannot be
+  // converted keeps its template; an invalid seed logs one error and writes
+  // nothing) and they must not delay serving.
+  void convertAllTypesTemplates({
+    prisma,
+    registry: specialtyRegistry,
+    recorder: auditRecorder,
     logger: console,
-  });
+  }).then(() =>
+    runTemplateSeed({
+      raw: process.env.SHIPWRIGHT_TEMPLATE_SEED,
+      templateService,
+      logger: console,
+    }),
+  );
 
   // Tools-token backfill: every non-self-hosted agent gets a tools-kind token
   // and env row. Fire-and-forget; per-agent failures are logged, never thrown.

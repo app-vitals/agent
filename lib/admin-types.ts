@@ -11971,7 +11971,7 @@ export interface components {
         PutTemplateBody: {
             /** @description Owning account. Templates are per account with no deployment-wide scope: platform admins must name one (422 when null or omitted). Account callers may omit it or send their own account. */
             accountId?: string | null;
-            /** @description Specialty the template applies to; null = every specialty. */
+            /** @description Agent type (specialty) the template applies to. Required to create a template: null or omitted (every type) is a 422 unless the account still has an unconverted template for every type, which it then updates. */
             specialty?: string | null;
             items: components["schemas"]["TemplateItemInput"][];
         };

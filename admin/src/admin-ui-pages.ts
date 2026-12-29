@@ -83,14 +83,17 @@ import {
   runtimeFieldViews,
 } from "./agent-runtime-fields.ts";
 import {
+  SOURCE_LABEL_BUILT_IN,
   SOURCE_LABEL_CUSTOM,
   SOURCE_LABEL_TEMPLATE,
+  sourceDataValue,
   sourceLabel,
   type TemplateLayerLookup,
 } from "./agent-source-label.ts";
 import {
   getTemplateField,
   type TemplateFieldClassification as TemplateSettingClassification,
+  templateFieldDefault,
   templateValuesEqual,
 } from "./agent-template-fields.ts";
 import type { TemplateSettingKey } from "./agent-template-items.ts";
@@ -2016,7 +2019,7 @@ export function renderAgentDetailPage(
     if (!label) return "";
     const cls =
       label === SOURCE_LABEL_CUSTOM ? "badge-custom" : "badge-template";
-    return ` <span class="badge ${cls}" data-source="${label.toLowerCase()}">${label}</span>`;
+    return ` <span class="badge ${cls}" data-source="${sourceDataValue(label)}">${label}</span>`;
   };
   const resetForm = (
     source: string | undefined,
@@ -2063,7 +2066,7 @@ export function renderAgentDetailPage(
         <button type="submit" class="btn btn-secondary">Follow template again</button>
       </form>`
           : `<p style="font-size:13px;margin-bottom:12px"><span class="badge badge-template">Following template</span>
-        Rows marked <em>Template</em> or <em>Built-in</em> are managed from Settings &gt; Templates; editing one makes it <em>Custom</em>.</p>
+        Rows marked <em>Template</em> or <em>Default</em> are managed from Settings &gt; Templates; editing one makes it <em>Agent</em>.</p>
       ${syncButton}
       <a class="btn btn-secondary" style="margin-left:8px" href="${agentPath}/template/reset" title="Drop every override of a key the template defines">Reset to template</a>
       <form method="POST" action="${agentPath}/template/detach" style="display:inline;margin-left:8px">
@@ -2256,7 +2259,7 @@ export function renderAgentDetailPage(
           ? cronRunOutcomeLabel(child.lastRun)
           : null;
         return `<tr>
-          <td style="padding-left:20px">${escapeHtml(child.name ? `${child.name}: ${child.prompt}` : child.prompt)}${renderCronHelpTip(child)}</td>
+          <td style="padding-left:20px">${escapeHtml(child.name ? `${child.name}: ${child.prompt}` : child.prompt)}${renderCronHelpTip(child)}${sourceBadge("cron", child.name, child.source, child.system)}</td>
           <td class="mono">${escapeHtml(child.schedule)}</td>
           <td><span class="badge ${child.enabled ? "badge-green" : "badge-gray"}">${child.enabled ? "enabled" : "disabled"}</span></td>
           <td style="font-size:11px">${
@@ -2438,7 +2441,7 @@ export function renderAgentDetailPage(
   const bakedMarketplaceRows = bakedMarketplaces
     .map(
       (name) => `<tr data-baked-marketplace="${escapeHtml(name)}">
-      <td class="mono">${escapeHtml(name)}</td>
+      <td class="mono">${escapeHtml(name)}${sourceBadge("marketplace", name, undefined, true)}</td>
       <td class="mono" style="color:var(--vos-text-muted)">—</td>
       <td class="mono" style="color:var(--vos-text-muted)">—</td>
       <td><span class="badge badge-gray">from image</span></td>
@@ -2450,7 +2453,7 @@ export function renderAgentDetailPage(
     marketplaceRows + bakedMarketplaceRows ||
     `<tr><td colspan="5" class="empty-state">No marketplaces.</td></tr>`;
 
-  // CFGUX-10.2: Template when the email is in the applied list, Custom otherwise.
+  // CFGUX-10.2: Template when the email is in the applied list, Agent otherwise.
   const memberSourceBadge = (email: string): string => {
     if (!tpl) return "";
     const source = memberSource(email, agent.templateApplied);
@@ -2621,7 +2624,7 @@ export function renderAgentDetailPage(
       ? uncoveredRepos(agent.repos, opts.installationRepos)
       : [],
   );
-  // CFGUX-8.4: Template when the repo is in the applied list, Custom otherwise.
+  // CFGUX-8.4: Template when the repo is in the applied list, Agent otherwise.
   // Shown only where agent templates are available.
   const repoSourceBadge = (repo: string): string => {
     if (!tpl) return "";
@@ -2683,7 +2686,8 @@ export function renderAgentDetailPage(
     </div>`;
 
   // CFGUX-8.3: Template when the field still equals the value the template last
-  // applied to it, Custom otherwise (also when no value was ever applied).
+  // applied to it; Default when no value was ever applied and the field holds
+  // its default; Agent otherwise.
   // Shown only where agent templates are available.
   const policySourceBadge = (key: TemplateSettingKey): string => {
     if (!tpl) return "";
@@ -2695,20 +2699,22 @@ export function renderAgentDetailPage(
         : {};
     const field = getTemplateField(key);
     const recorded = record[key];
-    const isTemplate =
-      field !== undefined &&
-      recorded !== undefined &&
-      templateValuesEqual(
-        field.read({
-          ...(agent as unknown as Record<string, unknown>),
-          // The page view model names the review list `authorAllowlist`.
-          reviewAuthorAllowlist: agent.authorAllowlist,
-        }),
-        recorded,
-      );
-    const label = isTemplate ? SOURCE_LABEL_TEMPLATE : SOURCE_LABEL_CUSTOM;
-    const cls = isTemplate ? "badge-template" : "badge-custom";
-    return ` <span class="badge ${cls}" data-policy-source="${label.toLowerCase()}" data-policy-field="${key}">${label}</span>`;
+    const current = field?.read({
+      ...(agent as unknown as Record<string, unknown>),
+      // The page view model names the review list `authorAllowlist`.
+      reviewAuthorAllowlist: agent.authorAllowlist,
+    });
+    const label =
+      recorded === undefined
+        ? templateValuesEqual(current, templateFieldDefault(key))
+          ? SOURCE_LABEL_BUILT_IN
+          : SOURCE_LABEL_CUSTOM
+        : templateValuesEqual(current, recorded)
+          ? SOURCE_LABEL_TEMPLATE
+          : SOURCE_LABEL_CUSTOM;
+    const cls =
+      label === SOURCE_LABEL_CUSTOM ? "badge-custom" : "badge-template";
+    return ` <span class="badge ${cls}" data-policy-source="${sourceDataValue(label)}" data-policy-field="${key}">${label}</span>`;
   };
 
   const authorAllowlistReviewSection = `<div class="card">
@@ -2824,7 +2830,7 @@ export function renderAgentDetailPage(
                apart from "a different form was submitted, this field is
                absent" — see admin-ui.ts's POST /admin/agents/:id/settings. -->
           <input type="hidden" name="restrictSlackToMembers" value="false" />
-          <label class="form-label" for="restrictSlackToMembers" style="margin-bottom:0">${TEMPLATE_SETTING_LABELS.restrictSlackToMembers}</label>${renderHelpTip("restrict-slack-to-members", TEMPLATE_SETTING_LABELS.restrictSlackToMembers)}
+          <label class="form-label" for="restrictSlackToMembers" style="margin-bottom:0">${TEMPLATE_SETTING_LABELS.restrictSlackToMembers}</label>${policySourceBadge("restrictSlackToMembers")}${renderHelpTip("restrict-slack-to-members", TEMPLATE_SETTING_LABELS.restrictSlackToMembers)}
         </div>
         ${renderInlineHelp("restrict-slack-to-members", "font-size:12px;color:var(--vos-text-muted);margin:4px 0 12px")}
         <button type="submit" class="btn btn-primary">Save</button>

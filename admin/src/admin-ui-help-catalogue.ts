@@ -123,7 +123,7 @@ export const HELP_CATALOGUE = defineHelp({
   },
   "template-row-source": {
     summary:
-      "template: inherited from the agent template. custom: set on this agent and overrides the template. disabled: removed from this agent and not re-added by the template. from image: baked into the agent image; only an image update changes it.",
+      "default: from the agent type or the platform. template: from the agent template. agent: set on this agent, overrides the template. disabled: removed here and not re-added by the template. from image: baked into the agent image; only an image update changes it.",
     anchor: "template-row-source",
   },
   "agent-policy": {

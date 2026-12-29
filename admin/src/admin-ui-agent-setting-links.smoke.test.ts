@@ -199,9 +199,8 @@ describe("agent card cross-links", () => {
       href.split("#")[0] as string,
     );
     const html = await res.text();
-    expect(html).toMatch(
-      /<details id="template-section-environment"[^>]* open>/,
-    );
+    expect(html).toContain('id="template-section-environment"');
+    expect(html).toContain('id="template-env"');
     expect(html).toContain(`<option value="${TYPE}" selected`);
   });
 

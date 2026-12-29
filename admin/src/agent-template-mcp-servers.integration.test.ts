@@ -186,7 +186,11 @@ describeOrSkip("template MCP servers (integration)", () => {
   };
 
   const setItems = (items: TemplateItemInput[]) =>
-    templates.replace({ kind: "admin" }, { accountId: home }, items);
+    templates.replace(
+      { kind: "admin" },
+      { accountId: home, specialty: "specialist" },
+      items,
+    );
 
   const rowsOf = (agentId: string) =>
     prisma.agentMcpServer.findMany({
@@ -306,7 +310,7 @@ describeOrSkip("template MCP servers (integration)", () => {
     // GET -> edit -> PUT round trip without the secret.
     await templates.replace(
       { kind: "admin" },
-      { accountId: home },
+      { accountId: home, specialty: "specialist" },
       template.items.map((i) => ({
         kind: i.kind,
         key: i.key,

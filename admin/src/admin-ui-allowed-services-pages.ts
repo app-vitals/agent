@@ -22,6 +22,7 @@ import {
   type SettingsNav,
 } from "./admin-ui-settings-layout.ts";
 import { escapeHtml } from "./admin-ui-styles.ts";
+import { sourceValueBadge } from "./agent-source-label.ts";
 import { templateValuesEqual } from "./agent-template-fields.ts";
 import { formatImageReference } from "./allowed-service-reference.ts";
 import type {
@@ -234,12 +235,13 @@ export interface AgentServicesCardOptions {
   links?: readonly AgentSettingLink[];
 }
 
-/** The Template/Custom label of the agent's services. */
-export type AgentServicesSource = "template" | "custom";
+/** Where the agent's services come from; "built-in" is the default (none). */
+export type AgentServicesSource = "built-in" | "template" | "custom";
 
 /**
  * Template when the agent still holds the services map the template last
- * applied, Custom otherwise (also with no services or no applied record).
+ * applied, built-in when it has none and none were ever applied, custom
+ * otherwise.
  */
 export function agentServicesSource(
   services: unknown,
@@ -251,11 +253,14 @@ export function agentServicesSource(
     !Array.isArray(templateApplied)
       ? (templateApplied as Record<string, unknown>)
       : {};
-  return services !== null &&
-    typeof services === "object" &&
-    templateValuesEqual(services, record.services)
-    ? "template"
-    : "custom";
+  if (
+    services === null ||
+    typeof services !== "object" ||
+    Object.keys(services).length === 0
+  ) {
+    return record.services === undefined ? "built-in" : "custom";
+  }
+  return templateValuesEqual(services, record.services) ? "template" : "custom";
 }
 
 const READINESS_LABELS: Record<ServiceReadinessState, string> = {
@@ -311,7 +316,7 @@ export function renderAgentServicesCard(
       }</div>`
     : "";
   const sourceBadge = opts.source
-    ? ` <span class="badge ${opts.source === "template" ? "badge-template" : "badge-custom"}" data-services-source="${opts.source}">${opts.source === "template" ? "Template" : "Custom"}</span>`
+    ? sourceValueBadge("data-services-source", opts.source)
     : "";
   return `<div class="card" id="agent-services-card">
       <div class="card-title">Services${renderHelpTip("agent-services", "Services")}${sourceBadge}</div>

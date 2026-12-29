@@ -35,7 +35,7 @@ const REQUIRED_ENV = "CLAUDE_CODE_OAUTH_TOKEN";
 const AGENT_NAME = "Attention Agent";
 
 const templatePage = () =>
-  `${harness.adminUrl}/admin/settings/templates?accountId=${ACCOUNTS.one.id}&specialty=specialist`;
+  `${harness.adminUrl}/admin/settings/templates?accountId=${ACCOUNTS.one.id}&specialty=specialist&section=connections`;
 
 const row = (page: Page, label: string) =>
   page.locator(`#configured li[data-row="${label}"]`);
@@ -53,7 +53,6 @@ test.describe("overview: attention rows lead to the tab that fixes them", () => 
 
     // The template seeds an OAuth server nobody has connected.
     await page.goto(templatePage());
-    await page.getByRole("button", { name: "Expand all" }).click();
     const add = page.locator(
       '#template-mcpServer form.template-add[data-transport="http"]',
     );
@@ -63,7 +62,7 @@ test.describe("overview: attention rows lead to the tab that fixes them", () => 
     await add.getByRole("button", { name: "Add http server" }).click();
     await expect(
       page.locator(
-        '#template-mcpServer form.template-item[data-key="oauth-docs"]',
+        '#template-mcpServer tr.template-row[data-key="oauth-docs"]',
       ),
     ).toBeVisible();
 
