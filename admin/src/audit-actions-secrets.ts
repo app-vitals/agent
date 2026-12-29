@@ -1,7 +1,8 @@
 /**
  * admin/src/audit-actions-secrets.ts
- * Audit action map: the secret store (secrets-api.ts and the console page,
- * admin-ui-secrets.ts, which stages the account itself). Detail carries the
+ * Audit action map: the secret store (secrets-api.ts, the console page
+ * admin-ui-secrets.ts and the agent page admin-ui-connections.ts; the console
+ * handlers stage the account themselves). Detail carries the
  * secret name, attachment and target ids and the delivery, staged by the
  * handlers; the request body (which holds the value) is never read.
  */
@@ -91,5 +92,57 @@ export const AUDIT_ACTIONS_SECRETS: readonly AuditActionEntry[] = [
     action: "account.secret.delete",
     targetType: "account-secret",
     targetParam: "secretId",
+  },
+  {
+    method: "POST",
+    path: "/admin/agents/:id/secrets",
+    action: "agent.secret.set",
+    targetType: "agent-secret",
+    agentParam: "id",
+  },
+  {
+    method: "POST",
+    path: "/admin/agents/:id/secrets/:name/replace",
+    action: "agent.secret.set",
+    targetType: "agent-secret",
+    targetParam: "name",
+    agentParam: "id",
+  },
+  {
+    method: "POST",
+    path: "/admin/agents/:id/secrets/:name/delivery",
+    action: "agent.secret.set",
+    targetType: "agent-secret",
+    targetParam: "name",
+    agentParam: "id",
+  },
+  {
+    method: "POST",
+    path: "/admin/agents/:id/secrets/:name/delete",
+    action: "agent.secret.delete",
+    targetType: "agent-secret",
+    targetParam: "name",
+    agentParam: "id",
+  },
+  {
+    method: "POST",
+    path: "/admin/agents/:id/secret-attachments",
+    action: "account.secret.attach",
+    targetType: "account-secret",
+    agentParam: "id",
+  },
+  {
+    method: "POST",
+    path: "/admin/agents/:id/secret-attachments/:attachmentId/delivery",
+    action: "account.secret.delivery",
+    targetType: "account-secret",
+    agentParam: "id",
+  },
+  {
+    method: "POST",
+    path: "/admin/agents/:id/secret-attachments/:attachmentId/delete",
+    action: "account.secret.detach",
+    targetType: "account-secret",
+    agentParam: "id",
   },
 ];

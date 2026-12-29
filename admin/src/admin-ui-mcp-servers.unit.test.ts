@@ -291,7 +291,7 @@ describe("renderMcpServersCard states and labels (CFGUX-10.4)", () => {
     expect(html).toContain("Reconnect");
   });
 
-  test("each row is labelled Template or Custom, absent source reading as custom", () => {
+  test("each row is labelled Template or Agent, absent source reading as agent", () => {
     const html = renderMcpServersCard(
       "a1",
       [unconnected, { ...stdio, source: "custom" }, http],
@@ -300,7 +300,7 @@ describe("renderMcpServersCard states and labels (CFGUX-10.4)", () => {
     expect(html.split('data-source="template"').length - 1).toBe(1);
     expect(html.split('data-source="custom"').length - 1).toBe(2);
     expect(html).toContain(">Template<");
-    expect(html).toContain(">Custom<");
+    expect(html).toContain(">Agent<");
   });
 });
 
@@ -525,13 +525,13 @@ describe("built-in Slack settings panel", () => {
     expect(edit).not.toContain('name="command"');
   });
 
-  test("the add form pre-checks every tool and the legend drops 'all tools'", () => {
+  test("the add form allows every tool and has no fields to fill", () => {
     const html = renderMcpServersCard("a1", [], true);
     const form = html.slice(html.indexOf("add-mcp-builtin-slack-form"));
     for (const t of ["post_message", "open_dm", "list_channels"]) {
-      expect(form).toContain(`value="${t}" checked`);
+      expect(form).toContain(`type="hidden" name="toolAllowlist" value="${t}"`);
     }
-    expect(form).not.toContain("none checked = all tools");
+    expect(form.slice(0, form.indexOf("</form>"))).not.toContain("checkbox");
   });
 
   test("an existing built-in entry with an empty allowlist is flagged inert", () => {

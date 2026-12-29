@@ -23,11 +23,20 @@ import {
   renderAgentServicesCard,
 } from "./admin-ui-allowed-services-pages.ts";
 import {
+  type AgentSecretsView,
+  renderAccess,
+  renderNeedsSetupCard,
+  renderStandaloneSecretsCard,
+} from "./admin-ui-connections-pages.ts";
+import {
   type CredentialRouteItem,
   type CredentialRoutesCardOptions,
   renderCredentialRoutesCard,
 } from "./admin-ui-credential-routes.ts";
-import { renderEnvVisibilityNotice } from "./admin-ui-env-notice.ts";
+import {
+  renderEnvVisibilityNotice,
+  unreadableEnvNames,
+} from "./admin-ui-env-notice.ts";
 import {
   type GithubAppCardApp,
   type GithubAppCardInstallation,
@@ -87,8 +96,18 @@ import type {
   TemplateReconcilePreview,
 } from "./agent-template-reconcile.ts";
 import { repoSource } from "./agent-template-repos.ts";
+import { ANTHROPIC_CREDENTIAL_KEYS } from "./anthropic-credential-guard.ts";
 import { isAudioFilename } from "./attachment-validation.ts";
 import { parseChatMarkers } from "./chat-markers.ts";
+import {
+  buildNeedsSetup,
+  githubAccess,
+  mcpAccess,
+  routeAccess,
+  slackAccess,
+  standaloneSecrets,
+  unsuppliedEnv,
+} from "./connection-rows.ts";
 import type { CronHelpLookup } from "./cron-help.ts";
 import {
   GITHUB_CAPABILITY_IDS,
@@ -104,6 +123,7 @@ import type {
 } from "./http-chat-client.ts";
 import { type PageHelp, renderPageHelpTip } from "./page-help.ts";
 import { renderPushToggle } from "./push-toggle.ts";
+import { SECRET_SOURCE_PREFIX } from "./secret-references.ts";
 import type { SpecialtyOption } from "./specialty-types.ts";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -1747,6 +1767,8 @@ export interface RenderAgentDetailPageOptions {
    * which slug it has; omitted/null falls back to the env keys.
    */
   githubApp?: GitHubAppPrimary | null;
+  /** The agent's secrets (names only); absent hides their controls. */
+  agentSecrets?: AgentSecretsView;
   /** Section to render (SGL-1.2). Defaults to "general". */
   section?: AgentSection | RetiredAgentSection;
   /**
@@ -1961,6 +1983,18 @@ export function renderAgentDetailPage(
       : (envResult as Record<string, string>);
   // Whether the agent has a GitHub App (its primary AgentGitHubApp row).
   const hasGithubApp = opts?.githubApp != null;
+  // The config endpoint strips these from a federated agent's env.
+  const federationStripped = new Set(
+    opts?.anthropicFederationEnabled && !agent.selfHosted
+      ? ANTHROPIC_CREDENTIAL_KEYS
+      : [],
+  );
+  // Every "missing variable" notice on the page uses this list.
+  const missingRequiredEnv = unsuppliedEnv(
+    agent.missingRequiredEnv,
+    opts?.agentSecrets?.effective ?? [],
+    federationStripped,
+  );
   const secretKeySet = new Set<string>(
     envResult && "secretKeys" in envResult
       ? (envResult as { secretKeys: string[] }).secretKeys
@@ -2494,11 +2528,11 @@ export function renderAgentDetailPage(
       <div class="card-title">Env Vars</div>
       ${renderSettingLinks("envTemplate", opts?.settingLinks?.envTemplate)}
       ${
-        agent.missingRequiredEnv.length > 0
+        missingRequiredEnv.length > 0
           ? `<div class="alert alert-warning">
-        Missing required env var${agent.missingRequiredEnv.length === 1 ? "" : "s"}:
-        ${agent.missingRequiredEnv.map((key) => `<span class="badge badge-warning">${escapeHtml(key)}</span>`).join(" ")}
-        — <a href="#env-vars">set ${agent.missingRequiredEnv.length === 1 ? "it" : "them"} below</a>.
+        Missing required env var${missingRequiredEnv.length === 1 ? "" : "s"}:
+        ${missingRequiredEnv.map((key) => `<span class="badge badge-warning">${escapeHtml(key)}</span>`).join(" ")}
+        — <a href="#env-vars">set ${missingRequiredEnv.length === 1 ? "it" : "them"} below</a>.
       </div>`
           : ""
       }
@@ -2767,9 +2801,13 @@ export function renderAgentDetailPage(
   const canManage = opts?.canManage ?? isAdmin;
   const canAdminister = opts?.canAdminister ?? isAdmin;
 
+  const slackStatus = slackAccess({
+    connected: "SLACK_APP_TOKEN" in connectEnv,
+  });
   const slackSection = canManage
     ? `<div class="card">
       <div class="card-title">Slack</div>
+      ${renderAccess(slackStatus, ' id="slack-connection" data-connection="slack"')}
       ${renderSettingLinks("slack", opts?.settingLinks?.slack)}
       ${slackConnectActionsHtml}
       <form method="POST" action="/admin/agents/${escapeHtml(agent.id)}/settings">
@@ -3129,14 +3167,18 @@ export function renderAgentDetailPage(
     "githubEnterprise",
     opts?.settingLinks?.githubEnterprise,
   );
-  const githubSection =
-    canManage && (githubCardBody.trim() !== "" || githubLinkHtml !== "")
-      ? `<div class="card">
+  const githubStatus = githubAccess({
+    hasApp: hasGithubApp,
+    hasPat: opts?.runtimeCredentialNames?.includes("GH_TOKEN") ?? false,
+  });
+  const githubSection = canManage
+    ? `<div class="card">
       <div class="card-title">GitHub</div>
+      ${renderAccess(githubStatus, ' id="github-connection" data-connection="github"')}
       ${githubLinkHtml}
       ${githubCardBody}
     </div>`
-      : "";
+    : "";
 
   // Only agents with a GitHub App can make API-signed commits. Checked state
   // is the SHIPWRIGHT_SIGNED_COMMITS env row; when the box is hidden the field
@@ -3269,7 +3311,7 @@ export function renderAgentDetailPage(
   // 4-tile stat strip rendered on the General section. Each tile
   // derives its count from parameters already passed into this function.
   const cronsActiveCount = topLevelCrons.filter((c) => c.enabled).length;
-  const missingEnvVarsCount = agent.missingRequiredEnv.length;
+  const missingEnvVarsCount = missingRequiredEnv.length;
   const membersCount = members.length;
   const reposCount = agent.repos.length;
 
@@ -3314,7 +3356,7 @@ export function renderAgentDetailPage(
       ),
       reposCount,
       envCount: Object.keys(envVars).length,
-      missingRequiredEnv: agent.missingRequiredEnv,
+      missingRequiredEnv,
       imageId: agent.imageId ?? null,
       servicesCount: agent.servicesCount ?? 0,
       cronsActive: cronsActiveCount,
@@ -3329,6 +3371,82 @@ export function renderAgentDetailPage(
     }),
     escapeHtml,
   );
+
+  // Connections: one row per connection, then the secrets tied to none.
+  const secretsView: AgentSecretsView | undefined = opts?.agentSecrets && {
+    ...opts.agentSecrets,
+    unreadableNames: new Set([
+      ...unreadableEnvNames(envVars),
+      ...federationStripped,
+    ]),
+  };
+  const envKeys = new Set(Object.keys(envVars));
+  const effectiveByName = new Map(
+    secretsView?.effective.map((s) => [s.name, s]),
+  );
+  const connectionsPath = agentSectionPath(agent.id, "connections");
+  const customRoutes = (opts?.credentialRoutes ?? []).filter(
+    (r) => !r.generated,
+  );
+  const needsSetupHtml = renderNeedsSetupCard(
+    buildNeedsSetup({
+      connections: [
+        {
+          label: "GitHub",
+          href: `${connectionsPath}#github-connection`,
+          access: githubStatus,
+        },
+        {
+          label: "Slack",
+          href: `${connectionsPath}#slack-connection`,
+          access: slackStatus,
+        },
+        ...(opts?.mcpServers ?? []).map((s) => ({
+          label: s.name,
+          href: `${connectionsPath}#mcp-servers-card`,
+          access: mcpAccess({
+            ...s,
+            credentialNames: Object.keys(s.credentials),
+            oauthEnabled: !!opts?.mcpCard?.oauth,
+            secrets: effectiveByName,
+            ...(secretsView?.approvedMcpServerIds
+              ? { approved: secretsView.approvedMcpServerIds.has(s.id) }
+              : {}),
+          }),
+        })),
+        ...customRoutes.map((r) => ({
+          label: r.name,
+          href: `${connectionsPath}#credential-routes-card`,
+          access: routeAccess({ ...r, secrets: effectiveByName, envKeys }),
+        })),
+      ],
+      missingEnv: missingRequiredEnv,
+      envHref: agentSectionPath(agent.id, "environment"),
+    }),
+  );
+  const referencedSecrets = new Set([
+    ...(opts?.credentialRoutes ?? []).flatMap((r) =>
+      r.credentialSource.startsWith(SECRET_SOURCE_PREFIX)
+        ? [r.credentialSource.slice(SECRET_SOURCE_PREFIX.length)]
+        : [],
+    ),
+    ...(opts?.mcpServers ?? []).flatMap((s) =>
+      Object.values(s.secretHeaders ?? {}).map((ref) => ref.secret),
+    ),
+  ]);
+  const secretsSection = secretsView
+    ? renderStandaloneSecretsCard({
+        agentId: agent.id,
+        secrets: standaloneSecrets({
+          effective: secretsView.effective,
+          referenced: referencedSecrets,
+          envKeys,
+          unreadableNames: secretsView.unreadableNames,
+        }),
+        view: secretsView,
+        canManage,
+      })
+    : "";
 
   const requested = opts?.section ?? "general";
   const section: AgentSection = isAgentSection(requested)
@@ -3378,7 +3496,7 @@ export function renderAgentDetailPage(
     general: `${headerInfoHtml}
     ${(opts?.extensionCardsHtml ?? []).join("\n    ")}
 
-    ${configuredCardHtml}${templateCard}${statStripHtml}
+    ${needsSetupHtml}${configuredCardHtml}${templateCard}${statStripHtml}
 
     ${peopleSection}${tokensSection}
 
@@ -3386,22 +3504,26 @@ export function renderAgentDetailPage(
     automation: cronJobsSection,
     connections: `${githubSection}${slackSection}${
       opts?.mcpServers
-        ? renderMcpServersCard(
-            agent.id,
-            opts.mcpServers,
-            canManage,
-            opts.mcpCard,
-          )
+        ? renderMcpServersCard(agent.id, opts.mcpServers, canManage, {
+            ...opts.mcpCard,
+            ...(secretsView ? { secrets: secretsView } : {}),
+          })
         : ""
     }${
       opts?.credentialRoutes
         ? renderCredentialRoutesCard(
             opts.credentialRoutes,
             isAdmin,
-            opts.credentialRoutesCard,
+            opts.credentialRoutesCard
+              ? {
+                  ...opts.credentialRoutesCard,
+                  envKeys,
+                  ...(secretsView ? { secrets: secretsView } : {}),
+                }
+              : undefined,
           )
         : ""
-    }${sectionCards("access")}`,
+    }${secretsSection}${sectionCards("access")}`,
     environment: `${envVarsSection}${opts?.servicesCard ? renderAgentServicesCard(agent.id, opts.servicesCard) : ""}${reposSection}${sectionCards("environment")}${(opts?.configurationCardsHtml ?? []).join("")}`,
     tools: `${toolsSection}${pluginsSection}${marketplacesSection}${sectionCards("integrations")}`,
     policy: `${agentPolicySection}${authorAllowlistReviewSection}${authorAllowlistPatchSection}${sectionCards("policy")}`,
