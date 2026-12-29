@@ -399,3 +399,19 @@ describe("POST /tokens with an empty body", () => {
     ]);
   });
 });
+
+describe("POST /tokens with a label and agentId", () => {
+  it("creates a token scoped to that agent", async () => {
+    const { app, writes } = storedTokenApp();
+    const res = await send(
+      app,
+      "POST",
+      { "content-type": "application/json" },
+      JSON.stringify({ label: "ci", agentId: "agent-2" }),
+    );
+    expect(res.status).toBe(201);
+    expect(writes).toEqual([
+      expect.objectContaining({ label: "ci", agentId: "agent-2" }),
+    ]);
+  });
+});
