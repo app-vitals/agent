@@ -31,6 +31,7 @@ import {
 } from "./agent-credential-routes.ts";
 import { isCredentialLikeKey } from "./agent-envs.ts";
 import {
+  AUTH_SCHEME_RE,
   type McpSecretHeaderRef,
   storedSecretHeaders,
 } from "./agent-mcp-server-contract.ts";
@@ -161,6 +162,11 @@ interface SecretTarget {
   name: string;
   value: string;
   delivery: SecretDelivery;
+  /**
+   * Set for an env var whose caller asked for the agent's own secret: a shared
+   * secret of that name with a different value is overridden, not a 409.
+   */
+  overrideShared?: boolean;
 }
 
 /** The secret a move ended on, and how to take back what it created. */
@@ -175,7 +181,6 @@ const GH_APP_ENV_NAMES: readonly string[] = [
   "GH_APP_CLIENT_SECRET",
 ];
 const SECRET_NAME_RE = /^[A-Z_][A-Z0-9_]{0,127}$/;
-const SCHEME_RE = /^[A-Za-z][A-Za-z0-9._~+-]{0,31}$/;
 
 const noop = async (): Promise<void> => {};
 
@@ -192,7 +197,7 @@ const hasHeader = (
  * starts with: the scheme stays readable, so it must hold no part of the secret.
  */
 export function stripAuthScheme(value: string, scheme: string): string {
-  if (!SCHEME_RE.test(scheme) || !value.startsWith(`${scheme} `)) {
+  if (!AUTH_SCHEME_RE.test(scheme) || !value.startsWith(`${scheme} `)) {
     throw new UnprocessableEntityError(
       "the stored header does not start with that scheme",
     );
@@ -436,6 +441,7 @@ export class SecretMoveService {
           name: validateSecretName(input.key),
           value,
           delivery: "exposed",
+          overrideShared: input.scope === "agent",
         },
         caller,
       );
@@ -712,6 +718,15 @@ export class SecretMoveService {
       if (input.scheme !== undefined) {
         value = stripAuthScheme(value, input.scheme);
       }
+      // Every read of the row validates the references: refuse here, before
+      // anything is created, what a read would refuse.
+      const next = storedSecretHeaders({
+        ...refs,
+        [header]: {
+          secret: name,
+          ...(input.scheme !== undefined ? { scheme: input.scheme } : {}),
+        },
+      });
       const ensured = await this.ensureSecret(
         agent,
         {
@@ -722,13 +737,6 @@ export class SecretMoveService {
         },
         caller,
       );
-      const next = {
-        ...refs,
-        [header]: {
-          secret: name,
-          ...(input.scheme !== undefined ? { scheme: input.scheme } : {}),
-        },
-      };
       await this.orUndo(ensured, () =>
         update({ secretHeaders: next, secretApproval: fingerprint(next) }),
       );
@@ -775,6 +783,47 @@ export class SecretMoveService {
     }
   }
 
+  /**
+   * 409 when a route, an MCP header or the model sign-in of the agent uses the
+   * shared secret `name`: an own secret of that name would be sent there
+   * instead, and needs no approval.
+   */
+  private async assertNotReferenced(
+    agentId: string,
+    name: string,
+  ): Promise<void> {
+    const { prisma } = this.deps;
+    const [route, servers, signIn] = await Promise.all([
+      prisma.agentCredentialRoute.findFirst({
+        where: { agentId, sourceKind: "secret", sourceRef: name },
+        select: { name: true },
+      }),
+      prisma.agentMcpServer.findMany({
+        where: { agentId },
+        select: { name: true, secretHeaders: true },
+      }),
+      prisma.agent.findFirst({
+        where: { id: agentId, modelSignInSecret: name },
+        select: { id: true },
+      }),
+    ]);
+    const server = servers.find((s) =>
+      Object.values(storedSecretHeaders(s.secretHeaders)).some(
+        (ref) => ref.secret === name,
+      ),
+    );
+    const user = route
+      ? `credential route ${route.name}`
+      : server
+        ? `MCP server ${server.name}`
+        : signIn && "the model sign-in";
+    if (user) {
+      throw new ConflictError(
+        `${user} uses the shared secret ${name}, which an own secret would replace: point it at another secret first`,
+      );
+    }
+  }
+
   private async orUndo(
     ensured: EnsuredSecret,
     write: () => Promise<unknown>,
@@ -790,7 +839,8 @@ export class SecretMoveService {
   /**
    * Makes the agent receive `value` as the secret `name`, without ever
    * changing a stored value: an identical secret is reused, a different one is
-   * a 409. Only admins and owners learn whether an account secret matches.
+   * a 409, unless the target overrides a shared one with the agent's own. Only
+   * admins and owners learn whether an account secret matches.
    */
   private async ensureSecret(
     agent: AgentFacts,
@@ -803,7 +853,9 @@ export class SecretMoveService {
     const current = await secrets.matchEffectiveSecret(agent.id, name, value);
     const different = () =>
       new ConflictError(
-        `secret ${name} already holds a different value: use another name, or resolve which value is right first`,
+        delivery === "exposed"
+          ? `secret ${name} already holds a different value: resolve which value is right first, or, for a shared secret, move with scope agent to keep this agent's own value`
+          : `secret ${name} already holds a different value: use another name, or resolve which value is right first`,
       );
     const needsExposing =
       current !== null &&
@@ -829,7 +881,11 @@ export class SecretMoveService {
       );
     }
 
-    if (!current && target.scope === "agent") {
+    const overrides =
+      current !== null && !current.same && target.overrideShared === true;
+    if (overrides) await this.assertNotReferenced(agent.id, name);
+
+    if ((!current || overrides) && target.scope === "agent") {
       await secrets.setAgentSecret(agent.id, name, { value, delivery });
       return {
         scope: "agent",

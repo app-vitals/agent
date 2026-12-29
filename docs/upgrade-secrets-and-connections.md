@@ -89,7 +89,10 @@ Rollback is possible only until you discard. Editing a moved route's upstream, k
 
 ### Merging identical values into one account secret
 
-Move each agent's copy with `"scope":"account"`. The first creates the account secret; each later agent reuses it if its value is identical (`"reused": true`). A different value is a 409 and nothing changes: move that agent with `scope` `agent`, or give the route or header secret another `secretName`. Values are compared on the server and never shown.
+Move each agent's copy with `"scope":"account"`. The first creates the account secret; each later agent reuses it if its value is identical (`"reused": true`). A different value is a 409 and nothing changes. Values are compared on the server and never shown. To keep the different value:
+
+- **Env var:** move that agent with an explicit `"scope":"agent"`. If the shared secret already reaches the agent, its own secret then overrides it there; that takes an admin or the account owner, and is a 409 while one of the agent's routes, MCP servers or its model sign-in uses the shared secret, because they would be sent the agent's value instead. Point those at another secret first.
+- **Route or MCP header:** give the secret another `secretName`.
 
 An account secret cannot be used while the agent has its own secret of that name. If you already moved with `scope` `agent`: roll back, delete the agent secret, move again.
 

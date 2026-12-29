@@ -14821,7 +14821,7 @@
           "secrets"
         ],
         "summary": "Move, restore or discard one old credential copy",
-        "description": "Server-side: no value is read back. `move` creates or reuses an identical secret, uses it and keeps the old copy unused; `rollback` returns to the old copy; `discard` removes it once the secret is delivered. Env vars: whoever may configure the agent. Routes, MCP headers and `scope: account`: admin or the account owner. Never an agent token.",
+        "description": "Server-side: no value is read back. `move` creates or reuses an identical secret, uses it and keeps the old copy unused; `rollback` returns to the old copy; `discard` removes it once the secret is delivered. Env vars: whoever may configure the agent. Routes, MCP headers and `scope: account`: admin or the account owner. For an env var an explicit `scope: agent` lets them override a shared secret that holds a different value with the agent's own, unless a route, MCP server or the model sign-in of the agent uses it. Never an agent token.",
         "parameters": [
           {
             "schema": {
