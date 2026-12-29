@@ -356,3 +356,44 @@ describe("planTemplateCredentialRoutes", () => {
     ).toEqual(want({ enabled: false }));
   });
 });
+
+describe("credentialRoute env variable names", () => {
+  const names = { urlEnvVar: "WIDGET_URL", tokenEnvVar: "WIDGET_TOKEN" };
+
+  it("keeps the names, an explicit clear, and neither when omitted", () => {
+    expect(item("widgets", { ...BASE, ...names }).payload).toMatchObject(names);
+    expect(
+      item("widgets", { ...BASE, urlEnvVar: null, tokenEnvVar: null }).payload,
+    ).toMatchObject({ urlEnvVar: null, tokenEnvVar: null });
+    const plain = item("widgets", BASE).payload;
+    expect("urlEnvVar" in plain).toBe(false);
+    expect("tokenEnvVar" in plain).toBe(false);
+  });
+
+  it("applies the route rules to the names", () => {
+    expect(
+      rejection(() => item("widgets", { ...BASE, urlEnvVar: "PATH" })),
+    ).toContain("urlEnvVar");
+    expect(
+      rejection(() => item("widgets", { ...BASE, tokenEnvVar: "W_TOKEN" })),
+    ).toContain("urlEnvVar");
+  });
+
+  it("copies the names onto rows and updates a row when they change", () => {
+    const fields = credentialRouteRowFieldsOf(
+      item("widgets", { ...BASE, ...names }).payload,
+    );
+    expect(fields).toMatchObject(names);
+    expect(plan({ widgets: fields }, [row("widgets")]).update).toHaveLength(1);
+    expect(
+      plan({ widgets: want() }, [row("widgets", names)]).update,
+    ).toHaveLength(1);
+    const same = plan({ widgets: fields }, [row("widgets", names)]);
+    expect(same.update).toEqual([]);
+    // A custom row is adopted only when the names match too.
+    expect(
+      plan({ widgets: fields }, [row("widgets", { source: "custom" })])
+        .leftAlone,
+    ).toEqual(["widgets"]);
+  });
+});

@@ -4,7 +4,11 @@
  * credential route (key = the route name, the same name an agent's
  * AgentCredentialRoute row carries); the payload is the route definition:
  *
- *   { kind, upstream, policy, enabled, credentialValue, credentialSource? }
+ *   { kind, upstream, policy, enabled, credentialValue, credentialSource?,
+ *     urlEnvVar?, tokenEnvVar? }
+ *
+ * A write that names neither env variable keeps the stored ones; null clears
+ * them.
  *
  * Validation is the agent API's (validateCredentialRouteInput), restricted to
  * a literal source: `credentialSource` may be omitted or `literal`; the
@@ -62,6 +66,9 @@ export interface CredentialRouteTemplatePayload {
   enabled: boolean;
   /** The shared literal (or the mask "***", resolved by the template service). */
   credentialValue: string;
+  /** Null: the write clears the stored name; absent: it does not say. */
+  urlEnvVar?: string | null;
+  tokenEnvVar?: string | null;
 }
 
 function fail(message: string): never {
@@ -118,7 +125,43 @@ export function normalizeCredentialRouteTemplateItem(
     policy: v.policy,
     enabled: v.enabled,
     credentialValue: v.literal,
+    ...(payload.urlEnvVar !== undefined
+      ? { urlEnvVar: v.urlEnvVar ?? null }
+      : {}),
+    ...(payload.tokenEnvVar !== undefined
+      ? { tokenEnvVar: v.tokenEnvVar ?? null }
+      : {}),
   };
+}
+
+/**
+ * The payload to store: one that names neither env variable keeps those of
+ * `prior`, so a write that does not know them (the templates form) does not
+ * clear them. 422 when the kept names do not fit the new kind.
+ */
+export function keepCredentialRouteEnvVars(
+  key: string,
+  payload: Record<string, unknown>,
+  prior: unknown,
+): Record<string, unknown> {
+  if (payload.urlEnvVar !== undefined || payload.tokenEnvVar !== undefined) {
+    return payload;
+  }
+  const before = isRecord(prior) ? prior : {};
+  const kept = {
+    ...(typeof before.urlEnvVar === "string"
+      ? { urlEnvVar: before.urlEnvVar }
+      : {}),
+    ...(typeof before.tokenEnvVar === "string"
+      ? { tokenEnvVar: before.tokenEnvVar }
+      : {}),
+  };
+  if (payload.kind !== "http" && Object.keys(kept).length > 0) {
+    fail(
+      `credentialRoute ${key}: urlEnvVar and tokenEnvVar are only allowed for http routes; send them as null to clear`,
+    );
+  }
+  return { ...payload, ...kept };
 }
 
 /** The payload with the literal replaced by the mask. */
@@ -160,6 +203,8 @@ export interface CredentialRouteRowFields {
   enabled: boolean;
   /** Plaintext literal; null on a row with none (or one that does not decrypt). */
   literal: string | null;
+  urlEnvVar?: string | null;
+  tokenEnvVar?: string | null;
 }
 
 /** One existing row, with its literal decrypted. */
@@ -183,6 +228,8 @@ export function credentialRouteRowFieldsOf(
     policy: p.policy,
     enabled: p.enabled !== false,
     literal: typeof p.credentialValue === "string" ? p.credentialValue : null,
+    ...(p.urlEnvVar ? { urlEnvVar: p.urlEnvVar } : {}),
+    ...(p.tokenEnvVar ? { tokenEnvVar: p.tokenEnvVar } : {}),
   };
 }
 
@@ -212,6 +259,8 @@ function sameDefinition(
     row.sourceKind === "literal" &&
     row.kind === want.kind &&
     row.upstream === want.upstream &&
+    (row.urlEnvVar ?? null) === (want.urlEnvVar ?? null) &&
+    (row.tokenEnvVar ?? null) === (want.tokenEnvVar ?? null) &&
     same(row.policy, want.policy)
   );
 }

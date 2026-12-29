@@ -10823,6 +10823,10 @@ export interface components {
             credentialValue: string | null;
             policy: components["schemas"]["CredentialRoutePolicy"];
             enabled: boolean;
+            /** @description http routes only. An env variable the runtime sets to the route's broker address in the agent's env while the route is enabled. Reserved names (platform, runtime, shell, loader, git and proxy variables) are rejected, and a name another enabled route of the agent sets is a 409. A variable set by hand wins. Null or "" sets none. */
+            urlEnvVar?: string;
+            /** @description Needs `urlEnvVar`. An env variable set to the placeholder token (never a real value), with the same name rules. Not set while `urlEnvVar` is set by hand. */
+            tokenEnvVar?: string;
             /**
              * @description Stored routes only. `template`: written and tracked by the agent's template. `custom` (every other stored route, and a disabled tombstone of a deleted template route): never changed by the template. Editing a template route makes it custom. Absent on generated platform routes.
              * @enum {string}
@@ -10882,6 +10886,10 @@ export interface components {
             credentialValue?: string;
             policy: components["schemas"]["CredentialRoutePolicy"];
             enabled?: boolean;
+            /** @description http routes only. An env variable the runtime sets to the route's broker address in the agent's env while the route is enabled. Reserved names (platform, runtime, shell, loader, git and proxy variables) are rejected, and a name another enabled route of the agent sets is a 409. A variable set by hand wins. Null or "" sets none. */
+            urlEnvVar?: string | null;
+            /** @description Needs `urlEnvVar`. An env variable set to the placeholder token (never a real value), with the same name rules. Not set while `urlEnvVar` is set by hand. */
+            tokenEnvVar?: string | null;
         } & {
             [key: string]: unknown;
         };
@@ -10920,6 +10928,10 @@ export interface components {
             credentialValue?: string;
             policy?: components["schemas"]["CredentialRoutePolicy"];
             enabled?: boolean;
+            /** @description Omitted keeps the stored name. http routes only. An env variable the runtime sets to the route's broker address in the agent's env while the route is enabled. Reserved names (platform, runtime, shell, loader, git and proxy variables) are rejected, and a name another enabled route of the agent sets is a 409. A variable set by hand wins. Null or "" sets none. */
+            urlEnvVar?: string | null;
+            /** @description Omitted keeps the stored name. Needs `urlEnvVar`. An env variable set to the placeholder token (never a real value), with the same name rules. Not set while `urlEnvVar` is set by hand. */
+            tokenEnvVar?: string | null;
         } & {
             [key: string]: unknown;
         };
@@ -11816,7 +11828,7 @@ export interface components {
              */
             key: string;
             /**
-             * @description Kind-specific fields. env: {value, secret?}; tool: {enabled?}; plugin: {version?, enabled?}; cron: {schedule, prompt, channel?, user?, silent?, enabled?, preCheck?}; marketplace: {source, ref?} (key = marketplace name); setting: {value: boolean} (key = an allowlisted agent field, currently restrictSlackToMembers; applied only when an agent is created, never to existing agents); phaseMethodology: {subagentType: string} (key = phase name; validated by the coding extension when installed, 422 for an unknown phase or invalid value); mcpServer: {transport, command?, args?, url?, toolAllowlist?, authType?: none|header|oauth, enabled?, credentials?, settings?} (key = server name; same rules as POST /agents/:id/mcp-servers, 422 otherwise; credentials only with authType header and returned masked as "***", sending "***" back keeps the stored value; oauth is http only; builtin must be named slack with no command, url or credentials); credentialRoute: {kind: http|git|gh, upstream, policy: {methods, paths, rules?}, enabled?, credentialSource?: literal, credentialValue} (key = route name; same rules as POST /agents/:id/credential-routes, 422 otherwise; the source must be a literal (agent-env:, github-app and platform: sources are rejected), the name may not be a platform-generated route name (task-store, admin, chat, git, gh); credentialValue is returned masked as "***", sending "***" back keeps the stored value).
+             * @description Kind-specific fields. env: {value, secret?}; tool: {enabled?}; plugin: {version?, enabled?}; cron: {schedule, prompt, channel?, user?, silent?, enabled?, preCheck?}; marketplace: {source, ref?} (key = marketplace name); setting: {value: boolean} (key = an allowlisted agent field, currently restrictSlackToMembers; applied only when an agent is created, never to existing agents); phaseMethodology: {subagentType: string} (key = phase name; validated by the coding extension when installed, 422 for an unknown phase or invalid value); mcpServer: {transport, command?, args?, url?, toolAllowlist?, authType?: none|header|oauth, enabled?, credentials?, settings?} (key = server name; same rules as POST /agents/:id/mcp-servers, 422 otherwise; credentials only with authType header and returned masked as "***", sending "***" back keeps the stored value; oauth is http only; builtin must be named slack with no command, url or credentials); credentialRoute: {kind: http|git|gh, upstream, policy: {methods, paths, rules?}, enabled?, credentialSource?: literal, credentialValue, urlEnvVar?, tokenEnvVar?} (omitting both env variable names keeps the stored ones, null clears them; key = route name; same rules as POST /agents/:id/credential-routes, 422 otherwise; the source must be a literal (agent-env:, github-app and platform: sources are rejected), the name may not be a platform-generated route name (task-store, admin, chat, git, gh); credentialValue is returned masked as "***", sending "***" back keeps the stored value).
              * @example {
              *       "value": "lin_abc",
              *       "secret": true

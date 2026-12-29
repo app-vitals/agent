@@ -39,6 +39,7 @@
  * it back.
  */
 
+import { routeEnvVarNameProblem } from "@app-vitals/agent-lib/child-env";
 import {
   PLATFORM_SOURCE_PREFIX,
   platformCredentialSource,
@@ -137,6 +138,13 @@ export interface CreateAgentCredentialRouteInput {
   credentialValue?: string;
   policy: CredentialRoutePolicy;
   enabled?: boolean;
+  /**
+   * `http` routes only: a variable the runtime sets to the route's broker
+   * address in the agent's env. Null or "" sets none.
+   */
+  urlEnvVar?: string | null;
+  /** With `urlEnvVar`: a variable set to the placeholder token. */
+  tokenEnvVar?: string | null;
 }
 
 /**
@@ -157,6 +165,8 @@ export interface ValidatedCredentialRoute {
   literal: string | null;
   policy: CredentialRoutePolicy;
   enabled: boolean;
+  urlEnvVar?: string;
+  tokenEnvVar?: string;
   /**
    * Set for a `secret:NAME` source (stored with sourceKind `secret`);
    * `sourceKind` then reads `literal`, which is how it is served.
@@ -192,6 +202,8 @@ interface AgentCredentialRouteRow {
   policy: unknown;
   enabled: boolean;
   secretApproval?: string | null;
+  urlEnvVar?: string | null;
+  tokenEnvVar?: string | null;
   /** CFGUX-10.5: "template" | "custom". */
   source?: string;
   createdAt: Date;
@@ -215,6 +227,9 @@ export interface AgentCredentialRouteView {
   hasLiteral: boolean;
   policy: CredentialRoutePolicy;
   enabled: boolean;
+  /** Set only on a route with its own env variables. */
+  urlEnvVar?: string;
+  tokenEnvVar?: string;
   /** CFGUX-10.5: optional so the exported shape stays additive. */
   source?: CredentialRouteRowSource;
   createdAt: Date;
@@ -232,6 +247,9 @@ export interface AgentCredentialRouteWire {
   credentialValue: string | null;
   policy: CredentialRoutePolicy;
   enabled: boolean;
+  /** Set only on a route with its own env variables. */
+  urlEnvVar?: string;
+  tokenEnvVar?: string;
   /** CFGUX-10.5: optional so the exported shape stays additive. */
   source?: CredentialRouteRowSource;
   createdAt: string;
@@ -279,6 +297,8 @@ const INPUT_FIELDS: readonly string[] = [
   "credentialValue",
   "policy",
   "enabled",
+  "urlEnvVar",
+  "tokenEnvVar",
 ];
 
 function fail(message: string): never {
@@ -468,6 +488,48 @@ function validateUpstream(kind: CredentialRouteKind, raw: unknown): string {
   return parsed.toString();
 }
 
+function parseEnvVarName(raw: unknown, field: string): string | undefined {
+  if (raw === undefined || raw === null || raw === "") return undefined;
+  const problem =
+    typeof raw === "string" ? routeEnvVarNameProblem(raw) : "syntax";
+  if (problem === "syntax") {
+    fail(
+      `${field} must be an env var name (letters, digits and _, not starting with a digit, at most 128 characters)`,
+    );
+  }
+  if (problem === "reserved") {
+    fail(`${field} is a reserved env var name; choose another`);
+  }
+  return raw as string;
+}
+
+/** The variables a route names, absent when it names none. */
+function routeEnvVarFields(
+  urlEnvVar: string | null | undefined,
+  tokenEnvVar: string | null | undefined,
+): { urlEnvVar?: string; tokenEnvVar?: string } {
+  return {
+    ...(urlEnvVar ? { urlEnvVar } : {}),
+    ...(tokenEnvVar ? { tokenEnvVar } : {}),
+  };
+}
+
+function parseRouteEnvVars(
+  kind: CredentialRouteKind,
+  input: Record<string, unknown>,
+): { urlEnvVar?: string; tokenEnvVar?: string } {
+  const urlEnvVar = parseEnvVarName(input.urlEnvVar, "urlEnvVar");
+  const tokenEnvVar = parseEnvVarName(input.tokenEnvVar, "tokenEnvVar");
+  if (kind !== "http" && (urlEnvVar || tokenEnvVar)) {
+    fail("urlEnvVar and tokenEnvVar are only allowed for http routes");
+  }
+  if (tokenEnvVar && !urlEnvVar) fail("tokenEnvVar needs urlEnvVar");
+  if (tokenEnvVar && tokenEnvVar === urlEnvVar) {
+    fail("urlEnvVar and tokenEnvVar must differ");
+  }
+  return routeEnvVarFields(urlEnvVar, tokenEnvVar);
+}
+
 /**
  * Validates a full (create-shaped) route definition; throws 422. Unknown
  * fields are rejected by name.
@@ -547,6 +609,7 @@ export function validateCredentialRouteInput(
     literal,
     policy: parseCredentialRoutePolicy(input.policy),
     enabled: enabled ?? true,
+    ...parseRouteEnvVars(routeKind, input),
     ...(secretName !== undefined ? { secretName } : {}),
   };
 }
@@ -643,6 +706,7 @@ export function toAgentCredentialRouteView(
     hasLiteral: row.literalEncrypted !== null,
     policy: storedPolicy(row.policy),
     enabled: row.enabled,
+    ...routeEnvVarFields(row.urlEnvVar, row.tokenEnvVar),
     source: row.source === "template" ? "template" : "custom",
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
@@ -664,6 +728,7 @@ export function serializeAgentCredentialRoute(
       view.credentialSource === "literal" ? MASKED_CREDENTIAL : null,
     policy: view.policy,
     enabled: view.enabled,
+    ...routeEnvVarFields(view.urlEnvVar, view.tokenEnvVar),
     // Generated platform routes have no stored row and no source.
     ...(view.source ? { source: view.source } : {}),
     createdAt: view.createdAt.toISOString(),
@@ -773,6 +838,36 @@ export class AgentCredentialRouteService {
   }
 
   /**
+   * 409 when another enabled route of the agent already sets one of these
+   * variables. Template rows are written without this check; the runtime then
+   * gives a name to the first route by name (lib/child-env).
+   */
+  private async assertEnvVarsFree(
+    agentId: string,
+    route: ValidatedCredentialRoute,
+    ownId?: string,
+  ): Promise<void> {
+    const names = [route.urlEnvVar, route.tokenEnvVar].filter(
+      (n): n is string => n !== undefined,
+    );
+    if (!route.enabled || names.length === 0) return;
+    const other = await this.prisma.agentCredentialRoute.findFirst({
+      where: {
+        agentId,
+        enabled: true,
+        ...(ownId ? { id: { not: ownId } } : {}),
+        OR: [{ urlEnvVar: { in: names } }, { tokenEnvVar: { in: names } }],
+      },
+      select: { name: true },
+    });
+    if (other) {
+      throw new ConflictError(
+        `credential route ${other.name} already sets one of these env variables`,
+      );
+    }
+  }
+
+  /**
    * Create a route. 409 when the agent already has this name, 403 when `scope`
    * may not point it at the shared secret it names.
    */
@@ -802,6 +897,7 @@ export class AgentCredentialRouteService {
             scope,
             store: this.secrets,
           });
+    await this.assertEnvVarsFree(agentId, v);
     const now = this.clock.now();
     try {
       const row = await this.prisma.agentCredentialRoute.create({
@@ -816,6 +912,8 @@ export class AgentCredentialRouteService {
             v.literal === null ? null : this.crypto.encrypt(v.literal),
           policy: policyJson(v.policy),
           enabled: v.enabled,
+          urlEnvVar: v.urlEnvVar ?? null,
+          tokenEnvVar: v.tokenEnvVar ?? null,
           createdAt: now,
           updatedAt: now,
         },
@@ -877,6 +975,13 @@ export class AgentCredentialRouteService {
           : {}),
         policy: input.policy ?? storedPolicy(existing.policy),
         enabled: input.enabled ?? existing.enabled,
+        // Omitted keeps the stored name; null or "" clears it.
+        urlEnvVar:
+          input.urlEnvVar === undefined ? existing.urlEnvVar : input.urlEnvVar,
+        tokenEnvVar:
+          input.tokenEnvVar === undefined
+            ? existing.tokenEnvVar
+            : input.tokenEnvVar,
       },
       {
         keepLiteral:
@@ -888,6 +993,15 @@ export class AgentCredentialRouteService {
           : {}),
       },
     );
+    // Only a change that claims a name is checked, so a clash a template
+    // wrote does not block unrelated edits.
+    if (
+      !existing.enabled ||
+      (merged.urlEnvVar ?? null) !== (existing.urlEnvVar ?? null) ||
+      (merged.tokenEnvVar ?? null) !== (existing.tokenEnvVar ?? null)
+    ) {
+      await this.assertEnvVarsFree(agentId, merged, id);
+    }
     let secretApproval: string | null = null;
     if (merged.secretName !== undefined) {
       const { accountId } = await this.prisma.agent.findUniqueOrThrow({
@@ -924,6 +1038,8 @@ export class AgentCredentialRouteService {
       secretApproval,
       policy: policyJson(merged.policy),
       enabled: merged.enabled,
+      urlEnvVar: merged.urlEnvVar ?? null,
+      tokenEnvVar: merged.tokenEnvVar ?? null,
       // CFGUX-10.5: an edit takes ownership; the template reconcile never
       // touches a custom row again.
       source: "custom",
