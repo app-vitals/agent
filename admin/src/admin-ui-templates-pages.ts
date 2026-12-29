@@ -30,10 +30,7 @@ import {
   type SettingsNav,
 } from "./admin-ui-settings-layout.ts";
 import { escapeHtml } from "./admin-ui-styles.ts";
-import {
-  SOURCE_LABEL_BUILT_IN,
-  SOURCE_LABEL_TEMPLATE,
-} from "./agent-source-label.ts";
+import { sourceValueBadge } from "./agent-source-label.ts";
 import {
   AGENT_TEMPLATE_COVERAGE,
   type TemplateCoverageEntry,
@@ -321,13 +318,6 @@ const NOTE =
 const FIELD_HELP =
   "font-size:12px;color:var(--vos-text-muted);margin:4px 0 12px";
 
-type RowSource = "built-in" | "template";
-
-/** The agent page's source label: a template holds Default and Template rows. */
-function sourceBadge(source: RowSource): string {
-  return ` <span class="badge badge-template" data-source="${source}">${source === "template" ? SOURCE_LABEL_TEMPLATE : SOURCE_LABEL_BUILT_IN}</span>`;
-}
-
 const enabledBadge = (enabled: unknown): string =>
   enabled === false
     ? `<span class="badge badge-gray">disabled</span>`
@@ -574,7 +564,12 @@ function tableRows(
       rowHtml(
         kind,
         d.key,
-        rowCells(kind, d.key, d.payload, sourceBadge("built-in")),
+        rowCells(
+          kind,
+          d.key,
+          d.payload,
+          sourceValueBadge("data-source", "built-in"),
+        ),
         `<a class="btn btn-secondary" ${SMALL_BTN} href="${pageHref(o, activeSection(o), { override: `${kind}:${d.key}` })}#${cardId}">Override</a>`,
       ),
     );
@@ -589,7 +584,7 @@ function tableRows(
         kind,
         i.key,
         i.payload,
-        `${sourceBadge("template")}${managedByBadge(i)}${replaces}`,
+        `${sourceValueBadge("data-source", "template")}${managedByBadge(i)}${replaces}`,
       ),
       itemFields(kind, i.payload, false),
     );
@@ -675,7 +670,7 @@ const settingItem = (
 /** Default or Template, for a setting, with the Helm badge when seeded. */
 function settingBadge(o: TemplatesPageOpts, key: string): string {
   const item = settingItem(o, key);
-  return `${sourceBadge(item ? "template" : "built-in")}${item ? managedByBadge(item) : ""}`;
+  return `${sourceValueBadge("data-source", item ? "template" : "built-in")}${item ? managedByBadge(item) : ""}`;
 }
 
 /** "Use default" drops the setting from the template; shown only when set. */
@@ -849,7 +844,7 @@ function mcpServersCard(o: TemplatesPageOpts): string {
         o,
         i,
         [
-          `${escapeHtml(i.key)}${sourceBadge("template")}${managedByBadge(i)}`,
+          `${escapeHtml(i.key)}${sourceValueBadge("data-source", "template")}${managedByBadge(i)}`,
           escapeHtml(str(p.transport)),
           escapeHtml(str(p.command) || str(p.url) || "—"),
           list(p.args),
@@ -911,7 +906,7 @@ function credentialRoutesCard(o: TemplatesPageOpts): string {
         o,
         i,
         [
-          `${escapeHtml(i.key)}${sourceBadge("template")}${managedByBadge(i)}${p.enabled === false ? ` ${enabledBadge(false)}` : ""}`,
+          `${escapeHtml(i.key)}${sourceValueBadge("data-source", "template")}${managedByBadge(i)}${p.enabled === false ? ` ${enabledBadge(false)}` : ""}`,
           escapeHtml(str(p.kind)),
           escapeHtml(str(p.upstream)),
           escapeHtml(str(p.credentialSource) || "literal"),
