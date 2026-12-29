@@ -682,15 +682,15 @@ describeOrSkip("model sign-in", () => {
       expect(await created()).toEqual([]);
     });
 
-    it("POST /agents returns the saved method and no longer lists its value", async () => {
-      const app = createAdminApp({
+    const postAgent = (body: Record<string, unknown>) =>
+      createAdminApp({
         ...services(),
+        agentTemplateReconcileService: reconciler(),
         agentTokenService: new AgentTokenService(prisma),
         prisma,
         sessionSecret: SESSION_SECRET,
         adminApiKeys: parseAdminApiKeys("root:tok-admin:*"),
-      } as unknown as AdminDeps);
-      const res = await app.request("/agents", {
+      } as unknown as AdminDeps).request("/agents", {
         method: "POST",
         headers: {
           Authorization: "Bearer tok-admin",
@@ -700,9 +700,21 @@ describeOrSkip("model sign-in", () => {
           name: NAME,
           specialty: "specialist",
           accountId: h.accountId,
-          modelSignIn: "claude_api_key",
-          modelSignInValue: API_KEY,
+          ...body,
         }),
+      });
+
+    it("POST /agents seeds a Codex template's method", async () => {
+      await templateMethod("codex_api_key", "codex");
+      expect((await postAgent({})).status).toBe(200);
+      const [agent] = await created();
+      expect(agent?.modelSignIn).toBe("codex_api_key");
+    });
+
+    it("POST /agents returns the saved method and no longer lists its value", async () => {
+      const res = await postAgent({
+        modelSignIn: "claude_api_key",
+        modelSignInValue: API_KEY,
       });
       expect(res.status).toBe(200);
       const text = await res.text();

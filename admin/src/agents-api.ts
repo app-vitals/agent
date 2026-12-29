@@ -422,7 +422,7 @@ export interface AdminDeps {
     Partial<
       Pick<
         AgentTemplateReconcileService,
-        "resolveSettings" | "resolveRepos" | "resolveMembers"
+        "resolveSettings" | "resolveRuntime" | "resolveRepos" | "resolveMembers"
       >
     >;
   agentChatTokenService: Pick<
@@ -3823,6 +3823,14 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
                   ? {
                       resolveMembers:
                         deps.agentTemplateReconcileService.resolveMembers.bind(
+                          deps.agentTemplateReconcileService,
+                        ),
+                    }
+                  : {}),
+                ...(deps.agentTemplateReconcileService.resolveRuntime
+                  ? {
+                      resolveRuntime:
+                        deps.agentTemplateReconcileService.resolveRuntime.bind(
                           deps.agentTemplateReconcileService,
                         ),
                     }
