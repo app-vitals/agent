@@ -8,6 +8,7 @@
  */
 
 import { beforeAll, describe, expect, it } from "bun:test";
+import { Hono } from "hono";
 import type { PrismaClient } from "../prisma/client/client.ts";
 import {
   AGENT_ID,
@@ -18,6 +19,8 @@ import {
 import { createAdminUIApp } from "./admin-ui.ts";
 import { AgentCredentialRouteService } from "./agent-credential-routes.ts";
 import { AgentMcpServerService } from "./agent-mcp-servers.ts";
+import { AUDIT_ACTIONS } from "./audit-actions.ts";
+import { auditMiddleware } from "./audit-middleware.ts";
 import type { CallerScope } from "./caller-scope.ts";
 import { SecretStoreService } from "./secret-store.ts";
 import type { TokenCrypto } from "./token-crypto.ts";
@@ -270,7 +273,21 @@ function setup(opts: SetupOptions = {}) {
       };
     },
   });
-  const app = createAdminUIApp(deps);
+  const events: Record<string, unknown>[] = [];
+  const app = new Hono();
+  // No account resolver: a recorded accountId is the one the handler staged.
+  app.use(
+    "*",
+    auditMiddleware({
+      recorder: {
+        record: async (e) => {
+          events.push({ ...e });
+        },
+      },
+      actions: AUDIT_ACTIONS,
+    }),
+  );
+  app.route("/", createAdminUIApp(deps));
 
   const get = async (role: Role, path = "/connections") =>
     (
@@ -312,7 +329,17 @@ function setup(opts: SetupOptions = {}) {
     return secret;
   };
 
-  return { ...db, store, routes, servers, get, post, shared, envWrites };
+  return {
+    ...db,
+    store,
+    routes,
+    servers,
+    get,
+    post,
+    shared,
+    envWrites,
+    events,
+  };
 }
 
 /** The redirect target, decoded; asserts no value travels in it. */
@@ -792,6 +819,43 @@ describe("standalone secret forms", () => {
     });
   }
 
+  it("audits attach, delivery and detach with the secret, account and delivery", async () => {
+    const t = setup();
+    const secret = await t.shared("ORG_TOKEN", false);
+    await t.post("owner", "/secret-attachments", {
+      secretId: secret.id,
+      delivery: "broker",
+    });
+    const attachment = `/secret-attachments/${t.attachment.rows[0]?.id}`;
+    await t.post("owner", `${attachment}/delivery`, { delivery: "exposed" });
+    await t.post("owner", `${attachment}/delete`, {});
+    const target = {
+      targetType: "account-secret",
+      targetId: secret.id,
+      accountId: ACCOUNT,
+      agentId: AGENT_ID,
+      outcome: "success",
+    };
+    expect(t.events).toEqual([
+      expect.objectContaining({
+        ...target,
+        action: "account.secret.attach",
+        detail: { ids: [AGENT_ID, "broker"] },
+      }),
+      expect.objectContaining({
+        ...target,
+        action: "account.secret.delivery",
+        detail: { label: "ORG_TOKEN", ids: [AGENT_ID, "exposed"] },
+      }),
+      expect.objectContaining({
+        ...target,
+        action: "account.secret.detach",
+        detail: { label: "ORG_TOKEN", ids: [AGENT_ID] },
+      }),
+    ]);
+    expect(JSON.stringify(t.events)).not.toContain(SHARED_VALUE);
+  });
+
   for (const [whose, target] of [
     ["another agent's", { agentId: "agent-other", templateId: null }],
     ["a template's", { agentId: null, templateId: "tpl-1" }],
@@ -1014,6 +1078,39 @@ describe("MCP server forms", () => {
     expect(await needsSetup()).not.toContain("docs");
   });
 
+  it("an approval loaded before the secret headers changed is refused", async () => {
+    const t = setup();
+    await t.post("member", "/mcp-servers", httpForm());
+    const id = t.server.rows[0]?.id as string;
+    await t.store.deleteAgentSecret(AGENT_ID, "DOCS_TOKEN");
+    await t.shared("DOCS_TOKEN");
+    const ownerRow = async () =>
+      slice(await t.get("owner"), 'data-mcp-server="docs"');
+    const shown = approvalValue(await ownerRow());
+
+    // An own secret of the same name lifts the shared-secret check while the
+    // headers are changed.
+    await t.store.setAgentSecret(AGENT_ID, "DOCS_TOKEN", { value: VALUE });
+    await t.servers.update(AGENT_ID, id, {
+      secretHeaders: { "X-Api-Key": { secret: "DOCS_TOKEN" } },
+    });
+    await t.store.deleteAgentSecret(AGENT_ID, "DOCS_TOKEN");
+    const approve = (approveSecret: string) =>
+      t.post("owner", `/mcp-servers/${id}/update`, {
+        url: "https://mcp.example.com/mcp",
+        approveSecret,
+      });
+    expect(location(await approve(shown))).toContain("approve again");
+    expect(t.server.rows[0]?.secretApproval).toBeNull();
+
+    const current = await ownerRow();
+    expect(slice(current, 'name="approveSecret"', "</label>")).toContain(
+      "DOCS_TOKEN as X-Api-Key",
+    );
+    await approve(approvalValue(current));
+    expect(await ownerRow()).toContain('data-state="ready"');
+  });
+
   it("outsider: 403, nothing written", async () => {
     const t = setup();
     const res = await t.post("outsider", "/mcp-servers", httpForm());
@@ -1095,6 +1192,46 @@ describe("exposed secrets the agent never receives", () => {
   it("another runtime's key is not shown as readable", async () => {
     expect(await readable("CODEX_API_KEY")).toBe(false);
   });
+
+  // FREE_TOKEN shows the rows do report a readable secret.
+  for (const [name, isReadable] of [
+    ["CODEX_API_KEY", false],
+    ["FREE_TOKEN", true],
+  ] as const) {
+    it(`a route and an MCP server using ${name} ${isReadable ? "say" : "do not say"} the agent can read it`, async () => {
+      const t = setup();
+      await t.store.setAgentSecret(AGENT_ID, name, {
+        value: VALUE,
+        delivery: "exposed",
+      });
+      await t.routes.create(AGENT_ID, {
+        name: "widgets",
+        kind: "http",
+        upstream: "https://widgets.example.com",
+        credentialSource: `secret:${name}`,
+        policy: { methods: ["GET"], paths: ["/**"] },
+      });
+      const added = await t.post("member", "/mcp-servers", {
+        transport: "http",
+        name: "docs",
+        url: "https://mcp.example.com/mcp",
+        secretMode: "existing",
+        existingSecret: name,
+        secretHeader: "Authorization",
+        secretScheme: "Bearer",
+      });
+      expect(location(added)).not.toContain("error");
+      const html = await t.get("member");
+      for (const marker of [
+        'data-credential-route="widgets"',
+        'data-mcp-server="docs"',
+      ]) {
+        const row = slice(html, marker);
+        expect(row).toContain(`Agent secret ${name}`);
+        expect(row.includes("The agent can read it")).toBe(isReadable);
+      }
+    });
+  }
 
   it("an Anthropic key is readable only without federation", async () => {
     expect(await readable("ANTHROPIC_API_KEY")).toBe(true);
