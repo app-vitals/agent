@@ -43,34 +43,29 @@ const LATER_TEMPLATE_REPO = "e2e-org/later-template-repo";
 const OWN_REPO = "e2e-org/own-repo";
 const SERVICES_TEXT = "services:\n  db:\n    image: postgres:16\n";
 
-const templatePage = () =>
-  `${harness.adminUrl}/admin/settings/templates?accountId=${ACCOUNTS.one.id}&specialty=${TYPE}`;
+const templatePage = (section: string) =>
+  `${harness.adminUrl}/admin/settings/templates?accountId=${ACCOUNTS.one.id}&specialty=${TYPE}&section=${section}`;
 
 let agentUrl = "";
 
-/** Adds one policy field on the template page's Review and cleanup card. */
-async function addPolicy(page: Page, key: string, value: string) {
-  await page.goto(templatePage());
-  await page.getByRole("button", { name: "Expand all" }).click();
-  const add = page.locator("#template-setting-policy form.template-add");
-  await add.locator('select[name="key"]').selectOption(key);
-  await add.locator('input[name="value"]').fill(value);
-  await add.getByRole("button", { name: "Add setting" }).click();
-  await expect(
-    page.locator(
-      `#template-setting-policy form.template-item[data-key="${key}"] input[name="value"]`,
-    ),
-  ).toHaveValue(value);
+/** Sets one field on the template page's Agent Policy card. */
+async function setPolicy(page: Page, key: string, value: string) {
+  await page.goto(templatePage("policy"));
+  const row = page.locator(`#template-setting-policy [data-setting="${key}"]`);
+  await row.locator('input[name="value"]').fill(value);
+  await row.getByRole("button", { name: "Save" }).click();
+  await expect(page.locator(".alert-success")).toHaveText("Saved.");
+  await expect(row.locator('input[name="value"]')).toHaveValue(value);
+  await expect(row.locator('[data-source="template"]')).toBeVisible();
 }
 
 async function addTemplateRepo(page: Page, repo: string) {
-  await page.goto(templatePage());
-  await page.getByRole("button", { name: "Expand all" }).click();
+  await page.goto(templatePage("environment"));
   const add = page.locator("#template-repo form.template-add");
   await add.locator('input[name="key"]').fill(repo);
   await add.getByRole("button", { name: "Add repo" }).click();
   await expect(
-    page.locator(`#template-repo form.template-item[data-key="${repo}"]`),
+    page.locator(`#template-repo tr.template-row[data-key="${repo}"]`),
   ).toBeVisible();
 }
 
@@ -113,12 +108,11 @@ test.describe("template fields: set, create, customize, sync", () => {
     context,
   }) => {
     await harness.signIn(context, EMAILS.owner1);
-    await addPolicy(page, "maxFindings", "9");
-    await addPolicy(page, "minConfidence", "70");
+    await setPolicy(page, "maxFindings", "9");
+    await setPolicy(page, "minConfidence", "70");
     await addTemplateRepo(page, TEMPLATE_REPO);
 
-    await page.goto(templatePage());
-    await page.getByRole("button", { name: "Expand all" }).click();
+    await page.goto(templatePage("environment"));
     await page.locator("#template-image").selectOption(IMAGES.own.id);
     await page.getByRole("button", { name: "Save image" }).click();
     await expect(page.locator("#template-image")).toHaveValue(IMAGES.own.id);
@@ -187,18 +181,7 @@ test.describe("template fields: set, create, customize, sync", () => {
     await expect(policyBadge(page, "maxFindings", "custom")).toBeVisible();
     await expect(policyBadge(page, "minConfidence", "template")).toBeVisible();
 
-    await page.goto(templatePage());
-    await page.getByRole("button", { name: "Expand all" }).click();
-    const item = page.locator(
-      '#template-setting-policy form.template-item[data-key="minConfidence"]',
-    );
-    await item.locator('input[name="value"]').fill("85");
-    await item.getByRole("button", { name: "Save" }).click();
-    await expect(
-      page.locator(
-        '#template-setting-policy form.template-item[data-key="minConfidence"] input[name="value"]',
-      ),
-    ).toHaveValue("85");
+    await setPolicy(page, "minConfidence", "85");
     await addTemplateRepo(page, LATER_TEMPLATE_REPO);
   });
 

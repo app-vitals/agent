@@ -334,7 +334,7 @@ function isNotConnected(s: McpServerItem, oauthEnabled: boolean): boolean {
 function sourceBadge(s: McpServerItem): string {
   return s.source === "template"
     ? `<span data-source="template" class="badge badge-template">Template</span>`
-    : `<span data-source="custom" class="badge badge-gray">Custom</span>`;
+    : `<span data-source="custom" class="badge badge-gray">Agent</span>`;
 }
 
 function oauthBadge(s: McpServerItem, oauthEnabled = false): string {

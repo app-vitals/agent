@@ -291,7 +291,7 @@ describe("renderMcpServersCard states and labels (CFGUX-10.4)", () => {
     expect(html).toContain("Reconnect");
   });
 
-  test("each row is labelled Template or Custom, absent source reading as custom", () => {
+  test("each row is labelled Template or Agent, absent source reading as custom", () => {
     const html = renderMcpServersCard(
       "a1",
       [unconnected, { ...stdio, source: "custom" }, http],
@@ -300,7 +300,7 @@ describe("renderMcpServersCard states and labels (CFGUX-10.4)", () => {
     expect(html.split('data-source="template"').length - 1).toBe(1);
     expect(html.split('data-source="custom"').length - 1).toBe(2);
     expect(html).toContain(">Template<");
-    expect(html).toContain(">Custom<");
+    expect(html).toContain(">Agent<");
   });
 });
 

@@ -141,12 +141,14 @@ function routeFields(r?: CredentialRouteItem): string {
         ${valueField}`;
 }
 
-/** CFGUX-10.6: Template or Custom label of a stored (non-generated) row. */
+/** CFGUX-10.6: Template or Agent label of a row; generated rows are Default. */
 function sourceBadge(r: CredentialRouteItem): string {
-  if (r.generated) return "";
+  if (r.generated) {
+    return ` <span data-source="built-in" class="badge badge-template">Default</span>`;
+  }
   return r.source === "template"
     ? ` <span data-source="template" class="badge badge-template">Template</span>`
-    : ` <span data-source="custom" class="badge badge-gray">Custom</span>`;
+    : ` <span data-source="custom" class="badge badge-gray">Agent</span>`;
 }
 
 function renderRow(

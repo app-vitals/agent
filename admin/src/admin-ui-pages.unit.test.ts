@@ -5891,7 +5891,7 @@ describe("renderAgentDetailSection — source labels", () => {
       },
     );
 
-  test("system crons are Built-in; template and custom crons use the new strings", () => {
+  test("system crons are Default; template and custom crons use the new strings", () => {
     const html = render(
       "automation",
       (kind, key) =>
@@ -5899,19 +5899,19 @@ describe("renderAgentDetailSection — source labels", () => {
           ? "account"
           : undefined) as never,
     );
-    expect(html).toContain('data-source="built-in">Built-in<');
+    expect(html).toContain('data-source="built-in">Default<');
     expect(html).toContain('data-source="template">Template<');
-    expect(html).toContain('data-source="custom">Custom<');
+    expect(html).toContain('data-source="custom">Agent<');
     expect(html).not.toContain(">template</span>");
     expect(html).not.toContain(">custom</span>");
   });
 
-  test("a template tool won by the specialist default is Built-in", () => {
+  test("a template tool won by the specialist default is Default", () => {
     const html = render(
       "tools",
       (kind) => (kind === "tool" ? "specialty-default" : undefined) as never,
     );
-    expect(html).toContain('data-source="built-in">Built-in<');
+    expect(html).toContain('data-source="built-in">Default<');
   });
 });
 

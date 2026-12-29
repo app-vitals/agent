@@ -63,8 +63,8 @@ const WIDGETS_URL = "https://widgets.example.com";
 const GADGETS_URL = "https://gadgets.example.com";
 const GADGETS_OWN_URL = "https://gadgets-own.example.com";
 
-const templatePage = () =>
-  `${harness.adminUrl}/admin/settings/templates?accountId=${ACCOUNTS.one.id}&specialty=${TYPE}`;
+const templatePage = (section = "connections") =>
+  `${harness.adminUrl}/admin/settings/templates?accountId=${ACCOUNTS.one.id}&specialty=${TYPE}&section=${section}`;
 
 let agentUrl = "";
 let agentId = "";
@@ -83,7 +83,6 @@ async function addMcpServer(
   fields: { url: string; authType?: string; credentials?: string },
 ) {
   await page.goto(templatePage());
-  await page.getByRole("button", { name: "Expand all" }).click();
   const add = page.locator(
     '#template-mcpServer form.template-add[data-transport="http"]',
   );
@@ -97,7 +96,7 @@ async function addMcpServer(
   }
   await add.getByRole("button", { name: "Add http server" }).click();
   await expect(
-    page.locator(`#template-mcpServer form.template-item[data-key="${name}"]`),
+    page.locator(`#template-mcpServer tr.template-row[data-key="${name}"]`),
   ).toBeVisible();
 }
 
@@ -108,7 +107,6 @@ async function addRoute(
   literal: string,
 ) {
   await page.goto(templatePage());
-  await page.getByRole("button", { name: "Expand all" }).click();
   const add = page.locator("#template-credentialRoute form.template-add");
   await add.locator('input[name="key"]').fill(name);
   await add.locator('input[name="upstream"]').fill(upstream);
@@ -116,7 +114,7 @@ async function addRoute(
   await add.getByRole("button", { name: "Add credential route" }).click();
   await expect(
     page.locator(
-      `#template-credentialRoute form.template-item[data-key="${name}"]`,
+      `#template-credentialRoute tr.template-row[data-key="${name}"]`,
     ),
   ).toBeVisible();
 }
@@ -162,8 +160,7 @@ test.describe("template members, allowlists, MCP servers and credential routes",
     context,
   }) => {
     await harness.signIn(context, EMAILS.owner1);
-    await page.goto(templatePage());
-    await page.getByRole("button", { name: "Expand all" }).click();
+    await page.goto(templatePage("policy"));
     await page.locator("#template-reviewAuthorAllowlist").fill(REVIEW_LOGIN);
     await page
       .getByRole("button", { name: "Save review author allowlist" })
@@ -179,14 +176,14 @@ test.describe("template members, allowlists, MCP servers and credential routes",
       PATCH_LOGIN,
     );
 
-    // Members sit in the Overview section; the saves above left only Policy open.
-    await page.getByRole("button", { name: "Expand all" }).click();
+    // Members sit on the Overview tab.
+    await page.goto(templatePage("general"));
     const add = page.locator("#template-member form.template-add");
     await add.locator('input[name="key"]').fill(MEMBER_EMAIL);
     await add.getByRole("button", { name: "Add member" }).click();
     await expect(
       page.locator(
-        `#template-member form.template-item[data-key="${MEMBER_EMAIL}"]`,
+        `#template-member tr.template-row[data-key="${MEMBER_EMAIL}"]`,
       ),
     ).toBeVisible();
     await expect(page.locator("#template-member-warning")).toBeVisible();
@@ -211,23 +208,19 @@ test.describe("template members, allowlists, MCP servers and credential routes",
     });
 
     await page.goto(templatePage());
-    await page.getByRole("button", { name: "Expand all" }).click();
-    const slack = page.locator("#template-mcp-slack form");
-    await slack.getByRole("button", { name: "Add Slack entry" }).click();
+    await page
+      .locator("#template-mcp-slack form")
+      .getByRole("button", { name: "Add Slack entry" })
+      .click();
+    // Saved, it is a row of the servers table and is no longer offered.
     await expect(
-      page.locator('#template-mcp-slack form[data-key="slack"]'),
+      page.locator('#template-mcpServer tr.template-row[data-key="slack"]'),
     ).toBeVisible();
-    await expect(
-      page
-        .locator('#template-mcp-slack form[data-key="slack"]')
-        .getByRole("button", { name: "Save Slack entry" }),
-    ).toBeVisible();
+    await expect(page.locator("#template-mcp-slack form")).toHaveCount(0);
 
     // The saved credential is listed by name only.
     await expect(
-      page.locator(
-        '#template-mcpServer form[data-key="docs"] [data-saved-credentials]',
-      ),
+      page.locator('#template-mcpServer tr.template-row[data-key="docs"]'),
     ).toContainText("Authorization");
     await record(page);
   });
@@ -241,9 +234,9 @@ test.describe("template members, allowlists, MCP servers and credential routes",
     await addRoute(page, "gadgets", GADGETS_URL, GADGETS_SECRET);
     await expect(
       page.locator(
-        '#template-credentialRoute form[data-key="widgets"] [data-saved-credential]',
+        '#template-credentialRoute tr.template-row[data-key="widgets"]',
       ),
-    ).toBeVisible();
+    ).toContainText("available");
     await record(page);
   });
 
@@ -365,7 +358,7 @@ test.describe("template members, allowlists, MCP servers and credential routes",
     await mcpRow(page, "scratch")
       .getByRole("button", { name: "Delete", exact: true })
       .click();
-    // Deleting a template row keeps a disabled Custom tombstone.
+    // Deleting a template row keeps a disabled Agent tombstone.
     await expect(
       mcpRow(page, "scratch").locator('[data-source="custom"]'),
     ).toBeVisible();
@@ -378,10 +371,10 @@ test.describe("template members, allowlists, MCP servers and credential routes",
   }) => {
     await harness.signIn(context, EMAILS.owner1);
     await page.goto(templatePage());
-    await page.getByRole("button", { name: "Expand all" }).click();
     const docs = page.locator(
-      '#template-mcpServer form.template-item[data-key="docs"]',
+      '#template-mcpServer tr.template-row[data-key="docs"]',
     );
+    await docs.locator("summary", { hasText: "Edit" }).click();
     await docs
       .locator('textarea[name="credentials"]')
       .fill(`Authorization=${HEADER_ROTATED}`);
@@ -391,15 +384,15 @@ test.describe("template members, allowlists, MCP servers and credential routes",
       ["gadgets", GADGETS_ROTATED],
     ] as const) {
       await page.goto(templatePage());
-      await page.getByRole("button", { name: "Expand all" }).click();
       const form = page.locator(
-        `#template-credentialRoute form.template-item[data-key="${name}"]`,
+        `#template-credentialRoute tr.template-row[data-key="${name}"]`,
       );
+      await form.locator("summary", { hasText: "Edit" }).click();
       await form.locator('input[name="credentialValue"]').fill(value);
       await form.getByRole("button", { name: "Save", exact: true }).click();
       await expect(
         page.locator(
-          `#template-credentialRoute form.template-item[data-key="${name}"]`,
+          `#template-credentialRoute tr.template-row[data-key="${name}"]`,
         ),
       ).toBeVisible();
     }
@@ -449,7 +442,7 @@ test.describe("template members, allowlists, MCP servers and credential routes",
     await page.goto(`${agentUrl}/connections`);
     await expect(
       routeRow(page, "gadgets").locator('[data-source="custom"]'),
-    ).toContainText("Custom");
+    ).toContainText("Agent");
     await expect(routeRow(page, "gadgets")).toContainText(GADGETS_OWN_URL);
     await expect(
       routeRow(page, "widgets").locator('[data-source="template"]'),

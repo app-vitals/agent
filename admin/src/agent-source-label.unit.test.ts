@@ -12,12 +12,12 @@ describe("sourceLabel", () => {
       SOURCE_LABEL_BUILT_IN,
       SOURCE_LABEL_TEMPLATE,
       SOURCE_LABEL_CUSTOM,
-    ]).toEqual(["Built-in", "Template", "Custom"]);
+    ]).toEqual(["Default", "Template", "Agent"]);
   });
-  it("a template row won by the specialist default is Built-in", () => {
+  it("a template row won by the specialist default is Default", () => {
     expect(
       sourceLabel({ source: "template", layer: "specialty-default" }),
-    ).toBe("Built-in");
+    ).toBe("Default");
   });
   it.each([
     "deployment",
@@ -30,12 +30,12 @@ describe("sourceLabel", () => {
   it("a template row with no resolved layer is Template", () => {
     expect(sourceLabel({ source: "template" })).toBe("Template");
   });
-  it("a custom row is Custom whatever the layer", () => {
-    expect(sourceLabel({ source: "custom", layer: "account" })).toBe("Custom");
-    expect(sourceLabel({ source: "custom" })).toBe("Custom");
+  it("a custom row is Agent whatever the layer", () => {
+    expect(sourceLabel({ source: "custom", layer: "account" })).toBe("Agent");
+    expect(sourceLabel({ source: "custom" })).toBe("Agent");
   });
   it("system crons are Built-in", () => {
-    expect(sourceLabel({ source: undefined, system: true })).toBe("Built-in");
+    expect(sourceLabel({ source: undefined, system: true })).toBe("Default");
   });
   it("rows with no stored source have no label", () => {
     expect(sourceLabel({ source: undefined })).toBeUndefined();

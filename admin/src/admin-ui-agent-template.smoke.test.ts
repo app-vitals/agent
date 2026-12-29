@@ -181,7 +181,7 @@ describe("agent page template badges (ATP-2.4)", () => {
     expect(html).toContain("badge-custom");
   });
 
-  it("labels rows Built-in, Template or Custom by winning layer", async () => {
+  it("labels rows Default, Template or Agent by winning layer", async () => {
     const { api } = fakeAgentsApi();
     const layer = (l: string) => new Map([["x", { layer: l }]]);
     const merged = {
@@ -197,14 +197,14 @@ describe("agent page template badges (ATP-2.4)", () => {
       ),
     );
     // Specialist defaults: tool + plugin. Account items: env + cron. Custom: env + tool.
-    expect(html.match(/data-source="built-in">Built-in</g)).toHaveLength(2);
+    expect(html.match(/data-source="built-in">Default</g)).toHaveLength(2);
     expect(html.match(/data-source="template">Template</g)).toHaveLength(2);
-    expect(html.match(/data-source="custom">Custom</g)).toHaveLength(2);
+    expect(html.match(/data-source="custom">Agent</g)).toHaveLength(2);
     expect(html).not.toContain(">template</span>");
     expect(html).not.toContain(">custom</span>");
   });
 
-  it("labels a template cron whose winning layer is a specialist default Built-in", async () => {
+  it("labels a template cron whose winning layer is a specialist default Default", async () => {
     const { api } = fakeAgentsApi();
     const empty = new Map<string, { layer: string }>();
     const merged = {
@@ -225,7 +225,7 @@ describe("agent page template badges (ATP-2.4)", () => {
     const row = html
       .slice(html.lastIndexOf("<tr", html.indexOf(">tpl-cron")))
       .split("</tr>")[0];
-    expect(row).toContain('data-source="built-in">Built-in<');
+    expect(row).toContain('data-source="built-in">Default<');
   });
 
   it("falls back to the stored source when the merged template cannot be resolved", async () => {
@@ -241,7 +241,7 @@ describe("agent page template badges (ATP-2.4)", () => {
       ),
     );
     expect(html.match(/data-source="template">Template</g)).toHaveLength(4);
-    expect(html.match(/data-source="custom">Custom</g)).toHaveLength(2);
+    expect(html.match(/data-source="custom">Agent</g)).toHaveLength(2);
   });
 
   it("shows no template UI when the agents API seam is not wired", async () => {
@@ -935,7 +935,7 @@ describe("sync with template (preview and apply)", () => {
   });
 });
 
-describe("agent Policy card Template/Custom labels (CFGUX-8.3)", () => {
+describe("agent Policy card Default/Template/Agent labels (CFGUX-8.3)", () => {
   const FIELDS = [
     "autoPostReviews",
     "allowSelfReview",
@@ -974,11 +974,11 @@ describe("agent Policy card Template/Custom labels (CFGUX-8.3)", () => {
   }
 
   const labelOf = (html: string, key: string) =>
-    new RegExp(`data-policy-source="(\\w+)" data-policy-field="${key}"`).exec(
-      html,
-    )?.[1];
+    new RegExp(
+      `data-policy-source="([\\w-]+)" data-policy-field="${key}"`,
+    ).exec(html)?.[1];
 
-  it("shows Template when a field equals its recorded value and Custom otherwise", async () => {
+  it("shows Template when a field equals its recorded value, else Default or Agent", async () => {
     const html = await (
       await get(
         createAdminUIApp(
@@ -994,21 +994,26 @@ describe("agent Policy card Template/Custom labels (CFGUX-8.3)", () => {
     expect(labelOf(html, "autoPostReviews")).toBe("template");
     expect(labelOf(html, "maxFindings")).toBe("template");
     expect(labelOf(html, "minConfidence")).toBe("custom");
-    // Never recorded by the template: Custom.
-    expect(labelOf(html, "allowSelfReview")).toBe("custom");
+    // Never recorded by the template and at its default: Default.
+    expect(labelOf(html, "allowSelfReview")).toBe("built-in");
     for (const f of FIELDS) expect(labelOf(html, f)).toBeDefined();
     expect(html).toContain(">Template</span>");
-    expect(html).toContain(">Custom</span>");
+    expect(html).toContain(">Agent</span>");
+    expect(html).toContain(">Default</span>");
   });
 
-  it("labels every field Custom when there is no applied record", async () => {
+  it("with no applied record, a field at its default is Default and any other is Agent", async () => {
     const html = await (
       await get(
         createAdminUIApp(policyDeps(null)),
         `/admin/agents/${AGENT_ID}/policy`,
       )
     ).text();
-    for (const f of FIELDS) expect(labelOf(html, f)).toBe("custom");
+    for (const f of FIELDS) {
+      expect(labelOf(html, f)).toBe(
+        f === "minConfidence" ? "custom" : "built-in",
+      );
+    }
   });
 
   it("shows no labels when templates are not available", async () => {
@@ -1022,7 +1027,7 @@ describe("agent Policy card Template/Custom labels (CFGUX-8.3)", () => {
   });
 });
 
-describe("agent repos card Template/Custom labels (CFGUX-8.4)", () => {
+describe("agent repos card Default/Template/Agent labels (CFGUX-8.4)", () => {
   function repoDeps(templateApplied: Record<string, unknown> | null) {
     const base = detailDeps();
     const { api } = fakeAgentsApi();
@@ -1065,7 +1070,7 @@ describe("agent repos card Template/Custom labels (CFGUX-8.4)", () => {
   });
 });
 
-describe("agent image card Template/Custom label (CFGUX-8.5)", () => {
+describe("agent image card Default/Template/Agent label (CFGUX-8.5)", () => {
   const images = [
     {
       id: "img-1",
@@ -1101,7 +1106,7 @@ describe("agent image card Template/Custom label (CFGUX-8.5)", () => {
   }
 
   const labelOf = (html: string) =>
-    /data-image-source="(\w+)"/.exec(
+    /data-image-source="([\w-]+)"/.exec(
       html.slice(html.indexOf('id="agent-image-card"')),
     )?.[1];
   const page = async (deps: ReturnType<typeof imageDeps>) =>
@@ -1114,7 +1119,7 @@ describe("agent image card Template/Custom label (CFGUX-8.5)", () => {
     expect(labelOf(html)).toBe("template");
   });
 
-  it("shows Custom for another image, the platform default or no record", async () => {
+  it("shows Agent for another image or one the template never applied, Default for none", async () => {
     expect(labelOf(await page(imageDeps("img-1", { imageId: "img-9" })))).toBe(
       "custom",
     );
@@ -1122,10 +1127,11 @@ describe("agent image card Template/Custom label (CFGUX-8.5)", () => {
       "custom",
     );
     expect(labelOf(await page(imageDeps("img-1", null)))).toBe("custom");
+    expect(labelOf(await page(imageDeps(null, null)))).toBe("built-in");
   });
 });
 
-describe("agent services card Template/Custom label (CFGUX-8.6)", () => {
+describe("agent services card Default/Template/Agent label (CFGUX-8.6)", () => {
   const pinned = { db: { image: "ghcr.io/acme/db@sha256:abc" } };
 
   function servicesDeps(
@@ -1148,7 +1154,7 @@ describe("agent services card Template/Custom label (CFGUX-8.6)", () => {
   }
 
   const labelOf = (html: string) =>
-    /data-services-source="(\w+)"/.exec(
+    /data-services-source="([\w-]+)"/.exec(
       html.slice(html.indexOf('id="agent-services-card"')),
     )?.[1];
   const page = async (deps: ReturnType<typeof servicesDeps>) =>
@@ -1161,7 +1167,7 @@ describe("agent services card Template/Custom label (CFGUX-8.6)", () => {
     expect(labelOf(html)).toBe("template");
   });
 
-  it("shows Custom for changed or cleared services, or no record", async () => {
+  it("shows Agent for changed, cleared or never applied services, Default for none", async () => {
     expect(
       labelOf(await page(servicesDeps(pinned, { services: { other: {} } }))),
     ).toBe("custom");
@@ -1169,10 +1175,11 @@ describe("agent services card Template/Custom label (CFGUX-8.6)", () => {
       "custom",
     );
     expect(labelOf(await page(servicesDeps(pinned, null)))).toBe("custom");
+    expect(labelOf(await page(servicesDeps(null, null)))).toBe("built-in");
   });
 });
 
-describe("agent allowlist cards Template/Custom labels (CFGUX-10.1)", () => {
+describe("agent allowlist cards Default/Template/Agent labels (CFGUX-10.1)", () => {
   function allowlistDeps(
     templateApplied: Record<string, unknown> | null,
     wired = true,
@@ -1194,9 +1201,9 @@ describe("agent allowlist cards Template/Custom labels (CFGUX-10.1)", () => {
   }
 
   const labelOf = (html: string, key: string) =>
-    new RegExp(`data-policy-source="(\\w+)" data-policy-field="${key}"`).exec(
-      html,
-    )?.[1];
+    new RegExp(
+      `data-policy-source="([\\w-]+)" data-policy-field="${key}"`,
+    ).exec(html)?.[1];
   const page = async (deps: ReturnType<typeof allowlistDeps>) =>
     (
       await get(createAdminUIApp(deps), `/admin/agents/${AGENT_ID}/policy`)
@@ -1233,7 +1240,7 @@ describe("agent allowlist cards Template/Custom labels (CFGUX-10.1)", () => {
   });
 });
 
-describe("agent members card Template/Custom labels (CFGUX-10.2)", () => {
+describe("agent members card Default/Template/Agent labels (CFGUX-10.2)", () => {
   function memberDeps(
     templateApplied: Record<string, unknown> | null,
     wired = true,
