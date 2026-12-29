@@ -21,6 +21,7 @@
  *   errors record lastError, bump attempts and set a backoff nextAttemptAt.
  */
 
+import { errorMessage } from "@app-vitals/agent-lib/error-message";
 import type { Clock } from "./clock.ts";
 import { GithubEnterpriseError } from "./github-enterprise-client.ts";
 import {
@@ -243,10 +244,7 @@ export async function crawlRepos(opts: CrawlOptions): Promise<CrawlResult> {
       });
       return { outcome: "rate_limited", pagesFetched, rateLimitResetAt: at };
     }
-    const error = (err instanceof Error ? err.message : String(err)).slice(
-      0,
-      MAX_ERROR_LENGTH,
-    );
+    const error = errorMessage(err).slice(0, MAX_ERROR_LENGTH);
     const attempts = snap.attempts + 1;
     await store.upsertSnapshot(key, {
       lastError: error,

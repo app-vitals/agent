@@ -28,6 +28,7 @@
 
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { errorMessage } from "@app-vitals/agent-lib/error-message";
 import type { ProgressPhase } from "@app-vitals/agent-lib/progress-phases";
 import { formatAuthorPrefix } from "@app-vitals/agent-lib/sender-prefix";
 import { wrapUntrusted } from "@app-vitals/agent-lib/untrusted-text";
@@ -165,7 +166,7 @@ export function createChatPoller(opts: ChatPollerOptions): ChatPoller {
       .catch((err) => {
         console.error(
           `[chat-poller] error processing thread ${threadId}:`,
-          err instanceof Error ? err.message : String(err),
+          errorMessage(err),
         );
       })
       .finally(() => {
@@ -217,7 +218,7 @@ export function createChatPoller(opts: ChatPollerOptions): ChatPoller {
             } catch (err) {
               console.error(
                 `[chat-poller] transcription failed for thread ${threadId} message ${message.id}:`,
-                err instanceof Error ? err.message : String(err),
+                errorMessage(err),
               );
               transcript = null;
             }
@@ -231,7 +232,7 @@ export function createChatPoller(opts: ChatPollerOptions): ChatPoller {
       } catch (err) {
         console.error(
           `[chat-poller] failed to pull attachment for thread ${threadId} message ${message.id}:`,
-          err instanceof Error ? err.message : String(err),
+          errorMessage(err),
         );
       }
     }
@@ -263,7 +264,7 @@ export function createChatPoller(opts: ChatPollerOptions): ChatPoller {
         .catch((err) => {
           console.error(
             `[chat-poller] heartbeat failed for thread ${threadId} message ${message.id}:`,
-            err instanceof Error ? err.message : String(err),
+            errorMessage(err),
           );
         });
     };
@@ -302,7 +303,7 @@ export function createChatPoller(opts: ChatPollerOptions): ChatPoller {
           : "stalled";
       console.error(
         `[chat-poller] runner failed for thread ${threadId} (${errorKind}):`,
-        err instanceof Error ? err.message : String(err),
+        errorMessage(err),
       );
     } finally {
       clearIntervalFn(heartbeatTimer);
@@ -353,7 +354,7 @@ export function createChatPoller(opts: ChatPollerOptions): ChatPoller {
         } catch (err) {
           console.error(
             `[chat-poller] speech synthesis failed for thread ${threadId} message ${message.id}:`,
-            err instanceof Error ? err.message : String(err),
+            errorMessage(err),
           );
         }
       }
@@ -416,7 +417,7 @@ export function createChatPoller(opts: ChatPollerOptions): ChatPoller {
     } catch (err) {
       console.error(
         `[chat-poller] replyToMessage failed for thread ${threadId} message ${message.id}:`,
-        err instanceof Error ? err.message : String(err),
+        errorMessage(err),
       );
     }
   }
@@ -433,10 +434,7 @@ export function createChatPoller(opts: ChatPollerOptions): ChatPoller {
       try {
         result = await client.claimNext();
       } catch (err) {
-        console.error(
-          "[chat-poller] claimNext failed:",
-          err instanceof Error ? err.message : String(err),
-        );
+        console.error("[chat-poller] claimNext failed:", errorMessage(err));
         return true;
       }
       if (result.status === "unsupported") return false;
@@ -457,10 +455,7 @@ export function createChatPoller(opts: ChatPollerOptions): ChatPoller {
     try {
       listResult = await client.listThreads({});
     } catch (err) {
-      console.error(
-        "[chat-poller] listThreads failed:",
-        err instanceof Error ? err.message : String(err),
-      );
+      console.error("[chat-poller] listThreads failed:", errorMessage(err));
       return;
     }
 
@@ -480,7 +475,7 @@ export function createChatPoller(opts: ChatPollerOptions): ChatPoller {
             (err) => {
               console.error(
                 `[chat-poller] error processing thread ${thread.id}:`,
-                err instanceof Error ? err.message : String(err),
+                errorMessage(err),
               );
               return { thread, message: null };
             },
@@ -521,10 +516,7 @@ export function createChatPoller(opts: ChatPollerOptions): ChatPoller {
         pollInFlight = true;
         void claimRound()
           .catch((err) => {
-            console.error(
-              "[chat-poller] poll failed:",
-              err instanceof Error ? err.message : String(err),
-            );
+            console.error("[chat-poller] poll failed:", errorMessage(err));
           })
           .finally(() => {
             pollInFlight = false;

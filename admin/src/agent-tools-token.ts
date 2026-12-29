@@ -18,6 +18,7 @@
  * overwrites every agent's token. The raw token is never logged.
  */
 
+import { errorMessage } from "@app-vitals/agent-lib/error-message";
 import type { AgentEnvService } from "./agent-envs.ts";
 import type { AgentRuntimeCredentialService } from "./agent-runtime-credentials.ts";
 import type { AgentTokenService } from "./agent-tokens.ts";
@@ -98,7 +99,7 @@ export class AgentToolsTokenService implements ToolsTokenEnsurer {
       try {
         result[await this.ensureToolsToken(id)].push(id);
       } catch (err) {
-        const error = err instanceof Error ? err.message : String(err);
+        const error = errorMessage(err);
         this.logger.error(
           `[agent-tools-token] agent ${id}: ensure failed: ${error}`,
         );

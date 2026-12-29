@@ -5,6 +5,7 @@
  * or the Slack API throws. Extracted for testability.
  */
 
+import { errorMessage } from "@app-vitals/agent-lib/error-message";
 import type { WebClient } from "@slack/web-api";
 
 export async function sendBackOnlineDm(
@@ -23,7 +24,7 @@ export async function sendBackOnlineDm(
   } catch (err) {
     console.warn(
       "[agent] back-online DM failed (non-fatal):",
-      err instanceof Error ? err.message : String(err),
+      errorMessage(err),
     );
   }
 }

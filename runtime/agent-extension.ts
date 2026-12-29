@@ -19,6 +19,7 @@
  * a concrete extension in.
  */
 
+import { errorMessage } from "@app-vitals/agent-lib/error-message";
 import type { ErrorCapturingClient } from "@app-vitals/agent-lib/sentry";
 import type { createRunClaude } from "./claude.ts";
 import type { createConfig } from "./config.ts";
@@ -106,7 +107,7 @@ export async function runPeriodicPasses(
     } catch (err) {
       console.error(
         `${pass.logPrefix} tick failed (non-fatal):`,
-        err instanceof Error ? err.message : String(err),
+        errorMessage(err),
       );
     }
   }

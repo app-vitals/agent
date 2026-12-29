@@ -34,6 +34,7 @@
  */
 
 import { join } from "node:path";
+import { errorMessage } from "@app-vitals/agent-lib/error-message";
 import { registerGracefulShutdown } from "@app-vitals/agent-lib/graceful-shutdown";
 import type { PoolLike } from "@app-vitals/agent-lib/pool-observability";
 import {
@@ -1375,10 +1376,7 @@ export async function startAdmin(
       toolsTokenService.ensureAll(agents.filter((a) => !a.selfHosted)),
     )
     .catch((err) =>
-      console.error(
-        "[admin] tools token backfill failed:",
-        err instanceof Error ? err.message : String(err),
-      ),
+      console.error("[admin] tools token backfill failed:", errorMessage(err)),
     );
 
   // GitHub App backfill (multi-github-apps 1.1) then safe drop (1.11): copies
@@ -1397,10 +1395,7 @@ export async function startAdmin(
       dropCoveredLegacyGitHubAppEnv({ prisma, crypto, logger: console }),
     )
     .catch((err) =>
-      console.error(
-        "[admin] github app backfill failed:",
-        err instanceof Error ? err.message : String(err),
-      ),
+      console.error("[admin] github app backfill failed:", errorMessage(err)),
     );
 
   // Policy-only reconcile (ACP-1.3): a Claude policy change restarts admin via

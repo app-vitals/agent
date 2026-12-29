@@ -32,6 +32,7 @@
  * error is already tagged.
  */
 
+import { errorMessage } from "@app-vitals/agent-lib/error-message";
 import type { ErrorCapturingClient } from "@app-vitals/agent-lib/sentry";
 import { reportClaudeError } from "./claude.ts";
 import type { Clock } from "./clock.ts";
@@ -87,7 +88,7 @@ export async function reportCronFailure(
   deps: ReportCronFailureDeps,
 ): Promise<void> {
   const { cronRunReporter, sentryClient, clock } = deps;
-  const message = err instanceof Error ? err.message : String(err);
+  const message = errorMessage(err);
 
   console.error(`[cron] job ${cronId} failed:`, message);
 

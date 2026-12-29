@@ -44,6 +44,7 @@
  * for the deleted agent — tasks keep their historical assignment.
  */
 
+import { errorMessage } from "@app-vitals/agent-lib/error-message";
 import {
   buildManualStepsChecklist,
   type LeftoverIdentity,
@@ -215,9 +216,6 @@ interface DeleteAgentFullyOpts {
 
 // ─── Orchestration ──────────────────────────────────────────────────────────────
 
-const errMessage = (err: unknown): string =>
-  err instanceof Error ? err.message : String(err);
-
 /**
  * The env rows plus one secret row per runtime credential record name that no
  * secret env row already covers, so a secret stored only in the record (a GitHub PAT
@@ -302,7 +300,7 @@ export async function deleteAgentFully(
       await fn();
       completed.push(step);
     } catch (err) {
-      failed.push({ step, error: errMessage(err) });
+      failed.push({ step, error: errorMessage(err) });
     }
   };
 
@@ -364,7 +362,7 @@ export async function deleteAgentFully(
       const detail =
         err instanceof SecretDecryptError
           ? `class=${err.failureClass}`
-          : errMessage(err);
+          : errorMessage(err);
       console.error(
         `[shipwright admin] secret decrypt failed: store=AgentEnv agent=${agentId} key=SLACK_APP_ID ${detail}`,
       );

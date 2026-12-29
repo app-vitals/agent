@@ -11,6 +11,7 @@
  * message content.
  */
 
+import { errorMessage } from "@app-vitals/agent-lib/error-message";
 import { type Clock, SystemClock } from "./clock.ts";
 
 /** Longest one step may take before the sequence moves on. */
@@ -88,10 +89,6 @@ export interface ShutdownSequenceOptions {
   clock?: Clock;
   sleep?: (ms: number) => Promise<void>;
   log?: (message: string) => void;
-}
-
-function errorMessage(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
 }
 
 /** Runs one step, bounded by `timeoutMs`; never rejects. */

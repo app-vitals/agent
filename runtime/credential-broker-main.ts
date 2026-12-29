@@ -8,6 +8,7 @@
  * credential-broker-child.ts for the sequence.
  */
 
+import { errorMessage } from "@app-vitals/agent-lib/error-message";
 import { runBrokerChild, startBroker } from "./credential-broker-child.ts";
 import { createBrokerAuditReporter } from "./credential-broker-sentry.ts";
 import {
@@ -37,9 +38,7 @@ try {
   process.exit(0);
 } catch (err) {
   // Messages from this path never carry the handoff or a credential.
-  console.error(
-    `[credential-broker] exiting: ${err instanceof Error ? err.message : String(err)}`,
-  );
+  console.error(`[credential-broker] exiting: ${errorMessage(err)}`);
   await captureChildFatal(err);
   process.exit(1);
 }

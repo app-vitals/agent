@@ -21,6 +21,7 @@
 
 import { existsSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
+import { errorMessage } from "@app-vitals/agent-lib/error-message";
 import type { CredentialRoutePolicy } from "./credential-broker-policy.ts";
 import { ownerFromRemoteUrl, repoSlugFromRemoteUrl } from "./github-remote.ts";
 
@@ -323,7 +324,7 @@ export async function handleSignedPush(
     options.onAudit?.({ target, outcome: "pushed" });
     return out(0, `${message}\n`, "");
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
+    const message = errorMessage(err);
     options.onAudit?.({
       target,
       outcome: "failed",

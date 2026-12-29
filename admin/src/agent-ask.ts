@@ -13,6 +13,7 @@
  * gate passed. The question text is never stored or logged.
  */
 
+import { errorMessage } from "@app-vitals/agent-lib/error-message";
 import { callerLabel } from "@app-vitals/agent-lib/request-context";
 import { createRoute, type OpenAPIHono } from "@hono/zod-openapi";
 import type { PrismaClient } from "../prisma/client/client.ts";
@@ -332,7 +333,7 @@ export function registerAgentAskRoutes(
       } catch (err) {
         // The question is delivered; a failed poll only shortens the wait.
         console.warn(
-          `[agent-ask] poll failed for ask ${row.id}: ${err instanceof Error ? err.message : String(err)}`,
+          `[agent-ask] poll failed for ask ${row.id}: ${errorMessage(err)}`,
         );
       }
       if (reply) break;

@@ -12,11 +12,12 @@
  * off the broker's event loop.
  */
 
-import {
-  type SignedPushGuardRoute,
-  guardSignedPush,
-} from "./signed-push-guard.ts";
+import { errorMessage } from "../lib/error-message.ts";
 import { signedPush } from "./signed-push.ts";
+import {
+  guardSignedPush,
+  type SignedPushGuardRoute,
+} from "./signed-push-guard.ts";
 
 interface SignedPushWorkerRequest {
   argv: string[];
@@ -67,7 +68,7 @@ self.onmessage = async (event) => {
   } catch (err) {
     self.postMessage({
       ok: false,
-      message: err instanceof Error ? err.message : String(err),
+      message: errorMessage(err),
     });
   }
 };

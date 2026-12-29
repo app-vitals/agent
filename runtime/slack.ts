@@ -10,6 +10,7 @@ import { existsSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { errorMessage } from "@app-vitals/agent-lib/error-message";
 import {
   formatSenderPrefix,
   sanitizeSenderLabel,
@@ -838,7 +839,7 @@ export function createSlackApp(
           (err: unknown) => {
             console.warn(
               "[slack] auth.test() failed — recipient_team_id unavailable for non-DM Thinking Steps streams:",
-              err instanceof Error ? err.message : String(err),
+              errorMessage(err),
             );
             return undefined;
           },
@@ -1060,10 +1061,7 @@ export function createSlackApp(
     await Promise.all(
       threads.map((messages) =>
         nudgeThread(messages).catch((err: unknown) => {
-          console.error(
-            "[slack] restart nudge failed:",
-            err instanceof Error ? err.message : String(err),
-          );
+          console.error("[slack] restart nudge failed:", errorMessage(err));
         }),
       ),
     );
@@ -1577,7 +1575,7 @@ export function createSlackApp(
       } catch (err) {
         console.warn(
           "[slack] agent_session_stopped: setStatus(active) failed:",
-          err instanceof Error ? err.message : String(err),
+          errorMessage(err),
         );
       }
     }

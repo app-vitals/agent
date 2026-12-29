@@ -10,6 +10,7 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { buildChildEnv } from "@app-vitals/agent-lib/child-env";
+import { errorMessage } from "@app-vitals/agent-lib/error-message";
 import type { WebClient } from "@slack/web-api";
 import {
   type EarlySessionIdCallback,
@@ -617,7 +618,7 @@ export async function handleCronRequest(
         : undefined;
 
     await cronRunReporter?.completeRun(jobId, runId, clock.now(), "failed", {
-      error: err instanceof Error ? err.message : String(err),
+      error: errorMessage(err),
       ...tokenPayload,
       sessionId: failureSessionId,
     });

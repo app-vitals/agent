@@ -68,6 +68,7 @@
  * the apply/adopt settings too (never a customized one), and never touches templateDetached.
  */
 
+import { errorMessage } from "@app-vitals/agent-lib/error-message";
 import { isOrgRepo } from "@app-vitals/agent-lib/org-repo";
 import {
   type AgentCredentialRoute,
@@ -82,12 +83,12 @@ import {
 } from "../prisma/client/client.ts";
 import { prepareServicesForSave } from "./account-allowed-services.ts";
 import type { ServicesMap } from "./account-service-allowlist.ts";
+import { routeSecretFingerprint } from "./agent-credential-routes.ts";
 import { applySystemCronDefaults, isValidCron } from "./agent-cron-jobs.ts";
 import type { AgentImageApplier } from "./agent-image-assignment.ts";
 import { AgentMarketplaceService } from "./agent-marketplaces.ts";
-import { AgentMemberService } from "./agent-members.ts";
-import { routeSecretFingerprint } from "./agent-credential-routes.ts";
 import { mcpSecretFingerprint } from "./agent-mcp-servers.ts";
+import { AgentMemberService } from "./agent-members.ts";
 import { isRuntimeCredentialName } from "./agent-runtime-credentials.ts";
 import { RUNTIME_ENV_KEY } from "./agent-runtime-fields.ts";
 import type { AgentServicesApplier } from "./agent-services-assignment.ts";
@@ -162,12 +163,12 @@ import type {
 } from "./api.ts";
 import { ConflictError, NotFoundError } from "./errors.ts";
 import type { PrismaTransactionClient } from "./prisma-tx.ts";
+import type { ReferencedSecretStore } from "./secret-references.ts";
+import type { EffectiveSecret } from "./secret-store.ts";
 import type {
   SpecialtyDefaultCron,
   SpecialtyDefaultsResolver,
 } from "./specialty-defaults.ts";
-import type { ReferencedSecretStore } from "./secret-references.ts";
-import type { EffectiveSecret } from "./secret-store.ts";
 import type { SpecialtyTypeResolver } from "./specialty-types.ts";
 import type { TokenCrypto } from "./token-crypto.ts";
 
@@ -1071,7 +1072,7 @@ export class AgentTemplateReconcileService {
         });
       }
     } catch (err) {
-      counts.failed = err instanceof Error ? err.message : String(err);
+      counts.failed = errorMessage(err);
       console.error(
         `template reconcile: phaseMethodology ${method} failed for agent ${result.agentId}:`,
         counts.failed,
@@ -1108,7 +1109,7 @@ export class AgentTemplateReconcileService {
         failed++;
         console.error(
           `template fan-out: reconcile of agent ${id} failed:`,
-          err instanceof Error ? err.message : String(err),
+          errorMessage(err),
         );
       }
     }

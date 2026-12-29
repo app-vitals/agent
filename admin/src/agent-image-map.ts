@@ -9,6 +9,8 @@
  * instead of silently falling back to the wrong image.
  */
 
+import { errorMessage } from "@app-vitals/agent-lib/error-message";
+
 export interface AgentImageRef {
   repository: string;
   tag: string;
@@ -59,7 +61,7 @@ export function parseAgentImageMap(
   try {
     parsed = JSON.parse(raw);
   } catch (err) {
-    return fail(err instanceof Error ? err.message : String(err));
+    return fail(errorMessage(err));
   }
   if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
     return fail("expected a JSON object keyed by specialty");

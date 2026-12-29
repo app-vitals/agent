@@ -90,6 +90,7 @@
  * so it awaits the promise directly inside its own try/catch instead.
  */
 
+import { errorMessage } from "@app-vitals/agent-lib/error-message";
 import type { ProgressPhase } from "@app-vitals/agent-lib/progress-phases";
 import { PROGRESS_LABELS } from "@app-vitals/agent-lib/progress-phases";
 import type { ModelUsage } from "./claude.ts";
@@ -305,10 +306,7 @@ export class SlackProgress {
       });
       this.streamTs = resp?.ts;
     } catch (err) {
-      console.warn(
-        "[slack-progress] startStream failed:",
-        err instanceof Error ? err.message : String(err),
-      );
+      console.warn("[slack-progress] startStream failed:", errorMessage(err));
     }
   }
 
@@ -347,16 +345,10 @@ export class SlackProgress {
           chunks: [{ type: "task_update", id: this.taskId, title, status }],
         })
         .catch((err: unknown) => {
-          console.warn(
-            `[slack-progress] ${label} failed:`,
-            err instanceof Error ? err.message : String(err),
-          );
+          console.warn(`[slack-progress] ${label} failed:`, errorMessage(err));
         });
     } catch (err) {
-      console.warn(
-        `[slack-progress] ${label} failed:`,
-        err instanceof Error ? err.message : String(err),
-      );
+      console.warn(`[slack-progress] ${label} failed:`, errorMessage(err));
     }
   }
 
@@ -396,7 +388,7 @@ export class SlackProgress {
     } catch (err) {
       console.warn(
         "[slack-progress] deliverContent failed:",
-        err instanceof Error ? err.message : String(err),
+        errorMessage(err),
       );
       return undefined;
     }
@@ -467,10 +459,7 @@ export class SlackProgress {
         session_status: sessionStatus,
       });
     } catch (err) {
-      console.warn(
-        "[slack-progress] stopStream failed:",
-        err instanceof Error ? err.message : String(err),
-      );
+      console.warn("[slack-progress] stopStream failed:", errorMessage(err));
     }
   }
 
@@ -501,10 +490,7 @@ export class SlackProgress {
         status: sessionStatus,
       });
     } catch (err) {
-      console.warn(
-        "[slack-progress] setStatus failed:",
-        err instanceof Error ? err.message : String(err),
-      );
+      console.warn("[slack-progress] setStatus failed:", errorMessage(err));
     }
   }
 }

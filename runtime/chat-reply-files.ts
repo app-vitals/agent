@@ -9,6 +9,7 @@
 
 import { readFile, realpath, stat } from "node:fs/promises";
 import { basename, isAbsolute, relative, resolve, sep } from "node:path";
+import { errorMessage } from "@app-vitals/agent-lib/error-message";
 
 /** Mirrors the chat service's attachment cap (chat/src/routes/messages.ts). */
 const MAX_REPLY_FILE_BYTES = 10 * 1024 * 1024;
@@ -65,7 +66,7 @@ export async function loadReplyFile(
   } catch (err) {
     console.warn(
       `[chat-poller] reply file unreadable, skipped: ${requested}:`,
-      err instanceof Error ? err.message : String(err),
+      errorMessage(err),
     );
     return null;
   }

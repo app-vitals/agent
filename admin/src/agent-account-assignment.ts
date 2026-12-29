@@ -6,6 +6,7 @@
  * has to be re-applied, by reconciling the single agent's workload.
  */
 
+import { errorMessage } from "@app-vitals/agent-lib/error-message";
 import type { AgentAnthropicIdentity } from "./agent-anthropic-identity.ts";
 import type { AgentProvisioner } from "./agent-provisioner.ts";
 import { normalizeStoredServices } from "./service-manifests.ts";
@@ -131,7 +132,7 @@ async function reconcileAgentWorkload(
       ? `${what}, but reconciling the agent workload failed: ${failure.error}`
       : undefined;
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
+    const message = errorMessage(err);
     return `${what}, but reconciling the agent workload failed: ${message}`;
   }
 }

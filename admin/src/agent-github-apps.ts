@@ -20,6 +20,7 @@
  * idempotent; the table is the only source the rest of the system reads.
  */
 
+import { errorMessage } from "@app-vitals/agent-lib/error-message";
 import type { Prisma, PrismaClient } from "../prisma/client/client.ts";
 import { type Clock, SystemClock } from "./clock.ts";
 import {
@@ -692,7 +693,7 @@ export async function backfillAgentGitHubAppsFromEnv(
       plan = {
         kind: "skip",
         appId: null,
-        reason: `could not read GH_APP_* env: ${err instanceof Error ? err.message : String(err)}`,
+        reason: `could not read GH_APP_* env: ${errorMessage(err)}`,
       };
     }
     if (plan.kind === "none") continue;

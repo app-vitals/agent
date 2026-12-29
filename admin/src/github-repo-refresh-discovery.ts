@@ -21,6 +21,7 @@
  * is createStoredAppRefreshDiscovery in github-installation-wiring.ts.
  */
 
+import { errorMessage } from "@app-vitals/agent-lib/error-message";
 import type { Clock } from "./clock.ts";
 import type { AccessProbe, BackfillUser } from "./github-access-backfill.ts";
 import {
@@ -211,7 +212,7 @@ export function createRefreshDiscovery(
           }
         } catch (err) {
           log(
-            `[github-repo-refresher] discovery for scope ${scope} failed: ${messageOf(err)}`,
+            `[github-repo-refresher] discovery for scope ${scope} failed: ${errorMessage(err)}`,
           );
         }
       }
@@ -245,15 +246,11 @@ export function createRefreshDiscovery(
           }
         } catch (err) {
           log(
-            `[github-repo-refresher] discovery for agent ${a.id} failed: ${messageOf(err)}`,
+            `[github-repo-refresher] discovery for agent ${a.id} failed: ${errorMessage(err)}`,
           );
         }
       }
       return [...targets.values()];
     },
   };
-}
-
-function messageOf(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
 }

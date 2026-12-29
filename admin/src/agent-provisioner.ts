@@ -47,6 +47,7 @@
  */
 
 import { createHash } from "node:crypto";
+import { errorMessage } from "@app-vitals/agent-lib/error-message";
 import type { NormalizedService } from "@app-vitals/agent-lib/services-validator";
 import type {
   AgentAnthropicIdentity,
@@ -1063,7 +1064,7 @@ async function bestEffort(
     await step();
   } catch (err) {
     console.warn(
-      `[provisioner] rollback: failed to ${what}: ${err instanceof Error ? err.message : String(err)}`,
+      `[provisioner] rollback: failed to ${what}: ${errorMessage(err)}`,
     );
   }
 }
@@ -2208,7 +2209,7 @@ export class KubernetesAgentProvisioner implements AgentProvisioner {
         } catch (err) {
           failed.push({
             agentId: agent.id,
-            error: err instanceof Error ? err.message : String(err),
+            error: errorMessage(err),
           });
         }
       } else {
@@ -2472,7 +2473,7 @@ export class KubernetesAgentProvisioner implements AgentProvisioner {
         } catch (err) {
           failed.push({
             agentId: agent.id,
-            error: err instanceof Error ? err.message : String(err),
+            error: errorMessage(err),
           });
         }
       }

@@ -21,6 +21,7 @@
  * callers gate repeat calls on that result (github-auth-startup.ts).
  */
 
+import { errorMessage } from "@app-vitals/agent-lib/error-message";
 import type { GitHubAppSource } from "./agent-github-apps-ref.ts";
 import type { AppTokenUpdate } from "./credential-broker-app-tokens.ts";
 import type { BotIdentity } from "./github-app-auth.ts";
@@ -182,7 +183,7 @@ export async function setupGitHubAuth(deps: GitHubAuthDeps): Promise<boolean> {
         // not-active so the caller retries on its next tick.
         (logger ?? console).error(
           "[entrypoint] pinned GitHub App installation unusable — will retry:",
-          err instanceof Error ? err.message : String(err),
+          errorMessage(err),
         );
         return false;
       }
@@ -289,7 +290,7 @@ async function setupPinnedTokenManager(
         }
         (logger ?? console).error(
           "[github-auth] pinned token re-check failed:",
-          err instanceof Error ? err.message : String(err),
+          errorMessage(err),
         );
       }
     },
@@ -444,7 +445,7 @@ async function writeInstallationTokens(
     if (throwOnError) throw err;
     (deps.logger ?? console).error(
       "[github-auth] token publish failed:",
-      err instanceof Error ? err.message : String(err),
+      errorMessage(err),
     );
     return false;
   }
