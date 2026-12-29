@@ -29,8 +29,8 @@ import { CREDENTIAL_ROUTE_KINDS } from "./agent-credential-routes.ts";
 import { MCP_TRANSPORTS } from "./agent-mcp-server-contract.ts";
 import type { AgentServicesPreparer } from "./agent-services-preparer.ts";
 import {
-  maskCredentialRoutePayload,
   keepCredentialRouteEnvVars,
+  maskCredentialRoutePayload,
   normalizeTemplateCredentialRoute,
   sealCredentialRouteLiteralKeepingMasked,
 } from "./agent-template-credential-routes.ts";
@@ -56,6 +56,7 @@ import {
 } from "./agent-template-mcp-servers.ts";
 import { assertTemplateMemberKey } from "./agent-template-members.ts";
 import { assertTemplateRepoKey } from "./agent-template-repos.ts";
+import { templateSecretRefs } from "./agent-template-secrets.ts";
 import type { AgentPhaseMethodologyServiceLike } from "./api.ts";
 import {
   ConflictError,
@@ -65,7 +66,6 @@ import {
 } from "./errors.ts";
 import type { PrismaTransactionClient } from "./prisma-tx.ts";
 import { syncTemplateSecretAttachments } from "./secret-store.ts";
-import { templateSecretRefs } from "./agent-template-secrets.ts";
 import type { SpecialtyTypeResolver } from "./specialty-types.ts";
 import type { TokenCrypto } from "./token-crypto.ts";
 
@@ -774,12 +774,7 @@ export class AgentTemplateService {
           where: { id: templateId },
           include: { items: true },
         });
-        await syncTemplateSecretAttachments(tx, {
-          accountId,
-          templateId,
-          referenced: sharedSecretNames(row.items),
-          written: sharedSecretNames(items),
-        });
+        await this.syncAttachments(tx, { id: templateId, accountId }, items);
         return { template: this.toView(row), created: !existing };
       });
     } catch (err) {

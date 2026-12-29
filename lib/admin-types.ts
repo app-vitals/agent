@@ -9858,19 +9858,29 @@ export interface components {
                 key: string;
             }[];
             /** @description Where each secret the template's items need stands, by name only; never a value. Absent when they need none. */
-            secrets?: {
-                /** @enum {string} */
-                kind: "credentialRoute" | "mcpServer";
-                key: string;
-                name: string;
-                /** @enum {string} */
-                scope: "shared" | "agent";
-                /** @enum {string} */
-                status: "agent" | "shared" | "missing";
-                overridesShared?: boolean;
-            }[];
+            secrets?: components["schemas"]["TemplateSecretStatus"][];
             /** @description Set with `secrets`: true when a required secret is missing. */
             incomplete?: boolean;
+        };
+        TemplateSecretStatus: {
+            /** @enum {string} */
+            kind: "credentialRoute" | "mcpServer";
+            /** @description The route or server name. */
+            key: string;
+            /** @example WIDGET_TOKEN */
+            name: string;
+            /**
+             * @description `shared`: the template references an account secret. `agent`: each agent supplies its own.
+             * @enum {string}
+             */
+            scope: "shared" | "agent";
+            /**
+             * @description Whose secret is used; `missing` when there is none.
+             * @enum {string}
+             */
+            status: "agent" | "shared" | "missing";
+            /** @description The agent's own secret replaces the shared one. */
+            overridesShared?: boolean;
         };
         TemplateDetachResult: {
             templateDetached: boolean;
@@ -11665,26 +11675,6 @@ export interface components {
             attachmentId?: string;
             agentSecretId?: string;
             overrides?: string[];
-        };
-        TemplateSecretStatus: {
-            /** @enum {string} */
-            kind: "credentialRoute" | "mcpServer";
-            /** @description The route or server name. */
-            key: string;
-            /** @example WIDGET_TOKEN */
-            name: string;
-            /**
-             * @description `shared`: the template references an account secret. `agent`: each agent supplies its own.
-             * @enum {string}
-             */
-            scope: "shared" | "agent";
-            /**
-             * @description Whose secret is used; `missing` when there is none.
-             * @enum {string}
-             */
-            status: "agent" | "shared" | "missing";
-            /** @description The agent's own secret replaces the shared one. */
-            overridesShared?: boolean;
         };
         SetAgentSecretBody: {
             /** @description Write-only. Encrypted at rest and never returned. */

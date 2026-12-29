@@ -2468,3 +2468,22 @@ export const AuditEventsListResponseSchema = z
     }),
   })
   .openapi("AuditEventsListResponse");
+
+/** One secret a template item needs, for one agent. Names only. */
+export const TemplateSecretStatusSchema = z
+  .object({
+    kind: z.enum(["credentialRoute", "mcpServer"]),
+    key: z.string().openapi({ description: "The route or server name." }),
+    name: z.string().openapi({ example: "WIDGET_TOKEN" }),
+    scope: z.enum(["shared", "agent"]).openapi({
+      description:
+        "`shared`: the template references an account secret. `agent`: each agent supplies its own.",
+    }),
+    status: z.enum(["agent", "shared", "missing"]).openapi({
+      description: "Whose secret is used; `missing` when there is none.",
+    }),
+    overridesShared: z.boolean().optional().openapi({
+      description: "The agent's own secret replaces the shared one.",
+    }),
+  })
+  .openapi("TemplateSecretStatus");

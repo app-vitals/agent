@@ -1430,47 +1430,7 @@
           "secrets": {
             "type": "array",
             "items": {
-              "type": "object",
-              "properties": {
-                "kind": {
-                  "type": "string",
-                  "enum": [
-                    "credentialRoute",
-                    "mcpServer"
-                  ]
-                },
-                "key": {
-                  "type": "string"
-                },
-                "name": {
-                  "type": "string"
-                },
-                "scope": {
-                  "type": "string",
-                  "enum": [
-                    "shared",
-                    "agent"
-                  ]
-                },
-                "status": {
-                  "type": "string",
-                  "enum": [
-                    "agent",
-                    "shared",
-                    "missing"
-                  ]
-                },
-                "overridesShared": {
-                  "type": "boolean"
-                }
-              },
-              "required": [
-                "kind",
-                "key",
-                "name",
-                "scope",
-                "status"
-              ]
+              "$ref": "#/components/schemas/TemplateSecretStatus"
             },
             "description": "Where each secret the template's items need stands, by name only; never a value. Absent when they need none."
           },
@@ -1486,6 +1446,54 @@
           "systemCrons",
           "conflicts",
           "toolsEmptyGuarded"
+        ]
+      },
+      "TemplateSecretStatus": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "credentialRoute",
+              "mcpServer"
+            ]
+          },
+          "key": {
+            "type": "string",
+            "description": "The route or server name."
+          },
+          "name": {
+            "type": "string",
+            "example": "WIDGET_TOKEN"
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "shared",
+              "agent"
+            ],
+            "description": "`shared`: the template references an account secret. `agent`: each agent supplies its own."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "agent",
+              "shared",
+              "missing"
+            ],
+            "description": "Whose secret is used; `missing` when there is none."
+          },
+          "overridesShared": {
+            "type": "boolean",
+            "description": "The agent's own secret replaces the shared one."
+          }
+        },
+        "required": [
+          "kind",
+          "key",
+          "name",
+          "scope",
+          "status"
         ]
       },
       "TemplateDetachResult": {
@@ -6286,54 +6294,6 @@
           "source",
           "via",
           "delivery"
-        ]
-      },
-      "TemplateSecretStatus": {
-        "type": "object",
-        "properties": {
-          "kind": {
-            "type": "string",
-            "enum": [
-              "credentialRoute",
-              "mcpServer"
-            ]
-          },
-          "key": {
-            "type": "string",
-            "description": "The route or server name."
-          },
-          "name": {
-            "type": "string",
-            "example": "WIDGET_TOKEN"
-          },
-          "scope": {
-            "type": "string",
-            "enum": [
-              "shared",
-              "agent"
-            ],
-            "description": "`shared`: the template references an account secret. `agent`: each agent supplies its own."
-          },
-          "status": {
-            "type": "string",
-            "enum": [
-              "agent",
-              "shared",
-              "missing"
-            ],
-            "description": "Whose secret is used; `missing` when there is none."
-          },
-          "overridesShared": {
-            "type": "boolean",
-            "description": "The agent's own secret replaces the shared one."
-          }
-        },
-        "required": [
-          "kind",
-          "key",
-          "name",
-          "scope",
-          "status"
         ]
       },
       "SetAgentSecretBody": {

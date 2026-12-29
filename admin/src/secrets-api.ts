@@ -28,6 +28,7 @@ import type { RoutePolicyRule } from "@app-vitals/agent-lib/route-policy";
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import type { IsAdminSession } from "./admin-session.ts";
+import type { AgentTemplateReconcileService } from "./agent-template-reconcile.ts";
 import type { AgentTokenService } from "./agent-tokens.ts";
 import {
   type AdminApiKey,
@@ -38,11 +39,10 @@ import {
   isPlatformCaller,
   requireAccountConfigure,
 } from "./api-auth.ts";
-import type { AgentTemplateReconcileService } from "./agent-template-reconcile.ts";
 import { stageConfigAudit } from "./audit-config-detail.ts";
 import type { CallerScopeResolver } from "./caller-scope.ts";
 import { ApiError, ForbiddenError } from "./errors.ts";
-import { ErrorSchema } from "./openapi-schemas.ts";
+import { ErrorSchema, TemplateSecretStatusSchema } from "./openapi-schemas.ts";
 import type {
   AccountSecretAttachmentView,
   AccountSecretView,
@@ -215,24 +215,6 @@ const EffectiveSecretSchema = z
     overrides: z.array(z.string()).optional(),
   })
   .openapi("EffectiveSecret");
-
-const TemplateSecretStatusSchema = z
-  .object({
-    kind: z.enum(["credentialRoute", "mcpServer"]),
-    key: z.string().openapi({ description: "The route or server name." }),
-    name: z.string().openapi({ example: "WIDGET_TOKEN" }),
-    scope: z.enum(["shared", "agent"]).openapi({
-      description:
-        "`shared`: the template references an account secret. `agent`: each agent supplies its own.",
-    }),
-    status: z.enum(["agent", "shared", "missing"]).openapi({
-      description: "Whose secret is used; `missing` when there is none.",
-    }),
-    overridesShared: z.boolean().optional().openapi({
-      description: "The agent's own secret replaces the shared one.",
-    }),
-  })
-  .openapi("TemplateSecretStatus");
 
 const CreateAccountSecretBodySchema = z
   .object({
