@@ -1635,4 +1635,22 @@ describe("model sign-in form", () => {
       "ANTHROPIC_API_KEY",
     ]);
   });
+
+  it("creation saves a gateway's account secret and approved address", async () => {
+    const t = setup({ signInEnv: {} });
+    const secret = await t.shared("TEAM_TOKEN", false);
+    const res = await create(t, {
+      modelSignIn: "gateway",
+      modelSignInSecretId: secret.id,
+      modelSignInBaseUrl: "https://gateway.example.com",
+    });
+    expect(res.status).toBe(302);
+    expect(location(res)).not.toContain("error");
+    expect(await t.agentRow()).toMatchObject({
+      modelSignIn: "gateway",
+      modelSignInSecret: "TEAM_TOKEN",
+      modelSignInApprovedUrl: "https://gateway.example.com",
+    });
+    expect(t.agentSecret.rows).toEqual([]);
+  });
 });

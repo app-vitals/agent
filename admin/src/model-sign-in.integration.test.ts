@@ -114,6 +114,13 @@ describeOrSkip("model sign-in", () => {
       data: { selfHosted: true },
     });
 
+  /** Signed in by its own federation rule. */
+  const federate = () =>
+    prisma.agent.update({
+      where: { id: h.agentId },
+      data: { anthropicFederationRuleId: "fdrl_made_up" },
+    });
+
   async function accountSecret(
     name: string,
     delivery?: "broker" | "exposed",
@@ -390,6 +397,21 @@ describeOrSkip("model sign-in", () => {
       expect((await h.store.listAccountSecrets(h.accountId)).length).toBe(1);
     });
 
+    it("workload identity leaves a federated agent's API key out", async () => {
+      await federate();
+      await h.envs.patch(h.agentId, { ANTHROPIC_API_KEY: API_KEY });
+      expect(await configEnv()).toEqual({ ANTHROPIC_API_KEY: API_KEY });
+      await signIn.save(
+        h.agentId,
+        { method: "workload_identity" },
+        MEMBER_SCOPE,
+      );
+      expect((await agents.getById(h.agentId))?.modelSignIn).toBe(
+        "workload_identity",
+      );
+      expect(await configEnv()).not.toHaveProperty("ANTHROPIC_API_KEY");
+    });
+
     it("codex and gateway set what they need", async () => {
       await signIn.save(
         h.agentId,
@@ -553,6 +575,40 @@ describeOrSkip("model sign-in", () => {
       expect(await res.text()).not.toContain(API_KEY);
     });
 
+    it("refuses a Claude credential on a federated in-cluster agent with 422", async () => {
+      await federate();
+      const res = await put("admin", {
+        method: "claude_api_key",
+        value: API_KEY,
+      });
+      expect(res.status).toBe(422);
+      const text = await res.text();
+      expect(text).toContain("signs in with workload identity");
+      expect(text).not.toContain(API_KEY);
+      expect(await h.store.listAgentSecrets(h.agentId)).toEqual([]);
+    });
+
+    it("GET /agents does not list the account secret or gateway address", async () => {
+      const id = await accountSecret("TEAM_TOKEN");
+      await signIn.save(
+        h.agentId,
+        { method: "gateway", secretId: id, baseUrl: GATEWAY_URL },
+        OWNER_SCOPE,
+      );
+      const res = await h.request("admin", "GET", "/agents");
+      expect(res.status).toBe(200);
+      const rows = (await res.json()) as Array<{ id: string }>;
+      const row = rows.find((r) => r.id === h.agentId);
+      expect(row).toBeDefined();
+      for (const field of [
+        "modelSignIn",
+        "modelSignInSecret",
+        "modelSignInApprovedUrl",
+      ]) {
+        expect(row).not.toHaveProperty(field);
+      }
+    });
+
     it("refuses agent tokens, outsiders and a member's account secret", async () => {
       const id = await accountSecret("TEAM_KEY");
       expect((await put("runtime", { method: "host" })).status).toBe(403);
@@ -656,23 +712,29 @@ describeOrSkip("model sign-in", () => {
       },
     );
 
-    it("leaves a template's method out when the request has a credential", async () => {
-      await templateMethod("claude_subscription");
-      expect((await create({ anthropicApiKey: API_KEY })).ok).toBe(true);
-      const [agent] = await created();
-      expect(agent?.modelSignIn).toBeNull();
-      const { rawToken } = await new AgentTokenService(prisma).create(
-        agent?.id as string,
-        "rt",
-        "runtime",
-      );
-      const res = await h.app.request(`/agents/${agent?.id}/config`, {
-        headers: { Authorization: `Bearer ${rawToken}` },
-      });
-      expect(res.status).toBe(200);
-      const { env } = (await res.json()) as { env: Record<string, string> };
-      expect(env.ANTHROPIC_API_KEY).toBe(API_KEY);
-    });
+    it.each<[string, Partial<CreateAgentFormInput>]>([
+      ["a credential field", { anthropicApiKey: API_KEY }],
+      ["an env credential", { env: { ANTHROPIC_API_KEY: API_KEY } }],
+    ])(
+      "leaves a template's method out when the request has %s",
+      async (_label, input) => {
+        await templateMethod("claude_subscription");
+        expect((await create(input)).ok).toBe(true);
+        const [agent] = await created();
+        expect(agent?.modelSignIn).toBeNull();
+        const { rawToken } = await new AgentTokenService(prisma).create(
+          agent?.id as string,
+          "rt",
+          "runtime",
+        );
+        const res = await h.app.request(`/agents/${agent?.id}/config`, {
+          headers: { Authorization: `Bearer ${rawToken}` },
+        });
+        expect(res.status).toBe(200);
+        const { env } = (await res.json()) as { env: Record<string, string> };
+        expect(env.ANTHROPIC_API_KEY).toBe(API_KEY);
+      },
+    );
 
     it("removes the new agent when its method cannot be saved", async () => {
       expect(await create({ modelSignIn: "claude_api_key" })).toMatchObject({
@@ -709,6 +771,35 @@ describeOrSkip("model sign-in", () => {
       expect((await postAgent({})).status).toBe(200);
       const [agent] = await created();
       expect(agent?.modelSignIn).toBe("codex_api_key");
+    });
+
+    it("POST /agents stores a gateway's account secret and approved address", async () => {
+      const id = await accountSecret("TEAM_TOKEN");
+      const res = await postAgent({
+        modelSignIn: "gateway",
+        modelSignInSecretId: id,
+        modelSignInBaseUrl: GATEWAY_URL,
+      });
+      expect(res.status).toBe(200);
+      expect(await res.text()).not.toContain(SHARED);
+      const [agent] = await created();
+      expect(agent).toMatchObject({
+        modelSignIn: "gateway",
+        modelSignInSecret: "TEAM_TOKEN",
+        modelSignInApprovedUrl: GATEWAY_URL,
+      });
+      const { env } = (await h.envs.getByAgentId(agent?.id as string)) ?? {};
+      expect(env?.ANTHROPIC_BASE_URL).toBe(GATEWAY_URL);
+    });
+
+    it("POST /agents answers a wrong value with 400 and no echo", async () => {
+      const res = await postAgent({
+        modelSignIn: "claude_subscription",
+        modelSignInValue: API_KEY,
+      });
+      expect(res.status).toBe(400);
+      expect(await res.text()).not.toContain(API_KEY);
+      expect(await created()).toEqual([]);
     });
 
     it("POST /agents returns the saved method and no longer lists its value", async () => {

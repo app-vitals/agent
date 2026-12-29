@@ -165,12 +165,6 @@ export interface AgentSummary extends Partial<AgentAnthropicIdentity> {
   accountId?: string;
   /** AENV-2.3: stored services map, null when none. Optional for fixture compat. */
   services?: unknown;
-  /** The chosen model sign-in method; null when never chosen. */
-  modelSignIn?: string | null;
-  /** The account secret chosen as its credential, by name. */
-  modelSignInSecret?: string | null;
-  /** The gateway address that secret may be sent to. */
-  modelSignInApprovedUrl?: string | null;
 }
 
 export interface AgentDetail extends Partial<AgentAnthropicIdentity> {
@@ -401,9 +395,6 @@ const SUMMARY_SELECT = {
   k8sServiceAccountName: true,
   podServiceAccountName: true,
   templateDetached: true,
-  modelSignIn: true,
-  modelSignInSecret: true,
-  modelSignInApprovedUrl: true,
 } as const;
 
 const DETAIL_SELECT = {
