@@ -21,10 +21,9 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 const root = join(import.meta.dir, "..");
+const raw = readFileSync(join(root, ".github/workflows/ci.yml"), "utf8");
 // biome-ignore lint/suspicious/noExplicitAny: workflow YAML is untyped
-const wf = Bun.YAML.parse(
-  readFileSync(join(root, ".github/workflows/ci.yml"), "utf8"),
-) as any;
+const wf = Bun.YAML.parse(raw) as any;
 const RUN: string = wf.jobs.gates.steps.find(
   (s: { name?: string }) => s.name === "Semgrep SAST scan",
 ).run;
