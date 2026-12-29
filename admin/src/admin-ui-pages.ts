@@ -1690,7 +1690,6 @@ export const AGENT_POST_SECTIONS: Readonly<Record<string, AgentSection>> = {
   "/tools/:toolId/delete": "tools",
   "/marketplaces": "tools",
   "/marketplaces/delete": "tools",
-  "/model-sign-in": "connections",
   "/credential-routes": "connections",
   "/credential-routes/:routeId/update": "connections",
   "/credential-routes/:routeId/delete": "connections",

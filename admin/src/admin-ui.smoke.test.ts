@@ -8716,8 +8716,8 @@ describe("admin UI — Anthropic federation credential guards (WIF-2.1)", () => 
     });
     expect(res.status).toBe(200);
     const html = await res.text();
-    expect(html).not.toContain('name="claudeCodeOauthToken"');
-    expect(html).toContain('name="codexApiKey"');
+    expect(html).not.toContain('<option value="claude_subscription"');
+    expect(html).toContain('<option value="codex_api_key"');
   });
 
   it("new-agent form renders the runtime selector with Claude and Codex fields", async () => {
@@ -8727,8 +8727,8 @@ describe("admin UI — Anthropic federation credential guards (WIF-2.1)", () => 
     });
     const html = await res.text();
     expect(html).toContain('name="agentRuntime"');
-    expect(html).toContain('name="claudeCodeOauthToken"');
-    expect(html).toContain('name="codexApiKey"');
+    expect(html).toContain('<option value="claude_subscription"');
+    expect(html).toContain('<option value="codex_api_key"');
   });
 });
 

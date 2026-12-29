@@ -36,7 +36,7 @@ async function integrationsPage(
 }
 
 describe("agent detail Runtime card", () => {
-  it("claude agent: shows the Claude group, hides Codex, masks credentials", async () => {
+  it("claude agent: shows the Claude group, hides Codex, no credential rows", async () => {
     const html = await integrationsPage(
       {
         ANTHROPIC_MODEL: "model-a",
@@ -48,9 +48,8 @@ describe("agent detail Runtime card", () => {
     expect(html).toContain('data-runtime-group="claude" style="display:"');
     expect(html).toContain('data-runtime-group="codex" style="display:none"');
     expect(html).toMatch(/id="agent-claude-model"[^>]*value="model-a"/);
-    expect(html).toContain("Set — enter a new value to replace");
-    expect(html).not.toMatch(/id="agent-claude-api-key"[^>]*value="/);
-    expect(html).not.toMatch(/id="agent-claude-oauth-token"[^>]*value="/);
+    expect(html).not.toContain('id="agent-claude-api-key"');
+    expect(html).not.toContain('id="agent-claude-oauth-token"');
     expect(html).toContain('id="agent-claude-fallback-model"');
     expect(html).toContain('id="agent-claude-effort"');
   });

@@ -48,12 +48,7 @@ describe("renderNewLocalAgentPage sections", () => {
 
   test("Environment holds repos, credentials and env overrides", () => {
     const s = sections(FULL).environment as string;
-    for (const n of [
-      'name="repos"',
-      'name="claudeCodeOauthToken"',
-      'name="anthropicApiKey"',
-      'name="env"',
-    ])
+    for (const n of ['name="repos"', 'name="modelSignIn"', 'name="env"'])
       expect(s).toContain(n);
   });
 

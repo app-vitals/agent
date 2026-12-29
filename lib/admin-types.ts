@@ -183,7 +183,7 @@ export interface paths {
         };
         /**
          * Get an agent
-         * @description Admin or a `platform.read` / `platform.ops` key. Returns the full agent record including `selfHosted`, `repos`, `reviewAuthorAllowlist`, `patchAuthorAllowlist`, `restrictSlackToMembers`, `specialty`, `accountId`, and `missingRequiredEnv` — required env entries declared by the agent's type with no corresponding AgentEnv row yet (informational only); each entry is either an env key or an `A or B` any-of group (e.g. `CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY`) satisfied when any listed key is set.
+         * @description Admin or a `platform.read` / `platform.ops` key. Returns the full agent record including `selfHosted`, `repos`, `reviewAuthorAllowlist`, `patchAuthorAllowlist`, `restrictSlackToMembers`, `specialty`, `accountId`, and `missingRequiredEnv` — required env entries declared by the agent's type with no corresponding AgentEnv row yet (informational only); each entry is either an env key or an `A or B` any-of group (e.g. `CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY`) satisfied when any listed key is set. Model credentials are checked for the chosen sign-in method only (`modelSignIn`), and not at all for an agent whose method is inferred from what it has.
          */
         get: {
             parameters: {
@@ -6064,6 +6064,114 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agents/{id}/model-sign-in": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Choose how an agent signs in to its model
+         * @description Admin, the owner of the agent's account or a member of the agent; never an agent token. Only an admin or the account owner may choose an account secret (`secretId`) or save while one is chosen. A pasted value is checked for its format (no live call) and stored as the agent's own exposed secret. Only the chosen method's credential is delivered. No value is returned.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["SetModelSignInBody"];
+                };
+            };
+            responses: {
+                /** @description The stored choice */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ModelSignIn"];
+                    };
+                };
+                /** @description Bad request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description An agent secret hides the account secret */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Wrong value or method */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description No encryption key is configured (writes only) */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/github-enterprise/apps": {
         parameters: {
             query?: never;
@@ -9426,6 +9534,11 @@ export interface components {
             /** Format: date-time */
             updatedAt: string;
             missingRequiredEnv: string[];
+            /**
+             * @description The chosen model sign-in method; null when never chosen.
+             * @example claude_api_key
+             */
+            modelSignIn: string | null;
             warning?: string;
             /** Format: date-time */
             trialExpiresAt?: string | null;
@@ -9663,6 +9776,10 @@ export interface components {
             agentRuntime?: "claude" | "codex";
             codexApiKey?: string;
             codexModel?: string;
+            modelSignIn?: components["schemas"]["ModelSignInMethod"];
+            modelSignInValue?: string;
+            modelSignInBaseUrl?: string;
+            modelSignInSecretId?: string;
             /** @example acct_123 */
             accountId?: string;
             /**
@@ -9680,6 +9797,8 @@ export interface components {
             /** @example 30 */
             reviewRetentionDays?: number;
         };
+        /** @enum {string} */
+        ModelSignInMethod: "claude_subscription" | "claude_api_key" | "gateway" | "codex_api_key" | "workload_identity" | "host";
         Ok: {
             /** @enum {boolean} */
             ok: true;
@@ -11684,6 +11803,16 @@ export interface components {
              * @enum {string}
              */
             delivery?: "broker" | "exposed";
+        };
+        ModelSignIn: {
+            method: components["schemas"]["ModelSignInMethod"];
+            secretName: string | null;
+        };
+        SetModelSignInBody: {
+            method: components["schemas"]["ModelSignInMethod"];
+            value?: string;
+            baseUrl?: string;
+            secretId?: string;
         };
         GithubEnterpriseStatus: {
             configured: boolean;
