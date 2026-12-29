@@ -36,7 +36,7 @@ to `environment`, `tools`, `tools` and `connections`
 |---|---|
 | Overview | header info (type, runtime, Slack ID) and Sync Manifest, header extension cards, Configured card (one row per area with its status and a link to the tab that edits it; rendered by `admin-ui-agent-configured.ts` from data the page already holds), template card (Sync with template, Reset to template, Stop following / Follow template again), stat strip, People card (owner email, platform identity rows and GitHub username for platform admins, and members for callers who can manage the agent), Task Store Tokens (shown directly for a self-hosted agent, otherwise inside a closed "Advanced" disclosure), Danger Zone |
 | Automation | Cron Jobs |
-| Connections | GitHub (connect actions, GitHub Apps, GitHub Sync), Slack access, MCP Servers, Credential routes, then extension cards placed in `access` |
+| Connections | GitHub (connect actions, GitHub Apps, GitHub Sync), Slack access, MCP Servers, Credential routes, Other secrets (the agent's secrets tied to no connection, `admin-ui-connections-pages.ts`), then extension cards placed in `access` |
 | Environment & repos | Env vars, Services, Repos, image, then extension cards placed in `environment` (and the deprecated `configuration` alias, after those) |
 | Tools & plugins (`tools`) | Runtime, Tools, Plugins, Marketplaces, then extension cards placed in `integrations` |
 | Policy | Agent Policy, review and patch author allowlists, then extension cards placed in `policy` |
