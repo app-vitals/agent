@@ -122,14 +122,13 @@ describeOrSkip("secret refresh in a running agent", () => {
     });
     const call = async () =>
       (await fetch(`http://127.0.0.1:${broker.port}/sprockets/x`)).status;
-    const mcpHeader = async () =>
-      (await backends.list())[0]?.settings?.transport === "http"
-        ? (
-            (await backends.list())[0].settings as {
-              headers: Record<string, string>;
-            }
-          ).headers.Authorization
+    const mcpHeader = async () => {
+      const settings = (await backends.list())[0]?.settings;
+      return settings?.transport === "http"
+        ? (settings as { headers: Record<string, string> }).headers
+            .Authorization
         : undefined;
+    };
 
     try {
       await refresh();

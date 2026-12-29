@@ -88,6 +88,13 @@ function serverFingerprint(
   ]);
 }
 
+/** The references as the JSON column value. */
+function secretHeadersJson(
+  headers: Record<string, McpSecretHeaderRef>,
+): Prisma.InputJsonObject {
+  return { ...headers } as unknown as Prisma.InputJsonObject;
+}
+
 function secretNames(headers: Record<string, McpSecretHeaderRef>): string[] {
   return Object.values(headers).map((ref) => ref.secret);
 }
@@ -160,9 +167,7 @@ export class AgentMcpServerService {
     } = {};
     if (v.secretHeaders) {
       secretColumns = {
-        secretHeaders: {
-          ...v.secretHeaders,
-        } as unknown as Prisma.InputJsonObject,
+        secretHeaders: secretHeadersJson(v.secretHeaders),
         secretApproval: await decideSecretApproval({
           agentId,
           names: secretNames(v.secretHeaders),
@@ -344,7 +349,7 @@ export class AgentMcpServerService {
         : existing.credentialKeys,
     );
     data.secretHeaders = merged.secretHeaders
-      ? ({ ...secretHeaders } as unknown as Prisma.InputJsonObject)
+      ? secretHeadersJson(secretHeaders)
       : Prisma.DbNull;
     data.secretApproval = null;
     if (merged.secretHeaders) {
