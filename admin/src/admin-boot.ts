@@ -774,6 +774,9 @@ export async function startAdmin(
     stalenessCapMs: githubRefreshConfig.stalenessCapMs,
     onMarked: () => invalidateGithubDiscovery(),
   });
+  // One secret store for the API and Settings > Secrets. Strict crypto:
+  // without a key, writes answer 503.
+  const secretStore = new SecretStoreService(prisma, makeStrictTokenCrypto());
   const { adminApiApp, githubEnterpriseApp, accountImagesApp } =
     mountPlatformApis(root, {
       runtime: {
@@ -900,9 +903,8 @@ export async function startAdmin(
       // Registry credentials need the strict key: without it these routes stay
       // unmounted rather than storing a pull credential in plain text.
       ...(accountImagesDeps ? { accountImages: accountImagesDeps } : {}),
-      // Secret store: strict crypto; without a key, writes answer 503.
       secrets: {
-        secrets: new SecretStoreService(prisma, makeStrictTokenCrypto()),
+        secrets: secretStore,
         callerScopeResolver,
         getAgentAccountId: async (id) =>
           (await agentService.getDetail(id))?.accountId,
@@ -1036,6 +1038,7 @@ export async function startAdmin(
     specialtyDefaults,
     pageHelp: collectPageHelp(extensions),
     templateService,
+    secretStore,
     accountImageService,
     allowedServices: {
       allowlist: accountServiceAllowlist,
