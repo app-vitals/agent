@@ -145,7 +145,7 @@ A route still on `agent-env:KEY` is not served. Move env var `KEY`, then `PATCH 
 {"action":"move","kind":"mcpHeader","key":"docs","header":"Authorization","secretName":"DOCS_TOKEN","scheme":"Bearer"}
 ```
 
-`key` is the server name. `scheme` keeps the word before the space out of the secret, so the same token can be shared with a route. Without it the whole header value is the secret. Admin or account owner only. A server that already references a shared secret nobody approved must be approved or changed first.
+`key` is the server name. `scheme` keeps the word before the space out of the secret, so the same token can be shared with a route. Without it the whole header value is the secret. Admin or account owner only. The move approves every secret the server references, so it is refused (409, naming them) while the server has references no owner or admin approved, even to the agent's own or a missing secret. Check the server's `url` and references, then have an owner or admin save its `secretHeaders` again, or remove them.
 
 ## Hand-set route variables
 

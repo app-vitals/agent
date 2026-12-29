@@ -646,7 +646,7 @@ export class SecretMoveService {
     input: SecretMoveInput,
     caller: SecretMoveCallerScope,
   ): Promise<Partial<SecretMoveResult>> {
-    const { prisma, crypto, secrets } = this.deps;
+    const { prisma, crypto } = this.deps;
     const header = input.header;
     if (!header) throw new UnprocessableEntityError("header is required");
     const row = await prisma.agentMcpServer.findFirst({
@@ -697,21 +697,14 @@ export class SecretMoveService {
 
     if (input.action === "move") {
       if (hasHeader(refs, header)) throw new ConflictError("already moved");
-      // Saving an approval covers every reference: never widen it by surprise.
-      if (!approved) {
-        const fromAccount = new Set(
-          (await secrets.listEffectiveSecrets(agent.id))
-            .filter((s) => s.source === "account")
-            .map((s) => s.name),
+      // Saving an approval covers every reference, so none may be unapproved.
+      // What one resolves to now does not matter: an own or missing secret can
+      // be replaced by a shared one later, which would then be sent.
+      if (!approved && Object.keys(refs).length > 0) {
+        const names = [...new Set(Object.values(refs).map((r) => r.secret))];
+        throw new ConflictError(
+          `the server's use of ${names.join(", ")} is not approved: the account owner or an admin must save the server's secret headers again, or remove them, first`,
         );
-        const shared = Object.values(refs).find((ref) =>
-          fromAccount.has(ref.secret),
-        );
-        if (shared) {
-          throw new ConflictError(
-            `the server's use of shared secret ${shared.secret} is not approved: approve or remove it first`,
-          );
-        }
       }
       const name = validateSecretName(input.secretName);
       let value = credentials[header] ?? "";

@@ -54,7 +54,13 @@ const OWNER = "owner@doohickey.test";
 const MEMBER = "member@doohickey.test";
 const OTHER_OWNER = "owner@thingamajig.test";
 
-type Caller = "owner" | "member" | "otherOwner" | "adminKey" | "toolsToken";
+type Caller =
+  | "owner"
+  | "member"
+  | "otherOwner"
+  | "adminKey"
+  | "agentKey"
+  | "toolsToken";
 
 describeOrSkip("moving old credential copies into secrets", () => {
   let prisma: PrismaClient;
@@ -147,7 +153,9 @@ describeOrSkip("moving old credential copies into secrets", () => {
       )?.accountId;
     const auth = {
       sessionSecret: SESSION_SECRET,
-      adminApiKeys: parseAdminApiKeys("root:tok-admin:*"),
+      adminApiKeys: parseAdminApiKeys(
+        `root:tok-admin:*,scoped:tok-agent:${agentA}`,
+      ),
       agentTokenService: tokens,
       callerScopeResolver: resolver,
     };
@@ -219,6 +227,7 @@ describeOrSkip("moving old credential copies into secrets", () => {
   async function headers(caller: Caller): Promise<Record<string, string>> {
     const h: Record<string, string> = { "Content-Type": "application/json" };
     if (caller === "adminKey") h.Authorization = "Bearer tok-admin";
+    else if (caller === "agentKey") h.Authorization = "Bearer tok-agent";
     else if (caller === "toolsToken") h.Authorization = `Bearer ${toolsToken}`;
     else {
       const email = {
@@ -392,6 +401,15 @@ describeOrSkip("moving old credential copies into secrets", () => {
       await move("member", agentB, body, 403);
       await move("member", agentA, { ...body, scope: "account" }, 403);
       expect(await stateOf(agentA, "WIDGET_TOKEN")).toBe("to_move");
+    });
+
+    it("refuses an API key scoped to the agent, which may read", async () => {
+      // Route policy admits this key: only the handler's own check refuses it.
+      const items = await inventory(agentA, "agentKey");
+      expect(items.map((i) => i.key)).toContain("WIDGET_TOKEN");
+      await move("agentKey", agentA, { kind: "env", key: "WIDGET_TOKEN" }, 403);
+      expect(await stateOf(agentA, "WIDGET_TOKEN")).toBe("to_move");
+      expect(await store.listAgentSecrets(agentA)).toEqual([]);
     });
 
     it("merges identical values into one account secret, never different ones", async () => {
@@ -809,10 +827,11 @@ describeOrSkip("moving old credential copies into secrets", () => {
       };
       await refuse({ Authorization: `a+b ${VALUE}` }, { scheme: "a+b" });
       await refuse({ "Bad Name": VALUE }, { header: "Bad Name" });
-      // 20 references already, the most a server takes.
-      await prisma.agentMcpServer.update({
-        where: { id: serverId },
-        data: {
+      // 20 approved references already, the most a server takes.
+      await servers.update(
+        agentA,
+        serverId,
+        {
           secretHeaders: Object.fromEntries(
             Array.from({ length: 20 }, (_, i) => [
               `X-Ref-${i}`,
@@ -820,7 +839,9 @@ describeOrSkip("moving old credential copies into secrets", () => {
             ]),
           ),
         },
-      });
+        null,
+        { mayUseAccountSecrets: true },
+      );
       await refuse({ Authorization: VALUE }, {});
     });
 
@@ -840,6 +861,97 @@ describeOrSkip("moving old credential copies into secrets", () => {
       expect(await serverHeaders(agentB, "docs")).toEqual({
         Authorization: VALUE,
       });
+    });
+
+    describe("a member's reference to a name an account secret also has", () => {
+      const secretHeaders = { "X-Shared": { secret: "SHARED_TOKEN" } };
+      let refId: string;
+
+      beforeEach(async () => {
+        refId = (
+          await servers.create(agentB, {
+            ...server({ Authorization: VALUE }),
+            secretHeaders,
+          })
+        ).id;
+      });
+
+      const attachShared = async () => {
+        const shared = await store.createAccountSecret(acct, {
+          name: "SHARED_TOKEN",
+          value: OTHER,
+        });
+        await store.attachAccountSecret(acct, shared.id, { agentId: agentB });
+      };
+      const moveB = (status = 200) =>
+        move("owner", agentB, { ...header, secretName: "DOCS_TOKEN" }, status);
+
+      it("is not approved by a move before the secret is attached", async () => {
+        expect((await moveB(409)).error).toContain("SHARED_TOKEN");
+        expect(await store.listAgentSecrets(agentB)).toEqual([]);
+        await attachShared();
+        expect(await serverHeaders(agentB, "docs")).toEqual({
+          Authorization: VALUE,
+        });
+      });
+
+      it("is not approved by a move while an own secret shadows it", async () => {
+        await store.setAgentSecret(agentB, "SHARED_TOKEN", {
+          value: `${MARK}-own`,
+        });
+        await attachShared();
+        await moveB(409);
+        await store.deleteAgentSecret(agentB, "SHARED_TOKEN");
+        expect(await serverHeaders(agentB, "docs")).toEqual({
+          Authorization: VALUE,
+        });
+      });
+
+      it("moves once an owner approved it", async () => {
+        await attachShared();
+        await servers.update(agentB, refId, { secretHeaders }, null, {
+          mayUseAccountSecrets: true,
+        });
+        await moveB();
+        expect(await serverHeaders(agentB, "docs")).toEqual({
+          Authorization: VALUE,
+          "X-Shared": OTHER,
+        });
+      });
+
+      it("stays unapproved when a moved header is rolled back", async () => {
+        await attachShared();
+        await servers.update(agentB, refId, { secretHeaders }, null, {
+          mayUseAccountSecrets: true,
+        });
+        await moveB();
+        // The approval lapses with the destination it was given for.
+        await prisma.agentMcpServer.update({
+          where: { id: refId },
+          data: { url: "https://other.example.com/mcp" },
+        });
+        await move("owner", agentB, { ...header, action: "rollback" });
+        expect(await serverHeaders(agentB, "docs")).toEqual({
+          Authorization: VALUE,
+        });
+      });
+    });
+
+    it("rolls one header back and keeps sending the other's secret", async () => {
+      const extra = { ...header, header: "X-Extra" };
+      // Shared, so it is sent only while the approval still matches.
+      await move("owner", agentA, {
+        ...extra,
+        secretName: "EXTRA_TOKEN",
+        scope: "account",
+      });
+      await moveIt();
+      await move("owner", agentA, { ...extra, action: "discard" });
+      await move("owner", agentA, { ...header, action: "rollback" });
+      expect(await serverHeaders(agentA, "docs")).toEqual(credentials);
+      expect(
+        (await inventory(agentA)).filter((i) => i.kind === "mcpHeader"),
+      ).toMatchObject([{ header: "Authorization", state: "to_move" }]);
     });
 
     it("keeps the stored header when the shared secret's approval lapsed", async () => {
