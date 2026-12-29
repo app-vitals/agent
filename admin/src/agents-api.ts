@@ -422,7 +422,7 @@ export interface AdminDeps {
     Partial<
       Pick<
         AgentTemplateReconcileService,
-        "resolveSettings" | "resolveRuntime" | "resolveRepos" | "resolveMembers"
+        "resolveSettings" | "resolveRepos" | "resolveMembers"
       >
     >;
   agentChatTokenService: Pick<
@@ -3807,43 +3807,9 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
           : {}),
         ...(deps.agentTemplateReconcileService
           ? {
-              templateReconcile: {
-                reconcile: deps.agentTemplateReconcileService.reconcile.bind(
-                  deps.agentTemplateReconcileService,
-                ),
-                ...(deps.agentTemplateReconcileService.resolveRepos
-                  ? {
-                      resolveRepos:
-                        deps.agentTemplateReconcileService.resolveRepos.bind(
-                          deps.agentTemplateReconcileService,
-                        ),
-                    }
-                  : {}),
-                ...(deps.agentTemplateReconcileService.resolveMembers
-                  ? {
-                      resolveMembers:
-                        deps.agentTemplateReconcileService.resolveMembers.bind(
-                          deps.agentTemplateReconcileService,
-                        ),
-                    }
-                  : {}),
-                ...(deps.agentTemplateReconcileService.resolveRuntime
-                  ? {
-                      resolveRuntime:
-                        deps.agentTemplateReconcileService.resolveRuntime.bind(
-                          deps.agentTemplateReconcileService,
-                        ),
-                    }
-                  : {}),
-                ...(deps.agentTemplateReconcileService.resolveSettings
-                  ? {
-                      resolveSettings:
-                        deps.agentTemplateReconcileService.resolveSettings.bind(
-                          deps.agentTemplateReconcileService,
-                        ),
-                    }
-                  : {}),
-              },
+              // Passed whole, not method by method: createAgent() calls each
+              // as a method, and a list here would drop newer optional ones.
+              templateReconcile: deps.agentTemplateReconcileService,
             }
           : {}),
       },
