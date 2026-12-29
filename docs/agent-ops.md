@@ -200,7 +200,7 @@ Settings are applied at agent creation, and by Sync with template (below):
 
 `TEMPLATE_PROVISIONING_SETTING_KEYS` is a second allowlist of `setting` items that are not agent fields; it currently holds `githubAppWorkflows` and `githubAppActions` (each `{ value: boolean }`, default off). It is read by `resolveProvisioningSettings()` when a GitHub App is created for an agent (an account template wins over the deployment one) and decides whether the App manifest requests workflows write and whether it raises actions from read to write; see [github-multi-org.md](github-multi-org.md). Settings > Templates shows it as a "GitHub App permissions" card (a key select offering both settings) under the Connections heading, next to the Slack access card; the review-on-request setting sits under Policy, matching the agent page's sections. The boot reconcile, `resolveSettings()`, the drift note and "Sync with template" ignore it. An unknown key or non-boolean value is a 422.
 
-The two layers show on Settings > Templates too: the page is grouped under the agent page's section names, the specialist's built-in defaults for crons, tools and plugins appear as read-only `Built-in` rows, and **Override** on one opens that card's add form prefilled for the same kind and key (an account item of that key then wins, and the default shows `Overridden`).
+The two layers show on Settings > Templates too: the page has the agent page's tabs, cards and rows, the specialist's built-in defaults for crons, tools and plugins appear as read-only `Default` rows, and **Override** on one opens that card's add form prefilled for the same kind and key (the template item then replaces the default's row; removing it brings the default back).
 
 ### Template-managed marketplaces
 
@@ -238,12 +238,12 @@ Operators can declare default marketplaces and plugins for the bootstrap account
  "plugins":["some-plugin@example-plugins"]}
 ```
 
-On every boot, after migrations and once it is serving, the admin (`admin/src/template-seed.ts`) validates the seed with the same rules as the `/templates` API and applies it to the all-specialties template of the bootstrap account (`BOOTSTRAP_ACCOUNT_ID`, the account with id `default`) through `AgentTemplateService.applyManagedItems()`:
+On every boot, after migrations and once it is serving, the admin (`admin/src/template-seed.ts`) validates the seed with the same rules as the `/templates` API and applies it to the template of every agent type of the bootstrap account (`BOOTSTRAP_ACCOUNT_ID`, the account with id `default`) through `AgentTemplateService.applyManagedItems()`:
 
 - Templates are per account with no inheritance, so the seed reaches only the bootstrap account's agents. Other accounts start with no template and configure their own.
 - If the bootstrap account does not exist, the apply fails: one `[template-seed] apply failed` error names the account and nothing is written. Create the account (local and self-host installs create it at bootstrap) and restart the admin.
 
-- Each entry becomes a template item with `managedBy = "helm"`, created or updated in place. The template is created when absent.
+- Each entry becomes a template item with `managedBy = "helm"`, created or updated in place, once per agent type (every offered type, plus any type the account has an agent or a template for). A missing template is created. A seeded key is therefore the same in every type's template: to give one type a different value, add the item to that type by hand before seeding it, or leave it out of the seed. While the account still has an [unconverted all-types template](#all-types-templates-are-converted), the seed goes there.
 - A listed kind (`marketplaces` or `plugins` present, even as `[]`) is replaced: seeded items of that kind that are no longer listed are deleted, so an empty list clears them. A kind whose key is absent keeps its seeded items.
 - Hand-added items (`managedBy` null) are never touched. If one already holds a seeded key, that entry is skipped and logged as `skipped(hand-added)`.
 - An unset or blank `SHIPWRIGHT_TEMPLATE_SEED` does nothing; previously seeded items stay until a smaller seed is listed.
@@ -253,11 +253,21 @@ On every boot, after migrations and once it is serving, the admin (`admin/src/te
 
 Seeded items are not read-only. The template editor shows them with a "from Helm values" badge and they can be edited or removed in the UI or API, but the next admin boot overwrites the edit (or re-adds the item). To change them permanently, change the Helm values. The `/templates` API returns `managedBy: "helm"` on seeded items.
 
+### All-types templates are converted
+
+A template belongs to one agent type. The account's older template for every type (`specialty` null) can no longer be created, in the UI or through `PUT /templates` (422). On every boot, once serving and before the seed, the admin (`admin/src/agent-template-all-types.ts`) converts any that exist:
+
+- Each of its items is copied to the template of every type that does not already set that kind and key (every offered type, plus any type the account has an agent or a template for), creating missing templates. Attached secrets are copied the same way. The type template already won over the all-types one, so every following agent keeps the settings it had. Secret values are copied encrypted and never decrypted.
+- The all-types template is then deleted, in the same transaction. Agents are not reconciled, because nothing changed for them. The conversion is recorded as a `template.convert` audit event.
+- It is safe to run again and with several replicas, and accounts are converted one by one: a failure in one is logged as `[template-conversion]`, leaves that account as it was and is retried on the next boot.
+- One case is left alone: a repo in the all-types template with the same folder name as a different repo in a type's template. Splitting it would change which of the two a new agent gets. The all-types template then stays in use, and Settings > Templates shows a notice with a link to open it; move its items or remove the clashing repo.
+- A type first registered after the conversion starts with an empty template, as it no longer inherits an all-types one.
+
 ### Migration notes: per-account templates, Slack config token and GitHub Apps
 
 Agent templates (`AgentTemplate`), the Slack config token (`SlackConfigToken`) and the enterprise GitHub Apps (`GitHubEnterpriseApp`) belong to exactly one account. There is no deployment-wide (account-less) row any more and nothing falls back to one:
 
-- Three migrations make `accountId` required: `20261208000100_require_agent_template_account`, `20261208000200_require_slack_config_token_account` and `20261208000300_require_github_enterprise_app_account`. They drop the partial unique indexes for account-less rows and keep one row per account and specialty (templates; a `NULL` specialty still means every specialty), per account (Slack config token, now a plain unique index on `accountId`) and per account and role (GitHub Apps).
+- Three migrations make `accountId` required: `20261208000100_require_agent_template_account`, `20261208000200_require_slack_config_token_account` and `20261208000300_require_github_enterprise_app_account`. They drop the partial unique indexes for account-less rows and keep one row per account and specialty (templates; a `NULL` specialty means every specialty; no new one can be created, see below), per account (Slack config token, now a plain unique index on `accountId`) and per account and role (GitHub Apps).
 - Each migration fails closed: if any row of its table still has a `NULL` `accountId`, it aborts with `account-consistency-6.3 aborted: N <Table> row(s) have a NULL accountId` and changes nothing. Before upgrading, move every account-less row to an account (the former deployment-wide rows go to the `default` account) or delete it, then re-run the migration.
 - An account with no row of its own has none. It does not inherit another account's row, so accounts other than `default` start with no template, no Slack config token and no GitHub Apps, and configure their own. `GitHubEnterpriseAppService.get()`, `SlackConfigTokenService.resolveForAccount()` and the template reconcile read only the account's own rows; a call without an account finds nothing.
 - Writes without an account are refused with 422 (`SettingAccountRequiredError`): `PUT /templates` from a platform admin must name an `accountId`, and the GitHub Apps and Slack config token services refuse an account-less save. The former guard (`deployment-wide-settings.ts`) is gone.

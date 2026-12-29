@@ -596,11 +596,13 @@ describe("agent Marketplaces card (TMK-3.1)", () => {
     expect(live).toContain("marketplaces/delete");
   });
 
-  it("still renders baked rows as from image", async () => {
+  it("renders baked rows as Default, from image", async () => {
     const html = await card();
     expect(html).toContain('data-baked-marketplace="baked-mp"');
     expect(html).toContain("from image");
-    expect(rowHtml(html, "baked-mp")).not.toContain("data-source=");
+    expect(rowHtml(html, "baked-mp")).toContain(
+      'data-source="built-in">Default<',
+    );
   });
 
   it("suggests template-sourced marketplace names for the plugin field, not tombstones", async () => {
