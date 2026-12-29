@@ -74,6 +74,7 @@ auth:
     - "runtime/mcp-proxy-child.ts"
   sweep_tests:
     - "admin/src/*route-auth-sweep.smoke.test.ts"
+    - "chat/src/route-auth-sweep.smoke.test.ts"
 
 custom_rules:
   - id: agent-access-confined
