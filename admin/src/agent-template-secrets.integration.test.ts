@@ -283,6 +283,37 @@ describeOrSkip("template secrets (integration)", () => {
     expect((await resolved(following)).header).toBe(OWN);
   });
 
+  it("shows a template server's approval as available until its destination changes", async () => {
+    await put([sharedServer]);
+    const { id } = await prisma.agentMcpServer.findFirstOrThrow({
+      where: { agentId: following, name: "docs" },
+    });
+    expect(await servers.secretServerAvailability(following)).toEqual(
+      new Set([id]),
+    );
+
+    // The stored approval is unchanged but no longer covers the row.
+    await prisma.agentMcpServer.update({
+      where: { id },
+      data: { url: "https://elsewhere.example.com/mcp" },
+    });
+    expect(await servers.secretServerAvailability(following)).toEqual(
+      new Set(),
+    );
+    expect((await resolved(following)).header).toBeUndefined();
+
+    // A per-agent declaration carries no approval of a shared secret.
+    await put([
+      {
+        ...sharedServer,
+        payload: { ...sharedServer.payload, secretScope: "agent" },
+      },
+    ]);
+    expect(await servers.secretServerAvailability(following)).toEqual(
+      new Set(),
+    );
+  });
+
   it("keeps a detached agent's working rows when Sync cannot supply the secret", async () => {
     const literal = {
       kind: "http",

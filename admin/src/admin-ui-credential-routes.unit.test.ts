@@ -239,7 +239,7 @@ describe("renderCredentialRoutesCard: viewer-dependent listing", () => {
       expect(html).toContain("widgets");
       expect(html).not.toContain("task-store");
       expect(html).not.toContain("Platform-managed routes");
-      expect(html).not.toContain("<details");
+      expect(html).not.toContain("credential-routes-platform");
     });
 
     it(`${viewer}: empty state when only platform routes exist`, () => {
@@ -253,10 +253,14 @@ describe("renderCredentialRoutesCard: viewer-dependent listing", () => {
     const html = renderCredentialRoutesCard([custom, generated], true);
     expect(html).toContain("widgets");
     expect(html).toContain("Platform-managed routes");
-    const details = html.slice(html.indexOf("<details"));
+    const details = html.slice(
+      html.indexOf('<details id="credential-routes-platform"'),
+    );
     expect(details).toContain("task-store");
     expect(details.slice(0, details.indexOf(">"))).not.toContain("open");
-    expect(html.indexOf("widgets")).toBeLessThan(html.indexOf("<details"));
+    expect(html.indexOf("widgets")).toBeLessThan(
+      html.indexOf('id="credential-routes-platform"'),
+    );
   });
 
   it("platform admin: no custom routes still shows the empty state and the section", () => {
@@ -355,7 +359,9 @@ describe("renderCredentialRoutesCard: manage controls", () => {
 
   it("never gives platform-managed routes a control", () => {
     const html = renderCredentialRoutesCard([generated], true, OPTS);
-    const platform = html.slice(html.indexOf("<details"));
+    const platform = html.slice(
+      html.indexOf('<details id="credential-routes-platform"'),
+    );
     expect(platform).toContain("task-store");
     expect(platform).not.toContain("<form");
     expect(platform).not.toContain("/credential-routes/platform:task-store");

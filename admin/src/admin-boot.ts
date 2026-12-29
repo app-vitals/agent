@@ -193,8 +193,8 @@ import { PushService } from "./push-service.ts";
 import { resolveDigest } from "./registry-client.ts";
 import { parseRepoAccessConfig } from "./repo-access-config.ts";
 import { mountRequestMetrics } from "./request-metrics.ts";
-import { parseSelfServeConfig } from "./self-serve-config.ts";
 import { SecretStoreService } from "./secret-store.ts";
+import { parseSelfServeConfig } from "./self-serve-config.ts";
 import { SlackConfigTokenService } from "./slack-config-token.ts";
 import { HttpSlackProvisioningClient } from "./slack-provisioning-client.ts";
 import { SpecialtyTypes } from "./specialty-types.ts";
@@ -1047,6 +1047,7 @@ export async function startAdmin(
     pageHelp: collectPageHelp(extensions),
     templateService,
     secretStore,
+    agentSecretStore: secretStore,
     accountImageService,
     allowedServices: {
       allowlist: accountServiceAllowlist,

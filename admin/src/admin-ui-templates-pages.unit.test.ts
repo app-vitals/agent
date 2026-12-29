@@ -307,7 +307,12 @@ describe("the editor uses the agent page's tabs and rows", () => {
       (m[1] as string).trim(),
     );
   /** Cards an agent has and a type template cannot: runtime state and tokens. */
-  const AGENT_ONLY = ["Configured", "Runtime", "Task Store Tokens"];
+  const AGENT_ONLY = [
+    "Needs setup",
+    "Configured",
+    "Runtime",
+    "Task Store Tokens",
+  ];
   /** The one template card with no agent card: its value has no page yet. */
   const TEMPLATE_ONLY = ["Phase methodology"];
 
