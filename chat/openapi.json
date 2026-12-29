@@ -55,7 +55,7 @@
           "tokens"
         ],
         "summary": "Create a new token — raw value returned exactly once",
-        "description": "Admin-only. Body is optional JSON: `{ label?: string, agentId?: string }`. Omitting `agentId` creates an admin token (unrestricted); setting it creates an agent token scoped to that agent's own threads. Returns 201 with the token record plus `rawToken` — the raw 64-char hex value is returned exactly once and is never stored (only its SHA-256 hash persists).",
+        "description": "Admin-only. Body is optional JSON: `{ label?: string, agentId?: string }`; malformed JSON, a non-object body or an `agentId` that is not a non-empty string returns 400. Omitting `agentId` creates an admin token (unrestricted); setting it creates an agent token scoped to that agent's own threads. Returns 201 with the token record plus `rawToken` — the raw 64-char hex value is returned exactly once and is never stored (only its SHA-256 hash persists).",
         "security": [
           {
             "bearerAuth": []
@@ -82,6 +82,16 @@
               }
             }
           },
+          "400": {
+            "description": "Bad request — invalid body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "403": {
             "description": "Forbidden — admin token required",
             "content": {
@@ -101,7 +111,7 @@
           "tokens"
         ],
         "summary": "Update token label and/or agentId",
-        "description": "Admin-only. Body: `{ label?: string, agentId?: string }`. Returns 404 if the token doesn't exist, or 400 if the token has already been revoked (revoked tokens are immutable). Returns the updated token record.",
+        "description": "Admin-only. Body: `{ label?: string, agentId?: string }`. Only the fields sent are changed; an omitted field keeps its value. `agentId` can be set or replaced but not removed: an admin token is only made by creating one. Malformed JSON, a non-object body or an `agentId` that is not a non-empty string returns 400. Returns 404 if the token doesn't exist, or 400 if the token has already been revoked (revoked tokens are immutable). Returns the updated token record.",
         "security": [
           {
             "bearerAuth": []
@@ -140,7 +150,7 @@
             }
           },
           "400": {
-            "description": "Bad request — token is revoked",
+            "description": "Bad request — invalid body, or token is revoked",
             "content": {
               "application/json": {
                 "schema": {

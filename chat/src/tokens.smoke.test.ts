@@ -18,7 +18,12 @@ import {
   fakeMessageService,
   fakeThreadService,
 } from "./test-support/test-fakes.ts";
-import type { ChatToken, ChatTokenServiceLike } from "./token-service.ts";
+import type { PrismaClient } from "./index.ts";
+import {
+  type ChatToken,
+  ChatTokenService,
+  type ChatTokenServiceLike,
+} from "./token-service.ts";
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -253,5 +258,160 @@ describe("PATCH /tokens/:id", () => {
       body: JSON.stringify({ label: "x" }),
     });
     expect(res.status).toBe(400);
+  });
+});
+
+// ─── Body handling (real ChatTokenService over an in-memory store) ────────────
+
+/** The real service over a one-row store, so update semantics are not faked. */
+function storedTokenApp() {
+  const row: ChatToken = {
+    id: "tok-1",
+    token: "hash-1",
+    label: "original",
+    agentId: "agent-1",
+    createdAt: new Date(),
+    revokedAt: null,
+  };
+  const writes: unknown[] = [];
+  const prisma = {
+    chatToken: {
+      async findUnique() {
+        return { ...row };
+      },
+      async create({ data }: { data: Partial<ChatToken> }) {
+        writes.push(data);
+        return { ...row, ...data };
+      },
+      async update({ data }: { data: Partial<ChatToken> }) {
+        writes.push(data);
+        return Object.assign(row, data);
+      },
+    },
+  } as unknown as PrismaClient;
+  const service = new ChatTokenService(prisma);
+  service.validate = async () => ({ id: "tok-admin", agentId: null });
+  return { app: makeApp(service), row, writes };
+}
+
+const CONTENT_TYPES: Array<[string, Record<string, string>]> = [
+  ["with a JSON content-type", { "content-type": "application/json" }],
+  ["without a content-type", {}],
+];
+
+/** Sends bytes, so no content-type is filled in for the caller. */
+function send(
+  app: ReturnType<typeof makeApp>,
+  method: "POST" | "PATCH",
+  headers: Record<string, string>,
+  body: string,
+) {
+  const path = method === "POST" ? "/tokens" : "/tokens/tok-1";
+  return app.request(path, {
+    method,
+    headers: { ...auth(), ...headers },
+    body: new TextEncoder().encode(body),
+  });
+}
+
+describe("PATCH /tokens/:id changes only the sent fields", () => {
+  it("leaves agentId unchanged on a label-only update", async () => {
+    const { app } = storedTokenApp();
+    const res = await send(
+      app,
+      "PATCH",
+      { "content-type": "application/json" },
+      JSON.stringify({ label: "renamed" }),
+    );
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      label: "renamed",
+      agentId: "agent-1",
+    });
+  });
+
+  it("leaves label unchanged on an agentId-only update", async () => {
+    const { app } = storedTokenApp();
+    const res = await send(
+      app,
+      "PATCH",
+      { "content-type": "application/json" },
+      JSON.stringify({ agentId: "agent-2" }),
+    );
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      label: "original",
+      agentId: "agent-2",
+    });
+  });
+
+  it("changes nothing when there is no body", async () => {
+    const { app, row } = storedTokenApp();
+    const res = await app.request("/tokens/tok-1", {
+      method: "PATCH",
+      headers: auth(),
+    });
+    expect(res.status).toBe(200);
+    expect(row).toMatchObject({ label: "original", agentId: "agent-1" });
+  });
+});
+
+const BAD_BODIES: Array<[string, string]> = [
+  ["malformed JSON", '{"agentId":'],
+  ["an array", "[]"],
+  ["a JSON null", "null"],
+  ["a JSON string", '"agent-2"'],
+  ["a null agentId", '{"agentId":null}'],
+  ["a numeric agentId", '{"agentId":7}'],
+  ["an object agentId", '{"agentId":{}}'],
+  ["an empty agentId", '{"agentId":""}'],
+];
+
+for (const method of ["POST", "PATCH"] as const) {
+  describe(`${method} token body validation`, () => {
+    for (const [typeName, headers] of CONTENT_TYPES) {
+      for (const [bodyName, body] of BAD_BODIES) {
+        it(`returns 400 and writes nothing for ${bodyName} ${typeName}`, async () => {
+          const { app, writes } = storedTokenApp();
+          const res = await send(app, method, headers, body);
+          expect(res.status).toBe(400);
+          expect(writes).toEqual([]);
+        });
+      }
+    }
+
+    it("writes nothing for a valid body without a content-type", async () => {
+      const { app, writes } = storedTokenApp();
+      const res = await send(app, method, {}, '{"agentId":"agent-2"}');
+      expect(res.status).toBe(415);
+      expect(writes).toEqual([]);
+    });
+  });
+}
+
+describe("POST /tokens with an empty body", () => {
+  it("creates an unlabeled admin token", async () => {
+    const { app, writes } = storedTokenApp();
+    const res = await send(app, "POST", {}, "");
+    expect(res.status).toBe(201);
+    expect(writes).toEqual([
+      expect.objectContaining({ label: null, agentId: null }),
+    ]);
+  });
+});
+
+describe("POST /tokens with a label and agentId", () => {
+  it("creates a token scoped to that agent", async () => {
+    const { app, writes } = storedTokenApp();
+    const res = await send(
+      app,
+      "POST",
+      { "content-type": "application/json" },
+      JSON.stringify({ label: "ci", agentId: "agent-2" }),
+    );
+    expect(res.status).toBe(201);
+    expect(writes).toEqual([
+      expect.objectContaining({ label: "ci", agentId: "agent-2" }),
+    ]);
   });
 });
