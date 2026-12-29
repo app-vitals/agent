@@ -622,6 +622,18 @@ describeOrSkip("moving old credential copies into secrets", () => {
         409,
       );
     });
+
+    it("moves a GitHub PAT into the record and keeps the env copy still needed", async () => {
+      await prisma.agent.update({
+        where: { id: agentA },
+        data: { selfHosted: true },
+      });
+      await envs.patch(agentA, { GH_TOKEN: VALUE });
+      await move("owner", agentA, { kind: "env", key: "GH_TOKEN" });
+      expect(await record.resolve(agentA)).toEqual({ GH_TOKEN: VALUE });
+      expect((await envs.getConfigBundle(agentA))?.env.GH_TOKEN).toBe(VALUE);
+      expect(await stateOf(agentA, "GH_TOKEN")).toBe("stays");
+    });
   });
 
   describe("credential route literals", () => {
@@ -970,6 +982,58 @@ describeOrSkip("moving old credential copies into secrets", () => {
         where: { templateId },
       });
       expect(JSON.stringify(stored)).not.toContain("credentialValue");
+    });
+
+    it("moves one header of an MCP item and keeps the others", async () => {
+      const credentials = {
+        Authorization: `Bearer ${VALUE}`,
+        "X-Extra": OTHER,
+      };
+      await templates.putItem(
+        { kind: "account", accountId: acct },
+        templateId,
+        {
+          kind: "mcpServer",
+          key: "docs",
+          payload: {
+            transport: "http",
+            url: "https://mcp.example.com/mcp",
+            credentials,
+          },
+        },
+      );
+      expect(await serverHeaders(agentA, "docs")).toEqual(credentials);
+      const docsHeaders = async () =>
+        (
+          await call(
+            "owner",
+            "GET",
+            `/templates/${templateId}/secret-moves`,
+            200,
+          )
+        ).items
+          .filter((i: { key: string }) => i.key === "docs")
+          .map((i: { header: string; state: string }) => [i.header, i.state]);
+
+      await moveItem({
+        kind: "mcpServer",
+        key: "docs",
+        header: "Authorization",
+        secretName: "DOCS_TOKEN",
+        scheme: "Bearer",
+      });
+      expect(await serverHeaders(agentA, "docs")).toEqual(credentials);
+      expect(await docsHeaders()).toEqual([["X-Extra", "to_move"]]);
+
+      // The second move keeps the first one's reference.
+      await moveItem({
+        kind: "mcpServer",
+        key: "docs",
+        header: "X-Extra",
+        secretName: "DOCS_EXTRA",
+      });
+      expect(await serverHeaders(agentA, "docs")).toEqual(credentials);
+      expect(await docsHeaders()).toEqual([]);
     });
 
     it("leaves an agent's parked copy and reuses its account secret", async () => {
