@@ -123,11 +123,11 @@ describe("admin UI: GitHub App checks on the GitHub card", () => {
   };
 
   describe("card", () => {
-    const access = `/admin/agents/${AGENT_ID}/access`;
+    const connections = `/admin/agents/${AGENT_ID}/connections`;
 
     it("has a placeholder per App and the loader, without calling GitHub", async () => {
       const { app, github, listed } = setup({ cardApps: CARD_APPS });
-      const html = await (await get(app, access)).text();
+      const html = await (await get(app, connections)).text();
       expect(html).toContain(`data-url="${CHECKS}"`);
       expect(html).toContain("/github-apps/row-b/checks");
       expect(html).toContain("querySelectorAll('[data-github-app-checks]')");
@@ -137,14 +137,14 @@ describe("admin UI: GitHub App checks on the GitHub card", () => {
 
     it("has a placeholder for a single App", async () => {
       const { app } = setup({ cardApps: CARD_APPS.slice(0, 1) });
-      const html = await (await get(app, access)).text();
+      const html = await (await get(app, connections)).text();
       expect(html).toContain(`data-url="${CHECKS}"`);
       expect(html).toContain("querySelectorAll('[data-github-app-checks]')");
     });
 
     it("has no placeholder with no Apps", async () => {
       const { app } = setup({ cardApps: [] });
-      const html = await (await get(app, access)).text();
+      const html = await (await get(app, connections)).text();
       expect(html).not.toContain("data-github-app-checks");
     });
   });

@@ -451,7 +451,8 @@ describe("renderAgentDetailPage — members section", () => {
       false,
       { timezone: "UTC" },
     );
-    expect(html).not.toContain("Members");
+    expect(html).not.toContain('action="/admin/agents/agent-123/members"');
+    expect(html).not.toContain(">Members</div>");
   });
 
   test("member email appears in the members table", () => {
@@ -1518,7 +1519,7 @@ describe("renderAgentDetailPage — env vars", () => {
     const notice = html.indexOf('id="env-visibility-notice"');
     expect(notice).toBeGreaterThan(-1);
     expect(html).toContain(
-      "available to the agent's Claude session and to any code it runs",
+      "available to the agent's session and to any code it runs",
     );
     expect(html).toContain("Only add credentials you want the agent to have");
     expect(notice).toBeLessThan(
@@ -1578,7 +1579,9 @@ describe("renderAgentDetailPage — missingRequiredEnv badge", () => {
     expect(html).toContain("CODEX_API_KEY");
     // Scope to the alert: the env editor card always carries a Claude token form.
     const banner =
-      html.match(/<div class="alert alert-warning"[\s\S]*?<\/div>/)?.[0] ?? "";
+      html.match(
+        /<div class="alert alert-warning">\s*Missing required[\s\S]*?<\/div>/,
+      )?.[0] ?? "";
     expect(banner).toContain("CODEX_API_KEY");
     expect(banner).not.toContain("CLAUDE_CODE_OAUTH_TOKEN");
   });
@@ -2451,20 +2454,23 @@ describe("renderAgentDetailPage — sections", () => {
       "/admin/agents/a1?error=x%20y",
     );
     expect(
-      agentSectionPath("a1", "access", { success: "ok", warning: "a&b=c" }),
-    ).toBe("/admin/agents/a1/access?success=ok&warning=a%26b%3Dc");
-    expect(agentSectionPath("a1", "integrations", { error: undefined })).toBe(
-      "/admin/agents/a1/integrations",
+      agentSectionPath("a1", "connections", {
+        success: "ok",
+        warning: "a&b=c",
+      }),
+    ).toBe("/admin/agents/a1/connections?success=ok&warning=a%26b%3Dc");
+    expect(agentSectionPath("a1", "tools", { error: undefined })).toBe(
+      "/admin/agents/a1/tools",
     );
     expect(agentSectionPath("a1", "automation", {})).toBe(
       "/admin/agents/a1/automation",
     );
   });
 
-  test("settingsRedirectSection: Slack access form goes to access, policy form to policy", () => {
+  test("settingsRedirectSection: Slack form goes to connections, policy form to policy", () => {
     const slack = new FormData();
     slack.set("restrictSlackToMembers", "false");
-    expect(settingsRedirectSection(slack)).toBe("access");
+    expect(settingsRedirectSection(slack)).toBe("connections");
     const policy = new FormData();
     policy.set("minConfidence", "70");
     expect(settingsRedirectSection(policy)).toBe("policy");
@@ -2582,51 +2588,89 @@ describe("renderAgentDetailPage — sections", () => {
     expect([...AGENT_SECTIONS]).toEqual([
       "general",
       "automation",
+      "connections",
       "environment",
-      "integrations",
-      "access",
+      "tools",
       "policy",
     ]);
   });
 
-  test("Access renders identity, members, allowlists, Slack, GitHub and tokens", () => {
-    const html = render("access");
-    expect(html).toContain("Owner &amp; identities");
+  test("Overview renders the People card and the task store tokens", () => {
+    const html = render("general");
+    expect(html).toContain('<div class="card-title">People');
+    expect(html).toContain("Owner email");
     expect(html).toContain("member@example.com");
     expect(html).toContain('action="/admin/agents/agent-123/members"');
+    expect(html).toContain("Task Store Tokens");
+    expect(html).toContain('action="/admin/agents/agent-123/tokens"');
+    expect(html).not.toContain('<div class="card-title">Slack</div>');
+  });
+
+  test("Connections renders Slack and GitHub", () => {
+    const html = render("connections");
+    expect(html).toContain('<div class="card-title">Slack</div>');
+    expect(html).toContain('<div class="card-title">GitHub</div>');
+    expect(html).not.toContain('<div class="card-title">Slack access</div>');
+    expect(html).not.toContain("Task Store Tokens");
+    expect(html).not.toContain('<div class="card-title">Tools');
+    expect(html).not.toContain("Cron Jobs");
+  });
+
+  test("Policy renders the agent policy and both author allowlists", () => {
+    const html = render("policy");
+    expect(html).toContain('<div class="card-title">Agent Policy');
     expect(html).toContain(
       'action="/admin/agents/agent-123/review-author-allowlist/add"',
     );
     expect(html).toContain(
       'action="/admin/agents/agent-123/patch-author-allowlist/add"',
     );
-    expect(html).toContain('<div class="card-title">Slack</div>');
-    expect(html).toContain('<div class="card-title">GitHub</div>');
-    expect(html).not.toContain('<div class="card-title">Slack access</div>');
-    expect(html).toContain("Task Store Tokens");
-    expect(html).toContain('action="/admin/agents/agent-123/tokens"');
-    expect(html).not.toContain('<div class="card-title">Tools');
-    expect(html).not.toContain("Cron Jobs");
   });
 
-  test("Access hides members and Slack access when canManage is false", () => {
-    const html = render("access", { canManage: false }, false);
-    expect(html).not.toContain('action="/admin/agents/agent-123/members"');
-    expect(html).not.toContain('<div class="card-title">Slack</div>');
-    expect(html).not.toContain('<div class="card-title">GitHub</div>');
-    expect(html).not.toContain("connect-github");
-    expect(html).toContain("Task Store Tokens");
+  test("members and connections are hidden when canManage is false", () => {
+    const overview = render("general", { canManage: false }, false);
+    expect(overview).not.toContain('action="/admin/agents/agent-123/members"');
+    expect(overview).not.toContain("member@example.com");
+    expect(overview).toContain("Task Store Tokens");
+    const connections = render("connections", { canManage: false }, false);
+    expect(connections).not.toContain('<div class="card-title">Slack</div>');
+    expect(connections).not.toContain('<div class="card-title">GitHub</div>');
+    expect(connections).not.toContain("connect-github");
   });
 
-  test("Integrations renders tools, plugins, marketplaces", () => {
-    const html = render("integrations");
+  test("Tools & plugins renders tools, plugins, marketplaces and no MCP card", () => {
+    const html = render("tools", { mcpServers: [] });
     expect(html).toContain('action="/admin/agents/agent-123/tools"');
     expect(html).toContain('action="/admin/agents/agent-123/plugins"');
     expect(html).toContain('action="/admin/agents/agent-123/marketplaces"');
     expect(html).toContain('<div class="card-title">Tools');
     expect(html).toContain('<div class="card-title">Plugins');
     expect(html).toContain('<div class="card-title">Marketplaces</div>');
+    expect(html).not.toContain('id="mcp-servers-card"');
     expect(html).not.toContain("Task Store Tokens");
+  });
+
+  test("a retired section option renders the tab that now holds its cards", () => {
+    for (const [retired, now] of [
+      ["access", "connections"],
+      ["integrations", "tools"],
+    ] as const) {
+      const html = renderAgentDetailSection(
+        AGENT,
+        {},
+        [],
+        [],
+        [],
+        [],
+        [],
+        USER_NAME,
+        true,
+        { section: retired },
+      );
+      expect(html).toContain(
+        `href="${agentSectionPath("agent-123", now)}" aria-current="page"`,
+      );
+    }
   });
 
   test("sidebar lists all six sections with the current one active", () => {
@@ -2636,8 +2680,8 @@ describe("renderAgentDetailPage — sections", () => {
         "Overview",
         "Automation",
         "Environment &amp; repos",
-        "Integrations",
-        "Access &amp; identity",
+        "Connections",
+        "Tools &amp; plugins",
         "Policy",
       ]) {
         expect(html).toContain(`>${label}</a>`);
@@ -4670,7 +4714,7 @@ describe("renderAgentDetailPage — canManage gating (SSP-4.3)", () => {
   test("member (canManage, no canAdminister) sees MCP add form and no delete-agent form", () => {
     const html = render(false, {
       canManage: true,
-      section: "integrations",
+      section: "connections",
       mcpServers: [],
     });
     expect(html).toMatch(
@@ -4683,9 +4727,9 @@ describe("renderAgentDetailPage — canManage gating (SSP-4.3)", () => {
     const sections = [
       "general",
       "automation",
+      "connections",
       "environment",
-      "integrations",
-      "access",
+      "tools",
       "policy",
     ] as const;
     for (const section of sections) {
@@ -4693,7 +4737,7 @@ describe("renderAgentDetailPage — canManage gating (SSP-4.3)", () => {
       expect(member).not.toMatch(/<form[^>]*action="\/admin\/agents\/[^"]*"/i);
       expect(member).not.toContain("repo-removal-preview-btn");
     }
-    const owner = render(false, { canManage: true, section: "access" });
+    const owner = render(false, { canManage: true, section: "connections" });
     expect(owner).toMatch(/<form[^>]*action="\/admin\/agents\/[^"]*"/i);
   });
 });
@@ -4946,8 +4990,8 @@ describe("renderAgentDetailPage — platform-only page (no extension cards)", ()
       "Overview",
       "Automation",
       "Environment &amp; repos",
-      "Integrations",
-      "Access &amp; identity",
+      "Connections",
+      "Tools &amp; plugins",
       "Policy",
     ]) {
       expect(html).toContain(`>${group}</a>`);
@@ -5050,8 +5094,8 @@ describe("renderAgentDetailSection — extension cards per section", () => {
 
   for (const [s, own] of [
     ["environment", "x-env"],
-    ["integrations", "x-int"],
-    ["access", "x-acc"],
+    ["tools", "x-int"],
+    ["connections", "x-acc"],
     ["policy", "x-pol"],
   ] as const) {
     test(`${s}: renders its own card at the end and no other section's`, () => {
@@ -5462,7 +5506,12 @@ describe("renderAgentDetailPage — help tooltips", () => {
     );
   const count = (html: string, needle: string) => html.split(needle).length - 1;
   const EXPECTED: Record<(typeof AGENT_SECTIONS)[number], string[]> = {
-    general: ["template-following-detached", "template-row-source"],
+    general: [
+      "template-following-detached",
+      "template-row-source",
+      "owner-identities",
+      "task-store-tokens",
+    ],
     automation: [
       "cron-system-vs-custom",
       "cron-schedule",
@@ -5470,9 +5519,9 @@ describe("renderAgentDetailPage — help tooltips", () => {
       "cron-target",
     ],
     environment: ["repo-uncovered"],
-    access: ["owner-identities", "task-store-tokens"],
+    connections: [],
     policy: ["agent-policy"],
-    integrations: [
+    tools: [
       "tools-pattern",
       "plugins",
       "marketplace-ref",
@@ -5488,8 +5537,8 @@ describe("renderAgentDetailPage — help tooltips", () => {
     }
   }
 
-  test("integrations section tools-pattern tip carries the unscoped Bash warning", () => {
-    const html = renderSection("integrations");
+  test("tools section tools-pattern tip carries the unscoped Bash warning", () => {
+    const html = renderSection("tools");
     expect(html).toContain("Unscoped Bash and the web tools");
   });
 
@@ -5839,7 +5888,7 @@ describe("renderAgentDetailSection — source labels", () => {
 
   test("a template tool won by the specialist default is Built-in", () => {
     const html = render(
-      "integrations",
+      "tools",
       (kind) => (kind === "tool" ? "specialty-default" : undefined) as never,
     );
     expect(html).toContain('data-source="built-in">Built-in<');

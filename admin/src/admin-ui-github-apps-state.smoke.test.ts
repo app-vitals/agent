@@ -104,7 +104,7 @@ describe("admin UI — GitHub Apps state per account", () => {
     );
   });
   const get = (app: ReturnType<typeof setup>, cookie: string) =>
-    app.request(`/admin/agents/${AGENT_ID}/access`, {
+    app.request(`/admin/agents/${AGENT_ID}/connections`, {
       headers: { Cookie: `admin_session=${cookie}` },
     });
 

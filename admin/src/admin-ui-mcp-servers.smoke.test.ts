@@ -114,7 +114,7 @@ function setup() {
     makeMockDeps({ agentMcpServerService: fake.service }),
   );
   const page = async () => {
-    const res = await app.request(`/admin/agents/${AGENT_ID}/integrations`, {
+    const res = await app.request(`/admin/agents/${AGENT_ID}/connections`, {
       headers: { Cookie: `admin_session=${cookie}` },
     });
     return { res, html: await res.text() };
@@ -318,7 +318,7 @@ describe("admin UI: MCP servers", () => {
 
   it("without the service the card is hidden and routes 404", async () => {
     const app = createAdminUIApp(makeMockDeps());
-    const res = await app.request(`/admin/agents/${AGENT_ID}/integrations`, {
+    const res = await app.request(`/admin/agents/${AGENT_ID}/connections`, {
       headers: { Cookie: `admin_session=${cookie}` },
     });
     expect(await res.text()).not.toContain("mcp-servers-card");

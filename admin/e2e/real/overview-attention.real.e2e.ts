@@ -82,11 +82,11 @@ test.describe("overview: attention rows lead to the tab that fixes them", () => 
 
     const card = page.locator("#configured");
     await expect(card).toContainText("need attention");
-    await expect(row(page, "Integrations")).toHaveAttribute(
+    await expect(row(page, "MCP servers")).toHaveAttribute(
       "data-status",
       "attention",
     );
-    await expect(row(page, "Integrations")).toContainText("to authorize");
+    await expect(row(page, "MCP servers")).toContainText("to authorize");
     await expect(row(page, "Environment variables")).toHaveAttribute(
       "data-status",
       "attention",
@@ -98,15 +98,15 @@ test.describe("overview: attention rows lead to the tab that fixes them", () => 
     await expect(row(page, "Repos")).toHaveAttribute("data-status", "ok");
   });
 
-  test("the Integrations row leads to the server's Connect action", async ({
+  test("the MCP servers row leads to the server's Connect action", async ({
     page,
     context,
   }) => {
     await harness.signIn(context, EMAILS.owner1);
     await page.goto(agentUrl);
-    await row(page, "Integrations").getByRole("link", { name: "Fix" }).click();
-    await expect(page).toHaveURL(`${agentUrl}/integrations`);
-    await expect(currentTab(page)).toHaveText("Integrations");
+    await row(page, "MCP servers").getByRole("link", { name: "Fix" }).click();
+    await expect(page).toHaveURL(`${agentUrl}/connections`);
+    await expect(currentTab(page)).toHaveText("Connections");
     const server = page.locator('tr[data-mcp-server="oauth-docs"]');
     await expect(
       server.locator('[data-oauth-status="not_connected"]'),

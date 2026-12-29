@@ -27,6 +27,7 @@ import {
   type CredentialRoutesCardOptions,
   renderCredentialRoutesCard,
 } from "./admin-ui-credential-routes.ts";
+import { renderEnvVisibilityNotice } from "./admin-ui-env-notice.ts";
 import {
   type GithubAppCardApp,
   type GithubAppCardInstallation,
@@ -658,7 +659,13 @@ export function renderAgentsPage(
 // are shown only when "Provisioned in-cluster" is selected. `display` is
 // either "" (visible) or "none" (hidden).
 function runtimeSectionsOnchange(display: "" | "none"): string {
-  const ids = ["restrict-slack-group", "slack-section", "github-section"];
+  // The Connections section holds only the other three, so it goes with them.
+  const ids = [
+    "connections-section",
+    "restrict-slack-group",
+    "slack-section",
+    "github-section",
+  ];
   return ids
     .map((id) => `document.getElementById('${id}').style.display='${display}'`)
     .join(";");
@@ -971,24 +978,8 @@ ${codexFieldsHtml}
           </div>
         </fieldset>
         </section>
-        <section data-form-section="environment" aria-labelledby="section-environment">
-          <h2 id="section-environment" class="form-section-title">Environment &amp; repos</h2>
-        <div class="form-group">
-          <label class="form-label" for="repos">Repos (optional, one per line)</label>
-          <textarea
-            id="repos"
-            name="repos"
-            class="form-input"
-            rows="4"
-            placeholder="my-org/repo-one&#10;my-org/repo-two"
-          ></textarea>
-          <p style="font-size:12px;color:var(--vos-text-muted);margin-top:4px">Format: <span class="mono">org/repo</span></p>
-        </div>
-        ${agentRuntimeFields}
-        ${envOverridesHtml}
-        </section>
-        <section data-form-section="access" aria-labelledby="section-access">
-          <h2 id="section-access" class="form-section-title">Access &amp; identity</h2>
+        <section data-form-section="connections" id="connections-section" aria-labelledby="section-connections" style="display:${runtimeSectionsDisplay}">
+          <h2 id="section-connections" class="form-section-title">Connections</h2>
         <fieldset id="slack-section" style="display:${runtimeSectionsDisplay};border:1px solid var(--vos-border);border-radius:8px;padding:16px">
           <legend style="font-size:13px;font-weight:600;padding:0 8px">Slack (optional)</legend>
           <div class="form-group" style="display:flex;align-items:center;gap:6px;margin-bottom:0">
@@ -1090,28 +1081,6 @@ ${codexFieldsHtml}
             </div>
           </div>
         </fieldset>
-        <div class="form-group">
-          <label class="form-label" for="authorAllowlist">Author allowlist (review) (optional, one GitHub login per line)</label>${renderHelpTip("review-author-allowlist", "review author allowlist")}
-          <textarea
-            id="authorAllowlist"
-            name="authorAllowlist"
-            class="form-input"
-            rows="4"
-            placeholder="octocat&#10;another-user"
-          ></textarea>
-          ${renderInlineHelp("review-author-allowlist", "font-size:12px;color:var(--vos-text-muted);margin-top:4px")}
-        </div>
-        <div class="form-group">
-          <label class="form-label" for="patchAuthorAllowlist">Patch author allowlist (optional, one GitHub login per line)</label>${renderHelpTip("patch-author-allowlist", "patch author allowlist")}
-          <textarea
-            id="patchAuthorAllowlist"
-            name="patchAuthorAllowlist"
-            class="form-input"
-            rows="4"
-            placeholder="octocat&#10;another-user"
-          ></textarea>
-          ${renderInlineHelp("patch-author-allowlist", "font-size:12px;color:var(--vos-text-muted);margin-top:4px")}
-        </div>
         <div id="restrict-slack-group" style="display:${runtimeSectionsDisplay}">
           <div class="form-group" style="display:flex;align-items:center;gap:6px">
             <input
@@ -1137,6 +1106,47 @@ ${codexFieldsHtml}
               <p style="font-size:12px;color:var(--vos-text-muted);margin-top:4px">Email address, one per line</p>
             </div>
           </div>
+        </div>
+        </section>
+        <section data-form-section="environment" aria-labelledby="section-environment">
+          <h2 id="section-environment" class="form-section-title">Environment &amp; repos</h2>
+        <div class="form-group">
+          <label class="form-label" for="repos">Repos (optional, one per line)</label>
+          <textarea
+            id="repos"
+            name="repos"
+            class="form-input"
+            rows="4"
+            placeholder="my-org/repo-one&#10;my-org/repo-two"
+          ></textarea>
+          <p style="font-size:12px;color:var(--vos-text-muted);margin-top:4px">Format: <span class="mono">org/repo</span></p>
+        </div>
+        ${agentRuntimeFields}
+        ${envOverridesHtml}
+        </section>
+        <section data-form-section="policy" aria-labelledby="section-policy">
+          <h2 id="section-policy" class="form-section-title">Policy</h2>
+        <div class="form-group">
+          <label class="form-label" for="authorAllowlist">Author allowlist (review) (optional, one GitHub login per line)</label>${renderHelpTip("review-author-allowlist", "review author allowlist")}
+          <textarea
+            id="authorAllowlist"
+            name="authorAllowlist"
+            class="form-input"
+            rows="4"
+            placeholder="octocat&#10;another-user"
+          ></textarea>
+          ${renderInlineHelp("review-author-allowlist", "font-size:12px;color:var(--vos-text-muted);margin-top:4px")}
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="patchAuthorAllowlist">Patch author allowlist (optional, one GitHub login per line)</label>${renderHelpTip("patch-author-allowlist", "patch author allowlist")}
+          <textarea
+            id="patchAuthorAllowlist"
+            name="patchAuthorAllowlist"
+            class="form-input"
+            rows="4"
+            placeholder="octocat&#10;another-user"
+          ></textarea>
+          ${renderInlineHelp("patch-author-allowlist", "font-size:12px;color:var(--vos-text-muted);margin-top:4px")}
         </div>
         </section>
         <div>
@@ -1230,7 +1240,7 @@ export interface AgentSetupStep {
   id: "slack" | "github";
   label: string;
   connected: boolean;
-  /** Where the connect action lives (the agent's access section). */
+  /** Where the connect action lives (the agent's connections section). */
   href: string;
 }
 
@@ -1264,7 +1274,7 @@ export function deriveAgentSetupSteps(
 ): AgentSetupStep[] {
   envVars = withRuntimeCredentialNames(envVars, runtimeCredentialNames);
   const hasApp = githubApp != null;
-  const href = agentSectionPath(agentId, "access");
+  const href = agentSectionPath(agentId, "connections");
   return [
     {
       id: "slack",
@@ -1550,9 +1560,9 @@ export function renderTemplateResetConfirmPage(
 export const AGENT_SECTIONS = [
   "general",
   "automation",
+  "connections",
   "environment",
-  "integrations",
-  "access",
+  "tools",
   "policy",
 ] as const;
 export type AgentSection = (typeof AGENT_SECTIONS)[number];
@@ -1564,9 +1574,9 @@ export function isAgentSection(value: string): value is AgentSection {
 export const AGENT_SECTION_LABELS: Record<AgentSection, string> = {
   general: "Overview",
   automation: "Automation",
+  connections: "Connections",
   environment: "Environment & repos",
-  integrations: "Integrations",
-  access: "Access & identity",
+  tools: "Tools & plugins",
   policy: "Policy",
 };
 
@@ -1578,8 +1588,16 @@ export const RETIRED_AGENT_SECTION_REDIRECTS: Readonly<
   Record<string, AgentSection>
 > = {
   configuration: "environment",
-  extensions: "integrations",
+  extensions: "tools",
+  integrations: "tools",
+  access: "connections",
 };
+
+/**
+ * Retired section names still accepted by renderAgentDetailPage's `section`
+ * option, so existing callers keep working.
+ */
+export type RetiredAgentSection = "integrations" | "access";
 
 /**
  * Path of one agent detail section (SGL-1.2). General is the bare agent path,
@@ -1608,15 +1626,15 @@ export function agentSectionPath(
  * cannot be added without an entry here.
  */
 export const AGENT_POST_SECTIONS: Readonly<Record<string, AgentSection>> = {
-  "/github-username": "access",
-  "/github-sync/apply-confirmed": "access",
-  "/github-cache/refresh": "access",
-  "/github-orgs/:org/install": "access",
-  "/github-orgs/:org/uninstall": "access",
-  "/github-apps/add": "access",
-  "/github-apps/new": "access",
-  "/github-apps/:rowId/update": "access",
-  "/github-apps/:rowId/remove": "access",
+  "/github-username": "general",
+  "/github-sync/apply-confirmed": "connections",
+  "/github-cache/refresh": "connections",
+  "/github-orgs/:org/install": "connections",
+  "/github-orgs/:org/uninstall": "connections",
+  "/github-apps/add": "connections",
+  "/github-apps/new": "connections",
+  "/github-apps/:rowId/update": "connections",
+  "/github-apps/:rowId/remove": "connections",
   "/repos/remove-confirmed": "environment",
   "/envs": "environment",
   "/template/detach": "general",
@@ -1628,11 +1646,11 @@ export const AGENT_POST_SECTIONS: Readonly<Record<string, AgentSection>> = {
   "/services/:service/reset": "environment",
   "/repos/add": "environment",
   "/repos/delete": "environment",
-  "/review-author-allowlist/add": "access",
-  "/review-author-allowlist/delete": "access",
-  "/patch-author-allowlist/add": "access",
-  "/patch-author-allowlist/delete": "access",
-  // Shared by the Slack card (access) and the Agent Policy card
+  "/review-author-allowlist/add": "policy",
+  "/review-author-allowlist/delete": "policy",
+  "/patch-author-allowlist/add": "policy",
+  "/patch-author-allowlist/delete": "policy",
+  // Shared by the Slack card (connections) and the Agent Policy card
   // (policy); see settingsRedirectSection.
   "/settings": "policy",
   "/image": "environment",
@@ -1640,40 +1658,40 @@ export const AGENT_POST_SECTIONS: Readonly<Record<string, AgentSection>> = {
   "/crons/:cronId/toggle": "automation",
   "/crons/:cronId/update": "automation",
   "/crons/:cronId/delete": "automation",
-  "/tools": "integrations",
-  "/tools/:toolId/toggle": "integrations",
-  "/tools/:toolId/delete": "integrations",
-  "/marketplaces": "integrations",
-  "/marketplaces/delete": "integrations",
-  "/credential-routes": "environment",
-  "/credential-routes/:routeId/update": "environment",
-  "/credential-routes/:routeId/delete": "environment",
-  "/mcp-servers": "integrations",
-  "/mcp-servers/probe": "integrations",
-  "/mcp-servers/:serverId/oauth/start": "integrations",
-  "/mcp-servers/:serverId/oauth/disconnect": "integrations",
-  "/mcp-servers/:serverId/update": "integrations",
-  "/mcp-servers/:serverId/toggle": "integrations",
-  "/mcp-servers/:serverId/delete": "integrations",
-  "/plugins": "integrations",
-  "/plugins/delete": "integrations",
-  "/tokens": "access",
-  "/tokens/:tokenId/revoke": "access",
+  "/tools": "tools",
+  "/tools/:toolId/toggle": "tools",
+  "/tools/:toolId/delete": "tools",
+  "/marketplaces": "tools",
+  "/marketplaces/delete": "tools",
+  "/credential-routes": "connections",
+  "/credential-routes/:routeId/update": "connections",
+  "/credential-routes/:routeId/delete": "connections",
+  "/mcp-servers": "connections",
+  "/mcp-servers/probe": "connections",
+  "/mcp-servers/:serverId/oauth/start": "connections",
+  "/mcp-servers/:serverId/oauth/disconnect": "connections",
+  "/mcp-servers/:serverId/update": "connections",
+  "/mcp-servers/:serverId/toggle": "connections",
+  "/mcp-servers/:serverId/delete": "connections",
+  "/plugins": "tools",
+  "/plugins/delete": "tools",
+  "/tokens": "general",
+  "/tokens/:tokenId/revoke": "general",
   "/sync-manifest": "general",
-  "/connect-slack": "access",
-  "/connect-slack/app-token": "access",
-  "/connect-github": "access",
-  "/members": "access",
-  "/members/delete": "access",
+  "/connect-slack": "connections",
+  "/connect-slack/app-token": "connections",
+  "/connect-github": "connections",
+  "/members": "general",
+  "/members/delete": "general",
   "/delete": "general",
 };
 
 /**
- * POST /settings serves two forms: Slack (access section, carries
- * restrictSlackToMembers) and Agent Policy (configuration section).
+ * POST /settings serves two forms: Slack (connections section, carries
+ * restrictSlackToMembers) and Agent Policy (policy section).
  */
 export function settingsRedirectSection(formData: FormData): AgentSection {
-  return formData.has("restrictSlackToMembers") ? "access" : "policy";
+  return formData.has("restrictSlackToMembers") ? "connections" : "policy";
 }
 
 /**
@@ -1717,7 +1735,12 @@ export interface RenderAgentDetailPageOptions {
    */
   githubApp?: GitHubAppPrimary | null;
   /** Section to render (SGL-1.2). Defaults to "general". */
-  section?: AgentSection;
+  section?: AgentSection | RetiredAgentSection;
+  /**
+   * Render Overview's "Advanced" disclosure (task store tokens of an
+   * in-cluster agent) open. A new token opens it too.
+   */
+  advancedOpen?: boolean;
   /**
    * SSP-4.3: render the Members / Slack / GitHub / Danger Zone cards. Defaults
    * to isAdmin; the caller passes true for agent-access holders when
@@ -1748,9 +1771,11 @@ export interface RenderAgentDetailPageOptions {
   extensionCardsHtml?: readonly string[];
   /**
    * Pre-rendered extension card HTML per section placement (admin-extension.ts
-   * AgentDetailCardPlacement), rendered in order at the end of that section's
-   * tab. Cards placed in the deprecated "configuration" placement arrive in
-   * `environment`. Absent or empty adds no card.
+   * AgentDetailCardPlacement), rendered in order at the end of that
+   * placement's tab: `integrations` on Tools & plugins, `access` on
+   * Connections, the others on the tab of the same name. Cards placed in the
+   * deprecated "configuration" placement arrive in `environment`. Absent or
+   * empty adds no card.
    */
   sectionCardsHtml?: Partial<
     Record<
@@ -2408,9 +2433,7 @@ export function renderAgentDetailPage(
           )
           .join("\n");
 
-  const membersSection = `
-    <div class="card">
-      <div class="card-title">Members</div>
+  const membersBlock = `<div style="font-size:12px;font-weight:600;color:var(--vos-text-muted);text-transform:uppercase;letter-spacing:0.05em;margin:16px 0 8px">Members</div>
       <form method="POST" action="/admin/agents/${escapeHtml(agent.id)}/members" style="margin-bottom:16px">
         <div class="form-row">
           <div class="form-group" style="flex:1">
@@ -2432,8 +2455,7 @@ export function renderAgentDetailPage(
             ${memberRows}
           </tbody>
         </table>
-      </div>
-    </div>`;
+      </div>`;
 
   const errorHtml = opts?.error
     ? `<div class="alert alert-error">${escapeHtml(opts.error)}</div>`
@@ -2467,10 +2489,7 @@ export function renderAgentDetailPage(
       </div>`
           : ""
       }
-      <div class="alert alert-warning" id="env-visibility-notice">
-        Values set here are available to the agent's Claude session and to any code it runs.
-        Only add credentials you want the agent to have.
-      </div>
+      ${renderEnvVisibilityNotice(envVars)}
       <form method="POST" action="/admin/agents/${escapeHtml(agent.id)}/envs" style="margin-bottom:16px">
         <div class="form-row" style="flex-wrap:wrap;gap:8px">
           <div class="form-group">
@@ -2927,7 +2946,7 @@ export function renderAgentDetailPage(
       </div>
     </div>`;
 
-  const tokensSection = `<div class="card">
+  const tokensCard = `<div class="card" id="task-store-tokens">
       <div class="card-title">Task Store Tokens${renderHelpTip("task-store-tokens", "task store tokens")}</div>
       <form method="POST" action="/admin/agents/${escapeHtml(agent.id)}/tokens" style="margin-bottom:16px">
         <div class="form-row">
@@ -2954,6 +2973,13 @@ export function renderAgentDetailPage(
         </table>
       </div>
     </div>`;
+  // A self-hosted agent needs a token to run; an in-cluster one gets its own.
+  const tokensSection = agent.selfHosted
+    ? tokensCard
+    : `<details id="advanced"${opts?.newToken || opts?.advancedOpen ? " open" : ""}>
+      <summary style="cursor:pointer;font-weight:600;margin-bottom:12px">Advanced</summary>
+      ${tokensCard}
+    </details>`;
 
   const pluginMarketplaceNames = [
     ...new Set([
@@ -3062,14 +3088,11 @@ export function renderAgentDetailPage(
         ),
       ].join("\n        ")
     : "";
-  const identitySection = `<div class="card">
-      <div class="card-title">Owner &amp; identities${renderHelpTip("owner-identities", "owner and identities")}</div>
-      <table class="detail-table"><tbody>
+  const identityBlock = `<table class="detail-table"><tbody>
         ${identityRow("Owner email", agent.ownerEmail, false)}
         ${adminIdentityRows}
         ${isAdmin ? renderGithubUsernameRow(agent.id, agent.githubUsername, usernameReason) : ""}
-      </tbody></table>
-    </div>`;
+      </tbody></table>`;
 
   // One GitHub card, always rendered for admins: connect actions, Sync (disabled
   // with its reason when the App is missing), the Apps list and add forms, and
@@ -3198,6 +3221,14 @@ export function renderAgentDetailPage(
       </form>
     </div>`;
 
+  // Overview: owner and identities for everyone with access; the members list
+  // only for viewers who manage the agent.
+  const peopleSection = `<div class="card" id="people">
+      <div class="card-title">People${renderHelpTip("owner-identities", "owner and identities")}</div>
+      ${identityBlock}
+      ${canManage ? membersBlock : ""}
+    </div>`;
+
   const dangerZoneSection = canAdminister
     ? `<!-- Danger Zone -->
     <div class="settings-danger-zone">
@@ -3286,7 +3317,10 @@ export function renderAgentDetailPage(
     escapeHtml,
   );
 
-  const section = opts?.section ?? "general";
+  const requested = opts?.section ?? "general";
+  const section: AgentSection = isAgentSection(requested)
+    ? requested
+    : (RETIRED_AGENT_SECTION_REDIRECTS[requested] ?? "general");
 
   const headerInfoHtml = `<div class="page-header">
       <div>
@@ -3333,18 +3367,11 @@ export function renderAgentDetailPage(
 
     ${configuredCardHtml}${templateCard}${statStripHtml}
 
+    ${peopleSection}${tokensSection}
+
     ${dangerZoneSection}`,
     automation: cronJobsSection,
-    environment: `${envVarsSection}${
-      opts?.credentialRoutes
-        ? renderCredentialRoutesCard(
-            opts.credentialRoutes,
-            isAdmin,
-            opts.credentialRoutesCard,
-          )
-        : ""
-    }${opts?.servicesCard ? renderAgentServicesCard(agent.id, opts.servicesCard) : ""}${reposSection}${sectionCards("environment")}${(opts?.configurationCardsHtml ?? []).join("")}`,
-    integrations: `${toolsSection}${pluginsSection}${marketplacesSection}${
+    connections: `${githubSection}${slackSection}${
       opts?.mcpServers
         ? renderMcpServersCard(
             agent.id,
@@ -3353,9 +3380,18 @@ export function renderAgentDetailPage(
             opts.mcpCard,
           )
         : ""
-    }${sectionCards("integrations")}`,
-    access: `${identitySection}${canManage ? membersSection : ""}${authorAllowlistReviewSection}${authorAllowlistPatchSection}${slackSection}${githubSection}${tokensSection}${sectionCards("access")}`,
-    policy: `${agentPolicySection}${sectionCards("policy")}`,
+    }${
+      opts?.credentialRoutes
+        ? renderCredentialRoutesCard(
+            opts.credentialRoutes,
+            isAdmin,
+            opts.credentialRoutesCard,
+          )
+        : ""
+    }${sectionCards("access")}`,
+    environment: `${envVarsSection}${opts?.servicesCard ? renderAgentServicesCard(agent.id, opts.servicesCard) : ""}${reposSection}${sectionCards("environment")}${(opts?.configurationCardsHtml ?? []).join("")}`,
+    tools: `${toolsSection}${pluginsSection}${marketplacesSection}${sectionCards("integrations")}`,
+    policy: `${agentPolicySection}${authorAllowlistReviewSection}${authorAllowlistPatchSection}${sectionCards("policy")}`,
   };
 
   // Members use the agent but do not manage it: no POST form (add/remove/

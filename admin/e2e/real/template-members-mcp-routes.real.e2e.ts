@@ -179,6 +179,8 @@ test.describe("template members, allowlists, MCP servers and credential routes",
       PATCH_LOGIN,
     );
 
+    // Members sit in the Overview section; the saves above left only Policy open.
+    await page.getByRole("button", { name: "Expand all" }).click();
     const add = page.locator("#template-member form.template-add");
     await add.locator('input[name="key"]').fill(MEMBER_EMAIL);
     await add.getByRole("button", { name: "Add member" }).click();
@@ -265,7 +267,7 @@ test.describe("template members, allowlists, MCP servers and credential routes",
     agentUrl = `${harness.adminUrl}/admin/agents/${agentId}`;
 
     // Allowlists and members, as set.
-    await page.goto(`${agentUrl}/access`);
+    await page.goto(`${agentUrl}/policy`);
     await expect(page.getByText(REVIEW_LOGIN, { exact: true })).toBeVisible();
     await expect(page.getByText(PATCH_LOGIN, { exact: true })).toBeVisible();
     await expect(
@@ -278,6 +280,7 @@ test.describe("template members, allowlists, MCP servers and credential routes",
         '[data-policy-source="template"][data-policy-field="patchAuthorAllowlist"]',
       ),
     ).toBeVisible();
+    await page.goto(agentUrl);
     await expect(
       page.locator(
         `[data-member-source="template"][data-member="${MEMBER_EMAIL}"]`,
@@ -285,7 +288,7 @@ test.describe("template members, allowlists, MCP servers and credential routes",
     ).toBeVisible();
 
     // MCP servers: Template labels, OAuth not connected with Connect.
-    await page.goto(`${agentUrl}/integrations`);
+    await page.goto(`${agentUrl}/connections`);
     for (const name of ["docs", "oauth-docs", "scratch", "slack"]) {
       await expect(
         mcpRow(page, name).locator('[data-source="template"]'),
@@ -303,7 +306,7 @@ test.describe("template members, allowlists, MCP servers and credential routes",
     await record(page);
 
     // Credential routes.
-    await page.goto(`${agentUrl}/environment`);
+    await page.goto(`${agentUrl}/connections`);
     for (const name of ["widgets", "gadgets"]) {
       await expect(
         routeRow(page, name).locator('[data-source="template"]'),
@@ -317,7 +320,10 @@ test.describe("template members, allowlists, MCP servers and credential routes",
     context,
   }) => {
     await harness.signIn(context, EMAILS.owner1);
-    await page.goto(`${agentUrl}/access`);
+    await page.goto(agentUrl);
+    // An in-cluster agent's tokens sit under Advanced; a self-hosted one's do not.
+    const advanced = page.locator("#advanced > summary");
+    if ((await advanced.count()) > 0) await advanced.click();
     await page.locator('input[name="label"]').first().fill("e2e-runtime");
     await page.getByRole("button", { name: "Create Token" }).click();
     runtimeToken = (
@@ -339,7 +345,7 @@ test.describe("template members, allowlists, MCP servers and credential routes",
     context,
   }) => {
     await harness.signIn(context, EMAILS.owner1);
-    await page.goto(`${agentUrl}/environment`);
+    await page.goto(`${agentUrl}/connections`);
     const gadgets = routeRow(page, "gadgets");
     await gadgets.locator("summary", { hasText: "Edit" }).click();
     await gadgets.locator('input[name="upstream"]').fill(GADGETS_OWN_URL);
@@ -347,7 +353,7 @@ test.describe("template members, allowlists, MCP servers and credential routes",
       .locator("form.edit-credential-route-form")
       .getByRole("button", { name: "Save" })
       .click();
-    await page.goto(`${agentUrl}/environment`);
+    await page.goto(`${agentUrl}/connections`);
     await expect(
       routeRow(page, "gadgets").locator('[data-source="custom"]'),
     ).toBeVisible();
@@ -355,7 +361,7 @@ test.describe("template members, allowlists, MCP servers and credential routes",
       routeRow(page, "widgets").locator('[data-source="template"]'),
     ).toBeVisible();
 
-    await page.goto(`${agentUrl}/integrations`);
+    await page.goto(`${agentUrl}/connections`);
     await mcpRow(page, "scratch")
       .getByRole("button", { name: "Delete", exact: true })
       .click();
@@ -427,7 +433,7 @@ test.describe("template members, allowlists, MCP servers and credential routes",
     await page.getByRole("button", { name: "Confirm sync" }).click();
     await page.waitForURL(/template_synced/);
 
-    await page.goto(`${agentUrl}/integrations`);
+    await page.goto(`${agentUrl}/connections`);
     await expect(
       mcpRow(page, "scratch").locator('[data-source="custom"]'),
     ).toBeVisible();
@@ -440,7 +446,7 @@ test.describe("template members, allowlists, MCP servers and credential routes",
     ).toBeVisible();
     await record(page);
 
-    await page.goto(`${agentUrl}/environment`);
+    await page.goto(`${agentUrl}/connections`);
     await expect(
       routeRow(page, "gadgets").locator('[data-source="custom"]'),
     ).toContainText("Custom");

@@ -31,10 +31,11 @@ describe("managedByBadge (TMK-3.2)", () => {
 });
 
 const TEMPLATE_SECTION_IDS: AgentSection[] = [
+  "general",
   "automation",
+  "connections",
   "environment",
-  "integrations",
-  "access",
+  "tools",
   "policy",
 ];
 
@@ -291,40 +292,39 @@ describe("renderTemplatesPage section grouping (config-ux 6.4)", () => {
   };
 
   it("has the agent section headings in tab order", () => {
-    const heads = [
-      "automation",
-      "environment",
-      "integrations",
-      "access",
-      "policy",
-    ].map((k) => at(`id="template-section-${k}"`));
+    const heads = TEMPLATE_SECTION_IDS.map((k) =>
+      at(`id="template-section-${k}"`),
+    );
     expect(heads).toEqual([...heads].sort((a, b) => a - b));
     expect(html).toContain("<span>Automation</span>");
     expect(html).toContain("<span>Environment &amp; repos</span>");
-    expect(html).toContain("<span>Integrations</span>");
-    expect(html).toContain("<span>Access &amp; identity</span>");
+    expect(html).toContain("<span>Overview</span>");
+    expect(html).toContain("<span>Connections</span>");
+    expect(html).toContain("<span>Tools &amp; plugins</span>");
     expect(html).toContain("<span>Policy</span>");
-    expect(html).not.toContain('id="template-section-general"');
   });
 
   it("orders the cards under their sections", () => {
     const order = [
+      "template-section-general",
+      "template-member",
       "template-section-automation",
       "template-cron",
+      "template-section-connections",
+      "template-github-app-permissions",
+      "template-setting-restrict-slack",
+      "template-mcpServer",
+      "template-credentialRoute",
       "template-section-environment",
       "template-env",
-      "template-credentialRoute",
-      "template-section-integrations",
+      "template-section-tools",
       "template-tool",
       "template-plugin",
       "template-marketplace",
-      "template-mcpServer",
-      "template-section-access",
-      "template-github-app-permissions",
-      "template-setting-restrict-slack",
       "template-section-policy",
       "template-setting-review-on-request",
       "template-phaseMethodology",
+      "template-setting-allowlists",
     ].map((id) => at(`id="${id}"`));
     expect(order).toEqual([...order].sort((a, b) => a - b));
   });
@@ -499,7 +499,7 @@ describe("renderNotInTemplatesNote (CFGUX-8.2)", () => {
       name: "tokens",
       kind: "relation",
       status: "excluded",
-      tab: "access",
+      tab: "connections",
       reason: "Per-agent credentials",
     },
     {
@@ -514,7 +514,7 @@ describe("renderNotInTemplatesNote (CFGUX-8.2)", () => {
       name: "tools",
       kind: "relation",
       status: "template",
-      tab: "integrations",
+      tab: "tools",
       itemKind: "tool",
     },
   ];
@@ -524,10 +524,8 @@ describe("renderNotInTemplatesNote (CFGUX-8.2)", () => {
     expect(html).toContain("<details");
     expect(html).not.toContain("<details open");
     expect(html).toContain("Not in templates, and why");
-    expect(html.indexOf("Overview")).toBeLessThan(
-      html.indexOf("Access &amp; identity"),
-    );
-    expect(html.indexOf("Access &amp; identity")).toBeLessThan(
+    expect(html.indexOf("Overview")).toBeLessThan(html.indexOf("Connections"));
+    expect(html.indexOf("Connections")).toBeLessThan(
       html.indexOf("Not on a tab"),
     );
     expect(html).toContain("<code>slackId</code>: Agent &lt;identity&gt;");
@@ -831,11 +829,11 @@ describe("renderTemplatesPage credential route editor (CFGUX-10.6)", () => {
     items: [route],
   });
 
-  it("renders the card once, under Environment & repos", () => {
+  it("renders the card once, under Connections", () => {
     expect(html.split('id="template-credentialRoute"').length - 1).toBe(1);
-    const env = html.indexOf('id="template-section-environment"');
+    const env = html.indexOf('id="template-section-connections"');
     const card = html.indexOf('id="template-credentialRoute"');
-    const next = html.indexOf('id="template-section-integrations"');
+    const next = html.indexOf('id="template-section-environment"');
     expect(card).toBeGreaterThan(env);
     expect(card).toBeLessThan(next);
   });
@@ -961,7 +959,7 @@ describe("summarizeTemplateSection (config-ux 13.4)", () => {
     expect(summarizeTemplateSection("policy", items)).toBe("empty");
   });
 
-  it("summarizes integrations, access and policy", () => {
+  it("summarizes overview, connections, tools and policy", () => {
     const items = [
       item("tool", "Bash(git *)"),
       item("plugin", "p"),
@@ -974,14 +972,15 @@ describe("summarizeTemplateSection (config-ux 13.4)", () => {
       item("setting", "minConfidence", { value: 50 }),
       item("phaseMethodology", "review"),
     ];
-    expect(summarizeTemplateSection("integrations", items)).toBe(
-      "1 tool, 1 plugin, 1 marketplace, 1 MCP server",
+    expect(summarizeTemplateSection("general", items)).toBe("1 member");
+    expect(summarizeTemplateSection("connections", items)).toBe(
+      "Slack restriction set, 1 MCP server",
     );
-    expect(summarizeTemplateSection("access", items)).toBe(
-      "Slack restriction set, 1 member, 1 author allowlist",
+    expect(summarizeTemplateSection("tools", items)).toBe(
+      "1 tool, 1 plugin, 1 marketplace",
     );
     expect(summarizeTemplateSection("policy", items)).toBe(
-      "review on request set, 1 policy setting, 1 phase methodology",
+      "review on request set, 1 policy setting, 1 phase methodology, 1 author allowlist",
     );
   });
 });
@@ -1010,17 +1009,17 @@ describe("collapsible template sections (config-ux 13.4)", () => {
     expect(isTemplateSectionOpen("policy", { openSection: "policy" })).toBe(
       true,
     );
-    expect(isTemplateSectionOpen("access", { openSection: "policy" })).toBe(
+    expect(isTemplateSectionOpen("tools", { openSection: "policy" })).toBe(
       false,
     );
-    expect(isTemplateSectionOpen("access", {})).toBe(false);
+    expect(isTemplateSectionOpen("tools", {})).toBe(false);
     const html = renderTemplatesPage({
       ...base,
       error: "boom",
-      openSection: "access",
+      openSection: "connections",
     });
     expect(html).toContain(
-      'id="template-section-access" class="settings-section template-section" open',
+      'id="template-section-connections" class="settings-section template-section" open',
     );
     expect((html.match(/template-section" open/g) ?? []).length).toBe(1);
   });

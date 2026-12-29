@@ -211,10 +211,11 @@ describe("/admin/settings/templates smoke", () => {
     expect(html).toContain("All agent types");
     expect(html).toContain("Type reviewer");
     for (const h of [
+      "Overview",
       "Automation",
+      "Connections",
       "Environment &amp; repos",
-      "Integrations",
-      "Access &amp; identity",
+      "Tools &amp; plugins",
       "Policy",
     ]) {
       expect(html).toContain(`<span>${h}</span>`);
@@ -835,7 +836,7 @@ describe("/admin/settings/templates image select (CFGUX-8.5)", () => {
   ];
   const envSection = (html: string) => {
     const from = html.slice(html.indexOf('id="template-section-environment"'));
-    return from.slice(0, from.indexOf('id="template-section-integrations"'));
+    return from.slice(0, from.indexOf('id="template-section-tools"'));
   };
   const saveImage = (value: string) =>
     form({
@@ -914,7 +915,7 @@ describe("/admin/settings/templates services editor (CFGUX-8.6)", () => {
   const TEXT = "services:\n  db:\n    image: ghcr.io/acme/db:1\n";
   const envSection = (html: string) => {
     const from = html.slice(html.indexOf('id="template-section-environment"'));
-    return from.slice(0, from.indexOf('id="template-section-integrations"'));
+    return from.slice(0, from.indexOf('id="template-section-tools"'));
   };
   const saveServices = (value: string) =>
     form({
@@ -959,7 +960,7 @@ describe("/admin/settings/templates author allowlists (CFGUX-10.1)", () => {
   const save = (key: string, value: string) =>
     form({ accountId: "acct-1", specialty: "", kind: "setting", key, value });
 
-  it("saves one login per line as a list and renders it in the Access card", async () => {
+  it("saves one login per line as a list and renders it under Policy", async () => {
     const { app, rows } = setup();
     expect(
       (
@@ -978,17 +979,16 @@ describe("/admin/settings/templates author allowlists (CFGUX-10.1)", () => {
     const html = await (
       await app.request(`${BASE}?accountId=acct-1&specialty=`)
     ).text();
-    const access = html.slice(html.indexOf('id="template-section-access"'));
-    const card = access.slice(
-      access.indexOf('id="template-setting-allowlists"'),
+    const policy = html.slice(html.indexOf('id="template-section-policy"'));
+    const card = policy.slice(
+      policy.indexOf('id="template-setting-allowlists"'),
     );
     expect(card).toContain('data-key="reviewAuthorAllowlist"');
     expect(card).toContain('data-key="patchAuthorAllowlist"');
     expect(card).toMatch(
       /<textarea[^>]*name="value"[^>]*>octocat\nhubot<\/textarea>/,
     );
-    // The card sits under Access & identity, before the Policy section.
-    expect(html.indexOf('id="template-setting-allowlists"')).toBeLessThan(
+    expect(html.indexOf('id="template-setting-allowlists"')).toBeGreaterThan(
       html.indexOf('id="template-section-policy"'),
     );
   });
@@ -1024,7 +1024,7 @@ describe("/admin/settings/templates members (CFGUX-10.2)", () => {
   const save = (key: string) =>
     form({ accountId: "acct-1", specialty: "", kind: "member", key });
 
-  it("saves a lowercased member and renders the editor with a warning in Access", async () => {
+  it("saves a lowercased member and renders the editor with a warning in Overview", async () => {
     const { app, rows } = setup();
     expect(
       (await app.request(`${BASE}/items`, save(" Pat@Example.com "))).status,
@@ -1035,12 +1035,12 @@ describe("/admin/settings/templates members (CFGUX-10.2)", () => {
     const html = await (
       await app.request(`${BASE}?accountId=acct-1&specialty=`)
     ).text();
-    const access = html.slice(html.indexOf('id="template-section-access"'));
-    const card = access.slice(access.indexOf('id="template-member"'));
+    const overview = html.slice(html.indexOf('id="template-section-general"'));
+    const card = overview.slice(overview.indexOf('id="template-member"'));
     expect(card).toContain('data-kind="member" data-key="pat@example.com"');
     expect(card).toContain("Members can configure the agent");
     expect(html.indexOf('id="template-member"')).toBeLessThan(
-      html.indexOf('id="template-section-policy"'),
+      html.indexOf('id="template-section-automation"'),
     );
   });
 
@@ -1057,10 +1057,11 @@ describe("/admin/settings/templates members (CFGUX-10.2)", () => {
 
 describe("/admin/settings/templates collapsible sections (config-ux 13.4)", () => {
   const SECTIONS = [
+    "general",
     "automation",
+    "connections",
     "environment",
-    "integrations",
-    "access",
+    "tools",
     "policy",
   ];
   const viewers: { name: string; opts: Parameters<typeof setup>[0] }[] = [
@@ -1133,16 +1134,16 @@ describe("/admin/settings/templates collapsible sections (config-ux 13.4)", () =
             kind: "tool",
             key: "Bash",
             enabled: "1",
-            section: "integrations",
+            section: "tools",
           }),
         );
         expect(res.status).toBe(302);
         const loc = res.headers.get("location") as string;
         expect(new URL(loc, "http://x").searchParams.get("section")).toBe(
-          "integrations",
+          "tools",
         );
         const html = await (await app.request(loc)).text();
-        expect(openIds(html)).toEqual(["integrations"]);
+        expect(openIds(html)).toEqual(["tools"]);
         expect(html).toContain("1 tool<");
       });
 

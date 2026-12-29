@@ -70,11 +70,9 @@ for (const mode of MODES) {
         context,
       }) => {
         await harness.signIn(context, EMAILS.admin);
-        await expectSixTabs(page, harness.adminUrl, AGENTS.alpha.id, {
-          "Access & identity": ["Members"],
-        });
+        await expectSixTabs(page, harness.adminUrl, AGENTS.alpha.id);
         await page.goto(
-          `${harness.adminUrl}/admin/agents/${AGENTS.alpha.id}/environment`,
+          `${harness.adminUrl}/admin/agents/${AGENTS.alpha.id}/connections`,
         );
         await expect(page.getByText("Platform-managed routes")).toBeVisible();
         await expectRetiredUrlsRedirect(
@@ -90,7 +88,7 @@ for (const mode of MODES) {
       }) => {
         await harness.signIn(context, EMAILS.admin);
         const res = await page.goto(
-          `${harness.adminUrl}/admin/agents/${AGENTS.alpha.id}/access`,
+          `${harness.adminUrl}/admin/agents/${AGENTS.alpha.id}`,
         );
         expect(res?.status()).toBe(200);
         for (const label of [

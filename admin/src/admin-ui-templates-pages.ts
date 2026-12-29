@@ -350,7 +350,7 @@ const KIND_COPY = {
 /**
  * The `setting` kind is split into one card per setting group, each placed
  * under the agent section that owns it: keys read at GitHub App creation,
- * the Slack restriction (Access & identity) and review-on-request (Policy).
+ * the Slack restriction (Connections) and review-on-request (Policy).
  */
 type SettingGroup =
   | "github-app"
@@ -752,7 +752,7 @@ function servicesCard(o: TemplatesPageOpts): string {
 }
 
 /**
- * CFGUX-10.1: the author allowlist editors on the Access & identity section:
+ * CFGUX-10.1: the author allowlist editors on the Policy section:
  * one login per line, the same rule as an agent's allowlists (an invalid login
  * is a 422 on save). Saving a list empty removes the item.
  */
@@ -789,7 +789,17 @@ const TEMPLATE_SECTIONS: {
   section: AgentSection;
   cards: TemplateCardSpec[];
 }[] = [
+  { section: "general", cards: [{ kind: "member" }] },
   { section: "automation", cards: [{ kind: "cron" }] },
+  {
+    section: "connections",
+    cards: [
+      { kind: "setting", group: "github-app" },
+      { kind: "setting", group: "restrict-slack" },
+      { kind: "mcpServer" },
+      { kind: "credentialRoute" },
+    ],
+  },
   {
     section: "environment",
     cards: [
@@ -797,26 +807,11 @@ const TEMPLATE_SECTIONS: {
       { kind: "repo" },
       { kind: "setting", group: "image" },
       { kind: "setting", group: "services" },
-      { kind: "credentialRoute" },
     ],
   },
   {
-    section: "integrations",
-    cards: [
-      { kind: "tool" },
-      { kind: "plugin" },
-      { kind: "marketplace" },
-      { kind: "mcpServer" },
-    ],
-  },
-  {
-    section: "access",
-    cards: [
-      { kind: "setting", group: "github-app" },
-      { kind: "setting", group: "restrict-slack" },
-      { kind: "member" },
-      { kind: "setting", group: "allowlists" },
-    ],
+    section: "tools",
+    cards: [{ kind: "tool" }, { kind: "plugin" }, { kind: "marketplace" }],
   },
   {
     section: "policy",
@@ -824,6 +819,7 @@ const TEMPLATE_SECTIONS: {
       { kind: "setting", group: "review-on-request" },
       { kind: "setting", group: "policy-settings" },
       { kind: "phaseMethodology" },
+      { kind: "setting", group: "allowlists" },
     ],
   },
 ];
@@ -860,35 +856,31 @@ export function summarizeTemplateSection(
     if (on) parts.push(`${label} set`);
   };
   switch (section) {
+    case "general":
+      addCount(count("member"), "member");
+      break;
     case "automation":
       addCount(count("cron"), "cron");
+      break;
+    case "connections":
+      addCount(
+        settingCount(isTemplateProvisioningSettingKey),
+        "GitHub App permission",
+      );
+      addSet(hasSetting("restrictSlackToMembers"), "Slack restriction");
+      addCount(count("mcpServer"), "MCP server");
+      addCount(count("credentialRoute"), "credential route");
       break;
     case "environment":
       addCount(count("env"), "env var");
       addCount(count("repo"), "repo");
       addSet(hasSetting("imageId"), "image");
       addSet(hasSetting("services"), "services");
-      addCount(count("credentialRoute"), "credential route");
       break;
-    case "integrations":
+    case "tools":
       addCount(count("tool"), "tool");
       addCount(count("plugin"), "plugin");
       addCount(count("marketplace"), "marketplace");
-      addCount(count("mcpServer"), "MCP server");
-      break;
-    case "access":
-      addCount(
-        settingCount(isTemplateProvisioningSettingKey),
-        "GitHub App permission",
-      );
-      addSet(hasSetting("restrictSlackToMembers"), "Slack restriction");
-      addCount(count("member"), "member");
-      addCount(
-        settingCount(
-          (k) => SETTING_CARDS.allowlists.keys?.includes(k) ?? false,
-        ),
-        "author allowlist",
-      );
       break;
     case "policy":
       addSet(hasSetting("reviewOnRequest"), "review on request");
@@ -900,6 +892,12 @@ export function summarizeTemplateSection(
         count("phaseMethodology"),
         "phase methodology",
         "phase methodologies",
+      );
+      addCount(
+        settingCount(
+          (k) => SETTING_CARDS.allowlists.keys?.includes(k) ?? false,
+        ),
+        "author allowlist",
       );
       break;
     default:

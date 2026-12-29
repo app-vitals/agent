@@ -3,8 +3,9 @@
  * Admin UI — settings shell navigation E2E (SGL-2.4)
  *
  * Real browser journeys through the settings layout (sidebar + active pill):
- *   1. Agent detail: click through Overview, Automation, Environment & repos,
- *      Integrations, Access & identity and Policy; the URL and the aria-current pill follow each click.
+ *   1. Agent detail: click through Overview, Automation, Connections,
+ *      Environment & repos, Tools & plugins and Policy; the URL and the
+ *      aria-current pill follow each click.
  *   2. One write action per section; each POST redirects back to the section
  *      that owns the form.
  *   3. /admin/settings redirects to the first nav item; the Account and
@@ -102,9 +103,9 @@ const activePill = (page: Page) =>
 const SECTIONS = [
   { label: "Overview", path: AGENT_BASE },
   { label: "Automation", path: `${AGENT_BASE}/automation` },
+  { label: "Connections", path: `${AGENT_BASE}/connections` },
   { label: "Environment & repos", path: `${AGENT_BASE}/environment` },
-  { label: "Integrations", path: `${AGENT_BASE}/integrations` },
-  { label: "Access & identity", path: `${AGENT_BASE}/access` },
+  { label: "Tools & plugins", path: `${AGENT_BASE}/tools` },
   { label: "Policy", path: `${AGENT_BASE}/policy` },
 ];
 
@@ -172,8 +173,8 @@ test.describe("agent detail sections", () => {
     await page.waitForURL(`${BASE_URL}${AGENT_BASE}/environment`);
     await expect(activePill(page)).toHaveText("Environment & repos");
 
-    // Access: add a review-author allowlist entry.
-    await sidebar(page).getByRole("link", { name: "Access" }).click();
+    // Policy: add a review-author allowlist entry.
+    await sidebar(page).getByRole("link", { name: "Policy" }).click();
     await page
       .locator(
         'form[action$="/review-author-allowlist/add"] input[name="login"]',
@@ -182,17 +183,17 @@ test.describe("agent detail sections", () => {
     await page
       .locator('form[action$="/review-author-allowlist/add"] button')
       .click();
-    await page.waitForURL(`${BASE_URL}${AGENT_BASE}/access`);
-    await expect(activePill(page)).toHaveText("Access & identity");
+    await page.waitForURL(`${BASE_URL}${AGENT_BASE}/policy`);
+    await expect(activePill(page)).toHaveText("Policy");
 
-    // Integrations: add a plugin.
-    await sidebar(page).getByRole("link", { name: "Integrations" }).click();
+    // Tools & plugins: add a plugin.
+    await sidebar(page).getByRole("link", { name: "Tools & plugins" }).click();
     await page
       .locator("#add-plugin-form input[name='spec']")
       .fill("nav-e2e@seeded-remote");
     await page.locator("#add-plugin-form").getByRole("button").click();
-    await page.waitForURL(`${BASE_URL}${AGENT_BASE}/integrations`);
-    await expect(activePill(page)).toHaveText("Integrations");
+    await page.waitForURL(`${BASE_URL}${AGENT_BASE}/tools`);
+    await expect(activePill(page)).toHaveText("Tools & plugins");
     await expect(page.locator("body")).toContainText("nav-e2e@seeded-remote");
   });
 });
@@ -274,10 +275,10 @@ test.describe("/admin/settings", () => {
     const disclosure = page.locator("details.settings-nav-mobile");
     await expect(disclosure.locator("summary")).toHaveText("Overview");
     await disclosure.locator("summary").click();
-    await disclosure.getByRole("link", { name: "Access" }).click();
-    await expect(page).toHaveURL(`${BASE_URL}${AGENT_BASE}/access`);
+    await disclosure.getByRole("link", { name: "Connections" }).click();
+    await expect(page).toHaveURL(`${BASE_URL}${AGENT_BASE}/connections`);
     await expect(
       page.locator("details.settings-nav-mobile summary"),
-    ).toHaveText("Access & identity");
+    ).toHaveText("Connections");
   });
 });

@@ -61,7 +61,7 @@ interface State {
   detached?: boolean;
   drift?: boolean;
   mcp?: Partial<AgentMcpServerView>[];
-  /** OAuth connect is wired (the Integrations tab offers Connect). */
+  /** OAuth connect is wired (the Connections tab offers Connect). */
   oauth?: boolean;
   imageId?: string;
   services?: Record<string, unknown>;
@@ -220,8 +220,14 @@ describe("Configured card on the agent Overview", () => {
     expect(heading(html)).toBe("Configured: nothing needs attention");
     const r = rows(html);
     expect(r.Template).toMatchObject({ status: "ok", href: base });
-    expect(r.Slack).toMatchObject({ status: "ok", href: `${base}/access` });
-    expect(r.GitHub).toMatchObject({ status: "ok", href: `${base}/access` });
+    expect(r.Slack).toMatchObject({
+      status: "ok",
+      href: `${base}/connections`,
+    });
+    expect(r.GitHub).toMatchObject({
+      status: "ok",
+      href: `${base}/connections`,
+    });
     expect(r.Repos).toMatchObject({
       status: "ok",
       text: "2 repos",
@@ -232,10 +238,16 @@ describe("Configured card on the agent Overview", () => {
       text: "1 of 2 active",
       href: `${base}/automation`,
     });
-    expect(r.Access?.text).toBe(
-      "2 members; review allowlist set, patch allowlist not set",
-    );
-    expect(r.Integrations?.href).toBe(`${base}/integrations`);
+    expect(r.Members).toMatchObject({
+      text: "2 members",
+      href: `${base}#people`,
+    });
+    expect(r["Author allowlists"]).toMatchObject({
+      text: "review set, patch not set",
+      href: `${base}/policy`,
+    });
+    expect(r["Tools &amp; plugins"]?.href).toBe(`${base}/tools`);
+    expect(r["MCP servers"]?.href).toBe(`${base}/connections`);
     expect(r["Image and services"]?.text).toBe(
       "Platform default image; no services",
     );
@@ -249,13 +261,13 @@ describe("Configured card on the agent Overview", () => {
     expect(html).toContain("crons active");
   });
 
-  it("Slack unconnected: attention, links to Access", async () => {
+  it("Slack unconnected: attention, links to Connections", async () => {
     const html = await overview({ slack: false });
     expect(heading(html)).toBe("Configured: 1 area needs attention");
     expect(rows(html).Slack).toEqual({
       status: "attention",
       text: "Not connected",
-      href: `${base}/access`,
+      href: `${base}/connections`,
     });
   });
 
@@ -269,22 +281,22 @@ describe("Configured card on the agent Overview", () => {
     expect(rows(html)["Environment variables"]?.text).toContain("API_KEY");
   });
 
-  it("MCP server needing authorization: attention, links to Integrations", async () => {
+  it("MCP server needing authorization: attention, links to Connections", async () => {
     const html = await overview({ mcp: [{ authType: "oauth" }], oauth: true });
     expect(heading(html)).toBe("Configured: 1 area needs attention");
-    expect(rows(html).Integrations).toMatchObject({
+    expect(rows(html)["MCP servers"]).toMatchObject({
       status: "attention",
-      href: `${base}/integrations`,
+      href: `${base}/connections`,
     });
-    expect(rows(html).Integrations?.text).toContain("1 server to authorize");
+    expect(rows(html)["MCP servers"]?.text).toContain("1 server to authorize");
   });
 
   it("unconnected oauth server without OAuth set up: no attention (the tab offers no Connect)", async () => {
     const html = await overview({ mcp: [{ authType: "oauth" }] });
     expect(heading(html)).toBe("Configured: nothing needs attention");
-    expect(rows(html).Integrations).toMatchObject({
+    expect(rows(html)["MCP servers"]).toMatchObject({
       status: "ok",
-      text: "1 tool, 0 plugins, 1 MCP server",
+      text: "1 MCP server",
     });
   });
 

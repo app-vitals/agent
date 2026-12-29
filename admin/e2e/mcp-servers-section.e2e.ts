@@ -1,6 +1,6 @@
 /**
  * admin/e2e/mcp-servers-section.e2e.ts
- * Admin UI — MCP Servers card on the agent Integrations section (mcp-proxy 1.2)
+ * Admin UI — MCP Servers card on the agent Connections section (mcp-proxy 1.2)
  *
  * Happy path: add a stdio and an http server, see both listed with credential
  * names masked and no credential value anywhere in the page.
@@ -88,7 +88,7 @@ async function loadExtensions(page: Page, context: BrowserContext) {
       sameSite: "Lax",
     },
   ]);
-  await page.goto(`${BASE_URL}/admin/agents/${AGENT_ID}/integrations`);
+  await page.goto(`${BASE_URL}/admin/agents/${AGENT_ID}/connections`);
 }
 
 test("adds a stdio and an http server and lists them with masked credentials", async ({
@@ -106,7 +106,7 @@ test("adds a stdio and an http server and lists them with masked credentials", a
   await stdio.locator('textarea[name="args"]').fill("-y\ndocs-server");
   await stdio.locator('textarea[name="credentials"]').fill(`API_KEY=${SECRET}`);
   await stdio.getByRole("button", { name: "Add stdio server" }).click();
-  await page.waitForURL(`${BASE_URL}/admin/agents/${AGENT_ID}/integrations`);
+  await page.waitForURL(`${BASE_URL}/admin/agents/${AGENT_ID}/connections`);
 
   const http = page
     .getByRole("group", { name: "HTTP server with token" })
@@ -117,7 +117,7 @@ test("adds a stdio and an http server and lists them with masked credentials", a
     .locator('textarea[name="credentials"]')
     .fill(`Authorization=Bearer ${SECRET}`);
   await http.getByRole("button", { name: "Add http server" }).click();
-  await page.waitForURL(`${BASE_URL}/admin/agents/${AGENT_ID}/integrations`);
+  await page.waitForURL(`${BASE_URL}/admin/agents/${AGENT_ID}/connections`);
 
   const docs = table(page).locator('tr[data-mcp-server="docs"]');
   await expect(docs).toContainText("stdio");
@@ -153,7 +153,7 @@ test("loads reported tools, selects some, and saves them as the allowlist", asyn
   await http.locator('input[name="name"]').fill("reported");
   await http.locator('input[name="url"]').fill("https://reported.example/mcp");
   await http.getByRole("button", { name: "Add http server" }).click();
-  await page.waitForURL(`${BASE_URL}/admin/agents/${AGENT_ID}/integrations`);
+  await page.waitForURL(`${BASE_URL}/admin/agents/${AGENT_ID}/connections`);
 
   const row = table(page).locator('tr[data-mcp-server="reported"]');
   await row.getByText("Edit", { exact: true }).click();
@@ -175,7 +175,7 @@ test("loads reported tools, selects some, and saves them as the allowlist", asyn
   );
 
   await edit.getByRole("button", { name: "Save" }).click();
-  await page.waitForURL(`${BASE_URL}/admin/agents/${AGENT_ID}/integrations`);
+  await page.waitForURL(`${BASE_URL}/admin/agents/${AGENT_ID}/connections`);
   const saved = table(page).locator('tr[data-mcp-server="reported"]');
   await expect(saved).toContainText("search_docs, get_page");
   await expect(saved).not.toContainText("delete_page, ");

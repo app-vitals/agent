@@ -146,7 +146,7 @@ describe("secret sentinel on template and agent pages (smoke)", () => {
     );
     for (const path of [
       `/admin/agents/${AGENT_ID}/environment`,
-      `/admin/agents/${AGENT_ID}/integrations`,
+      `/admin/agents/${AGENT_ID}/connections`,
       `/admin/agents/${AGENT_ID}`,
     ]) {
       const res = await pages.request(path, {
@@ -156,9 +156,9 @@ describe("secret sentinel on template and agent pages (smoke)", () => {
       out.keep(`agent page ${path} ${res.status}`, html);
       expect(res.status).toBe(200);
     }
-    const card = out.captured.find((c) => c.label.includes("/environment"));
+    const card = out.captured.find((c) => c.label.includes("/connections"));
     expect(card?.text).toContain('id="credential-routes-card"');
-    const mcpCard = out.captured.find((c) => c.label.includes("/integrations"));
+    const mcpCard = out.captured.find((c) => c.label.includes("/connections"));
     expect(mcpCard?.text).toContain('id="mcp-servers-card"');
 
     out.assertClean([MCP, ROUTE]);

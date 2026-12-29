@@ -1,9 +1,10 @@
 /**
  * admin/e2e/real/agent-tabs.ts
  *
- * Shared assertions for the six agent tabs (Overview, Automation, Environment
- * & repos, Integrations, Access & identity, Policy) and the retired
- * /configuration and /extensions URLs, used by the real-service specs.
+ * Shared assertions for the six agent tabs (Overview, Automation, Connections,
+ * Environment & repos, Tools & plugins, Policy) and the retired
+ * /configuration, /extensions, /integrations and /access URLs, used by the
+ * real-service specs.
  */
 
 import { expect, type Page } from "@playwright/test";
@@ -11,41 +12,44 @@ import { expect, type Page } from "@playwright/test";
 export interface AgentTab {
   label: string;
   path: string;
-  /** `.card-title` text of cards every viewer of the tab sees. */
+  /** `.card-title` text of cards every manager of the agent sees. */
   cards: string[];
 }
 
-/** The six tabs in sidebar order, with the cards each held before the regroup. */
+/** The six tabs in sidebar order, with the cards each holds. */
 export const AGENT_TABS: AgentTab[] = [
-  { label: "Overview", path: "", cards: [] },
+  { label: "Overview", path: "", cards: ["People"] },
   { label: "Automation", path: "/automation", cards: ["Cron Jobs"] },
+  { label: "Connections", path: "/connections", cards: ["Slack", "GitHub"] },
   {
     label: "Environment & repos",
     path: "/environment",
     cards: ["Env Vars", "Repos"],
   },
   {
-    label: "Integrations",
-    path: "/integrations",
+    label: "Tools & plugins",
+    path: "/tools",
     cards: ["Tools", "Plugins", "Marketplaces"],
   },
   {
-    label: "Access & identity",
-    path: "/access",
-    cards: ["Owner & identities", "Task Store Tokens", "Slack", "GitHub"],
+    label: "Policy",
+    path: "/policy",
+    cards: [
+      "Agent Policy",
+      "Author allowlist (review)",
+      "Author allowlist (patch)",
+    ],
   },
-  { label: "Policy", path: "/policy", cards: ["Agent Policy"] },
 ];
 
 /**
- * Opens every tab, checks it is marked current and shows its cards. `extra`
- * adds cards for viewers who see more (e.g. Members for a manager).
+ * Opens every tab, checks it is marked current and shows its cards. The viewer
+ * manages the agent, so Overview also has the members form.
  */
 export async function expectSixTabs(
   page: Page,
   baseUrl: string,
   agentId: string,
-  extra: Record<string, string[]> = {},
 ): Promise<void> {
   const agentUrl = `${baseUrl}/admin/agents/${agentId}`;
   for (const tab of AGENT_TABS) {
@@ -54,10 +58,15 @@ export async function expectSixTabs(
     await expect(
       page.locator('nav.settings-sidebar a[aria-current="page"]'),
     ).toHaveText(tab.label);
-    for (const card of [...tab.cards, ...(extra[tab.label] ?? [])]) {
+    for (const card of tab.cards) {
       await expect(
         page.locator(".card-title").filter({ hasText: card }).first(),
         `${tab.label}: ${card}`,
+      ).toBeVisible();
+    }
+    if (tab.path === "") {
+      await expect(
+        page.locator(`form[action="/admin/agents/${agentId}/members"]`),
       ).toBeVisible();
     }
   }
@@ -72,7 +81,9 @@ export async function expectRetiredUrlsRedirect(
   const agentUrl = `${baseUrl}/admin/agents/${agentId}`;
   for (const [retired, target, label] of [
     ["configuration", "environment", "Environment & repos"],
-    ["extensions", "integrations", "Integrations"],
+    ["extensions", "tools", "Tools & plugins"],
+    ["integrations", "tools", "Tools & plugins"],
+    ["access", "connections", "Connections"],
   ] as const) {
     await page.goto(`${agentUrl}/${retired}?success=services_saved`);
     await expect(page).toHaveURL(

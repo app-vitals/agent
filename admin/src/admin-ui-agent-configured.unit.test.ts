@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import {
-  accessRow,
+  allowlistsRow,
   buildConfiguredRows,
   type ConfiguredCardInput,
   configuredHeading,
@@ -8,12 +8,14 @@ import {
   cronsRow,
   envRow,
   imageServicesRow,
-  integrationsRow,
   mcpNeedsAuthorization,
+  mcpRow,
+  membersRow,
   renderConfiguredCard,
   reposRow,
   setupStepRow,
   templateRow,
+  toolsRow,
 } from "./admin-ui-agent-configured.ts";
 import { agentSectionPath } from "./admin-ui-pages.ts";
 import { escapeHtml as escapeHtmlForTest } from "./admin-ui-styles.ts";
@@ -28,8 +30,8 @@ function fullInput(
     href,
     template: { detached: false, differingFields: [] },
     setupSteps: [
-      { id: "slack", connected: true, href: href("access") },
-      { id: "github", connected: true, href: href("access") },
+      { id: "slack", connected: true, href: href("connections") },
+      { id: "github", connected: true, href: href("connections") },
     ],
     reposCount: 2,
     envCount: 3,
@@ -107,7 +109,7 @@ describe("setupStepRow", () => {
   });
 });
 
-describe("reposRow / envRow / cronsRow / imageServicesRow / accessRow", () => {
+describe("reposRow / envRow / cronsRow / imageServicesRow / membersRow / allowlistsRow", () => {
   it("repos", () => {
     expect(reposRow(0, href)).toMatchObject({
       text: "No repos",
@@ -146,16 +148,25 @@ describe("reposRow / envRow / cronsRow / imageServicesRow / accessRow", () => {
     expect(cronsRow(0, 3, href).status).toBe("neutral");
     expect(cronsRow(0, 0, href).text).toBe("No crons");
   });
-  it("access", () => {
-    const r = accessRow(1, true, false, href);
-    expect(r.text).toBe(
-      "1 member; review allowlist set, patch allowlist not set",
-    );
-    expect(r.href).toBe("/admin/agents/a1/access");
+  it("members link to the People card on Overview", () => {
+    expect(membersRow(1, href)).toEqual({
+      label: "Members",
+      text: "1 member",
+      status: "neutral",
+      href: "/admin/agents/a1#people",
+    });
+  });
+  it("author allowlists link to Policy", () => {
+    expect(allowlistsRow(true, false, href)).toEqual({
+      label: "Author allowlists",
+      text: "review set, patch not set",
+      status: "neutral",
+      href: "/admin/agents/a1/policy",
+    });
   });
 });
 
-describe("integrationsRow", () => {
+describe("toolsRow / mcpRow", () => {
   const http = { enabled: true, transport: "http" } as const;
   it.each([
     [{ ...http, authType: "oauth", oauthStatus: "connected" }, true, false],
@@ -178,7 +189,7 @@ describe("integrationsRow", () => {
       true,
       false,
     ],
-    // Same rule as the Integrations tab's "not connected": no OAuth set up,
+    // Same rule as the Connections tab's "not connected": no OAuth set up,
     // or a non-http transport, means no Connect action, so no warning.
     [{ ...http, authType: "oauth", oauthStatus: null }, false, false],
     [
@@ -200,21 +211,17 @@ describe("integrationsRow", () => {
   );
 
   it("does not flag an unconnected oauth server when OAuth is not set up", () => {
-    const r = integrationsRow(
-      0,
-      0,
+    const r = mcpRow(
       [{ ...http, authType: "oauth", oauthStatus: null }],
       false,
       href,
     );
     expect(r.status).toBe("ok");
-    expect(r.text).toBe("0 tools, 0 plugins, 1 MCP server");
+    expect(r.text).toBe("1 MCP server");
   });
 
-  it("flags servers needing authorization", () => {
-    const r = integrationsRow(
-      2,
-      1,
+  it("flags servers needing authorization and links to Connections", () => {
+    const r = mcpRow(
       [
         { ...http, authType: "oauth", oauthStatus: "pending" },
         { ...http, authType: "oauth", oauthStatus: "connected" },
@@ -223,14 +230,23 @@ describe("integrationsRow", () => {
       href,
     );
     expect(r.status).toBe("attention");
-    expect(r.text).toBe(
-      "2 tools, 1 plugin, 2 MCP servers; 1 server to authorize",
-    );
-    expect(r.href).toBe("/admin/agents/a1/integrations");
+    expect(r.text).toBe("2 MCP servers; 1 server to authorize");
+    expect(r.href).toBe("/admin/agents/a1/connections");
   });
-  it("ok when everything is connected, neutral when empty", () => {
-    expect(integrationsRow(1, 0, [], true, href).status).toBe("ok");
-    expect(integrationsRow(0, 0, [], true, href).status).toBe("neutral");
+
+  it("tools and plugins link to Tools & plugins", () => {
+    expect(toolsRow(2, 1, href)).toEqual({
+      label: "Tools & plugins",
+      text: "2 tools, 1 plugin",
+      status: "ok",
+      href: "/admin/agents/a1/tools",
+    });
+  });
+
+  it("ok when something is set, neutral when empty", () => {
+    expect(toolsRow(1, 0, href).status).toBe("ok");
+    expect(toolsRow(0, 0, href).status).toBe("neutral");
+    expect(mcpRow([], true, href).status).toBe("neutral");
   });
 });
 
@@ -245,8 +261,10 @@ describe("buildConfiguredRows and heading", () => {
       "Environment variables",
       "Image and services",
       "Crons",
-      "Integrations",
-      "Access",
+      "Tools & plugins",
+      "MCP servers",
+      "Members",
+      "Author allowlists",
     ]);
     expect(countAttention(rows)).toBe(0);
     expect(configuredHeading(0)).toBe("Configured: nothing needs attention");
@@ -261,8 +279,8 @@ describe("buildConfiguredRows and heading", () => {
     const rows = buildConfiguredRows(
       fullInput({
         setupSteps: [
-          { id: "slack", connected: false, href: href("access") },
-          { id: "github", connected: true, href: href("access") },
+          { id: "slack", connected: false, href: href("connections") },
+          { id: "github", connected: true, href: href("connections") },
         ],
         missingRequiredEnv: ["K"],
         mcpServers: [

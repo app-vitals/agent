@@ -38,7 +38,7 @@ test.describe("agent cross-links", () => {
     context,
   }) => {
     await harness.signIn(context, EMAILS.owner1);
-    await page.goto(`${agentUrl()}/access`);
+    await page.goto(`${agentUrl()}/connections`);
     await page
       .locator('[data-setting-link="slack"] a')
       .getByText("Slack config token for this account")
@@ -75,7 +75,7 @@ test.describe("agent cross-links", () => {
     context,
   }) => {
     await harness.signIn(context, EMAILS.member1);
-    for (const tab of ["", "/environment", "/integrations", "/access"]) {
+    for (const tab of ["", "/connections", "/environment", "/tools"]) {
       const res = await page.goto(`${agentUrl()}${tab}`);
       expect(res?.status(), tab).toBe(200);
       // The page rendered for this member before counting links.
