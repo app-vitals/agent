@@ -749,13 +749,11 @@ export class AgentService {
       });
     if (!method) return entries;
     const env = modelSignInDefinition(method)?.credentialEnv;
-    if (
-      chosen &&
-      env &&
-      effective.some((s) => s.name === row.modelSignInSecret)
-    ) {
+    // The chosen account secret's name, never a value.
+    const pickedName = row.modelSignInSecret;
+    if (chosen && env && effective.some((s) => s.name === pickedName)) {
       presentKeys.add(env);
-    } else if (chosen && env && row.modelSignInSecret) {
+    } else if (chosen && env && pickedName) {
       // The chosen secret is gone, and nothing else stands in for it.
       presentKeys.delete(env);
     }
