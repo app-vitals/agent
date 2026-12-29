@@ -16,6 +16,7 @@
  *   GET           /agents/{id}/secrets   (own secrets and the effective list)
  *   PUT/DELETE    /agents/{id}/secrets/{name}
  *   PUT           /agents/{id}/model-sign-in   (model-sign-in-service.ts)
+ *   GET/POST      /agents/{id}/secret-moves    (secret-moves.ts)
  * Reads: anyone the agent auth admits for the agent. Writes: admin, the owner
  * of the agent's account, or a member of the agent (scopeCanConfigureAgent in
  * the auth middleware). Agent tokens and agent-scoped keys of any kind, and
@@ -52,6 +53,7 @@ import {
   ModelSignInMethodSchema,
   TemplateSecretStatusSchema,
 } from "./openapi-schemas.ts";
+import type { SecretMoveService } from "./secret-moves.ts";
 import type {
   AccountSecretAttachmentView,
   AccountSecretView,
@@ -84,6 +86,8 @@ export interface SecretsApiDeps {
   templateSecrets?: Pick<AgentTemplateReconcileService, "secretStatus">;
   /** Saves the model sign-in setting; absent, its route answers 404. */
   modelSignIn?: Pick<ModelSignInService, "save">;
+  /** Moves old credential copies into secrets; absent, its routes answer 404. */
+  secretMoves?: Pick<SecretMoveService, "inventory" | "apply">;
   sessionSecret: string;
   adminApiKeys?: Map<string, AdminApiKey>;
   isAdminSession?: IsAdminSession;
@@ -275,6 +279,50 @@ const ModelSignInSchema = z
     secretName: z.string().nullable(),
   })
   .openapi("ModelSignIn");
+
+const SecretMoveKindSchema = z.enum(["env", "route", "mcpHeader"]);
+const SecretMoveActionSchema = z.enum(["move", "rollback", "discard"]);
+const SecretMoveScopeSchema = z.enum(["agent", "account"]);
+
+const SecretMoveItemSchema = z
+  .object({
+    kind: z.enum(["env", "route", "mcpHeader", "runtimeCredential"]),
+    key: z.string().openapi({
+      description: "Env var, route, MCP server or record entry name.",
+    }),
+    header: z.string().optional(),
+    upstream: z.string().optional(),
+    state: z.enum(["to_move", "moved", "env_copy", "stays"]),
+    reason: z.string().optional(),
+    secretName: z.string().optional(),
+    credentialLike: z.boolean().optional(),
+  })
+  .openapi("SecretMoveItem");
+
+const SecretMoveBodySchema = z
+  .object({
+    action: SecretMoveActionSchema,
+    kind: SecretMoveKindSchema,
+    key: z.string().min(1),
+    header: z.string().min(1).optional(),
+    scope: SecretMoveScopeSchema.optional(),
+    secretName: z.string().optional(),
+    scheme: z.string().min(1).optional(),
+  })
+  .strict()
+  .openapi("SecretMoveBody");
+
+const SecretMoveResultSchema = z
+  .object({
+    action: SecretMoveActionSchema,
+    kind: SecretMoveKindSchema,
+    key: z.string(),
+    header: z.string().optional(),
+    secretName: z.string().optional(),
+    scope: SecretMoveScopeSchema.optional(),
+    reused: z.boolean().optional(),
+  })
+  .openapi("SecretMoveResult");
 
 const DeleteQuerySchema = z.object({
   confirm: z
@@ -504,6 +552,40 @@ const setModelSignInRoute = createRoute({
   },
 });
 
+const listSecretMovesRoute = createRoute({
+  method: "get",
+  path: "/agents/{id}/secret-moves",
+  tags: ["secrets"],
+  summary: "List where an agent keeps credentials",
+  description:
+    "Anyone admitted to the agent. Env vars, credential route literals, stored MCP server credentials and runtime credential record entries, each with what can be done with it. Names and destinations only, never a value.",
+  request: { params: AgentParamSchema },
+  responses: {
+    200: json(
+      z.object({ items: z.array(SecretMoveItemSchema) }),
+      "Credential locations",
+    ),
+    ...errorResponses,
+  },
+});
+
+const applySecretMoveRoute = createRoute({
+  method: "post",
+  path: "/agents/{id}/secret-moves",
+  tags: ["secrets"],
+  summary: "Move, restore or discard one old credential copy",
+  description:
+    "Server-side: no value is read back. `move` creates or reuses an identical secret, uses it and keeps the old copy unused; `rollback` returns to the old copy; `discard` removes it once the secret is delivered. Env vars: whoever may configure the agent. Routes, MCP headers and `scope: account`: admin or the account owner. For an env var an explicit `scope: agent` lets them override a shared secret that holds a different value with the agent's own, unless a route, MCP server or the model sign-in of the agent uses it. Never an agent token.",
+  request: { params: AgentParamSchema, body: body(SecretMoveBodySchema) },
+  responses: {
+    200: json(SecretMoveResultSchema, "Done"),
+    400: { description: "Bad request", ...jsonError },
+    409: { description: "Nothing to do, or a conflict", ...jsonError },
+    422: { description: "Cannot be moved", ...jsonError },
+    ...errorResponses,
+  },
+});
+
 // ─── Serializers ──────────────────────────────────────────────────────────────
 
 // Explicit field copies: a new column never leaks into a response.
@@ -666,6 +748,7 @@ export function createSecretsApp(
   app.use("/agents/:id/secrets", agentAuth);
   app.use("/agents/:id/secrets/*", agentAuth);
   app.use("/agents/:id/model-sign-in", agentAuth);
+  app.use("/agents/:id/secret-moves", agentAuth);
 
   type Reader = Parameters<typeof requireAccountConfigure>[0] &
     Parameters<typeof isPlatformCaller>[0];
@@ -696,6 +779,22 @@ export function createSecretsApp(
           : "this key cannot write secrets",
       );
     }
+  };
+
+  /** An admin, or the owner of the agent's account. */
+  const mayUseAccountSecretsFor = async (
+    c: unknown,
+    agentId: string,
+  ): Promise<boolean> => {
+    // The auth middleware sets these; the app's env type does not name them.
+    const get = (k: string) => (c as { get(k: string): unknown }).get(k);
+    if (get("isAdmin") === true) return true;
+    const email = get("callerEmail") as string | undefined;
+    if (!email || !deps.callerScopeResolver) return false;
+    return scopeCanAdministerAgent(
+      await deps.callerScopeResolver(email, false),
+      await deps.getAgentAccountId?.(agentId),
+    );
   };
 
   // ── Account secrets ──
@@ -847,21 +946,46 @@ export function createSecretsApp(
     requireAgentWrite(c);
     const service = deps.modelSignIn;
     if (!service) throw new NotFoundError("model sign-in is not available");
-    // The auth middleware sets these; the app's env type does not name them.
-    const get = (c as unknown as { get(k: string): unknown }).get.bind(c);
-    const email = get("callerEmail") as string | undefined;
-    let mayUseAccountSecrets = get("isAdmin") === true;
-    if (!mayUseAccountSecrets && email && deps.callerScopeResolver) {
-      mayUseAccountSecrets = scopeCanAdministerAgent(
-        await deps.callerScopeResolver(email, false),
-        await deps.getAgentAccountId?.(id),
-      );
-    }
+    const mayUseAccountSecrets = await mayUseAccountSecretsFor(c, id);
     const choice = await service.save(id, c.req.valid("json"), {
       mayUseAccountSecrets,
     });
     stageConfigAudit(c, { label: "model sign-in", ids: [choice.method] });
     return c.json(choice, 200);
+  });
+
+  // ── Moving old copies ──
+
+  const moveService = () => {
+    if (!deps.secretMoves) {
+      throw new NotFoundError("moving secrets is not available");
+    }
+    return deps.secretMoves;
+  };
+
+  app.openapi(listSecretMovesRoute, async (c) => {
+    const { id } = c.req.valid("param");
+    const items = await moveService().inventory(id);
+    return c.json({ items }, 200);
+  });
+
+  app.openapi(applySecretMoveRoute, async (c) => {
+    const { id } = c.req.valid("param");
+    requireAgentWrite(c);
+    const input = c.req.valid("json");
+    const result = await moveService().apply(id, input, {
+      mayUseAccountSecrets: await mayUseAccountSecretsFor(c, id),
+    });
+    stageConfigAudit(c, {
+      label: result.key,
+      ids: [result.kind, ...(result.header ? [result.header] : [])],
+      changed: {
+        action: result.action,
+        ...(result.secretName ? { secretName: result.secretName } : {}),
+        ...(result.scope ? { scope: result.scope } : {}),
+      },
+    });
+    return c.json(result, 200);
   });
 
   return app;

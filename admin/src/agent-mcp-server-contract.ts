@@ -341,7 +341,8 @@ function validateCredentials(value: unknown): Record<string, string> {
 }
 
 const HEADER_NAME_RE = /^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,128}$/;
-const AUTH_SCHEME_RE = /^[A-Za-z][A-Za-z0-9._-]{0,31}$/;
+/** The auth scheme word a secret header may put before its secret. */
+export const AUTH_SCHEME_RE: RegExp = /^[A-Za-z][A-Za-z0-9._-]{0,31}$/;
 const SECRET_HEADERS_MAX = 20;
 
 function validateSecretHeaders(

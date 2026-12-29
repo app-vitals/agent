@@ -11,7 +11,7 @@
  * gets 403.
  */
 
-import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
+import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { createAccountIdFromScope } from "./account-agent-create.ts";
 import type { IsAdminSession } from "./admin-session.ts";
@@ -28,7 +28,7 @@ import {
 } from "./api-auth.ts";
 import { stageConfigAudit } from "./audit-config-detail.ts";
 import type { CallerScopeResolver } from "./caller-scope.ts";
-import { ApiError, ForbiddenError } from "./errors.ts";
+import { ApiError, ForbiddenError, NotFoundError } from "./errors.ts";
 import {
   AgentTemplateSchema,
   AgentTemplatesListSchema,
@@ -44,6 +44,14 @@ export interface AgentTemplatesApiDeps {
   templateService: Pick<
     AgentTemplateService,
     "list" | "get" | "replace" | "putItem" | "deleteItem" | "delete"
+  >;
+  /**
+   * Moves a stored template credential into an account secret. Optional
+   * (additive); absent, its routes answer 404.
+   */
+  secretMoves?: Pick<
+    AgentTemplateService,
+    "secretMoveInventory" | "moveItemToSecret"
   >;
   callerScopeResolver: CallerScopeResolver;
   sessionSecret: string;
@@ -166,6 +174,95 @@ const deleteItemRoute = createRoute({
   request: { params: TemplateIdParamSchema, query: TemplateItemKeyQuerySchema },
   responses: {
     204: { description: "Item removed" },
+    ...errorResponses,
+  },
+});
+
+const TemplateSecretMoveKindSchema = z.enum([
+  "env",
+  "credentialRoute",
+  "mcpServer",
+]);
+
+const TemplateSecretMoveItemSchema = z
+  .object({
+    kind: TemplateSecretMoveKindSchema,
+    key: z.string(),
+    header: z.string().optional(),
+    upstream: z.string().optional(),
+    state: z.enum(["to_move", "stays"]),
+    reason: z.string().optional(),
+    credentialLike: z.boolean().optional(),
+  })
+  .openapi("TemplateSecretMoveItem");
+
+const TemplateSecretMoveBodySchema = z
+  .object({
+    kind: TemplateSecretMoveKindSchema,
+    key: z.string().min(1),
+    header: z.string().min(1).optional(),
+    secretName: z.string().optional(),
+    scheme: z.string().min(1).optional(),
+  })
+  .strict()
+  .openapi("TemplateSecretMoveBody");
+
+const TemplateSecretMoveResultSchema = z
+  .object({
+    kind: TemplateSecretMoveKindSchema,
+    key: z.string(),
+    header: z.string().optional(),
+    secretName: z.string(),
+    reused: z.boolean(),
+  })
+  .openapi("TemplateSecretMoveResult");
+
+const listSecretMovesRoute = createRoute({
+  method: "get",
+  path: "/templates/{id}/secret-moves",
+  tags: ["templates"],
+  summary: "List the credentials a template stores",
+  description:
+    "Admin or the account owner. Env items, credential route literals and MCP server credentials by name; never a value.",
+  request: { params: TemplateIdParamSchema },
+  responses: {
+    200: {
+      description: "Stored credentials",
+      content: {
+        "application/json": {
+          schema: z.object({ items: z.array(TemplateSecretMoveItemSchema) }),
+        },
+      },
+    },
+    ...errorResponses,
+  },
+});
+
+const moveSecretRoute = createRoute({
+  method: "post",
+  path: "/templates/{id}/secret-moves",
+  tags: ["templates"],
+  summary: "Move a template credential into an account secret",
+  description:
+    "Admin or the account owner. Server-side: no value is read back. The item then references the account secret (an env item is replaced by an exposed attachment to the template) and following agents change at once. 409 when an existing secret of the name holds another value.",
+  request: {
+    params: TemplateIdParamSchema,
+    body: {
+      content: {
+        "application/json": { schema: TemplateSecretMoveBodySchema },
+      },
+    },
+  },
+  responses: {
+    200: {
+      description: "Moved",
+      content: {
+        "application/json": { schema: TemplateSecretMoveResultSchema },
+      },
+    },
+    400: { description: "Bad request", ...jsonError },
+    409: { description: "A different value is in the way", ...jsonError },
+    422: { description: "Cannot be moved", ...jsonError },
     ...errorResponses,
   },
 });
@@ -312,6 +409,42 @@ export function createAgentTemplatesApp(
     await templateService.deleteItem(actor, c.req.valid("param").id, kind, key);
     stageConfigAudit(c, { keys: [kind], ids: [key] });
     return c.body(null, 204);
+  });
+
+  const moveService = () => {
+    if (!deps.secretMoves) {
+      throw new NotFoundError("moving secrets is not available");
+    }
+    return deps.secretMoves;
+  };
+
+  app.openapi(listSecretMovesRoute, async (c) => {
+    const actor = await resolveActor(c);
+    const items = await moveService().secretMoveInventory(
+      actor,
+      c.req.valid("param").id,
+    );
+    return c.json({ items }, 200);
+  });
+
+  app.openapi(moveSecretRoute, async (c) => {
+    const actor = await resolveActor(c);
+    const { id } = c.req.valid("param");
+    const result = await moveService().moveItemToSecret(
+      actor,
+      id,
+      c.req.valid("json"),
+    );
+    stageConfigAudit(
+      c,
+      {
+        label: result.key,
+        ids: [result.kind, ...(result.header ? [result.header] : [])],
+        changed: { secretName: result.secretName },
+      },
+      { targetId: id },
+    );
+    return c.json(result, 200);
   });
 
   return app;

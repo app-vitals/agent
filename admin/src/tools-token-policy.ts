@@ -323,6 +323,18 @@ export const TOOLS_TOKEN_POLICY: readonly ToolsTokenPolicyRule[] = [
     note: "secret write; the handler also refuses every agent token",
   },
   {
+    method: "GET",
+    path: "/agents/{id}/secret-moves",
+    decision: A,
+    note: "names only",
+  },
+  {
+    method: "POST",
+    path: "/agents/{id}/secret-moves",
+    decision: D,
+    note: "credential write; the handler also refuses every agent token",
+  },
+  {
     method: "PUT",
     path: "/agents/{id}/model-sign-in",
     decision: D,

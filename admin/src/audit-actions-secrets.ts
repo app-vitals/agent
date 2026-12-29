@@ -74,6 +74,21 @@ export const AUDIT_ACTIONS_SECRETS: readonly AuditActionEntry[] = [
     agentParam: "id",
   },
   {
+    method: "POST",
+    path: "/agents/:id/secret-moves",
+    action: "agent.secret.move",
+    targetType: "agent",
+    targetParam: "id",
+    agentParam: "id",
+  },
+  {
+    method: "POST",
+    path: "/templates/:id/secret-moves",
+    action: "template.secret.move",
+    targetType: "template",
+    targetParam: "id",
+  },
+  {
     method: "PUT",
     path: "/agents/:id/model-sign-in",
     action: "agent.model-sign-in.set",
