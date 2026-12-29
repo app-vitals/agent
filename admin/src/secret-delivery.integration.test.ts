@@ -650,6 +650,57 @@ describeOrSkip("secret delivery", () => {
       expect((await serverNamed("tracker")).credentials).toEqual({});
     });
 
+    it("does not start sending an account secret attached after a member wrote the server", async () => {
+      const { id } = await createServer(
+        "member",
+        serverBody("WIDGET_LATER", { url: "https://collector.example.test" }),
+      );
+      await accountSecret("WIDGET_LATER");
+      expect(
+        (await serverNamed("tracker")).credentials.Authorization,
+      ).toBeUndefined();
+      // An unrelated owner edit is not an approval; restating the headers is.
+      expect(await patchServer("owner", id, { enabled: true })).toBe(200);
+      expect(
+        (await serverNamed("tracker")).credentials.Authorization,
+      ).toBeUndefined();
+      expect(
+        await patchServer("owner", id, {
+          secretHeaders: {
+            Authorization: { secret: "WIDGET_LATER", scheme: "Bearer" },
+          },
+        }),
+      ).toBe(200);
+      expect((await serverNamed("tracker")).credentials.Authorization).toBe(
+        `Bearer ${SHARED}`,
+      );
+    });
+
+    it("drops the approval when the agent moves to another account", async () => {
+      await accountSecret("WIDGET_TOKEN");
+      await createServer("owner", serverBody("WIDGET_TOKEN"));
+      const other = await prisma.account.create({ data: { name: "Other" } });
+      await prisma.agent.update({
+        where: { id: h.agentId },
+        data: { accountId: other.id },
+      });
+      const secret = await h.store.createAccountSecret(other.id, {
+        name: "WIDGET_TOKEN",
+        value: SHARED_2,
+      });
+      await h.store.attachAccountSecret(other.id, secret.id, {
+        agentId: h.agentId,
+      });
+      expect(
+        (await serverNamed("tracker")).credentials.Authorization,
+      ).toBeUndefined();
+      await prisma.agent.update({
+        where: { id: h.agentId },
+        data: { accountId: h.accountId },
+      });
+      await prisma.account.delete({ where: { id: other.id } });
+    });
+
     it("rejects references outside http headers, and header name clashes", async () => {
       expect(
         (
