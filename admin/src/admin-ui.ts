@@ -1365,7 +1365,10 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
   const agentCredentialRouteService = agentCredentialRouteServiceDep as
     | (Pick<AgentCredentialRouteService, "list"> &
         Partial<
-          Pick<AgentCredentialRouteService, "create" | "update" | "delete">
+          Pick<
+            AgentCredentialRouteService,
+            "create" | "update" | "delete" | "secretRouteAvailability"
+          >
         >)
     | undefined;
 
@@ -1664,6 +1667,8 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       envKeys: new Set(Object.keys(envResult.env)),
       runtimeCredentialNames: new Set(runtimeNames),
       hasGithubApp,
+      availableSecretRouteIds:
+        (await service.secretRouteAvailability?.(agentId)) ?? new Set(),
     };
     const routes = (await service.list(agentId)).map((v) =>
       toCredentialRouteItem(v, input),

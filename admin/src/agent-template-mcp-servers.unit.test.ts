@@ -279,6 +279,15 @@ describe("planTemplateMcpServers", () => {
     ).toHaveLength(1);
   });
 
+  it("adopts an equal custom row, but never one that references secrets", () => {
+    expect(plan([row("docs", "custom")]).adopt).toHaveLength(1);
+    const referencing = plan([
+      row("docs", "custom", { hasSecretHeaders: true }),
+    ]);
+    expect(referencing.adopt).toEqual([]);
+    expect(referencing.leftAlone).toEqual(["docs"]);
+  });
+
   it("removes a template row the template no longer defines", () => {
     expect(plan([row("old", "template")]).remove).toEqual([
       { id: "id-old", name: "old" },

@@ -1186,6 +1186,22 @@ export const AgentMcpServerBackendStatusSchema = z
   })
   .openapi("AgentMcpServerBackendStatus");
 
+export const McpSecretHeaderRefSchema = z
+  .object({
+    secret: z.string().openapi({
+      description: "Name of one of the agent's secrets.",
+      example: "WIDGET_TOKEN",
+    }),
+    scheme: z.string().optional().openapi({
+      description: "Auth scheme sent before the value.",
+      example: "Bearer",
+    }),
+  })
+  .openapi("McpSecretHeaderRef");
+
+const secretHeadersDescription =
+  "http only: header name to the secret sent under it, resolved on the server with the current value. A header that cannot be resolved is not sent. Only the account owner or an admin can point a server at a shared account secret (403 otherwise).";
+
 export const AgentMcpServerSchema = z
   .object({
     id: z.string().openapi({ example: "clx1234567890" }),
@@ -1203,6 +1219,13 @@ export const AgentMcpServerSchema = z
       description: "Credential names mapped to the masked value `***`.",
       example: { API_KEY: "***" },
     }),
+    secretHeaders: z
+      .record(z.string(), McpSecretHeaderRefSchema)
+      .optional()
+      .openapi({
+        description:
+          "Secret references by header name (names only); absent when there are none.",
+      }),
     authorizedBy: z.string().nullable().openapi({
       description:
         "The user who authorized the connection. Set by the server from the authenticated caller; never accepted from a request body.",
@@ -1252,6 +1275,10 @@ export const CreateAgentMcpServerBodySchema = z
       description:
         "Credential name to value (env for stdio, headers for http). Write-only: encrypted at rest, never returned.",
     }),
+    secretHeaders: z
+      .record(z.string(), McpSecretHeaderRefSchema)
+      .optional()
+      .openapi({ description: secretHeadersDescription }),
     identityLabel: z.string().nullable().optional().openapi({
       description: "Optional free text: the account the server connects as.",
     }),
@@ -1276,6 +1303,12 @@ export const UpdateAgentMcpServerBodySchema = z
       description:
         "Replaces the whole stored credential set; `{}` clears it. Write-only.",
     }),
+    secretHeaders: z
+      .record(z.string(), McpSecretHeaderRefSchema)
+      .optional()
+      .openapi({
+        description: `Replaces the whole set of references; \`{}\` clears it. ${secretHeadersDescription}`,
+      }),
     identityLabel: z.string().nullable().optional().openapi({
       description: "Free text; `null` clears it.",
     }),
@@ -1438,7 +1471,7 @@ export const CredentialRoutePolicySchema = z
   .openapi("CredentialRoutePolicy");
 
 const credentialSourceDescription =
-  "`platform:slack-bot`, `platform:groq` or `platform:elevenlabs` (a platform-held runtime credential), `github-app` (git and gh routes only) or `literal` (the value is sent in `credentialValue`).";
+  "`platform:slack-bot`, `platform:groq` or `platform:elevenlabs` (a platform-held runtime credential), `github-app` (git and gh routes only), `secret:NAME` (one of the agent's secrets; http and git routes only; the resolved endpoint serves it as a `literal`, with no value when it cannot be resolved; only the account owner or an admin can point a route at a shared account secret) or `literal` (the value is sent in `credentialValue`).";
 
 /** Read shape: a literal credential is masked as `***`, never returned. */
 export const AgentCredentialRouteSchema = z

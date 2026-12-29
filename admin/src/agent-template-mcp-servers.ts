@@ -229,6 +229,8 @@ export interface McpServerRowState extends McpServerRowFields {
    * keeps its authType through the reconcile (OAuth sign-in sets it on the row).
    */
   oauthConnected?: boolean;
+  /** True when the row references secrets; such a row is never adopted. */
+  hasSecretHeaders?: boolean;
 }
 
 /** The row a template payload wants (from an opened, normalized payload). */
@@ -356,6 +358,9 @@ export function planTemplateMcpServers(
     } else if (
       row.enabled &&
       want.enabled &&
+      // Adopted rows follow later template edits, which would move where the
+      // referenced secrets are sent.
+      !row.hasSecretHeaders &&
       sameDefinition(row, want, false)
     ) {
       plan.adopt.push({ id: row.id, name });

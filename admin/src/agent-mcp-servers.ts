@@ -8,15 +8,23 @@
  * credential names with masked values; only listResolved() decrypts, for the
  * runtime-only resolved endpoint. Credential values never appear in an error
  * message or log line: validation messages name fields, never values.
+ *
+ * An http server may also name secrets to send as headers (`secretHeaders`).
+ * listResolved() resolves them from the agent's effective secrets into the
+ * same `credentials` map, leaving out any it cannot resolve. See
+ * secret-references.ts for who may point a server at a shared secret.
  */
 
 import { Prisma, type PrismaClient } from "../prisma/client/client.ts";
 import {
   type AgentMcpServerResolved,
   type AgentMcpServerView,
+  assertNoSecretHeaderClash,
   type CreateAgentMcpServerInput,
+  type McpSecretHeaderRef,
   type McpServerStatusReportEntry,
   type McpTransport,
+  storedSecretHeaders,
   toAgentMcpServerView,
   type UpdateAgentMcpServerInput,
   validateMcpServerInput,
@@ -35,6 +43,16 @@ import {
 } from "./mcp-builtin-slack.ts";
 import type { McpOAuthTokenResolver } from "./mcp-oauth-token-resolver.ts";
 import {
+  decideSecretApproval,
+  headerSecretValue,
+  loadReferencedSecrets,
+  NO_ACCOUNT_SECRET_SCOPE,
+  type ReferencedSecretStore,
+  type SecretReferenceScope,
+  secretDestinationFingerprint,
+} from "./secret-references.ts";
+import type { ResolvedAgentSecret } from "./secret-store.ts";
+import {
   failSecretRead,
   SecretDecryptError,
   type TokenCrypto,
@@ -48,6 +66,59 @@ function isUniqueViolation(err: unknown): boolean {
   );
 }
 
+/** What an approval of a server's secret references covers. */
+function serverFingerprint(
+  accountId: string,
+  server: {
+    transport: string;
+    url: string | null;
+    toolAllowlist: readonly string[];
+    secretHeaders: Record<string, McpSecretHeaderRef>;
+  },
+): string {
+  return secretDestinationFingerprint([
+    "mcp",
+    accountId,
+    server.transport,
+    server.url,
+    server.toolAllowlist,
+    Object.entries(server.secretHeaders)
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([header, ref]) => [header, ref.secret, ref.scheme ?? null]),
+  ]);
+}
+
+/** The references as the JSON column value. */
+function secretHeadersJson(
+  headers: Record<string, McpSecretHeaderRef>,
+): Prisma.InputJsonObject {
+  return { ...headers } as unknown as Prisma.InputJsonObject;
+}
+
+function secretNames(headers: Record<string, McpSecretHeaderRef>): string[] {
+  return Object.values(headers).map((ref) => ref.secret);
+}
+
+/**
+ * `credentials` plus each resolvable secret header. A header already there (an
+ * OAuth token) is kept, and one that cannot be resolved is left out.
+ */
+function addSecretHeaders(
+  credentials: Record<string, string>,
+  headers: Record<string, McpSecretHeaderRef>,
+  secrets: ReadonlyMap<string, ResolvedAgentSecret>,
+  approved: boolean,
+): Record<string, string> {
+  const out = { ...credentials };
+  const taken = new Set(Object.keys(out).map((n) => n.toLowerCase()));
+  for (const [header, ref] of Object.entries(headers)) {
+    const value = headerSecretValue(secrets.get(ref.secret), approved);
+    if (value === null || taken.has(header.toLowerCase())) continue;
+    out[header] = ref.scheme ? `${ref.scheme} ${value}` : value;
+  }
+  return out;
+}
+
 // ─── Service ──────────────────────────────────────────────────────────────────
 
 export class AgentMcpServerService {
@@ -56,6 +127,8 @@ export class AgentMcpServerService {
     private crypto: TokenCrypto,
     private clock: Clock = SystemClock(),
     private oauthTokens?: McpOAuthTokenResolver,
+    /** Absent: secret headers are stored but never sent. */
+    private secrets?: ReferencedSecretStore,
   ) {}
 
   private encryptCredentials(credentials: Record<string, string>): {
@@ -72,18 +145,43 @@ export class AgentMcpServerService {
     };
   }
 
-  /** Create a server. 409 when the agent already has this name. */
+  /**
+   * Create a server. 409 when the agent already has this name, 403 when
+   * `scope` may not point it at a shared secret it names.
+   */
   async create(
     agentId: string,
     input: CreateAgentMcpServerInput,
     authorizedBy: string | null = null,
+    scope: SecretReferenceScope = NO_ACCOUNT_SECRET_SCOPE,
   ): Promise<AgentMcpServerView> {
     const v = validateMcpServerInput(input);
     const agent = await this.prisma.agent.findUnique({
       where: { id: agentId },
-      select: { id: true },
+      select: { id: true, accountId: true },
     });
     if (!agent) throw new UnprocessableEntityError("agent not found");
+    let secretColumns: {
+      secretHeaders?: Prisma.InputJsonObject;
+      secretApproval?: string | null;
+    } = {};
+    if (v.secretHeaders) {
+      secretColumns = {
+        secretHeaders: secretHeadersJson(v.secretHeaders),
+        secretApproval: await decideSecretApproval({
+          agentId,
+          names: secretNames(v.secretHeaders),
+          fingerprint: serverFingerprint(agent.accountId, {
+            ...v,
+            secretHeaders: v.secretHeaders,
+          }),
+          previous: null,
+          referenceSet: true,
+          scope,
+          store: this.secrets,
+        }),
+      };
+    }
     const now = this.clock.now();
     try {
       const row = await this.prisma.agentMcpServer.create({
@@ -97,6 +195,7 @@ export class AgentMcpServerService {
           toolAllowlist: v.toolAllowlist,
           enabled: v.enabled,
           ...this.encryptCredentials(v.credentials),
+          ...secretColumns,
           authorizedBy,
           identityLabel: v.identityLabel,
           ...(v.builtin
@@ -181,12 +280,16 @@ export class AgentMcpServerService {
     });
   }
 
-  /** Partial update. 404 when the server does not exist for this agent. */
+  /**
+   * Partial update. 404 when the server does not exist for this agent, 403
+   * when `scope` may not send a shared secret where the result would.
+   */
   async update(
     agentId: string,
     id: string,
     input: UpdateAgentMcpServerInput,
     authorizedBy: string | null = null,
+    scope: SecretReferenceScope = NO_ACCOUNT_SECRET_SCOPE,
   ): Promise<AgentMcpServerView> {
     const existing = await this.prisma.agentMcpServer.findFirst({
       where: { id, agentId },
@@ -205,6 +308,12 @@ export class AgentMcpServerService {
         toolAllowlist: input.toolAllowlist ?? existing.toolAllowlist,
         enabled: input.enabled ?? existing.enabled,
         credentials: input.credentials ?? {},
+        // Kept only while the server stays http.
+        secretHeaders:
+          input.secretHeaders ??
+          (effectiveTransport === "http"
+            ? storedSecretHeaders(existing.secretHeaders)
+            : undefined),
         identityLabel:
           input.identityLabel !== undefined
             ? input.identityLabel
@@ -232,6 +341,43 @@ export class AgentMcpServerService {
       settings: merged.settings ? { ...merged.settings } : Prisma.DbNull,
       updatedAt: this.clock.now(),
     };
+    const secretHeaders = merged.secretHeaders ?? {};
+    assertNoSecretHeaderClash(
+      secretHeaders,
+      input.credentials !== undefined
+        ? Object.keys(merged.credentials)
+        : existing.credentialKeys,
+    );
+    data.secretHeaders = merged.secretHeaders
+      ? secretHeadersJson(secretHeaders)
+      : Prisma.DbNull;
+    data.secretApproval = null;
+    if (merged.secretHeaders) {
+      const { accountId } = await this.prisma.agent.findUniqueOrThrow({
+        where: { id: agentId },
+        select: { accountId: true },
+      });
+      data.secretApproval = await decideSecretApproval({
+        agentId,
+        names: secretNames(secretHeaders),
+        fingerprint: serverFingerprint(accountId, {
+          ...merged,
+          secretHeaders,
+        }),
+        previous: {
+          approval: existing.secretApproval,
+          fingerprint: serverFingerprint(accountId, {
+            transport: existing.transport,
+            url: existing.url,
+            toolAllowlist: existing.toolAllowlist,
+            secretHeaders: storedSecretHeaders(existing.secretHeaders),
+          }),
+        },
+        referenceSet: input.secretHeaders !== undefined,
+        scope,
+        store: this.secrets,
+      });
+    }
     // CFGUX-10.3: an edit takes ownership; the template reconcile never
     // touches a custom row again. Setting only the identity label (as OAuth
     // sign-in does) is not a definition edit and keeps the source.
@@ -319,6 +465,38 @@ export class AgentMcpServerService {
       where: { agentId, enabled: true },
       orderBy: { name: "asc" },
     });
+    const headersOf = new Map(
+      rows
+        .filter((row) => row.transport === "http" && row.secretHeaders)
+        .map((row) => [row.id, storedSecretHeaders(row.secretHeaders)]),
+    );
+    const secrets = await loadReferencedSecrets(
+      this.secrets,
+      agentId,
+      [...headersOf.values()].flatMap(secretNames),
+    );
+    const agent =
+      headersOf.size > 0
+        ? await this.prisma.agent.findUnique({
+            where: { id: agentId },
+            select: { accountId: true },
+          })
+        : null;
+    const withSecretHeaders = (
+      row: (typeof rows)[number],
+      credentials: Record<string, string>,
+    ): Record<string, string> => {
+      const headers = headersOf.get(row.id);
+      if (!headers) return credentials;
+      const approved =
+        !!agent &&
+        row.secretApproval ===
+          serverFingerprint(agent.accountId, {
+            ...row,
+            secretHeaders: headers,
+          });
+      return addSecretHeaders(credentials, headers, secrets, approved);
+    };
     try {
       return await Promise.all(
         rows.map(async (row) => ({
@@ -337,13 +515,16 @@ export class AgentMcpServerService {
             : {}),
           credentials: row.builtin
             ? {}
-            : row.authType === "oauth"
-              ? await this.resolveOAuthCredentials(row.id, row.url)
-              : row.credentialsEncrypted
-                ? (JSON.parse(
-                    this.crypto.decrypt(row.credentialsEncrypted),
-                  ) as Record<string, string>)
-                : {},
+            : withSecretHeaders(
+                row,
+                row.authType === "oauth"
+                  ? await this.resolveOAuthCredentials(row.id, row.url)
+                  : row.credentialsEncrypted
+                    ? (JSON.parse(
+                        this.crypto.decrypt(row.credentialsEncrypted),
+                      ) as Record<string, string>)
+                    : {},
+              ),
         })),
       );
     } catch (err) {

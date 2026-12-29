@@ -160,7 +160,7 @@ export const SECRET_STORE_INVENTORY: readonly SecretStoreEntry[] = [
     storage: { kind: "string-column" },
     plaintext: "string",
     reader:
-      "SecretStoreService (secret-store.ts) crypto.decrypt, resolveAgentSecrets() only",
+      "SecretStoreService (secret-store.ts) crypto.decrypt, the resolve*Secrets() methods only",
     writer:
       "SecretStoreService (secret-store.ts) crypto.encrypt (strict crypto; no key, no write)",
   },
@@ -170,7 +170,7 @@ export const SECRET_STORE_INVENTORY: readonly SecretStoreEntry[] = [
     storage: { kind: "string-column" },
     plaintext: "string",
     reader:
-      "SecretStoreService (secret-store.ts) crypto.decrypt, resolveAgentSecrets() only",
+      "SecretStoreService (secret-store.ts) crypto.decrypt, the resolve*Secrets() methods only",
     writer:
       "SecretStoreService (secret-store.ts) crypto.encrypt (strict crypto; no key, no write)",
   },

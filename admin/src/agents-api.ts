@@ -254,6 +254,7 @@ import {
   previewRepoRemovalWork,
 } from "./repo-removal-open-work.ts";
 import type { SelfServeConfig } from "./self-serve-config.ts";
+import type { SecretReferenceScope } from "./secret-references.ts";
 import { normalizeStoredServices } from "./service-manifests.ts";
 import type { ServiceReadinessState } from "./service-readiness.ts";
 import type { SpecialtyDefaultsResolver } from "./specialty-defaults.ts";
@@ -4652,20 +4653,29 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
   // Writes: anyone who may configure the agent (a member of it, the owning
   // account's owner, or a platform admin). Agent tokens, platform keys and
   // non-members get 403. Reads follow the generic agent read rules.
+  // Returns what the caller may do with secret references: only an admin or the
+  // owner of the agent's account chooses where a shared secret is sent.
   const assertCanManageMcp = async (
     c: {
       get: (k: "isAdmin" | "callerEmail") => unknown;
     },
     agentId: string,
-  ) => {
-    if (c.get("isAdmin") === true) return;
+  ): Promise<SecretReferenceScope> => {
+    if (c.get("isAdmin") === true) return { mayUseAccountSecrets: true };
     const email = c.get("callerEmail") as string | undefined;
     if (email) {
       const [scope, agent] = await Promise.all([
         callerScopeResolver(email, false),
         agentService.getDetail(agentId),
       ]);
-      if (scopeCanConfigureAgent(scope, agentId, agent?.accountId)) return;
+      if (scopeCanConfigureAgent(scope, agentId, agent?.accountId)) {
+        return {
+          mayUseAccountSecrets: scopeCanAdministerAgent(
+            scope,
+            agent?.accountId,
+          ),
+        };
+      }
     }
     throw new ForbiddenError(
       "Only a member of the agent, its account owner or an admin can change MCP servers",
@@ -4687,12 +4697,13 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
 
   app.openapi(createMcpServerRoute, async (c) => {
     const { id: agentId } = c.req.valid("param");
-    await assertCanManageMcp(c, agentId);
+    const secretScope = await assertCanManageMcp(c, agentId);
     const body = c.req.valid("json");
     const row = await mcpServerService().create(
       agentId,
       body,
       mcpAuthorizer(c),
+      secretScope,
     );
     // Field names only: never a URL, command argument, credential or header.
     stageConfigAudit(
@@ -4744,13 +4755,14 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
 
   app.openapi(updateMcpServerRoute, async (c) => {
     const { id: agentId, serverId } = c.req.valid("param");
-    await assertCanManageMcp(c, agentId);
+    const secretScope = await assertCanManageMcp(c, agentId);
     const body = c.req.valid("json");
     const row = await mcpServerService().update(
       agentId,
       serverId,
       body,
       mcpAuthorizer(c),
+      secretScope,
     );
     stageConfigAudit(c, {
       label: row.name,
@@ -4795,10 +4807,11 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
 
   app.openapi(createCredentialRouteRoute, async (c) => {
     const { id: agentId } = c.req.valid("param");
-    await assertCanManageMcp(c, agentId);
+    const secretScope = await assertCanManageMcp(c, agentId);
     const row = await credentialRouteService().create(
       agentId,
       c.req.valid("json") as never,
+      secretScope,
     );
     return c.json({ route: serializeAgentCredentialRoute(row) }, 201);
   });
@@ -4821,11 +4834,12 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
 
   app.openapi(updateCredentialRouteRoute, async (c) => {
     const { id: agentId, routeId } = c.req.valid("param");
-    await assertCanManageMcp(c, agentId);
+    const secretScope = await assertCanManageMcp(c, agentId);
     const row = await credentialRouteService().update(
       agentId,
       routeId,
       c.req.valid("json") as never,
+      secretScope,
     );
     return c.json({ route: serializeAgentCredentialRoute(row) }, 200);
   });

@@ -14,6 +14,7 @@ import {
   validateSlackSettings,
   validateSlackToolAllowlist,
 } from "./mcp-builtin-slack.ts";
+import { validateSecretName } from "./secret-store.ts";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -23,6 +24,14 @@ export type McpTransport = (typeof MCP_TRANSPORTS)[number];
 
 /** Value shown in place of every credential value on a read. */
 export const MASKED_CREDENTIAL: string = "***";
+
+/** A header whose value is one of the agent's secrets. Names only. */
+export interface McpSecretHeaderRef {
+  /** The secret's name. */
+  secret: string;
+  /** Auth scheme sent before the value, e.g. `Bearer`. */
+  scheme?: string;
+}
 
 export interface CreateAgentMcpServerInput {
   name: string;
@@ -34,6 +43,8 @@ export interface CreateAgentMcpServerInput {
   enabled?: boolean;
   /** Write-only: encrypted before it is stored. */
   credentials?: Record<string, string>;
+  /** http only: header name to the secret sent under it. */
+  secretHeaders?: Record<string, McpSecretHeaderRef>;
   /** Free text: the account the server connects as (e.g. a bot name). */
   identityLabel?: string | null;
   /** Built-in kind; required for (and only allowed with) the builtin transport. */
@@ -45,6 +56,7 @@ export interface CreateAgentMcpServerInput {
 /**
  * Partial update. Omitted fields are unchanged. `credentials` replaces the
  * whole stored set (write-only rotation); an empty object clears it.
+ * `secretHeaders` replaces the whole set of references the same way.
  */
 export type UpdateAgentMcpServerInput = Partial<CreateAgentMcpServerInput>;
 
@@ -58,6 +70,8 @@ export interface ValidatedMcpServer {
   toolAllowlist: string[];
   enabled: boolean;
   credentials: Record<string, string>;
+  /** Present only when the server references a secret. */
+  secretHeaders?: Record<string, McpSecretHeaderRef>;
   identityLabel: string | null;
   /** Present only for a built-in entry. */
   builtin?: McpBuiltinKind;
@@ -76,6 +90,7 @@ interface AgentMcpServerRow {
   enabled: boolean;
   credentialsEncrypted: string | null;
   credentialKeys: string[];
+  secretHeaders?: unknown;
   authorizedBy: string | null;
   identityLabel: string | null;
   builtin?: string | null;
@@ -207,6 +222,8 @@ export interface AgentMcpServerView {
   toolAllowlist: string[];
   enabled: boolean;
   credentialKeys: string[];
+  /** Referenced secrets by header name; absent when there are none. */
+  secretHeaders?: Record<string, McpSecretHeaderRef>;
   authorizedBy: string | null;
   identityLabel: string | null;
   builtin?: McpBuiltinKind | null;
@@ -236,6 +253,8 @@ export interface AgentMcpServerWire {
   toolAllowlist: string[];
   enabled: boolean;
   credentials: Record<string, string>;
+  /** See AgentMcpServerView.secretHeaders. */
+  secretHeaders?: Record<string, McpSecretHeaderRef>;
   authorizedBy: string | null;
   identityLabel: string | null;
   builtin?: McpBuiltinKind | null;
@@ -321,6 +340,71 @@ function validateCredentials(value: unknown): Record<string, string> {
   return out;
 }
 
+const HEADER_NAME_RE = /^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,128}$/;
+const AUTH_SCHEME_RE = /^[A-Za-z][A-Za-z0-9._-]{0,31}$/;
+const SECRET_HEADERS_MAX = 20;
+
+function validateSecretHeaders(
+  value: unknown,
+): Record<string, McpSecretHeaderRef> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return fail("secretHeaders must be an object");
+  }
+  const entries = Object.entries(value);
+  if (entries.length > SECRET_HEADERS_MAX) {
+    fail(`secretHeaders takes at most ${SECRET_HEADERS_MAX} headers`);
+  }
+  const seen = new Set<string>();
+  const out: Record<string, McpSecretHeaderRef> = {};
+  for (const [header, ref] of entries) {
+    if (!HEADER_NAME_RE.test(header)) {
+      fail("secretHeaders names must be HTTP header names");
+    }
+    if (seen.has(header.toLowerCase())) {
+      fail(`secretHeaders names ${header} twice`);
+    }
+    seen.add(header.toLowerCase());
+    if (typeof ref !== "object" || ref === null || Array.isArray(ref)) {
+      fail(`secretHeaders.${header} must be an object`);
+    }
+    const { secret, scheme, ...rest } = ref as Record<string, unknown>;
+    if (Object.keys(rest).length > 0) {
+      fail(`secretHeaders.${header} takes only secret and scheme`);
+    }
+    if (
+      scheme !== undefined &&
+      (typeof scheme !== "string" || !AUTH_SCHEME_RE.test(scheme))
+    ) {
+      fail(`secretHeaders.${header}.scheme must be an auth scheme word`);
+    }
+    out[header] = {
+      secret: validateSecretName(secret),
+      ...(scheme === undefined ? {} : { scheme: scheme as string }),
+    };
+  }
+  return out;
+}
+
+/** 422 when a header is both a stored credential and a secret reference. */
+export function assertNoSecretHeaderClash(
+  secretHeaders: Record<string, McpSecretHeaderRef>,
+  credentialNames: readonly string[],
+): void {
+  const taken = new Set(credentialNames.map((n) => n.toLowerCase()));
+  for (const header of Object.keys(secretHeaders)) {
+    if (taken.has(header.toLowerCase())) {
+      fail(`header ${header} is in both credentials and secretHeaders`);
+    }
+  }
+}
+
+/** The stored references of a row; empty for none. */
+export function storedSecretHeaders(
+  raw: unknown,
+): Record<string, McpSecretHeaderRef> {
+  return raw === null || raw === undefined ? {} : validateSecretHeaders(raw);
+}
+
 const IDENTITY_LABEL_MAX = 200;
 
 function validateIdentityLabel(
@@ -351,6 +435,9 @@ function validateBuiltin(
   }
   if (input.credentials && Object.keys(input.credentials).length > 0) {
     fail("credentials are not allowed for the builtin transport");
+  }
+  if (input.secretHeaders && Object.keys(input.secretHeaders).length > 0) {
+    fail("secretHeaders are only allowed for the http transport");
   }
   return {
     name,
@@ -406,6 +493,19 @@ export function validateMcpServerInput(
       fail("command and args are not allowed for the http transport");
     }
   }
+  const credentials =
+    input.credentials === undefined
+      ? {}
+      : validateCredentials(input.credentials);
+  const secretHeaders =
+    input.secretHeaders === undefined
+      ? {}
+      : validateSecretHeaders(input.secretHeaders);
+  const hasSecretHeaders = Object.keys(secretHeaders).length > 0;
+  if (hasSecretHeaders && input.transport !== "http") {
+    fail("secretHeaders are only allowed for the http transport");
+  }
+  assertNoSecretHeaderClash(secretHeaders, Object.keys(credentials));
   return {
     name,
     transport: input.transport,
@@ -417,10 +517,8 @@ export function validateMcpServerInput(
         ? []
         : validateStrings("toolAllowlist", input.toolAllowlist),
     enabled: input.enabled ?? true,
-    credentials:
-      input.credentials === undefined
-        ? {}
-        : validateCredentials(input.credentials),
+    credentials,
+    ...(hasSecretHeaders ? { secretHeaders } : {}),
     identityLabel: validateIdentityLabel(input.identityLabel),
   };
 }
@@ -442,6 +540,9 @@ export function toAgentMcpServerView(
     toolAllowlist: row.toolAllowlist,
     enabled: row.enabled,
     credentialKeys: row.credentialKeys,
+    ...(row.secretHeaders
+      ? { secretHeaders: storedSecretHeaders(row.secretHeaders) }
+      : {}),
     authorizedBy: row.authorizedBy,
     identityLabel: row.identityLabel,
     builtin: (row.builtin ?? null) as McpBuiltinKind | null,
@@ -483,6 +584,7 @@ export function serializeAgentMcpServer(
     credentials: Object.fromEntries(
       view.credentialKeys.map((k) => [k, MASKED_CREDENTIAL]),
     ),
+    ...(view.secretHeaders ? { secretHeaders: view.secretHeaders } : {}),
     authorizedBy: view.authorizedBy,
     identityLabel: view.identityLabel,
     builtin: view.builtin ?? null,

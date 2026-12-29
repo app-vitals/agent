@@ -315,11 +315,15 @@ export async function startAdmin(
     flow: { fetch, resolve: systemDnsResolver },
     clock: SystemClock(),
   });
+  // One secret store for the API, Settings > Secrets, MCP secret headers and
+  // credential routes. Strict crypto: without a key, writes answer 503.
+  const secretStore = new SecretStoreService(prisma, makeStrictTokenCrypto());
   const agentMcpServerService = new AgentMcpServerService(
     prisma,
     crypto,
     SystemClock(),
     mcpOAuthTokenResolver,
+    secretStore,
   );
   const agentRuntimeCredentialService = new AgentRuntimeCredentialService(
     prisma,
@@ -394,6 +398,7 @@ export async function startAdmin(
     agentEnvService,
     { urls: platformCredentialRouteUrls(process.env, serviceIntegrations) },
     agentRuntimeCredentialService,
+    secretStore,
   );
 
   // Real K8s provisioner when SHIPWRIGHT_K8S_PROVISIONING=enabled, else Noop.
@@ -774,9 +779,6 @@ export async function startAdmin(
     stalenessCapMs: githubRefreshConfig.stalenessCapMs,
     onMarked: () => invalidateGithubDiscovery(),
   });
-  // One secret store for the API and Settings > Secrets. Strict crypto:
-  // without a key, writes answer 503.
-  const secretStore = new SecretStoreService(prisma, makeStrictTokenCrypto());
   const { adminApiApp, githubEnterpriseApp, accountImagesApp } =
     mountPlatformApis(root, {
       runtime: {
@@ -786,6 +788,7 @@ export async function startAdmin(
         agentService,
         agentPluginService,
         agentMarketplaceService,
+        agentSecretService: secretStore,
         ...(resolvedExtensions.agentPhaseMethodologyService
           ? {
               agentPhaseMethodologyService:

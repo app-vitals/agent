@@ -415,6 +415,44 @@ describeOrSkip("template MCP servers (integration)", () => {
     expect((await rowOf(agentId, "mine")).source).toBe("custom");
   });
 
+  it("never adopts an equal custom row that references secrets", async () => {
+    const agentId = await create();
+    const mine = await servers.create(agentId, {
+      name: "docs",
+      transport: "http",
+      url: URL_DOCS,
+      credentials: { Authorization: SECRET },
+    });
+    // The reference is stored on the row; the reconcile must read it there.
+    await prisma.agentMcpServer.update({
+      where: { id: mine.id },
+      data: { secretHeaders: { "X-Widget": { secret: "WIDGET_TOKEN" } } },
+    });
+
+    await setItems(ITEMS());
+    expect(await rowOf(agentId, "docs")).toMatchObject({
+      id: mine.id,
+      source: "custom",
+      url: URL_DOCS,
+    });
+    // A later template URL change must not move where the secret is sent.
+    await setItems(
+      ITEMS().map((i) =>
+        i.key === "docs"
+          ? {
+              ...i,
+              payload: { ...i.payload, url: "https://mcp.example.com/other" },
+            }
+          : i,
+      ),
+    );
+    expect(await rowOf(agentId, "docs")).toMatchObject({
+      id: mine.id,
+      source: "custom",
+      url: URL_DOCS,
+    });
+  });
+
   it("previews exactly what sync applies, writing nothing", async () => {
     const agentId = await create();
     await servers.create(agentId, {
