@@ -68,7 +68,7 @@ One exception: a self-hosted agent whose own deployment sets an env var of the s
 
 ### Verify
 
-Wait for a config refresh (about 60 seconds), then run a real use of the credential:
+Wait for a config refresh (about 60 seconds), then run a real use of the credential. An older runtime keeps a removed env var in its running process, so restart such an agent (or any you are unsure about) before checking an env move:
 
 - **Env var:** `api "$ADMIN_URL/agents/$AGENT/secrets"` lists the name under `effective` with delivery `exposed`. Ask the agent to run the thing that needs it. To check presence only: `test -n "$WIDGET_TOKEN" && echo set`. Never echo the value.
 - **Route:** ask the agent to make a call through the route. A 503 from the broker means the secret is not delivered.
