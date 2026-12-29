@@ -122,11 +122,14 @@ function fakeDb() {
     repos: [],
     createdAt: DATE,
   });
-  /** Attachments with their secret, and `where.secret` filtering on it. */
+  // The account's template for every agent type.
+  const template = { id: "tpl-1", accountId: ACCOUNT, specialty: null };
+  /** Attachments with their secret and template, for nested filters. */
   const joined = () =>
     attachment.rows.map((a) => ({
       ...a,
       secret: accountSecret.rows.find((s) => s.id === a.secretId),
+      template: a.templateId === template.id ? template : null,
     })) as Row[];
   const prisma = {
     account: { findUnique: async () => ({ id: ACCOUNT }) },
@@ -144,15 +147,14 @@ function fakeDb() {
               .map((a) => ({
                 ...a,
                 agent: agent.rows.find((g) => g.id === a.agentId) ?? null,
-                template: null,
+                template: a.templateId === template.id ? template : null,
               })),
           })),
     },
     accountSecretAttachment: {
       ...attachment,
-      // Templates are not modelled: a template filter finds nothing.
       findMany: async ({ where }: { where: Record<string, unknown> }) =>
-        where.template ? [] : joined().filter((a) => matches(a, where)),
+        joined().filter((a) => matches(a, where)),
     },
     agentCredentialRoute: route,
     agentMcpServer: server,
@@ -655,6 +657,34 @@ describe("standalone secret forms", () => {
     });
   }
 
+  for (const [whose, target] of [
+    ["another agent's", { agentId: "agent-other", templateId: null }],
+    ["a template's", { agentId: null, templateId: "tpl-1" }],
+  ] as const) {
+    it(`owner: cannot change or detach ${whose} attachment from this agent`, async () => {
+      const t = setup();
+      const secret = await t.shared("ORG_TOKEN", false);
+      const row = await t.attachment.create({
+        data: { secretId: secret.id, delivery: "broker", ...target },
+      });
+      // Only the template's reaches this agent, and so is listed for it.
+      const listed = await t.store.listEffectiveSecrets(AGENT_ID);
+      expect(listed.map((s) => s.attachmentId)).toEqual(
+        target.templateId ? [row.id] : [],
+      );
+      const before = { ...row };
+      for (const action of ["delivery", "delete"]) {
+        const res = await t.post(
+          "owner",
+          `/secret-attachments/${row.id}/${action}`,
+          { secretId: secret.id, delivery: "exposed" },
+        );
+        expect(location(res)).toContain("attachment not found");
+        expect(t.attachment.rows).toEqual([before]);
+      }
+    });
+  }
+
   it("outsider: 403 on every secret write", async () => {
     const t = setup();
     for (const path of [
@@ -736,6 +766,31 @@ describe("MCP server forms", () => {
     });
   }
 
+  it("a token pasted after a probe is stored as a secret sent as Bearer", async () => {
+    const t = setup();
+    const res = await t.post("member", "/mcp-servers", {
+      transport: "http",
+      name: "docs",
+      url: "https://mcp.example.com/mcp",
+      headerName: "Authorization",
+      headerToken: VALUE,
+      secretName: "DOCS_TOKEN",
+    });
+    expect(location(res)).not.toContain("error");
+    expect(t.agentSecret.rows).toHaveLength(1);
+    expect(t.agentSecret.rows[0]).toMatchObject({
+      name: "DOCS_TOKEN",
+      valueEncrypted: `enc:${VALUE}`,
+      delivery: "broker",
+    });
+    expect(t.server.rows[0]).toMatchObject({
+      credentialsEncrypted: null,
+      secretHeaders: {
+        Authorization: { secret: "DOCS_TOKEN", scheme: "Bearer" },
+      },
+    });
+  });
+
   it("a refused server leaves no secret behind", async () => {
     const t = setup();
     const res = await t.post(
@@ -771,7 +826,12 @@ describe("MCP server forms", () => {
     await t.store.deleteAgentSecret(AGENT_ID, "DOCS_TOKEN");
     await t.shared("DOCS_TOKEN");
     const marker = 'data-mcp-server="docs"';
-    expect(slice(await t.get("owner"), marker)).toContain("approve");
+    const waiting = slice(await t.get("owner"), marker);
+    expect(waiting).toContain('data-state="needs-setup"');
+    expect(waiting).toContain('name="approveSecret"');
+    const needsSetup = async () =>
+      slice(await t.get("owner", ""), 'id="needs-setup"', "</ul>");
+    expect(await needsSetup()).toContain("docs");
     expect(await t.get("member")).not.toContain('name="approveSecret"');
 
     const update = `/mcp-servers/${id}/update`;
@@ -783,6 +843,10 @@ describe("MCP server forms", () => {
     expect(t.server.rows[0]?.secretApproval).toBeNull();
     await t.post("owner", update, fields);
     expect(t.server.rows[0]?.secretApproval).toEqual(expect.any(String));
+    const approved = slice(await t.get("owner"), marker);
+    expect(approved).toContain('data-state="ready"');
+    expect(approved).not.toContain('name="approveSecret"');
+    expect(await needsSetup()).not.toContain("docs");
   });
 
   it("outsider: 403, nothing written", async () => {
@@ -830,6 +894,22 @@ describe("Overview needs-setup list", () => {
     const list = slice(await t.get("member", ""), 'id="needs-setup"', "</ul>");
     expect(list).toContain("API_URL");
     expect(list).not.toContain("API_KEY");
+  });
+
+  it("leaves out an any-of variable when an exposed secret supplies one", async () => {
+    const t = setup({
+      requiredEnvMissing: [
+        "CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY",
+        "API_URL",
+      ],
+    });
+    await t.store.setAgentSecret(AGENT_ID, "ANTHROPIC_API_KEY", {
+      value: VALUE,
+      delivery: "exposed",
+    });
+    const list = slice(await t.get("member", ""), 'id="needs-setup"', "</ul>");
+    expect(list).toContain("API_URL");
+    expect(list).not.toContain("ANTHROPIC_API_KEY");
   });
 
   for (const role of ["admin", "owner", "member"] as const) {

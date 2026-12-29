@@ -372,6 +372,34 @@ test.describe("template members, allowlists, MCP servers and credential routes",
     await expect(mcpRow(page, "scratch")).toContainText("disabled");
   });
 
+  test("the add forms suggest names from the name field and keep edited ones", async ({
+    page,
+    context,
+  }) => {
+    await harness.signIn(context, EMAILS.owner1);
+    await page.goto(`${agentUrl}/connections`);
+    const route = page.locator("#add-credential-route-form");
+    const field = (name: string) => route.locator(`input[name="${name}"]`);
+    await field("name").fill("my-reports");
+    await expect(field("urlEnvVar")).toHaveValue("MY_REPORTS_URL");
+    await expect(field("tokenEnvVar")).toHaveValue("MY_REPORTS_TOKEN");
+    await expect(field("secretName")).toHaveValue("MY_REPORTS_TOKEN");
+
+    // An edited name stays; the others keep following the route name.
+    await field("tokenEnvVar").fill("REPORTS_KEY");
+    await field("name").fill("9 lives");
+    await expect(field("urlEnvVar")).toHaveValue("_9_LIVES_URL");
+    await expect(field("secretName")).toHaveValue("_9_LIVES_TOKEN");
+    await expect(field("tokenEnvVar")).toHaveValue("REPORTS_KEY");
+
+    // The MCP server form suggests its secret name the same way.
+    const mcp = page.locator("#add-mcp-http-form");
+    await mcp.locator('input[name="name"]').fill("team-docs");
+    await expect(mcp.locator('input[name="secretName"]')).toHaveValue(
+      "TEAM_DOCS_TOKEN",
+    );
+  });
+
   test("rotating the shared credentials in the template reaches untouched rows only", async ({
     page,
     context,

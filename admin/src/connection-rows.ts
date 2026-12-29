@@ -349,7 +349,7 @@ export interface NeedsSetupConnection {
 
 export interface NeedsSetupInput {
   connections: readonly NeedsSetupConnection[];
-  /** Required env vars the agent has not set. */
+  /** Required env vars the agent has not set; "A or B" when any one will do. */
   missingEnv: readonly string[];
   /** The agent's effective secrets; an exposed one supplies its variable. */
   secrets?: readonly EffectiveSecret[];
@@ -377,7 +377,7 @@ export function buildNeedsSetup(input: NeedsSetupInput): NeedsSetupItem[] {
         href: c.href,
       })),
     ...input.missingEnv
-      .filter((name) => !exposed.has(name))
+      .filter((name) => !name.split(" or ").some((n) => exposed.has(n)))
       .map((name) => ({
         label: name,
         reason: "Required variable is not set",

@@ -263,6 +263,21 @@ describe("buildNeedsSetup", () => {
       { label: "API_URL", reason: "Required variable is not set", href: "/e" },
     ]);
   });
+
+  it("an exposed secret supplies an any-of entry; a brokered one does not", () => {
+    const anyOf = "CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY";
+    const labels = (delivery: "broker" | "exposed", name: string) =>
+      buildNeedsSetup({
+        connections: [],
+        missingEnv: [anyOf, "API_URL"],
+        secrets: [own(name, { delivery })],
+        envHref: "/e",
+      }).map((i) => i.label);
+    expect(labels("exposed", "CLAUDE_CODE_OAUTH_TOKEN")).toEqual(["API_URL"]);
+    expect(labels("exposed", "ANTHROPIC_API_KEY")).toEqual(["API_URL"]);
+    expect(labels("broker", "ANTHROPIC_API_KEY")).toEqual([anyOf, "API_URL"]);
+    expect(labels("exposed", "OTHER_KEY")).toEqual([anyOf, "API_URL"]);
+  });
 });
 
 describe("suggestRouteNames", () => {
