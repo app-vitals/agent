@@ -676,30 +676,32 @@ describe("standalone secret forms", () => {
 });
 
 describe("MCP server forms", () => {
-  it("built-in Slack is added with no fields to fill", async () => {
-    const t = setup();
-    const form = slice(
-      await t.get("member"),
-      'id="add-mcp-builtin-slack-form"',
-      "</form>",
-    );
-    expect(form).not.toContain("<textarea");
-    expect(form).not.toContain('type="checkbox"');
-    expect(form).not.toContain('type="text"');
-    const hidden = [
-      ...form.matchAll(/type="hidden" name="(\w+)" value="(\w+)"/g),
-    ];
-    const fields: Record<string, string[]> = {};
-    for (const [, k, v] of hidden) {
-      fields[k as string] = [...(fields[k as string] ?? []), v as string];
-    }
-    const res = await t.post("member", "/mcp-servers", fields);
-    expect(location(res)).not.toContain("error");
-    expect(t.server.rows[0]).toMatchObject({ builtin: "slack" });
-    const row = slice(await t.get("member"), 'data-mcp-server="slack"');
-    expect(row).toContain("Platform runtime only");
-    expect(row).toContain('data-row-source="agent"');
-  });
+  for (const role of ["admin", "owner", "member"] as const) {
+    it(`${role}: built-in Slack is added with no fields to fill`, async () => {
+      const t = setup();
+      const form = slice(
+        await t.get(role),
+        'id="add-mcp-builtin-slack-form"',
+        "</form>",
+      );
+      expect(form).not.toContain("<textarea");
+      expect(form).not.toContain('type="checkbox"');
+      expect(form).not.toContain('type="text"');
+      const hidden = [
+        ...form.matchAll(/type="hidden" name="(\w+)" value="(\w+)"/g),
+      ];
+      const fields: Record<string, string[]> = {};
+      for (const [, k, v] of hidden) {
+        fields[k as string] = [...(fields[k as string] ?? []), v as string];
+      }
+      const res = await t.post(role, "/mcp-servers", fields);
+      expect(location(res)).not.toContain("error");
+      expect(t.server.rows[0]).toMatchObject({ builtin: "slack" });
+      const row = slice(await t.get(role), 'data-mcp-server="slack"');
+      expect(row).toContain("Platform runtime only");
+      expect(row).toContain('data-row-source="agent"');
+    });
+  }
 
   const httpForm = (over: Record<string, string> = {}) => ({
     transport: "http",
