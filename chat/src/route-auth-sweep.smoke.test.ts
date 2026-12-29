@@ -64,8 +64,7 @@ function routeKeys(app: SweepApp, prefix = ""): Set<string> {
     app.routes
       .filter((r) => !(r.method === "ALL" && r.path.includes("*")))
       .map((r) => {
-        const path =
-          prefix && r.path === "/" ? prefix : `${prefix}${String(r.path)}`;
+        const path = prefix && r.path === "/" ? prefix : `${prefix}${r.path}`;
         return `${r.method} ${path}`;
       }),
   );
