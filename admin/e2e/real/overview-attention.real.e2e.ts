@@ -45,7 +45,7 @@ const currentTab = (page: Page) =>
 let agentUrl = "";
 
 test.describe("overview: attention rows lead to the tab that fixes them", () => {
-  test("a new agent flags an unconnected OAuth server and the missing env var", async ({
+  test("a new self-hosted agent flags an unconnected OAuth server only", async ({
     page,
     context,
   }) => {
@@ -87,12 +87,10 @@ test.describe("overview: attention rows lead to the tab that fixes them", () => 
       "attention",
     );
     await expect(row(page, "MCP servers")).toContainText("to authorize");
+    // Self-hosted: the host handles model sign-in, so nothing is asked for.
     await expect(row(page, "Environment variables")).toHaveAttribute(
       "data-status",
-      "attention",
-    );
-    await expect(row(page, "Environment variables")).toContainText(
-      REQUIRED_ENV,
+      "ok",
     );
     // A healthy row is not flagged.
     await expect(row(page, "Repos")).toHaveAttribute("data-status", "ok");
