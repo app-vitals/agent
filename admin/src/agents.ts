@@ -61,6 +61,8 @@ import {
 import { ApiError, UnprocessableEntityError } from "./errors.ts";
 import { deleteAgentMembersOutsideAccount } from "./member-rows.ts";
 import {
+  activeModelSignIn,
+  GATEWAY_BASE_URL_ENV,
   inferModelSignIn,
   MODEL_CREDENTIAL_ENV_NAMES,
   type ModelSignInFit,
@@ -167,6 +169,8 @@ export interface AgentSummary extends Partial<AgentAnthropicIdentity> {
   modelSignIn?: string | null;
   /** The account secret chosen as its credential, by name. */
   modelSignInSecret?: string | null;
+  /** The gateway address that secret may be sent to. */
+  modelSignInApprovedUrl?: string | null;
 }
 
 export interface AgentDetail extends Partial<AgentAnthropicIdentity> {
@@ -244,6 +248,8 @@ export interface AgentDetail extends Partial<AgentAnthropicIdentity> {
   modelSignIn?: string | null;
   /** The account secret chosen as its credential, by name. */
   modelSignInSecret?: string | null;
+  /** The gateway address that secret may be sent to. */
+  modelSignInApprovedUrl?: string | null;
 }
 
 interface UpdateSelfHostedInput {
@@ -317,6 +323,7 @@ interface AgentIdAndRepos {
   anthropicFederationRuleId?: string | null;
   modelSignIn?: string | null;
   modelSignInSecret?: string | null;
+  modelSignInApprovedUrl?: string | null;
   /**
    * SSP-8.3: status of the owning Account, or null when the agent has none.
    * Read by the runtime config route so the agent process can pause Slack.
@@ -396,6 +403,7 @@ const SUMMARY_SELECT = {
   templateDetached: true,
   modelSignIn: true,
   modelSignInSecret: true,
+  modelSignInApprovedUrl: true,
 } as const;
 
 const DETAIL_SELECT = {
@@ -440,6 +448,7 @@ const DETAIL_SELECT = {
   templateApplied: true,
   modelSignIn: true,
   modelSignInSecret: true,
+  modelSignInApprovedUrl: true,
 } as const;
 
 // ─── Service ──────────────────────────────────────────────────────────────────
@@ -709,12 +718,16 @@ export class AgentService {
         selfHosted: true,
         modelSignIn: true,
         modelSignInSecret: true,
+        modelSignInApprovedUrl: true,
       },
     });
     if (!row) return entries;
-    let chosen = modelSignInDefinition(row.modelSignIn);
-    if (chosen?.runtime && chosen.runtime !== runtime) chosen = undefined;
-    if (chosen?.id === "workload_identity" && !federated) chosen = undefined;
+    // A method saved before federation or the runtime changed asks for nothing.
+    const chosen = activeModelSignIn(row.modelSignIn, {
+      runtime,
+      selfHosted: row.selfHosted,
+      federated,
+    });
     // Nothing to supply and nothing to infer from.
     if (
       !chosen &&
@@ -751,14 +764,44 @@ export class AgentService {
     const env = modelSignInDefinition(method)?.credentialEnv;
     // The chosen account secret's name, never a value.
     const pickedName = row.modelSignInSecret;
-    if (chosen && env && effective.some((s) => s.name === pickedName)) {
-      presentKeys.add(env);
-    } else if (chosen && env && pickedName) {
-      // The chosen secret is gone, and nothing else stands in for it.
-      presentKeys.delete(env);
+    if (chosen && env && pickedName) {
+      const delivered =
+        effective.some((s) => s.name === pickedName) &&
+        (chosen.id !== "gateway" ||
+          (await this.gatewayUrlApproved(
+            agentId,
+            client,
+            row.modelSignInApprovedUrl,
+          )));
+      // Nothing else stands in for a chosen secret that is not delivered.
+      if (delivered) presentKeys.add(env);
+      else presentKeys.delete(env);
     }
     const others = entries.filter((e) => !isModelCredentialEntry(e));
     return chosen ? [...others, ...modelSignInRequiredEnv(chosen.id)] : others;
+  }
+
+  /**
+   * Whether the agent's gateway address is still the one its account secret was
+   * chosen for (composeModelSignInEnv withholds the secret otherwise). True
+   * when the stored address cannot be read here.
+   */
+  private async gatewayUrlApproved(
+    agentId: string,
+    client: PrismaTransactionClient,
+    approvedUrl: string | null,
+  ): Promise<boolean> {
+    if (!this.options.crypto) return true;
+    const row = await client.agentEnv.findFirst({
+      where: { agentId, key: GATEWAY_BASE_URL_ENV, enabled: true },
+      select: { value: true },
+    });
+    if (!row) return false;
+    try {
+      return this.options.crypto.decrypt(row.value) === approvedUrl;
+    } catch {
+      return true;
+    }
   }
 
   /** The agent's SHIPWRIGHT_AGENT_RUNTIME value; `claude` when unset or unreadable. */
@@ -971,6 +1014,7 @@ export class AgentService {
         anthropicFederationRuleId: true,
         modelSignIn: true,
         modelSignInSecret: true,
+        modelSignInApprovedUrl: true,
         specialty: true,
         account: { select: { status: true } },
         autoPostReviews: true,
@@ -1045,10 +1089,15 @@ export class AgentService {
     id: string,
     method: string,
     secretName: string | null,
+    approvedUrl: string | null,
   ): Promise<void> {
     await this.prisma.agent.update({
       where: { id },
-      data: { modelSignIn: method, modelSignInSecret: secretName },
+      data: {
+        modelSignIn: method,
+        modelSignInSecret: secretName,
+        modelSignInApprovedUrl: approvedUrl,
+      },
     });
   }
 

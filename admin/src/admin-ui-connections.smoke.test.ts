@@ -219,10 +219,15 @@ function setup(opts: SetupOptions = {}) {
   const signIn = new ModelSignInService({
     agents: {
       getById: agentRow,
-      setModelSignIn: async (id, modelSignIn, modelSignInSecret) => {
+      setModelSignIn: async (
+        id,
+        modelSignIn,
+        modelSignInSecret,
+        modelSignInApprovedUrl,
+      ) => {
         await db.prisma.agent.update({
           where: { id },
-          data: { modelSignIn, modelSignInSecret },
+          data: { modelSignIn, modelSignInSecret, modelSignInApprovedUrl },
         });
       },
     },
@@ -1493,6 +1498,67 @@ describe("model sign-in form", () => {
     expect((await save(t, "owner", body)).status).toBe(302);
     expect(await t.agentRow()).toMatchObject({ modelSignInSecret: "TEAM_KEY" });
     expect(await t.get("owner")).not.toContain(SHARED_VALUE);
+  });
+
+  it("a removed account secret keeps its warning and links to this card", async () => {
+    const t = setup({
+      signInEnv: {},
+      requiredEnvMissing: ["ANTHROPIC_API_KEY", "API_URL"],
+    });
+    await t.prisma.agent.update({
+      where: { id: AGENT_ID },
+      data: { modelSignIn: "claude_api_key", modelSignInSecret: "TEAM_KEY" },
+    });
+    // Not delivered while an account secret is chosen, so it clears nothing.
+    await t.store.setAgentSecret(AGENT_ID, "ANTHROPIC_API_KEY", {
+      value: VALUE,
+      delivery: "exposed",
+    });
+    const link = `${BASE}/connections#model-sign-in`;
+    const list = slice(await t.get("owner", ""), 'id="needs-setup"', "</ul>");
+    expect(list).toContain("ANTHROPIC_API_KEY");
+    expect(list).toContain(link);
+    const notice = slice(
+      await t.get("owner", "/environment"),
+      "Missing required env var",
+      "</div>",
+    );
+    expect(notice).toContain("ANTHROPIC_API_KEY");
+    expect(notice).toContain(`href="${link}"`);
+    expect(notice).toContain('<a href="#env-vars">set it below</a>');
+
+    const html = await card(t, "owner");
+    expect(html).toContain("Claude API key: value missing");
+    expect(html).toContain("no longer available to this agent");
+    const res = await save(t, "owner", { modelSignIn: "claude_api_key" });
+    expect(location(res)).toContain("no longer available to this agent");
+  });
+
+  it("says when a changed gateway address withholds the account secret", async () => {
+    const t = setup({ signInEnv: {} });
+    const secret = await t.shared("TEAM_TOKEN", false);
+    await save(t, "owner", {
+      modelSignIn: "gateway",
+      modelSignInSecretId: secret.id,
+      modelSignInBaseUrl: "https://gateway.example.com",
+    });
+    expect(await card(t, "owner")).toContain("Signs in with account secret");
+    t.env.ANTHROPIC_BASE_URL = "https://other.example.com";
+    const html = await card(t, "owner");
+    expect(html).toContain("Gateway: value missing");
+    expect(html).toContain("is not delivered");
+    expect(html).toContain("https://gateway.example.com");
+  });
+
+  it("asks nothing of a Claude method stored before federation", async () => {
+    const t = setup({ signInEnv: {}, federated: true });
+    await t.prisma.agent.update({
+      where: { id: AGENT_ID },
+      data: { modelSignIn: "claude_api_key" },
+    });
+    const html = await card(t, "owner");
+    expect(html).toContain("Workload identity (detected");
+    expect(html).not.toContain("value missing");
   });
 
   it("refuses an outsider", async () => {

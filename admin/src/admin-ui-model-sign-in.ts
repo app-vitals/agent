@@ -17,6 +17,7 @@ import { escapeHtml } from "./admin-ui-styles.ts";
 import { stageConfigAudit } from "./audit-config-detail.ts";
 import { ApiError, ForbiddenError } from "./errors.ts";
 import {
+  activeModelSignIn,
   GATEWAY_BASE_URL_ENV,
   inferModelSignIn,
   MODEL_SIGN_IN_METHODS,
@@ -116,6 +117,8 @@ export interface ModelSignInCardOptions {
   method: string | null;
   /** The account secret chosen for it. */
   secretName: string | null;
+  /** The gateway address that secret may be sent to. */
+  approvedUrl: string | null;
   selfHosted: boolean;
   federated: boolean;
   /** Env var names and values (secrets masked). */
@@ -143,18 +146,23 @@ export function renderModelSignInCard(opts: ModelSignInCardOptions): string {
     selfHosted: opts.selfHosted,
     federated: opts.federated,
   };
-  let chosen = modelSignInDefinition(opts.method);
-  if (chosen?.runtime && chosen.runtime !== runtime) chosen = undefined;
+  const chosen = activeModelSignIn(opts.method, fit);
   const current =
     chosen ?? modelSignInDefinition(inferModelSignIn({ names, ...fit }));
 
   const secretPresent =
     opts.secretName !== null &&
     opts.secrets.some((s) => s.name === opts.secretName);
+  // The secret is withheld from any address but the one saved with it.
+  const redirected =
+    opts.method === "gateway" &&
+    opts.env[GATEWAY_BASE_URL_ENV] !== (opts.approvedUrl ?? undefined);
   const supplies = (m: ModelSignInDefinition): boolean => {
     const env = m.credentialEnv;
     if (!env) return true;
-    if (m.id === opts.method && opts.secretName !== null) return secretPresent;
+    if (m.id === opts.method && opts.secretName !== null) {
+      return secretPresent && !redirected;
+    }
     return (
       names.has(env) ||
       opts.secrets.some((s) => s.name === env && s.source === "agent")
@@ -171,10 +179,17 @@ export function renderModelSignInCard(opts: ModelSignInCardOptions): string {
   const status = !current
     ? "Not set up"
     : `${current.label}${chosen ? "" : " (detected from what the agent has)"}${missing ? ": value missing" : ""}`;
-  const from =
-    chosen && opts.secretName !== null
-      ? `<p style="${HELP}">Signs in with account secret <span class="mono">${escapeHtml(opts.secretName)}</span>.</p>`
-      : "";
+  let from = "";
+  if (chosen && opts.secretName !== null) {
+    const secret = `<span class="mono">${escapeHtml(opts.secretName)}</span>`;
+    let text = `Signs in with account secret ${secret}.`;
+    if (!secretPresent) {
+      text = `Account secret ${secret} is no longer available to this agent. Choose another one or paste a value.`;
+    } else if (redirected) {
+      text = `Account secret ${secret} is not delivered: the agent's gateway address is not the one saved with it${opts.approvedUrl ? ` (<span class="mono">${escapeHtml(opts.approvedUrl)}</span>)` : ""}. The account owner or an admin can enter the address and save again.`;
+    }
+    from = `<p style="${HELP}" data-sign-in-secret>${text}</p>`;
+  }
   const left = chosen
     ? undeliveredByModelSignIn(chosen.id).filter((n) => names.has(n))
     : [];

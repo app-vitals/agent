@@ -3932,6 +3932,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       missingRequiredEnv: agent.missingRequiredEnv,
       modelSignIn: agent.modelSignIn ?? null,
       modelSignInSecret: agent.modelSignInSecret ?? null,
+      modelSignInApprovedUrl: agent.modelSignInApprovedUrl ?? null,
       autoPostReviews: agent.autoPostReviews ?? true,
       allowSelfReview: agent.allowSelfReview ?? false,
       minConfidence: agent.minConfidence ?? 75,

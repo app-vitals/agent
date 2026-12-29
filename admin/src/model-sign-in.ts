@@ -90,6 +90,13 @@ export const MODEL_SIGN_IN_METHODS: readonly ModelSignInDefinition[] = [
 export const MODEL_CREDENTIAL_ENV_NAMES: readonly string[] =
   MODEL_SIGN_IN_METHODS.flatMap((m) => m.credentialEnv ?? []);
 
+/** Whether the sign-in setting supplies this variable. */
+export function isModelSignInEnv(name: string): boolean {
+  return (
+    name === GATEWAY_BASE_URL_ENV || MODEL_CREDENTIAL_ENV_NAMES.includes(name)
+  );
+}
+
 export function modelSignInDefinition(
   id: unknown,
 ): ModelSignInDefinition | undefined {
@@ -255,6 +262,21 @@ export function modelSignInUnfit(
     return "This agent signs in with workload identity, so it takes no Claude credential.";
   }
   return null;
+}
+
+/**
+ * The stored method if the agent can use it as it now runs: right runtime and
+ * federation. Undefined for one saved before either changed.
+ */
+export function activeModelSignIn(
+  method: string | null | undefined,
+  agent: ModelSignInFit,
+): ModelSignInDefinition | undefined {
+  const def = modelSignInDefinition(method);
+  if (!def || (def.runtime !== null && def.runtime !== agent.runtime)) {
+    return undefined;
+  }
+  return modelSignInUnfit(def.id, agent) === null ? def : undefined;
 }
 
 /** An account secret chosen as the method's credential. */

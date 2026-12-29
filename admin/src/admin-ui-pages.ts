@@ -130,6 +130,7 @@ import type {
   ThreadStats,
 } from "./http-chat-client.ts";
 import {
+  isModelSignInEnv,
   MODEL_SIGN_IN_METHODS,
   modelSignInDefinition,
   undeliveredByModelSignIn,
@@ -241,6 +242,7 @@ export interface AgentDetail {
   templateApplied?: unknown;
   modelSignIn?: string | null;
   modelSignInSecret?: string | null;
+  modelSignInApprovedUrl?: string | null;
 }
 
 export interface CronJobItem {
@@ -1989,12 +1991,39 @@ export function renderAgentDetailPage(
       ? ANTHROPIC_CREDENTIAL_KEYS
       : [],
   );
+  const signInMethod = modelSignInDefinition(agent.modelSignIn);
+  // While an account secret is chosen, no secret stands in for it.
+  const pickedEnv = agent.modelSignInSecret
+    ? signInMethod?.credentialEnv
+    : undefined;
   // Every "missing variable" notice on the page uses this list.
   const missingRequiredEnv = unsuppliedEnv(
     agent.missingRequiredEnv,
     opts?.agentSecrets?.effective ?? [],
-    federationStripped,
+    new Set([...federationStripped, ...(pickedEnv ? [pickedEnv] : [])]),
   );
+  // Model credentials are set on the sign-in card, the rest as env vars.
+  const missingSignIn = opts?.modelSignInForm
+    ? missingRequiredEnv.filter((entry) =>
+        entry.split(" or ").every(isModelSignInEnv),
+      )
+    : [];
+  const missingOtherEnv = missingRequiredEnv.filter(
+    (entry) => !missingSignIn.includes(entry),
+  );
+  const signInHref = `${agentSectionPath(agent.id, "connections")}#model-sign-in`;
+  const missingEnvLinks = [
+    ...(missingOtherEnv.length > 0
+      ? [
+          `<a href="#env-vars">set ${missingOtherEnv.length === 1 ? "it" : "them"} below</a>`,
+        ]
+      : []),
+    ...(missingSignIn.length > 0
+      ? [
+          `<a href="${escapeHtml(signInHref)}">set the model credential under Model sign-in</a>`,
+        ]
+      : []),
+  ].join("; ");
   const secretKeySet = new Set<string>(
     envResult && "secretKeys" in envResult
       ? (envResult as { secretKeys: string[] }).secretKeys
@@ -2532,7 +2561,7 @@ export function renderAgentDetailPage(
           ? `<div class="alert alert-warning">
         Missing required env var${missingRequiredEnv.length === 1 ? "" : "s"}:
         ${missingRequiredEnv.map((key) => `<span class="badge badge-warning">${escapeHtml(key)}</span>`).join(" ")}
-        — <a href="#env-vars">set ${missingRequiredEnv.length === 1 ? "it" : "them"} below</a>.
+        — ${missingEnvLinks}.
       </div>`
           : ""
       }
@@ -2970,7 +2999,7 @@ export function renderAgentDetailPage(
         </div>
       </form>
       ${runtimeGroups}
-      <p style="font-size:12px;color:var(--vos-text-muted);margin:0">The model credential is set under <a href="${escapeHtml(agentSectionPath(agent.id, "connections"))}#model-sign-in">Model sign-in</a>.</p>
+      <p style="font-size:12px;color:var(--vos-text-muted);margin:0">The model credential is set under <a href="${escapeHtml(signInHref)}">Model sign-in</a>.</p>
     </div>`;
 
   const toolsSection = `${runtimeSection}<div class="card">
@@ -3377,12 +3406,12 @@ export function renderAgentDetailPage(
     escapeHtml,
   );
 
-  const signInMethod = modelSignInDefinition(agent.modelSignIn);
   const signInCard = opts?.modelSignInForm
     ? renderModelSignInCard({
         agentId: agent.id,
         method: agent.modelSignIn ?? null,
         secretName: agent.modelSignInSecret ?? null,
+        approvedUrl: agent.modelSignInApprovedUrl ?? null,
         selfHosted: agent.selfHosted,
         federated:
           Boolean(agent.anthropicFederationRuleId) ||
@@ -3444,7 +3473,9 @@ export function renderAgentDetailPage(
           access: routeAccess({ ...r, secrets: effectiveByName, envKeys }),
         })),
       ],
-      missingEnv: missingRequiredEnv,
+      missingEnv: missingOtherEnv,
+      missingSignIn,
+      signInHref,
       envHref: agentSectionPath(agent.id, "environment"),
     }),
   );

@@ -396,6 +396,9 @@ export interface NeedsSetupInput {
   /** Required env vars nothing supplies (see unsuppliedEnv). */
   missingEnv: readonly string[];
   envHref: string;
+  /** Missing model credentials: set on the sign-in card, not as env vars. */
+  missingSignIn?: readonly string[];
+  signInHref?: string;
 }
 
 export interface NeedsSetupItem {
@@ -435,6 +438,11 @@ export function buildNeedsSetup(input: NeedsSetupInput): NeedsSetupItem[] {
       label: name,
       reason: "Required variable is not set",
       href: input.envHref,
+    })),
+    ...(input.missingSignIn ?? []).map((name) => ({
+      label: name,
+      reason: "Model sign-in has no working credential",
+      href: input.signInHref ?? input.envHref,
     })),
   ];
 }

@@ -173,6 +173,20 @@ describeOrSkip("model sign-in", () => {
       expect(detail?.missingRequiredEnv).toEqual([]);
     });
 
+    it("a Claude method stored before federation asks for nothing", async () => {
+      await prisma.agent.update({
+        where: { id: h.agentId },
+        data: { modelSignIn: "claude_api_key" },
+      });
+      expect(await missing()).toEqual(["ANTHROPIC_API_KEY"]);
+      const federated = new AgentService(prisma, undefined, undefined, {
+        anthropicFederationEnabled: true,
+        crypto: makeTokenCrypto(HARNESS_KEY),
+      });
+      const detail = await federated.getDetail(h.agentId);
+      expect(detail?.missingRequiredEnv).toEqual([]);
+    });
+
     it("checks only the chosen method", async () => {
       await h.envs.patch(h.agentId, { ANTHROPIC_API_KEY: API_KEY });
       await prisma.agent.update({
@@ -200,6 +214,116 @@ describeOrSkip("model sign-in", () => {
       expect(await missing()).toEqual([]);
       await h.store.deleteAccountSecret(h.accountId, id, { confirm: true });
       expect(await missing()).toEqual(["ANTHROPIC_API_KEY"]);
+      // A re-save cannot keep a secret that is gone.
+      await expect(
+        signIn.save(h.agentId, { method: "claude_api_key" }, OWNER_SCOPE),
+      ).rejects.toMatchObject({
+        statusCode: 422,
+        message: expect.stringContaining("TEAM_KEY is no longer available"),
+      });
+      await signIn.save(
+        h.agentId,
+        { method: "claude_api_key", value: API_KEY },
+        OWNER_SCOPE,
+      );
+      expect(await missing()).toEqual([]);
+      expect(await configEnv()).toEqual({ ANTHROPIC_API_KEY: API_KEY });
+    });
+  });
+
+  describe("saving with no value", () => {
+    it("keeps an env var credential", async () => {
+      await h.envs.patch(h.agentId, {
+        ANTHROPIC_API_KEY: API_KEY,
+        CLAUDE_CODE_OAUTH_TOKEN: OAUTH,
+      });
+      await signIn.save(h.agentId, { method: "claude_api_key" }, MEMBER_SCOPE);
+      expect(await configEnv()).toEqual({ ANTHROPIC_API_KEY: API_KEY });
+      expect(await missing()).toEqual([]);
+    });
+
+    it("exposes the agent's own brokered secret", async () => {
+      await h.store.setAgentSecret(h.agentId, "ANTHROPIC_API_KEY", {
+        value: API_KEY,
+        delivery: "broker",
+      });
+      expect(await configEnv()).toEqual({});
+      await signIn.save(h.agentId, { method: "claude_api_key" }, MEMBER_SCOPE);
+      expect(await configEnv()).toEqual({ ANTHROPIC_API_KEY: API_KEY });
+      expect(await missing()).toEqual([]);
+    });
+
+    it("keeps the account secret an owner chose", async () => {
+      const id = await accountSecret("TEAM_KEY");
+      await signIn.save(
+        h.agentId,
+        { method: "claude_api_key", secretId: id },
+        OWNER_SCOPE,
+      );
+      expect(
+        await signIn.save(h.agentId, { method: "claude_api_key" }, OWNER_SCOPE),
+      ).toEqual({ method: "claude_api_key", secretName: "TEAM_KEY" });
+      expect(await configEnv()).toEqual({ ANTHROPIC_API_KEY: SHARED });
+      expect(await missing()).toEqual([]);
+    });
+  });
+
+  describe("a shared gateway token", () => {
+    const OTHER_URL = "https://other.example.com";
+    const delivered = {
+      ANTHROPIC_AUTH_TOKEN: SHARED,
+      ANTHROPIC_BASE_URL: GATEWAY_URL,
+    };
+
+    beforeEach(async () => {
+      const id = await accountSecret("TEAM_TOKEN");
+      await signIn.save(
+        h.agentId,
+        { method: "gateway", secretId: id, baseUrl: GATEWAY_URL },
+        OWNER_SCOPE,
+      );
+      expect(await configEnv()).toEqual(delivered);
+      expect(await missing()).toEqual([]);
+    });
+
+    it("is withheld once the env var is changed, until changed back", async () => {
+      await h.envs.patch(h.agentId, { ANTHROPIC_BASE_URL: OTHER_URL });
+      expect(await configEnv()).toEqual({ ANTHROPIC_BASE_URL: OTHER_URL });
+      expect(await missing()).toEqual(["ANTHROPIC_AUTH_TOKEN"]);
+      await h.envs.patch(h.agentId, { ANTHROPIC_BASE_URL: GATEWAY_URL });
+      expect(await configEnv()).toEqual(delivered);
+      expect(await missing()).toEqual([]);
+    });
+
+    it("is withheld when an exposed secret supplies another address", async () => {
+      await h.envs.deleteKey(h.agentId, "ANTHROPIC_BASE_URL");
+      expect(await configEnv()).toEqual({});
+      await h.store.setAgentSecret(h.agentId, "ANTHROPIC_BASE_URL", {
+        value: OTHER_URL,
+        delivery: "exposed",
+      });
+      expect(await configEnv()).toEqual({ ANTHROPIC_BASE_URL: OTHER_URL });
+      expect(await missing()).toEqual(["ANTHROPIC_AUTH_TOKEN"]);
+    });
+
+    it("goes to a new address only when an owner enters it", async () => {
+      // Unchanged: a blank re-save keeps both.
+      await signIn.save(h.agentId, { method: "gateway" }, OWNER_SCOPE);
+      expect(await configEnv()).toEqual(delivered);
+
+      await h.envs.patch(h.agentId, { ANTHROPIC_BASE_URL: OTHER_URL });
+      await expect(
+        signIn.save(h.agentId, { method: "gateway" }, OWNER_SCOPE),
+      ).rejects.toThrow(/Enter the gateway address/);
+      await signIn.save(
+        h.agentId,
+        { method: "gateway", baseUrl: OTHER_URL },
+        OWNER_SCOPE,
+      );
+      expect(await configEnv()).toEqual({
+        ...delivered,
+        ANTHROPIC_BASE_URL: OTHER_URL,
+      });
     });
   });
 

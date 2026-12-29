@@ -188,6 +188,7 @@ interface AgentServiceLike {
     /** The chosen model sign-in method; absent or null delivers as before. */
     modelSignIn?: string | null;
     modelSignInSecret?: string | null;
+    modelSignInApprovedUrl?: string | null;
     anthropicFederationRuleId?: string | null;
     /** APM-1.5: the 6 agent-policy fields, direct-passthrough into the response. */
     autoPostReviews: boolean;

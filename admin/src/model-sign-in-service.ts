@@ -7,7 +7,9 @@
  *   method's variable; an env var of that name is removed so it cannot win.
  * - A chosen account secret keeps its own name: the agent records the name and
  *   delivery puts the value under the method's variable. Only admins and the
- *   account owner may choose one, or save while one is chosen.
+ *   account owner may choose one, or save while one is chosen. For a gateway
+ *   the address they saved is recorded too: once the agent's address is any
+ *   other, whatever changed it, the secret is not delivered.
  * - Nothing of the previous method is deleted except such env vars; delivery
  *   leaves it out (applyModelSignIn).
  * - No value is read back, returned, logged or put in an error.
@@ -63,6 +65,8 @@ export interface ModelSignInAgentRecord {
   anthropicFederationRuleId?: string | null;
   modelSignIn?: string | null;
   modelSignInSecret?: string | null;
+  /** The gateway address the account secret may be sent to. */
+  modelSignInApprovedUrl?: string | null;
 }
 
 export interface ModelSignInAgents {
@@ -71,6 +75,7 @@ export interface ModelSignInAgents {
     id: string,
     method: string,
     secretName: string | null,
+    approvedUrl: string | null,
   ): Promise<void>;
 }
 
@@ -206,6 +211,26 @@ export class ModelSignInService {
       if (picked !== null && !scope.mayUseAccountSecrets) {
         throw new ForbiddenError(NEEDS_OWNER);
       }
+      if (picked !== null && !effective.some((s) => s.name === picked)) {
+        throw new UnprocessableEntityError(
+          `Account secret ${picked} is no longer available to this agent: choose another one or paste a value.`,
+        );
+      }
+    }
+
+    // Keeping an address counts only if it is the one already approved: a
+    // member may have changed it since.
+    let approvedUrl: string | null = null;
+    if (method === "gateway" && picked !== null) {
+      const kept = current[GATEWAY_BASE_URL_ENV];
+      approvedUrl =
+        baseUrl ??
+        (kept === agent.modelSignInApprovedUrl ? (kept ?? null) : null);
+      if (approvedUrl === null) {
+        throw new UnprocessableEntityError(
+          "Enter the gateway address: an account secret is only sent to the address saved with it.",
+        );
+      }
     }
 
     // Without a new value, one the agent already has must be there.
@@ -260,7 +285,7 @@ export class ModelSignInService {
     if (Object.keys(vars).length > 0) {
       await env.patch(agentId, vars, new Set());
     }
-    await agents.setModelSignIn(agentId, method, picked);
+    await agents.setModelSignIn(agentId, method, picked, approvedUrl);
     return { method, secretName: picked };
   }
 }
@@ -287,9 +312,20 @@ export async function composeModelSignInEnv(
   let picked: { value: string | null } | undefined;
   const name = agent.modelSignInSecret;
   if (name) {
-    const found = (
-      await opts.store?.resolveReferencedSecrets(opts.agentId, [name])
-    )?.find((s) => s.name === name);
+    // Compared with what is delivered, so every source of the address counts.
+    const redirected =
+      agent.modelSignIn === "gateway" &&
+      env[GATEWAY_BASE_URL_ENV] !== agent.modelSignInApprovedUrl;
+    if (redirected && opts.store) {
+      console.warn(
+        `[model-sign-in] account secret ${name} withheld from agent ${opts.agentId}: the gateway address is not the one saved with it`,
+      );
+    }
+    const found = redirected
+      ? undefined
+      : (
+          await opts.store?.resolveReferencedSecrets(opts.agentId, [name])
+        )?.find((s) => s.name === name);
     const value = found?.value.trim() ?? "";
     picked = { value: value && !value.includes("\u0000") ? value : null };
   }

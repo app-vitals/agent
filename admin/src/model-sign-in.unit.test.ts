@@ -5,12 +5,15 @@
 
 import { describe, expect, it } from "bun:test";
 import {
+  activeModelSignIn,
   applyModelSignIn,
   checkModelSignInBaseUrl,
   checkModelSignInValue,
   inferModelSignIn,
   isModelSignInMethod,
+  type ModelSignInMethod,
   modelSignInRequiredEnv,
+  modelSignInUnfit,
 } from "./model-sign-in.ts";
 
 const OAUTH = "sk-ant-oat01-made-up";
@@ -128,6 +131,70 @@ describe("modelSignInRequiredEnv", () => {
     ]);
     expect(modelSignInRequiredEnv("host")).toEqual([]);
     expect(modelSignInRequiredEnv("workload_identity")).toEqual([]);
+  });
+});
+
+describe("modelSignInUnfit", () => {
+  const CLAUDE: ModelSignInMethod[] = [
+    "claude_subscription",
+    "claude_api_key",
+    "gateway",
+  ];
+  const inCluster = { runtime: "claude", selfHosted: false, federated: true };
+
+  it.each(CLAUDE)("refuses %s on a federated in-cluster agent", (method) => {
+    expect(modelSignInUnfit(method, inCluster)).toMatch(
+      /takes no Claude credential/,
+    );
+    expect(modelSignInUnfit(method, { ...inCluster, federated: false })).toBe(
+      null,
+    );
+  });
+
+  it.each(CLAUDE)("allows %s on a federated self-hosted agent", (method) => {
+    expect(modelSignInUnfit(method, { ...inCluster, selfHosted: true })).toBe(
+      null,
+    );
+  });
+
+  it("allows Codex, workload identity and the host on a federated agent", () => {
+    const codex = { ...inCluster, runtime: "codex" };
+    expect(modelSignInUnfit("codex_api_key", codex)).toBeNull();
+    expect(modelSignInUnfit("codex_api_key", inCluster)).toBeNull();
+    expect(modelSignInUnfit("workload_identity", inCluster)).toBeNull();
+    expect(modelSignInUnfit("host", inCluster)).toBeNull();
+  });
+
+  it("refuses workload identity without federation", () => {
+    for (const selfHosted of [false, true]) {
+      expect(
+        modelSignInUnfit("workload_identity", {
+          runtime: "claude",
+          selfHosted,
+          federated: false,
+        }),
+      ).toMatch(/does not use workload identity/);
+    }
+  });
+});
+
+describe("activeModelSignIn", () => {
+  const agent = { runtime: "claude", selfHosted: false, federated: false };
+
+  it("is the stored method while the agent can use it", () => {
+    expect(activeModelSignIn("claude_api_key", agent)?.id).toBe(
+      "claude_api_key",
+    );
+    expect(activeModelSignIn("host", agent)?.id).toBe("host");
+    expect(activeModelSignIn(null, agent)).toBeUndefined();
+  });
+
+  it("is none after the runtime or federation changed", () => {
+    expect(activeModelSignIn("codex_api_key", agent)).toBeUndefined();
+    expect(activeModelSignIn("workload_identity", agent)).toBeUndefined();
+    expect(
+      activeModelSignIn("claude_api_key", { ...agent, federated: true }),
+    ).toBeUndefined();
   });
 });
 
