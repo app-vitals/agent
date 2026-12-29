@@ -425,6 +425,43 @@ describeOrSkip("template secrets (integration)", () => {
     expect((await resolved(following)).route("widgets")).toBe(SHARED);
   });
 
+  it("leaves another account's template attachments alone", async () => {
+    const { template } = await put([sharedRoute]);
+    const other = (await prisma.account.create({ data: { name: "Other" } })).id;
+    const otherAgent = (
+      await prisma.agent.create({ data: { accountId: other, name: "O" } })
+    ).id;
+    await store.createAccountSecret(other, {
+      name: "OTHER_TOKEN",
+      value: OWN,
+    });
+    const { template: otherTemplate } = await templates.replace(
+      { kind: "account", accountId: other },
+      {},
+      [{ ...sharedRoute, payload: routeRef("OTHER_TOKEN", "shared") }] as never,
+    );
+    const expectOtherIntact = async () => {
+      expect(
+        (await attachments()).filter((a) => a.templateId === otherTemplate.id),
+      ).toEqual([
+        {
+          templateId: otherTemplate.id,
+          delivery: "broker",
+          managedBy: "template-item",
+          secret: { name: "OTHER_TOKEN" },
+        },
+      ]);
+      expect((await resolved(otherAgent)).route("widgets")).toBe(OWN);
+    };
+    await expectOtherIntact();
+
+    await templates.putItem(owner, template.id, sharedServer);
+    await expectOtherIntact();
+
+    await templates.deleteItem(owner, template.id, "mcpServer", "docs");
+    await expectOtherIntact();
+  });
+
   it("removes only the attachments a template item made", async () => {
     const { template } = await put([ownRoute]);
     await store.attachAccountSecret(account, widgetSecret, {
