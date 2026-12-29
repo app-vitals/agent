@@ -310,6 +310,14 @@ interface AgentIdAndRepos {
    */
   selfHosted?: boolean;
   /**
+   * The model sign-in choice and what it is judged against. Read by the runtime
+   * config route and the sign-in save. Optional for fixture compat.
+   */
+  accountId?: string | null;
+  anthropicFederationRuleId?: string | null;
+  modelSignIn?: string | null;
+  modelSignInSecret?: string | null;
+  /**
    * SSP-8.3: status of the owning Account, or null when the agent has none.
    * Read by the runtime config route so the agent process can pause Slack.
    * Optional for the same fixture-compat reason as trialExpiresAt.
@@ -961,6 +969,10 @@ export class AgentService {
         restrictSlackToMembers: true,
         trialExpiresAt: true,
         selfHosted: true,
+        accountId: true,
+        anthropicFederationRuleId: true,
+        modelSignIn: true,
+        modelSignInSecret: true,
         specialty: true,
         account: { select: { status: true } },
         autoPostReviews: true,
