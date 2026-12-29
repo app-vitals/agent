@@ -37,9 +37,9 @@ describe("deriveAgentSetupSteps", () => {
     },
   );
 
-  it("links each step to the agent's access section", () => {
+  it("links each step to the agent's connections section", () => {
     for (const s of deriveAgentSetupSteps("a/1", {})) {
-      expect(s.href).toBe("/admin/agents/a%2F1/access");
+      expect(s.href).toBe("/admin/agents/a%2F1/connections");
     }
   });
 });
@@ -54,7 +54,7 @@ describe("renderAgentSetupPage", () => {
     );
     expect(html).toContain("Slack: not connected");
     expect(html).toContain("GitHub: connected");
-    expect(html).toContain('href="/admin/agents/a1/access"');
+    expect(html).toContain('href="/admin/agents/a1/connections"');
     expect(html).not.toContain("All set");
     expect(html).toContain("Bot &lt;b&gt;");
   });

@@ -303,11 +303,9 @@ test.describe("member, self-serve off: configures their own agent", () => {
     context,
   }) => {
     await harness.signIn(context, EMAILS.member1);
-    // A member manages their own agent: same cards as before the regroup,
-    // plus Members, but no Danger Zone.
-    await expectSixTabs(page, harness.adminUrl, alpha.id, {
-      "Access & identity": ["Members"],
-    });
+    // A member manages their own agent: every card, plus the members form,
+    // but no Danger Zone.
+    await expectSixTabs(page, harness.adminUrl, alpha.id);
     await expectRetiredUrlsRedirect(page, harness.adminUrl, alpha.id);
     await expect(page.locator("#agent-image-card")).toHaveCount(0);
     await page.goto(`${harness.adminUrl}/admin/agents/${alpha.id}/environment`);
@@ -359,7 +357,7 @@ test.describe("member, self-serve off: configures their own agent", () => {
   }) => {
     await harness.signIn(context, EMAILS.member1);
     const base = harness.adminUrl;
-    for (const path of ["", "/environment", "/access"]) {
+    for (const path of ["", "/connections", "/environment"]) {
       const res = await page.goto(`${base}/admin/agents/${alpha.id}${path}`);
       expect(res?.status(), path).toBe(200);
       await expect(page.getByText("Danger Zone")).toHaveCount(0);

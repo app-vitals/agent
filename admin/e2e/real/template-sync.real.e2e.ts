@@ -130,7 +130,7 @@ test.describe("template page, sync and labels", () => {
 
       await page.goto(agentTab(id, "/environment"));
       await expect(sourceOf(page, KEPT_KEY, "template")).toBeVisible();
-      await page.goto(agentTab(id, "/integrations"));
+      await page.goto(agentTab(id, "/tools"));
       await expect(sourceOf(page, "Bash", "built-in")).toBeVisible();
     });
   }
@@ -189,7 +189,7 @@ test.describe("template page, sync and labels", () => {
 
       await page.goto(agentTab(id, "/environment"));
       await expect(sourceOf(page, NEW_KEY, "template")).toBeVisible();
-      await page.goto(agentTab(id, "/integrations"));
+      await page.goto(agentTab(id, "/tools"));
       await expect(sourceOf(page, "Bash", "template")).toBeVisible();
     });
   }

@@ -48,7 +48,7 @@ describe("GET /admin/agents/:id/setup", () => {
     const body = await res.text();
     expect(body).toContain("Slack: not connected");
     expect(body).toContain("GitHub: not connected");
-    expect(body).toContain(`/admin/agents/${AGENT_ID}/access`);
+    expect(body).toContain(`/admin/agents/${AGENT_ID}/connections`);
   });
 
   it("shows the all-done state when fully connected", async () => {

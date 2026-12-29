@@ -392,3 +392,27 @@ describe("settings page help", () => {
     expect(buildSettingsNav({ preferences: true }).help).toBeUndefined();
   });
 });
+
+describe("settings nav: Secrets", () => {
+  const nav = buildSettingsNav({
+    templates: true,
+    secrets: true,
+    images: true,
+  });
+  const labels = (role: Parameters<typeof filterSettingsNavForRole>[1]) =>
+    filterSettingsNavForRole(nav, role).sections.flatMap((s) =>
+      s.items.map((i) => i.label),
+    );
+
+  test("sits beside Templates for owners and admins only", () => {
+    expect(labels("owner")).toEqual([
+      "Templates",
+      "Secrets",
+      "Registries",
+      "Images",
+    ]);
+    expect(labels("admin")).toContain("Secrets");
+    expect(labels("member")).not.toContain("Secrets");
+    expect(labels(null)).not.toContain("Secrets");
+  });
+});

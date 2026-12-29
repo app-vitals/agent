@@ -315,7 +315,8 @@ export async function startAdmin(
     flow: { fetch, resolve: systemDnsResolver },
     clock: SystemClock(),
   });
-  // Secret store: strict crypto; without a key, writes answer 503.
+  // One secret store for the API, Settings > Secrets, MCP secret headers and
+  // credential routes. Strict crypto: without a key, writes answer 503.
   const secretStore = new SecretStoreService(prisma, makeStrictTokenCrypto());
   const agentMcpServerService = new AgentMcpServerService(
     prisma,
@@ -1040,6 +1041,7 @@ export async function startAdmin(
     specialtyDefaults,
     pageHelp: collectPageHelp(extensions),
     templateService,
+    secretStore,
     accountImageService,
     allowedServices: {
       allowlist: accountServiceAllowlist,

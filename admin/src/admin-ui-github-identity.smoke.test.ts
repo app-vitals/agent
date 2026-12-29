@@ -102,10 +102,19 @@ describe("admin UI — GitHub identity (GHE-2.5)", () => {
       false,
     );
   });
-  const get = (app: ReturnType<typeof setup>["app"], cookie: string) =>
-    app.request(`/admin/agents/${AGENT_ID}/access`, {
-      headers: { Cookie: `admin_session=${cookie}` },
-    });
+  // The username row is on Overview, the GitHub card on Connections.
+  const get = async (app: ReturnType<typeof setup>["app"], cookie: string) => {
+    const pages = await Promise.all(
+      ["", "/connections"].map((tab) =>
+        app.request(`/admin/agents/${AGENT_ID}${tab}`, {
+          headers: { Cookie: `admin_session=${cookie}` },
+        }),
+      ),
+    );
+    return new Response(
+      (await Promise.all(pages.map((p) => p.text()))).join("\n"),
+    );
+  };
   const post = (
     app: ReturnType<typeof setup>["app"],
     cookie: string,
@@ -123,7 +132,7 @@ describe("admin UI — GitHub identity (GHE-2.5)", () => {
   it("shows the username row to an admin when configured", async () => {
     const { app } = setup({});
     const html = await (await get(app, admin)).text();
-    expect(html).toContain("Owner &amp; identities");
+    expect(html).toContain('<div class="card-title">People');
     expect(html).toContain("GitHub username");
     expect(html).not.toContain("github-access-btn");
   });
@@ -242,14 +251,14 @@ describe("admin UI — GitHub identity (GHE-2.5)", () => {
       expect(calls.length).toBe(0);
     });
 
-    it("install: created redirects to the Access tab with a banner", async () => {
+    it("install: created redirects to the Connections tab with a banner", async () => {
       const { app, calls } = setup({
         enterpriseApi: () => json({ created: true }),
       });
       const res = await app.request(installUrl, opts(admin, "POST"));
       expect(res.status).toBe(302);
       expect(res.headers.get("location")).toBe(
-        `/admin/agents/${AGENT_ID}/access?success=github_app_installed`,
+        `/admin/agents/${AGENT_ID}/connections?success=github_app_installed`,
       );
       const c = calls.at(-1);
       expect(c?.path).toBe("/github-enterprise/orgs/acme/install");
@@ -410,7 +419,7 @@ describe("admin UI — GitHub identity (GHE-2.5)", () => {
       );
       expect(res.status).toBe(302);
       expect(res.headers.get("location")).toBe(
-        `/admin/agents/${AGENT_ID}/access?success=github_app_uninstalled`,
+        `/admin/agents/${AGENT_ID}/connections?success=github_app_uninstalled`,
       );
       const c = calls.at(-1);
       expect(c?.path).toBe(
@@ -451,10 +460,10 @@ describe("admin UI — GitHub identity (GHE-2.5)", () => {
       expect(calls.length).toBe(0);
     });
 
-    it("banners render on the Access tab", async () => {
+    it("banners render on the Connections tab", async () => {
       const { app } = setup({});
       const res = await app.request(
-        `/admin/agents/${AGENT_ID}/access?success=github_app_installed`,
+        `/admin/agents/${AGENT_ID}/connections?success=github_app_installed`,
         opts(admin),
       );
       expect(await res.text()).toContain("Agent app installed");
@@ -490,7 +499,9 @@ describe("admin UI — GitHub Apps card (multi-github-apps 1.9)", () => {
   it("renders a section per app with installs, shadowed badge and controls", async () => {
     const { app } = setup({ agentsApi });
     const html = await (
-      await app.request(`/admin/agents/${AGENT_ID}/access`, { headers: h() })
+      await app.request(`/admin/agents/${AGENT_ID}/connections`, {
+        headers: h(),
+      })
     ).text();
     expect(html).toContain('id="github-apps-card"');
     expect(html.match(/class="github-app-section"/g)?.length).toBe(2);
@@ -593,7 +604,7 @@ describe("admin UI — add a GitHub App (multi-github-apps 1.10)", () => {
   it("the card offers Create new App and Add existing App", async () => {
     const { app } = setup({});
     const html = await (
-      await app.request(`/admin/agents/${AGENT_ID}/access`, {
+      await app.request(`/admin/agents/${AGENT_ID}/connections`, {
         headers: { Cookie: `admin_session=${admin}` },
       })
     ).text();

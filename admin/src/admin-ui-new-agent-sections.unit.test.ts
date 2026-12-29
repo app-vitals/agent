@@ -23,13 +23,14 @@ describe("renderNewLocalAgentPage sections", () => {
     ].map((m) => m[1]);
     expect(titles).toEqual([
       "Overview",
+      "Connections",
       "Environment &amp; repos",
-      "Access &amp; identity",
+      "Policy",
     ]);
   });
 
-  test("has no Integrations heading", () => {
-    expect(FULL).not.toContain("Integrations</h2>");
+  test("has no Tools & plugins heading", () => {
+    expect(FULL).not.toContain("Tools &amp; plugins</h2>");
   });
 
   test("Overview holds template, account, specialty, name, runtime in order", () => {
@@ -56,16 +57,20 @@ describe("renderNewLocalAgentPage sections", () => {
       expect(s).toContain(n);
   });
 
-  test("Access holds Slack, GitHub, member, allowlist and restrict fields", () => {
-    const s = sections(FULL).access as string;
+  test("Connections holds Slack, GitHub, restrict and member fields", () => {
+    const s = sections(FULL).connections as string;
     for (const n of [
       'id="slack-section"',
       'id="github-section"',
       'name="memberEmails"',
-      'name="authorAllowlist"',
-      'name="patchAuthorAllowlist"',
       'name="restrictSlackToMembers"',
     ])
+      expect(s).toContain(n);
+  });
+
+  test("Policy holds the author allowlist fields", () => {
+    const s = sections(FULL).policy as string;
+    for (const n of ['name="authorAllowlist"', 'name="patchAuthorAllowlist"'])
       expect(s).toContain(n);
   });
 
@@ -92,8 +97,11 @@ describe("renderNewLocalAgentPage sections", () => {
     }
   });
 
-  test("runtime toggle still targets the Slack/GitHub blocks, which live in Access", () => {
-    const s = sections(FULL).access as string;
+  test("runtime toggle targets the Connections section and its Slack/GitHub blocks", () => {
+    const s = sections(FULL).connections as string;
+    expect(FULL).toContain(
+      "getElementById('connections-section').style.display=''",
+    );
     for (const id of [
       "restrict-slack-group",
       "slack-section",

@@ -3,9 +3,9 @@
  * Admin UI — Agents Page E2E Tests (ADM-3.2)
  *
  * Tests the agent detail page at GET /admin/agents/:id, covering:
- * Sections (SGL-1.2): general = /:id, automation, environment, integrations,
- * access, policy = /:id/<section>; the retired configuration and extensions
- * paths redirect to environment and integrations. Each check loads the section owning the element.
+ * Sections (SGL-1.2): general = /:id, automation, connections, environment,
+ * tools, policy; the retired /configuration, /extensions, /integrations and
+ * /access paths redirect. Each check loads the section owning the element.
  *
  *   1.  Unauthenticated GET /admin/agents → redirects to /admin/login
  *   2.  Authenticated → page title contains agent name
@@ -116,9 +116,9 @@ async function loadAgentDetailPage(
   section:
     | ""
     | "automation"
+    | "connections"
     | "environment"
-    | "integrations"
-    | "access"
+    | "tools"
     | "policy" = "",
 ): Promise<void> {
   const token = await mintSession();
@@ -202,8 +202,9 @@ test.describe("GET /admin/agents/:id — authenticated", () => {
     page,
     context,
   }) => {
-    await loadAgentDetailPage(page, context, "access");
-    await expect(page.locator("body")).toContainText("Production token");
+    await loadAgentDetailPage(page, context);
+    await page.locator("#advanced > summary").click();
+    await expect(page.getByText("Production token")).toBeVisible();
   });
 
   test("env var add form is present (action contains /envs)", async ({
@@ -228,7 +229,7 @@ test.describe("GET /admin/agents/:id — authenticated", () => {
     page,
     context,
   }) => {
-    await loadAgentDetailPage(page, context, "access");
+    await loadAgentDetailPage(page, context);
     const tokenForm = page.locator('form[action*="/tokens"]').first();
     await expect(tokenForm).toBeAttached();
   });
@@ -291,9 +292,9 @@ test.describe("agent section sidebar", () => {
     for (const label of [
       "Overview",
       "Automation",
+      "Connections",
       "Environment & repos",
-      "Integrations",
-      "Access & identity",
+      "Tools & plugins",
       "Policy",
     ]) {
       await expect(nav.getByRole("link", { name: label })).toBeVisible();
@@ -314,12 +315,10 @@ test.describe("agent section sidebar", () => {
     );
     await expect(page.locator("body")).toContainText("0 9 * * 1");
 
-    await nav.getByRole("link", { name: "Integrations" }).click();
-    await expect(page).toHaveURL(
-      `${BASE_URL}/admin/agents/${AGENT_ID}/integrations`,
-    );
+    await nav.getByRole("link", { name: "Tools & plugins" }).click();
+    await expect(page).toHaveURL(`${BASE_URL}/admin/agents/${AGENT_ID}/tools`);
     await expect(nav.locator('a[aria-current="page"]')).toHaveText(
-      "Integrations",
+      "Tools & plugins",
     );
   });
 });
@@ -329,9 +328,9 @@ test.describe("agent section sidebar", () => {
 const SIX_TABS = [
   { label: "Overview", path: "", card: "Danger Zone" },
   { label: "Automation", path: "/automation", card: "Cron Jobs" },
+  { label: "Connections", path: "/connections", card: "Slack" },
   { label: "Environment & repos", path: "/environment", card: "Env Vars" },
-  { label: "Integrations", path: "/integrations", card: "Tools" },
-  { label: "Access & identity", path: "/access", card: "Task Store Tokens" },
+  { label: "Tools & plugins", path: "/tools", card: "Tools" },
   { label: "Policy", path: "/policy", card: "Agent Policy" },
 ] as const;
 
@@ -358,7 +357,9 @@ test.describe("agent tabs and retired section URLs", () => {
 
   for (const [retired, target, label] of [
     ["configuration", "environment", "Environment & repos"],
-    ["extensions", "integrations", "Integrations"],
+    ["extensions", "tools", "Tools & plugins"],
+    ["integrations", "tools", "Tools & plugins"],
+    ["access", "connections", "Connections"],
   ] as const) {
     test(`/${retired} lands on ${label} with its query preserved`, async ({
       page,
@@ -416,15 +417,16 @@ test.describe("GET /admin/agents/new — type picker", () => {
     await expect(typeSelect).toHaveAttribute("required", "");
   });
 
-  test("the form is grouped into Overview, Environment & repos and Access & identity sections", async ({
+  test("the form is grouped into Overview, Connections, Environment & repos and Policy sections", async ({
     page,
     context,
   }) => {
     await loadNewAgentPage(page, context);
     await expect(page.locator(".form-section-title")).toHaveText([
       "Overview",
+      "Connections",
       "Environment & repos",
-      "Access & identity",
+      "Policy",
     ]);
     await expect(
       page.locator('[data-form-section="overview"] input[name="name"]'),
@@ -433,7 +435,7 @@ test.describe("GET /admin/agents/new — type picker", () => {
       page.locator('[data-form-section="environment"] [name="repos"]'),
     ).toBeAttached();
     await expect(
-      page.locator('[data-form-section="access"] [name="memberEmails"]'),
+      page.locator('[data-form-section="connections"] [name="memberEmails"]'),
     ).toBeAttached();
   });
 

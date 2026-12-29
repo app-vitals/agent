@@ -45,6 +45,7 @@ import type { AccountOnboardingService } from "./account-onboarding.ts";
 import { toServicesMap } from "./account-service-allowlist.ts";
 import type { AccountService } from "./accounts.ts";
 import {
+  type AgentDetailCardSection,
   type AgentDetailCardSlot,
   renderAgentDetailCardSlots,
   type SettingsNavContribution,
@@ -163,6 +164,10 @@ import {
   type AdminSlackConfigTokenRouteDeps,
   registerAdminSlackConfigTokenRoutes,
 } from "./admin-ui-slack-config-token.ts";
+import {
+  type AdminSecretsRouteDeps,
+  registerAdminSecretsRoutes,
+} from "./admin-ui-secrets.ts";
 import { registerAdminTemplatesRoutes } from "./admin-ui-templates.ts";
 import type {
   AgentCredentialRouteService,
@@ -582,7 +587,7 @@ export interface AdminUIDeps {
     "list" | "upsert" | "remove"
   >;
   /**
-   * MCP servers card on the Integrations section. Optional (additive to the
+   * MCP servers card on the Connections section. Optional (additive to the
    * exported AdminUIDeps); absent hides the card and 404s its routes.
    */
   agentMcpServerService?: Pick<
@@ -756,6 +761,12 @@ export interface AdminUIDeps {
     AgentTemplateService,
     "list" | "replace" | "putItem" | "deleteItem" | "delete"
   >;
+  /**
+   * The secret store behind Settings > Secrets. Optional; absent → no
+   * /admin/settings/secrets routes and no nav entry (also needs
+   * accountServices to pick the account).
+   */
+  secretStore?: AdminSecretsRouteDeps["secretStore"];
   /**
    * AENV-2.4: Settings > Allowed services. Optional; absent → no
    * /admin/settings/allowed-services routes and no nav entry (also needs
@@ -1106,6 +1117,14 @@ async function redirectWithMembersWarning(
   return c.redirect(agentSectionPath(agentId, section), 302);
 }
 
+/** How a render of the agent page differs from a plain tab view. */
+interface AgentSectionView {
+  /** A token just created, shown once. */
+  newToken?: string;
+  /** Extension card placements to render; absent renders them all. */
+  cardPlacements?: readonly AgentDetailCardSection[];
+}
+
 // ─── HTML helper ──────────────────────────────────────────────────────────────
 
 /** Renders an admin page body as an HTML Response (see createHtmlResponder). */
@@ -1381,6 +1400,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     githubEnterprise: Boolean(githubEnterpriseApi),
     images: Boolean(accountImagesApi && accountServices),
     templates: Boolean(templateService),
+    secrets: Boolean(deps.secretStore && accountServices),
     allowedServices: Boolean(allowedServices && accountServices),
     auditEvents: Boolean(deps.auditEvents),
     slackConfigToken: Boolean(slackConfigToken),
@@ -1586,7 +1606,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
   const routesBack = (agentId: string, error?: string) =>
     agentSectionPath(
       agentId,
-      "environment",
+      "connections",
       error ? { routeError: error } : undefined,
     );
 
@@ -3051,7 +3071,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         }),
       },
     );
-    const base = agentSectionPath(agentId, "access");
+    const base = agentSectionPath(agentId, "general");
     if (res?.ok) {
       return c.redirect(
         `${base}?success=${username === "" ? "github_username_cleared" : "github_username_saved"}`,
@@ -3066,7 +3086,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       // keep the generic message
     }
     return c.redirect(
-      agentSectionPath(agentId, "access", { error: message }),
+      agentSectionPath(agentId, "general", { error: message }),
       302,
     );
   });
@@ -3193,12 +3213,12 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     });
     if (!result.ok) {
       return c.redirect(
-        agentSectionPath(agentId, "access", { error: result.error }),
+        agentSectionPath(agentId, "connections", { error: result.error }),
         302,
       );
     }
     return c.redirect(
-      `${agentSectionPath(agentId, "access")}?success=github_app_added`,
+      `${agentSectionPath(agentId, "connections")}?success=github_app_added`,
       302,
     );
   });
@@ -3220,7 +3240,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       str("githubOrg"),
       {
         redirectUri: `${appBaseUrl}/admin/agents/${agentId}/connect-github/callback`,
-        setupUrl: `${appBaseUrl}${agentSectionPath(agentId, "access")}?success=github_app_added`,
+        setupUrl: `${appBaseUrl}${agentSectionPath(agentId, "connections")}?success=github_app_added`,
       },
       {
         // Private unless the operator opts in.
@@ -3231,7 +3251,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     );
     if (!result.ok) {
       return c.redirect(
-        agentSectionPath(agentId, "access", { error: result.error }),
+        agentSectionPath(agentId, "connections", { error: result.error }),
         302,
       );
     }
@@ -3269,7 +3289,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         const n = Number(form.priority);
         if (!Number.isInteger(n)) {
           return c.redirect(
-            agentSectionPath(agentId, "access", {
+            agentSectionPath(agentId, "connections", {
               error: "Priority must be a whole number.",
             }),
             302,
@@ -3289,14 +3309,14 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       );
       if (!res?.ok) {
         return c.redirect(
-          agentSectionPath(agentId, "access", {
+          agentSectionPath(agentId, "connections", {
             error: await gheError(res, "Could not update the GitHub App."),
           }),
           302,
         );
       }
       return c.redirect(
-        `${agentSectionPath(agentId, "access")}?success=github_app_updated`,
+        `${agentSectionPath(agentId, "connections")}?success=github_app_updated`,
         302,
       );
     },
@@ -3318,14 +3338,14 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       );
       if (!res?.ok) {
         return c.redirect(
-          agentSectionPath(agentId, "access", {
+          agentSectionPath(agentId, "connections", {
             error: await gheError(res, "Could not remove the GitHub App."),
           }),
           302,
         );
       }
       return c.redirect(
-        `${agentSectionPath(agentId, "access")}?success=github_app_removed`,
+        `${agentSectionPath(agentId, "connections")}?success=github_app_removed`,
         302,
       );
     },
@@ -3348,14 +3368,14 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     );
     if (!res?.ok) {
       return c.redirect(
-        agentSectionPath(agentId, "access", {
+        agentSectionPath(agentId, "connections", {
           error: await gheError(res, "Could not request a refresh."),
         }),
         302,
       );
     }
     return c.redirect(
-      `${agentSectionPath(agentId, "access")}?success=github_refresh_requested`,
+      `${agentSectionPath(agentId, "connections")}?success=github_refresh_requested`,
       302,
     );
   });
@@ -3387,7 +3407,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
           repositories.length > MAX_INSTALL_REPOSITORIES)
       ) {
         return c.redirect(
-          agentSectionPath(agentId, "access", {
+          agentSectionPath(agentId, "connections", {
             error: `Select between 1 and ${MAX_INSTALL_REPOSITORIES} repositories, or install on all.`,
           }),
           302,
@@ -3414,7 +3434,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       );
       if (!res?.ok) {
         return c.redirect(
-          agentSectionPath(agentId, "access", {
+          agentSectionPath(agentId, "connections", {
             error: await gheError(res, "Could not install the agent app."),
           }),
           302,
@@ -3428,7 +3448,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         // treat as created
       }
       return c.redirect(
-        `${agentSectionPath(agentId, "access")}?success=${created ? "github_app_installed" : "github_app_already_installed"}`,
+        `${agentSectionPath(agentId, "connections")}?success=${created ? "github_app_installed" : "github_app_already_installed"}`,
         302,
       );
     },
@@ -3491,14 +3511,14 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       );
       if (!res?.ok) {
         return c.redirect(
-          agentSectionPath(agentId, "access", {
+          agentSectionPath(agentId, "connections", {
             error: await gheError(res, "Could not uninstall the agent app."),
           }),
           302,
         );
       }
       return c.redirect(
-        `${agentSectionPath(agentId, "access")}?success=github_app_uninstalled`,
+        `${agentSectionPath(agentId, "connections")}?success=github_app_uninstalled`,
         302,
       );
     },
@@ -3745,13 +3765,12 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     },
   );
 
-  const agentDetailHandler = async (c: Context<AdminUIEnv, any>) => {
+  const renderAgentSection = async (
+    c: Context<AdminUIEnv>,
+    section: AgentSection,
+    view: AgentSectionView = {},
+  ) => {
     const agentId = c.req.param("id") ?? "";
-    const sectionParam = c.req.param("section") ?? "general";
-    if (!isAgentSection(sectionParam)) {
-      return new Response("Not found", { status: 404 });
-    }
-    const section: AgentSection = sectionParam;
     const agent = await agentService.getDetail(agentId);
     if (!agent) {
       return new Response("Agent not found", { status: 404 });
@@ -3803,7 +3822,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     );
     const rawError = c.req.query("error") ?? undefined;
     const error = rawError ? (ERROR_MESSAGES[rawError] ?? rawError) : undefined;
-    const newToken = c.req.query("newToken") ?? undefined;
+    const newToken = view.newToken ?? c.req.query("newToken") ?? undefined;
     const successParam = c.req.query("success");
     const successMsg =
       successParam === "services_saved"
@@ -3874,6 +3893,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         accountId: agent.accountId ?? null,
         timezone: tzOf(c),
       },
+      view.cardPlacements,
     );
 
     // CFGUX-13.2: owners and platform admins get links to the pages that
@@ -4003,6 +4023,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
           canAdminister,
           error,
           newToken,
+          advancedOpen: c.req.query("tokens") === "open",
           successMsg,
           warning,
           timezone: tzOf(c),
@@ -4123,6 +4144,13 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         },
       ),
     );
+  };
+  const agentDetailHandler = async (c: Context<AdminUIEnv>) => {
+    const section = c.req.param("section") ?? "general";
+    if (!isAgentSection(section)) {
+      return new Response("Not found", { status: 404 });
+    }
+    return renderAgentSection(c, section);
   };
   app.get("/admin/agents/:id", requireAuth, agentDetailHandler);
   // Retired section paths keep working: 302 to the section that now holds
@@ -4302,8 +4330,8 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
   // A per-item reset lands on the section whose row it was clicked from.
   const TEMPLATE_KIND_SECTIONS: Record<string, AgentSection> = {
     env: "environment",
-    tool: "integrations",
-    plugin: "integrations",
+    tool: "tools",
+    plugin: "tools",
     cron: "automation",
   };
   const TEMPLATE_KINDS = Object.keys(TEMPLATE_KIND_SECTIONS);
@@ -4585,11 +4613,11 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         const formData = await c.req.formData();
         login = formData.get("login")?.toString()?.trim();
       } catch {
-        return c.redirect(agentSectionPath(agentId, "access"), 302);
+        return c.redirect(agentSectionPath(agentId, "policy"), 302);
       }
       if (!login || !isGithubLogin(login)) {
         return c.redirect(
-          agentSectionPath(agentId, "access", {
+          agentSectionPath(agentId, "policy", {
             error: "invalid_author_allowlist_format",
           }),
           302,
@@ -4607,7 +4635,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         reviewAuthorAllowlist: deduped,
       });
       auditSettingsChange(c, agent, updatedAgent);
-      return c.redirect(agentSectionPath(agentId, "access"), 302);
+      return c.redirect(agentSectionPath(agentId, "policy"), 302);
     },
   );
 
@@ -4626,7 +4654,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         const formData = await c.req.formData();
         login = formData.get("login")?.toString()?.trim();
       } catch {
-        return c.redirect(agentSectionPath(agentId, "access"), 302);
+        return c.redirect(agentSectionPath(agentId, "policy"), 302);
       }
       if (login) {
         const agent = await agentService.getDetail(agentId);
@@ -4641,7 +4669,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         });
         auditSettingsChange(c, agent, updatedAgent);
       }
-      return c.redirect(agentSectionPath(agentId, "access"), 302);
+      return c.redirect(agentSectionPath(agentId, "policy"), 302);
     },
   );
 
@@ -4662,11 +4690,11 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         const formData = await c.req.formData();
         login = formData.get("login")?.toString()?.trim();
       } catch {
-        return c.redirect(agentSectionPath(agentId, "access"), 302);
+        return c.redirect(agentSectionPath(agentId, "policy"), 302);
       }
       if (!login || !isGithubLogin(login)) {
         return c.redirect(
-          agentSectionPath(agentId, "access", {
+          agentSectionPath(agentId, "policy", {
             error: "invalid_author_allowlist_format",
           }),
           302,
@@ -4684,7 +4712,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         patchAuthorAllowlist: deduped,
       });
       auditSettingsChange(c, agent, updatedAgent);
-      return c.redirect(agentSectionPath(agentId, "access"), 302);
+      return c.redirect(agentSectionPath(agentId, "policy"), 302);
     },
   );
 
@@ -4703,7 +4731,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         const formData = await c.req.formData();
         login = formData.get("login")?.toString()?.trim();
       } catch {
-        return c.redirect(agentSectionPath(agentId, "access"), 302);
+        return c.redirect(agentSectionPath(agentId, "policy"), 302);
       }
       if (login) {
         const agent = await agentService.getDetail(agentId);
@@ -4718,7 +4746,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         });
         auditSettingsChange(c, agent, updatedAgent);
       }
-      return c.redirect(agentSectionPath(agentId, "access"), 302);
+      return c.redirect(agentSectionPath(agentId, "policy"), 302);
     },
   );
 
@@ -5116,11 +5144,11 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       const formData = await c.req.formData();
       pattern = formData.get("pattern")?.toString();
     } catch {
-      return c.redirect(agentSectionPath(agentId, "integrations"), 302);
+      return c.redirect(agentSectionPath(agentId, "tools"), 302);
     }
     if (!pattern) {
       return c.redirect(
-        agentSectionPath(agentId, "integrations", { error: "missing_fields" }),
+        agentSectionPath(agentId, "tools", { error: "missing_fields" }),
         302,
       );
     }
@@ -5134,7 +5162,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     } catch {
       // ignore errors — redirect back regardless
     }
-    return c.redirect(agentSectionPath(agentId, "integrations"), 302);
+    return c.redirect(agentSectionPath(agentId, "tools"), 302);
   });
 
   app.post("/admin/agents/:id/tools/:toolId/toggle", requireAuth, async (c) => {
@@ -5164,7 +5192,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     } catch {
       // ignore errors — redirect back regardless
     }
-    return c.redirect(agentSectionPath(agentId, "integrations"), 302);
+    return c.redirect(agentSectionPath(agentId, "tools"), 302);
   });
 
   app.post("/admin/agents/:id/tools/:toolId/delete", requireAuth, async (c) => {
@@ -5184,7 +5212,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     } catch {
       // ignore errors — redirect back regardless
     }
-    return c.redirect(agentSectionPath(agentId, "integrations"), 302);
+    return c.redirect(agentSectionPath(agentId, "tools"), 302);
   });
 
   // ─── Marketplace mutations (PMK-1.5) ──────────────────────────────────────
@@ -5207,11 +5235,11 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       source = formData.get("source")?.toString().trim();
       ref = formData.get("ref")?.toString().trim() || undefined;
     } catch {
-      return c.redirect(agentSectionPath(agentId, "integrations"), 302);
+      return c.redirect(agentSectionPath(agentId, "tools"), 302);
     }
     if (!name || !source) {
       return c.redirect(
-        agentSectionPath(agentId, "integrations", { error: "missing_fields" }),
+        agentSectionPath(agentId, "tools", { error: "missing_fields" }),
         302,
       );
     }
@@ -5230,24 +5258,24 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     } catch (err) {
       if (err instanceof UnprocessableEntityError) {
         return c.redirect(
-          agentSectionPath(agentId, "integrations", { error: err.message }),
+          agentSectionPath(agentId, "tools", { error: err.message }),
           302,
         );
       }
       // other errors — redirect back silently, like the tool routes
-      return c.redirect(agentSectionPath(agentId, "integrations"), 302);
+      return c.redirect(agentSectionPath(agentId, "tools"), 302);
     }
     // Non-blocking: the marketplace is saved; this only recommends pinning.
     if (isUnpinnedMarketplaceRef(ref)) {
       return c.redirect(
-        agentSectionPath(agentId, "integrations", {
+        agentSectionPath(agentId, "tools", {
           warning:
             "Marketplace saved without a pinned ref. An empty ref or a branch follows the branch tip, so changes reach this agent without review. Pin a tag or commit sha instead.",
         }),
         302,
       );
     }
-    return c.redirect(agentSectionPath(agentId, "integrations"), 302);
+    return c.redirect(agentSectionPath(agentId, "tools"), 302);
   });
 
   app.post("/admin/agents/:id/marketplaces/delete", requireAuth, async (c) => {
@@ -5262,7 +5290,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       const formData = await c.req.formData();
       marketplaceId = formData.get("marketplaceId")?.toString();
     } catch {
-      return c.redirect(agentSectionPath(agentId, "integrations"), 302);
+      return c.redirect(agentSectionPath(agentId, "tools"), 302);
     }
     if (marketplaceId) {
       try {
@@ -5281,7 +5309,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         // already gone, ignore
       }
     }
-    return c.redirect(agentSectionPath(agentId, "integrations"), 302);
+    return c.redirect(agentSectionPath(agentId, "tools"), 302);
   });
 
   // ─── MCP server mutations (mcp-proxy 1.2) ─────────────────────────────────
@@ -5292,7 +5320,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
   const mcpBack = (
     agentId: string,
     query?: Record<string, string | undefined>,
-  ) => agentSectionPath(agentId, "integrations", query);
+  ) => agentSectionPath(agentId, "connections", query);
 
   async function mcpServerRoute(
     c: Context<AdminUIEnv>,
@@ -5699,7 +5727,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
   });
 
   // The provider redirects the browser here. It completes the sign-in as the
-  // signed-in user and returns to the Integrations section with a flash.
+  // signed-in user and returns to the Connections section with a flash.
   app.get(
     "/admin/agents/:id/mcp-servers/:serverId/oauth/callback",
     requireAuth,
@@ -5753,13 +5781,10 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       const formData = await c.req.formData();
       raw = formData.get("spec")?.toString().trim();
     } catch {
-      return c.redirect(agentSectionPath(agentId, "integrations"), 302);
+      return c.redirect(agentSectionPath(agentId, "tools"), 302);
     }
     const redirectError = (message: string) =>
-      c.redirect(
-        agentSectionPath(agentId, "integrations", { error: message }),
-        302,
-      );
+      c.redirect(agentSectionPath(agentId, "tools", { error: message }), 302);
     if (!raw) return redirectError("missing_fields");
     try {
       const spec = normalizePluginSpec(raw);
@@ -5775,7 +5800,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       }
       // other errors — redirect back silently, like the tool routes
     }
-    return c.redirect(agentSectionPath(agentId, "integrations"), 302);
+    return c.redirect(agentSectionPath(agentId, "tools"), 302);
   });
 
   app.post("/admin/agents/:id/plugins/delete", requireAuth, async (c) => {
@@ -5790,7 +5815,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       const formData = await c.req.formData();
       pluginId = formData.get("pluginId")?.toString();
     } catch {
-      return c.redirect(agentSectionPath(agentId, "integrations"), 302);
+      return c.redirect(agentSectionPath(agentId, "tools"), 302);
     }
     if (pluginId) {
       try {
@@ -5803,7 +5828,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         // already gone, ignore
       }
     }
-    return c.redirect(agentSectionPath(agentId, "integrations"), 302);
+    return c.redirect(agentSectionPath(agentId, "tools"), 302);
   });
 
   // ─── Token mutations ──────────────────────────────────────────────────────
@@ -5815,49 +5840,17 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     ) {
       return new Response("Forbidden", { status: 403 });
     }
-    const canManage = true; // gated by assertCanManageAgent above
     let label: string | undefined;
     try {
       const formData = await c.req.formData();
       label = formData.get("label")?.toString() || undefined;
     } catch {
-      return c.redirect(agentSectionPath(agentId, "access"), 302);
+      return c.redirect(agentSectionPath(agentId, "general"), 302);
     }
     const agent = await agentService.getDetail(agentId);
     if (!agent) {
       return new Response("Agent not found", { status: 404 });
     }
-    const agentDetail: AgentDetail = {
-      id: agent.id,
-      name: agent.name,
-      slackId: agent.slackId ?? null,
-      selfHosted: agent.selfHosted,
-      createdAt: agent.createdAt,
-      updatedAt: agent.updatedAt,
-      repos: agent.repos,
-      authorAllowlist: agent.reviewAuthorAllowlist,
-      patchAuthorAllowlist: agent.patchAuthorAllowlist,
-      restrictSlackToMembers: agent.restrictSlackToMembers,
-      specialty: agent.specialty,
-      missingRequiredEnv: agent.missingRequiredEnv,
-      autoPostReviews: agent.autoPostReviews ?? true,
-      allowSelfReview: agent.allowSelfReview ?? false,
-      minConfidence: agent.minConfidence ?? 75,
-      maxFindings: agent.maxFindings ?? 5,
-      cleanupMergedWorktrees: agent.cleanupMergedWorktrees ?? true,
-      cleanupAfterDays: agent.cleanupAfterDays ?? 14,
-      reviewOnRequest: agent.reviewOnRequest ?? true,
-      reviewRetentionDays: agent.reviewRetentionDays ?? 30,
-      templateApplied: agent.templateApplied,
-      ownerEmail: agent.ownerEmail ?? null,
-      githubUsername: agent.githubUsername ?? null,
-      anthropicIdentityName: agent.anthropicIdentityName ?? null,
-      anthropicServiceAccountId: agent.anthropicServiceAccountId ?? null,
-      anthropicFederationRuleId: agent.anthropicFederationRuleId ?? null,
-      bakedMarketplaces: agent.bakedMarketplaces ?? [],
-      imageId: agent.imageId ?? null,
-      servicesCount: Object.keys(toServicesMap(agent.services) ?? {}).length,
-    };
     try {
       const { token: created, rawToken } = await agentTokenService.create(
         agentId,
@@ -5874,98 +5867,14 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       });
       // Render the page directly (200) rather than redirecting with the token in the URL.
       // A redirect would expose the raw token in server access logs and browser history.
-      const [envResult, crons, tools, tokens, plugins, members, marketplaces] =
-        await Promise.all([
-          agentEnvService
-            .getByAgentId(agentId)
-            .then((e) => e ?? { env: {}, secretKeys: [] }),
-          agentCronJobService.listWithRunSummary(agentId),
-          agentToolService.list(agentId),
-          agentTokenService.listForAgent(agentId),
-          agentPluginService.list(agentId),
-          canManage
-            ? agentMemberService.listByAgentId(agentId)
-            : Promise.resolve([]),
-          agentMarketplaceService?.list(agentId) ?? Promise.resolve([]),
-        ]);
-      // The token page renders the Access section, so only access cards are
-      // rendered; other placements keep their place empty.
-      const cards = await renderAgentDetailCardSlots(
-        deps.agentDetailCards ?? [],
-        {
-          agentId,
-          userEmail: c.var.userEmail,
-          isAdmin: c.var.isAdmin,
-          accountId: agent.accountId ?? null,
-          timezone: tzOf(c),
-        },
-        ["access"],
-      );
-      return html(
-        renderAgentDetailPage(
-          agentDetail,
-          envResult,
-          crons,
-          tools,
-          tokens,
-          plugins,
-          members,
-          c.var.userEmail,
-          c.var.isAdmin,
-          {
-            anthropicFederationEnabled: deps.anthropicFederationEnabled,
-            githubApp: await primaryGithubApp(agentId),
-            section: "access",
-            canManage,
-            canAdminister: await assertCanAdministerAgent(
-              agentId,
-              c.var.userEmail,
-              c.var.isAdmin,
-            ),
-            newToken: rawToken,
-            timezone: tzOf(c),
-            extensionCardsHtml: cards.header,
-            sectionCardsHtml: {
-              environment: cards.environment,
-              integrations: cards.integrations,
-              access: cards.access,
-              policy: cards.policy,
-            },
-            queueActivityLinks: deps.queueActivityLinks,
-            cronHelp: buildCronHelpLookup(
-              specialtyDefaults?.(agentDetail.specialty),
-            ),
-            pageHelp: deps.pageHelp?.("agent-detail"),
-            marketplaces,
-            ...(await githubAppsState(c, agent.accountId).then((st) =>
-              st ? { githubAppsState: st } : {},
-            )),
-            runtimeCredentialNames: await runtimeCredentialNames(agentId),
-            slackConfigTokenStored: await hasStoredSlackConfigToken(
-              deps.slackConfigTokens,
-              agent.accountId ?? null,
-            ),
-            slackConfigTokenWorkspaceMismatch:
-              (await resolveSlackConfigTokenRequirement(
-                deps.slackConfigTokens,
-                agent.accountId ?? null,
-                agent.slackTeamId,
-              )) === "required",
-            ...(agentsApi
-              ? {
-                  template: {
-                    detached: agent.templateDetached === true,
-                    layerOf: await templateLayerLookup(agent),
-                  },
-                  templateSettingDrift: await templateSettingDrift(agent),
-                }
-              : {}),
-          },
-        ),
-      );
+      // Overview shows header cards only, so no other extension card is rendered.
+      return await renderAgentSection(c, "general", {
+        newToken: rawToken,
+        cardPlacements: ["header"],
+      });
     } catch {
       return c.redirect(
-        agentSectionPath(agentId, "access", { error: "create_failed" }),
+        agentSectionPath(agentId, "general", { error: "create_failed" }),
         302,
       );
     }
@@ -5999,7 +5908,10 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       } catch {
         // ignore errors — redirect back regardless
       }
-      return c.redirect(agentSectionPath(agentId, "access"), 302);
+      return c.redirect(
+        agentSectionPath(agentId, "general", { tokens: "open" }),
+        302,
+      );
     },
   );
 
@@ -6169,7 +6081,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       xoxpToken = formData.get("xoxpToken")?.toString();
     } catch {
       return c.redirect(
-        agentSectionPath(agentId, "access", { error: "missing_fields" }),
+        agentSectionPath(agentId, "connections", { error: "missing_fields" }),
         302,
       );
     }
@@ -6182,7 +6094,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
 
     if (!result.ok) {
       return c.redirect(
-        agentSectionPath(agentId, "access", { error: result.error }),
+        agentSectionPath(agentId, "connections", { error: result.error }),
         302,
       );
     }
@@ -6294,7 +6206,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
           ? `?success=reinstalled&warning=${encodeURIComponent(ghConnectWarning)}`
           : "?success=reinstalled";
         return c.redirect(
-          `${agentSectionPath(result.agentId, "access")}${query}`,
+          `${agentSectionPath(result.agentId, "connections")}${query}`,
           302,
         );
       }
@@ -6680,7 +6592,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       const result = await githubProvisioningService.getAddOrgUrl(agentId);
       if (!result.ok) {
         return c.redirect(
-          agentSectionPath(agentId, "access", { error: result.error }),
+          agentSectionPath(agentId, "connections", { error: result.error }),
           302,
         );
       }
@@ -6706,7 +6618,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       const formData = await c.req.formData();
       email = formData.get("email")?.toString()?.toLowerCase();
     } catch {
-      return c.redirect(agentSectionPath(agentId, "access"), 302);
+      return c.redirect(agentSectionPath(agentId, "general"), 302);
     }
     if (email) {
       if (ensureAccountMember) {
@@ -6721,7 +6633,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         });
         if (!ensured.ok) {
           return c.redirect(
-            agentSectionPath(agentId, "access", { error: ensured.message }),
+            agentSectionPath(agentId, "general", { error: ensured.message }),
             302,
           );
         }
@@ -6732,7 +6644,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       } catch (err) {
         if (err instanceof NoAccountMemberError) {
           return c.redirect(
-            agentSectionPath(agentId, "access", {
+            agentSectionPath(agentId, "general", {
               error: `${email} is not an account member, so it cannot be added to this agent.`,
             }),
             302,
@@ -6741,7 +6653,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         // unique constraint violation — already a member, ignore
       }
     }
-    return c.redirect(agentSectionPath(agentId, "access"), 302);
+    return c.redirect(agentSectionPath(agentId, "general"), 302);
   });
 
   app.post("/admin/agents/:id/members/delete", requireAuth, async (c) => {
@@ -6756,7 +6668,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       const formData = await c.req.formData();
       memberId = formData.get("memberId")?.toString();
     } catch {
-      return c.redirect(agentSectionPath(agentId, "access"), 302);
+      return c.redirect(agentSectionPath(agentId, "general"), 302);
     }
     if (memberId) {
       try {
@@ -6766,7 +6678,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         // already gone, ignore
       }
     }
-    return c.redirect(agentSectionPath(agentId, "access"), 302);
+    return c.redirect(agentSectionPath(agentId, "general"), 302);
   });
 
   // ─── Enterprise GitHub apps settings (GHE-1.4) ───────────────────────────
@@ -6852,6 +6764,22 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       specialtyRegistry,
       specialtyDefaults,
       ...(accountImageService ? { accountImages: accountImageService } : {}),
+      html,
+    });
+  }
+
+  // ─── Account secrets ─────────────────────────────────────────────────────
+
+  if (deps.secretStore && accountServices) {
+    registerAdminSecretsRoutes(app, {
+      requireAuth,
+      secretStore: deps.secretStore,
+      callerScopeResolver,
+      accounts: accountServices.accounts,
+      accountCookieName: deps.accountCookieName,
+      specialtyRegistry,
+      settingsNav,
+      timezone,
       html,
     });
   }

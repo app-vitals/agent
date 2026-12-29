@@ -28,7 +28,7 @@ async function integrationsPage(
     }),
     anthropicFederationEnabled: federation,
   });
-  const res = await app.request(`/admin/agents/${AGENT_ID}/integrations`, {
+  const res = await app.request(`/admin/agents/${AGENT_ID}/tools`, {
     headers: { Cookie: `admin_session=${await makeSessionCookie()}` },
   });
   expect(res.status).toBe(200);

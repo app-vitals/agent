@@ -1136,11 +1136,11 @@ describe("admin UI — authenticated pages", () => {
     expect(await (await get("/general")).text()).toContain("Danger Zone");
     expect(await (await get("/environment")).text()).toContain("Env Vars");
     expect(await (await get("/automation")).text()).toContain("Cron Jobs");
-    const access = await (await get("/access")).text();
-    expect(access).toContain("Tokens");
-    const integrations = await (await get("/integrations")).text();
-    expect(integrations).toContain("Tools");
-    expect(integrations).toContain("Plugins");
+    const overview = await (await get("")).text();
+    expect(overview).toContain("Tokens");
+    const tools = await (await get("/tools")).text();
+    expect(tools).toContain("Tools");
+    expect(tools).toContain("Plugins");
   });
 
   it("section routes: sidebar active item follows the section; unknown section 404s", async () => {
@@ -1152,9 +1152,9 @@ describe("admin UI — authenticated pages", () => {
     for (const section of [
       "general",
       "automation",
+      "connections",
       "environment",
-      "integrations",
-      "access",
+      "tools",
       "policy",
     ]) {
       const html = await (await get(`/${section}`)).text();
@@ -1189,7 +1189,7 @@ describe("admin UI — authenticated pages", () => {
           },
         }),
       );
-      const res = await app.request(`/admin/agents/${AGENT_ID}/access`, {
+      const res = await app.request(`/admin/agents/${AGENT_ID}/connections`, {
         headers: { Cookie: `admin_session=${cookie}` },
       });
       expect(res.status).toBe(200);
@@ -1246,7 +1246,7 @@ describe("admin UI — authenticated pages", () => {
           },
         }),
       );
-      const res = await app.request(`/admin/agents/${AGENT_ID}/access`, {
+      const res = await app.request(`/admin/agents/${AGENT_ID}/connections`, {
         headers: { Cookie: `admin_session=${cookie}` },
       });
       expect(res.status).toBe(200);
@@ -1272,7 +1272,7 @@ describe("admin UI — authenticated pages", () => {
           },
         }),
       );
-      const res = await app.request(`/admin/agents/${AGENT_ID}/access`, {
+      const res = await app.request(`/admin/agents/${AGENT_ID}/connections`, {
         headers: { Cookie: `admin_session=${cookie}` },
       });
       expect(res.status).toBe(200);
@@ -1295,7 +1295,7 @@ describe("admin UI — authenticated pages", () => {
           agentGitHubAppService: withGithubApp(),
         }),
       );
-      const res = await app.request(`/admin/agents/${AGENT_ID}/access`, {
+      const res = await app.request(`/admin/agents/${AGENT_ID}/connections`, {
         headers: { Cookie: `admin_session=${cookie}` },
       });
       expect(res.status).toBe(200);
@@ -1321,7 +1321,7 @@ describe("admin UI — authenticated pages", () => {
           },
         }),
       );
-      const res = await app.request(`/admin/agents/${AGENT_ID}/access`, {
+      const res = await app.request(`/admin/agents/${AGENT_ID}/connections`, {
         headers: { Cookie: `admin_session=${cookie}` },
       });
       expect(res.status).toBe(200);
@@ -1348,7 +1348,7 @@ describe("admin UI — authenticated pages", () => {
           agentGitHubAppService: withGithubApp(),
         }),
       );
-      const res = await app.request(`/admin/agents/${AGENT_ID}/access`, {
+      const res = await app.request(`/admin/agents/${AGENT_ID}/connections`, {
         headers: { Cookie: `admin_session=${cookie}` },
       });
       expect(res.status).toBe(200);
@@ -1404,7 +1404,7 @@ describe("admin UI — authenticated pages", () => {
       );
       const headers = { Cookie: `admin_session=${cookie}` };
       const access = await (
-        await app.request(`/admin/agents/${AGENT_ID}/access`, { headers })
+        await app.request(`/admin/agents/${AGENT_ID}/connections`, { headers })
       ).text();
       expect(access).not.toContain("Add GitHub PAT");
       expect(access).toContain('id="github-pat-record"');
@@ -1437,7 +1437,7 @@ describe("admin UI — authenticated pages", () => {
           },
         }),
       );
-      const res = await app.request(`/admin/agents/${AGENT_ID}/access`, {
+      const res = await app.request(`/admin/agents/${AGENT_ID}/connections`, {
         headers: { Cookie: `admin_session=${cookie}` },
       });
       expect(await res.text()).toContain('id="github-pat-record"');
@@ -1461,7 +1461,7 @@ describe("admin UI — authenticated pages", () => {
       );
       const headers = { Cookie: `admin_session=${cookie}` };
       const access = await (
-        await app.request(`/admin/agents/${AGENT_ID}/access`, { headers })
+        await app.request(`/admin/agents/${AGENT_ID}/connections`, { headers })
       ).text();
       expect(access).toContain("Add GitHub PAT");
       expect(access).not.toContain('id="github-pat-record"');
@@ -1484,7 +1484,7 @@ describe("admin UI — authenticated pages", () => {
           },
         }),
       );
-      const res = await app.request(`/admin/agents/${AGENT_ID}/access`, {
+      const res = await app.request(`/admin/agents/${AGENT_ID}/connections`, {
         headers: { Cookie: `admin_session=${cookie}` },
       });
       const html = await res.text();
@@ -1512,7 +1512,7 @@ describe("admin UI — authenticated pages", () => {
           },
         }),
       );
-      const res = await app.request(`/admin/agents/${AGENT_ID}/access`, {
+      const res = await app.request(`/admin/agents/${AGENT_ID}/connections`, {
         headers: { Cookie: `admin_session=${cookie}` },
       });
       const html = await res.text();
@@ -1540,7 +1540,7 @@ describe("admin UI — authenticated pages", () => {
           },
         }),
       );
-      const res = await app.request(`/admin/agents/${AGENT_ID}/access`, {
+      const res = await app.request(`/admin/agents/${AGENT_ID}/connections`, {
         headers: { Cookie: `admin_session=${cookie}` },
       });
       const html = await res.text();
@@ -1895,7 +1895,7 @@ describe("admin UI — authenticated pages", () => {
 
     it("managed agent (selfHosted=false) shows Tools card", async () => {
       const app = createAdminUIApp(makeMockDeps());
-      const res = await app.request(`/admin/agents/${AGENT_ID}/integrations`, {
+      const res = await app.request(`/admin/agents/${AGENT_ID}/tools`, {
         headers: { Cookie: `admin_session=${cookie}` },
       });
       expect(res.status).toBe(200);
@@ -2071,7 +2071,7 @@ describe("admin UI — authenticated pages", () => {
         }),
       );
       const res = await app.request(
-        `/admin/agents/${SELFHOSTED_AGENT_ID}/integrations`,
+        `/admin/agents/${SELFHOSTED_AGENT_ID}/tools`,
         {
           headers: { Cookie: `admin_session=${cookie}` },
         },
@@ -2394,9 +2394,7 @@ describe("admin UI — tool mutation routes", () => {
       },
     });
     expect(res.status).toBe(302);
-    expect(res.headers.get("Location")).toBe(
-      `/admin/agents/${AGENT_ID}/integrations`,
-    );
+    expect(res.headers.get("Location")).toBe(`/admin/agents/${AGENT_ID}/tools`);
   });
 
   it("POST /admin/agents/:id/tools with missing pattern redirects with error", async () => {
@@ -2412,7 +2410,7 @@ describe("admin UI — tool mutation routes", () => {
     });
     expect(res.status).toBe(302);
     expect(res.headers.get("Location")).toBe(
-      `/admin/agents/${AGENT_ID}/integrations?error=missing_fields`,
+      `/admin/agents/${AGENT_ID}/tools?error=missing_fields`,
     );
   });
 
@@ -2426,9 +2424,7 @@ describe("admin UI — tool mutation routes", () => {
       },
     );
     expect(res.status).toBe(302);
-    expect(res.headers.get("Location")).toBe(
-      `/admin/agents/${AGENT_ID}/integrations`,
-    );
+    expect(res.headers.get("Location")).toBe(`/admin/agents/${AGENT_ID}/tools`);
   });
 
   it("POST /admin/agents/:id/tools/:toolId/toggle redirects to agent detail", async () => {
@@ -2446,9 +2442,7 @@ describe("admin UI — tool mutation routes", () => {
       },
     );
     expect(res.status).toBe(302);
-    expect(res.headers.get("Location")).toBe(
-      `/admin/agents/${AGENT_ID}/integrations`,
-    );
+    expect(res.headers.get("Location")).toBe(`/admin/agents/${AGENT_ID}/tools`);
   });
 });
 
@@ -2503,12 +2497,12 @@ describe("admin UI — owner and Anthropic identity section (PAI-2.5)", () => {
         anthropicFederationRuleId: "fdrl_01XYZ",
       }),
     );
-    const res = await app.request(`/admin/agents/${AGENT_ID}/access`, {
+    const res = await app.request(`/admin/agents/${AGENT_ID}`, {
       headers: { Cookie: `admin_session=${cookie}` },
     });
     expect(res.status).toBe(200);
     const html = await res.text();
-    expect(html).toContain('<div class="card-title">Owner &amp; identities');
+    expect(html).toContain('<div class="card-title">People');
     expect(html).toContain("Owner email");
     expect(html).toContain("jane.doe@example.com");
     expect(html).toContain("Anthropic identity name");
@@ -2520,7 +2514,7 @@ describe("admin UI — owner and Anthropic identity section (PAI-2.5)", () => {
   });
 
   for (const role of ["owner", "member"] as const) {
-    it(`GET access hides the identity rows from a non-admin ${role}, keeps owner email`, async () => {
+    it(`GET Overview hides the identity rows from a non-admin ${role}, keeps owner email`, async () => {
       const deps = identityDeps({
         ownerEmail: "jane.doe@example.com",
         anthropicIdentityName: "shipwright-test-agent",
@@ -2542,7 +2536,7 @@ describe("admin UI — owner and Anthropic identity section (PAI-2.5)", () => {
         "member@example.com",
         false,
       );
-      const res = await app.request(`/admin/agents/${AGENT_ID}/access`, {
+      const res = await app.request(`/admin/agents/${AGENT_ID}`, {
         headers: { Cookie: `admin_session=${nonAdminCookie}` },
       });
       expect(res.status).toBe(200);
@@ -2569,7 +2563,7 @@ describe("admin UI — owner and Anthropic identity section (PAI-2.5)", () => {
         anthropicIdentityName: "<img src=x onerror=alert(1)>",
       }),
     );
-    const res = await app.request(`/admin/agents/${AGENT_ID}/access`, {
+    const res = await app.request(`/admin/agents/${AGENT_ID}`, {
       headers: { Cookie: `admin_session=${cookie}` },
     });
     expect(res.status).toBe(200);
@@ -2582,14 +2576,12 @@ describe("admin UI — owner and Anthropic identity section (PAI-2.5)", () => {
 
   it("GET /admin/agents/:id renders an em dash placeholder for each unset identity field", async () => {
     const app = createAdminUIApp(identityDeps({}));
-    const res = await app.request(`/admin/agents/${AGENT_ID}/access`, {
+    const res = await app.request(`/admin/agents/${AGENT_ID}`, {
       headers: { Cookie: `admin_session=${cookie}` },
     });
     expect(res.status).toBe(200);
     const html = await res.text();
-    const start = html.indexOf(
-      '<div class="card-title">Owner &amp; identities',
-    );
+    const start = html.indexOf('<div class="card-title">People');
     expect(start).toBeGreaterThan(-1);
     const sectionHtml = html.slice(start, html.indexOf("</table>", start));
     expect(sectionHtml.match(/—/g)?.length).toBe(4);
@@ -3247,9 +3239,9 @@ describe("admin UI — token mutation routes", () => {
     expect(res.status).toBe(200);
     const responseHtml = await res.text();
     expect(responseHtml).toContain("sw_raw123456");
-    // The new-token page is the Access section: its nav entry is active.
+    // The new-token page is Overview: its nav entry is active.
     expect(responseHtml).toContain(
-      `<a class="settings-nav-link" href="/admin/agents/${AGENT_ID}/access" aria-current="page"`,
+      `<a class="settings-nav-link" href="/admin/agents/${AGENT_ID}" aria-current="page"`,
     );
   });
 
@@ -3264,7 +3256,7 @@ describe("admin UI — token mutation routes", () => {
     );
     expect(res.status).toBe(302);
     expect(res.headers.get("Location")).toBe(
-      `/admin/agents/${AGENT_ID}/access`,
+      `/admin/agents/${AGENT_ID}?tokens=open`,
     );
   });
 });
@@ -4169,9 +4161,7 @@ describe("admin UI — member management routes", () => {
       },
     });
     expect(res.status).toBe(302);
-    expect(res.headers.get("Location")).toBe(
-      `/admin/agents/${AGENT_ID}/access`,
-    );
+    expect(res.headers.get("Location")).toBe(`/admin/agents/${AGENT_ID}`);
     expect(created).not.toBeNull();
     expect((created as { agentId: string; email: string } | null)?.email).toBe(
       "newmember@example.com",
@@ -4265,9 +4255,7 @@ describe("admin UI — member management routes", () => {
       },
     });
     expect(res.status).toBe(302);
-    expect(res.headers.get("Location")).toBe(
-      `/admin/agents/${AGENT_ID}/access`,
-    );
+    expect(res.headers.get("Location")).toBe(`/admin/agents/${AGENT_ID}`);
     expect(deletedId as string | null).toBe("m1");
   });
 
@@ -4511,9 +4499,7 @@ describe("admin UI — plugin add/remove (PUI-1.2)", () => {
       form({ spec: " foo@mkt " }, await makeSessionCookie()),
     );
     expect(res.status).toBe(302);
-    expect(res.headers.get("location")).toBe(
-      `/admin/agents/${AGENT_ID}/integrations`,
-    );
+    expect(res.headers.get("location")).toBe(`/admin/agents/${AGENT_ID}/tools`);
     expect(calls).toEqual([[AGENT_ID, "foo@mkt"]]);
   });
 
@@ -4562,7 +4548,7 @@ describe("admin UI — plugin add/remove (PUI-1.2)", () => {
       form({ spec: "foo@bar" }, await makeSessionCookie()),
     );
     expect(res.headers.get("location")).toContain(
-      `/admin/agents/${AGENT_ID}/integrations?error=bad%20plugin%20spec`,
+      `/admin/agents/${AGENT_ID}/tools?error=bad%20plugin%20spec`,
     );
   });
 
@@ -4576,9 +4562,7 @@ describe("admin UI — plugin add/remove (PUI-1.2)", () => {
       form({ pluginId: "pl1" }, await makeSessionCookie()),
     );
     expect(res.status).toBe(302);
-    expect(res.headers.get("location")).toBe(
-      `/admin/agents/${AGENT_ID}/integrations`,
-    );
+    expect(res.headers.get("location")).toBe(`/admin/agents/${AGENT_ID}/tools`);
     expect(removed).toEqual(["pl1"]);
   });
 
@@ -6252,7 +6236,7 @@ describe("admin UI — GET /admin/agents/:id/connect-github/add-org", () => {
     );
     expect(res.status).toBe(302);
     const location = res.headers.get("location") ?? "";
-    expect(location).toContain(`/admin/agents/${AGENT_ID}/access?error=`);
+    expect(location).toContain(`/admin/agents/${AGENT_ID}/connections?error=`);
     expect(location).not.toContain("github.com/apps");
   });
 
@@ -6263,7 +6247,7 @@ describe("admin UI — GET /admin/agents/:id/connect-github/add-org", () => {
     );
     expect(res.status).toBe(302);
     expect(res.headers.get("location")).toContain(
-      `/admin/agents/${AGENT_ID}/access?error=`,
+      `/admin/agents/${AGENT_ID}/connections?error=`,
     );
   });
 });
@@ -6998,7 +6982,7 @@ describe("admin UI — author allowlist mutation routes", () => {
     );
     expect(res.status).toBe(302);
     expect(res.headers.get("Location")).toBe(
-      `/admin/agents/${AGENT_ID}/access?error=invalid_author_allowlist_format`,
+      `/admin/agents/${AGENT_ID}/policy?error=invalid_author_allowlist_format`,
     );
   });
 
@@ -7040,7 +7024,7 @@ describe("admin UI — author allowlist mutation routes", () => {
     );
     expect(res.status).toBe(302);
     expect(res.headers.get("Location")).toBe(
-      `/admin/agents/${AGENT_ID}/access`,
+      `/admin/agents/${AGENT_ID}/policy`,
     );
   });
 
@@ -7175,7 +7159,7 @@ describe("admin UI — author allowlist mutation routes", () => {
     );
     expect(res.status).toBe(302);
     expect(res.headers.get("Location")).toBe(
-      `/admin/agents/${AGENT_ID}/access`,
+      `/admin/agents/${AGENT_ID}/policy`,
     );
   });
 
@@ -7260,7 +7244,7 @@ describe("admin UI — patch author allowlist mutation routes", () => {
     );
     expect(res.status).toBe(302);
     expect(res.headers.get("Location")).toBe(
-      `/admin/agents/${AGENT_ID}/access?error=invalid_author_allowlist_format`,
+      `/admin/agents/${AGENT_ID}/policy?error=invalid_author_allowlist_format`,
     );
   });
 
@@ -7302,7 +7286,7 @@ describe("admin UI — patch author allowlist mutation routes", () => {
     );
     expect(res.status).toBe(302);
     expect(res.headers.get("Location")).toBe(
-      `/admin/agents/${AGENT_ID}/access`,
+      `/admin/agents/${AGENT_ID}/policy`,
     );
   });
 
@@ -7437,7 +7421,7 @@ describe("admin UI — patch author allowlist mutation routes", () => {
     );
     expect(res.status).toBe(302);
     expect(res.headers.get("Location")).toBe(
-      `/admin/agents/${AGENT_ID}/access`,
+      `/admin/agents/${AGENT_ID}/policy`,
     );
   });
 
@@ -7587,7 +7571,7 @@ describe("admin UI — Slack access settings route (restrictSlackToMembers)", ()
     });
     expect(res.status).toBe(302);
     expect(res.headers.get("Location")).toBe(
-      `/admin/agents/${AGENT_ID}/access?warning=restrict_slack_no_members`,
+      `/admin/agents/${AGENT_ID}/connections?warning=restrict_slack_no_members`,
     );
   });
 
@@ -7637,7 +7621,7 @@ describe("admin UI — Slack access settings route (restrictSlackToMembers)", ()
     });
     expect(res.status).toBe(302);
     expect(res.headers.get("Location")).toBe(
-      `/admin/agents/${AGENT_ID}/access`,
+      `/admin/agents/${AGENT_ID}/connections`,
     );
   });
 
@@ -8616,11 +8600,11 @@ describe("admin UI — agent management is limited to admins and account owners"
       (await app.request(`/admin/agents/${AGENT_ID}`, { headers })).status,
     ).toBe(200);
     expect(
-      (await app.request(`/admin/agents/${AGENT_ID}/access`, { headers }))
+      (await app.request(`/admin/agents/${AGENT_ID}/connections`, { headers }))
         .status,
     ).toBe(200);
     const other = makeApp(scopeOf("acct-a", "member", ["other-agent"]));
-    for (const p of ["", "/access", "/setup"]) {
+    for (const p of ["", "/connections", "/setup"]) {
       expect(
         (await other.request(`/admin/agents/${AGENT_ID}${p}`, { headers }))
           .status,
@@ -8655,12 +8639,15 @@ describe("admin UI — agent management is limited to admins and account owners"
       };
       const app = makeApp(scope);
       const res = await app.request(`/admin/agents/${AGENT_ID}`, { headers });
-      const accessRes = await app.request(`/admin/agents/${AGENT_ID}/access`, {
-        headers,
-      });
+      const connectionsRes = await app.request(
+        `/admin/agents/${AGENT_ID}/connections`,
+        {
+          headers,
+        },
+      );
       expect(res.status).toBe(200);
-      expect(accessRes.status).toBe(200);
-      const html = `${await res.text()}${await accessRes.text()}`;
+      expect(connectionsRes.status).toBe(200);
+      const html = `${await res.text()}${await connectionsRes.text()}`;
       expect(html.includes("Danger Zone")).toBe(danger);
       expect(html.includes('<div class="card-title">Slack</div>')).toBe(shown);
       expect(html.includes(`/admin/agents/${AGENT_ID}/members`)).toBe(shown);

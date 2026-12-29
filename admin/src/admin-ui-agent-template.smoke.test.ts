@@ -157,9 +157,9 @@ async function allSectionsHtml(
     [
       "",
       "/automation",
+      "/connections",
       "/environment",
-      "/integrations",
-      "/access",
+      "/tools",
       "/policy",
     ].map(async (s) =>
       (await get(app, `/admin/agents/${AGENT_ID}${s}`)).text(),
@@ -386,8 +386,8 @@ describe("reset to template (ATP-2.4)", () => {
     const app = createAdminUIApp(detailDeps({ agentsApi: api }));
     const cases: Array<[string, string]> = [
       ["env", "/environment"],
-      ["tool", "/integrations"],
-      ["plugin", "/integrations"],
+      ["tool", "/tools"],
+      ["plugin", "/tools"],
       ["cron", "/automation"],
     ];
     for (const [kind, suffix] of cases) {
@@ -568,7 +568,7 @@ describe("agent Marketplaces card (TMK-3.1)", () => {
 
   async function card(): Promise<string> {
     const html = await (
-      await get(marketplaceApp(), `/admin/agents/${AGENT_ID}/integrations`)
+      await get(marketplaceApp(), `/admin/agents/${AGENT_ID}/tools`)
     ).text();
     const start = html.indexOf('id="marketplaces-table"');
     return html.slice(start, html.indexOf("</table>", start));
@@ -605,7 +605,7 @@ describe("agent Marketplaces card (TMK-3.1)", () => {
 
   it("suggests template-sourced marketplace names for the plugin field, not tombstones", async () => {
     const html = await (
-      await get(marketplaceApp(), `/admin/agents/${AGENT_ID}/integrations`)
+      await get(marketplaceApp(), `/admin/agents/${AGENT_ID}/tools`)
     ).text();
     const list = html.slice(html.indexOf('id="plugin-marketplaces"'));
     const datalist = list.slice(0, list.indexOf("</datalist>"));
@@ -1179,7 +1179,7 @@ describe("agent allowlist cards Template/Custom labels (CFGUX-10.1)", () => {
     )?.[1];
   const page = async (deps: ReturnType<typeof allowlistDeps>) =>
     (
-      await get(createAdminUIApp(deps), `/admin/agents/${AGENT_ID}/access`)
+      await get(createAdminUIApp(deps), `/admin/agents/${AGENT_ID}/policy`)
     ).text();
 
   it("shows Template for a list equal to its recorded list and Custom otherwise", async () => {
@@ -1245,9 +1245,7 @@ describe("agent members card Template/Custom labels (CFGUX-10.2)", () => {
       html,
     )?.[1];
   const page = async (deps: ReturnType<typeof memberDeps>) =>
-    (
-      await get(createAdminUIApp(deps), `/admin/agents/${AGENT_ID}/access`)
-    ).text();
+    (await get(createAdminUIApp(deps), `/admin/agents/${AGENT_ID}`)).text();
 
   it("labels a member in the applied list Template and any other Custom", async () => {
     const html = await page(memberDeps({ members: ["a@example.com"] }));

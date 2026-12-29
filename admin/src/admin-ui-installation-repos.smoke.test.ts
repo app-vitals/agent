@@ -128,7 +128,7 @@ describe("admin UI — GitHub sync card (IRM-3.2)", () => {
   describe("card presence", () => {
     it("shows the Sync button and no input when both Apps are configured", async () => {
       const { app } = setup({ agentsApi: () => json(INSTALLED) });
-      const html = await (await get(app, "/access")).text();
+      const html = await (await get(app, "/connections")).text();
       expect(html).toContain('id="github-installation-card"');
       expect(html).toContain('id="github-sync-btn"');
       const card = html.slice(html.indexOf('id="github-installation-card"'));
@@ -144,7 +144,7 @@ describe("admin UI — GitHub sync card (IRM-3.2)", () => {
           lookup: { role: "lookup" },
         },
       });
-      const html = await (await get(app, "/access")).text();
+      const html = await (await get(app, "/connections")).text();
       expect(html).not.toContain('id="github-access-btn"');
       const card = html.slice(html.indexOf('id="github-installation-card"'));
       const cardHtml = card.slice(0, card.indexOf("</script>"));
@@ -167,7 +167,7 @@ describe("admin UI — GitHub sync card (IRM-3.2)", () => {
 
     it("both Apps: renders as before, with no lookup-only or lookup-missing text", async () => {
       const { app } = setup({ agentsApi: () => json(INSTALLED) });
-      const html = await (await get(app, "/access")).text();
+      const html = await (await get(app, "/connections")).text();
       expect(html).not.toContain('id="github-access-btn"');
       expect(html).toContain('id="github-sync-btn"');
       expect(html).toContain('id="github-installation-body"');
@@ -186,7 +186,7 @@ describe("admin UI — GitHub sync card (IRM-3.2)", () => {
           lookup: null,
         },
       });
-      const html = await (await get(app, "/access")).text();
+      const html = await (await get(app, "/connections")).text();
       const card = html.slice(html.indexOf('id="github-installation-card"'));
       const cardHtml = card.slice(0, card.indexOf("</script>"));
       expect(cardHtml).toContain('data-reason="lookup-missing"');
@@ -201,7 +201,7 @@ describe("admin UI — GitHub sync card (IRM-3.2)", () => {
       const { app } = setup({
         enterprise: { configured: false, installer: null, lookup: null },
       });
-      const html = await (await get(app, "/access")).text();
+      const html = await (await get(app, "/connections")).text();
       expect(html).toContain("github-installation-card");
       expect(html).toContain(
         "is not configured, so repo access cannot be checked",
@@ -210,14 +210,14 @@ describe("admin UI — GitHub sync card (IRM-3.2)", () => {
 
     it("shows the missing-App-id reason, not the button, with no GitHub App", async () => {
       const { app } = setup({ hasApp: false });
-      const html = await (await get(app, "/access")).text();
+      const html = await (await get(app, "/connections")).text();
       expect(html).toContain('data-reason="missing-app-id"');
       expect(html).not.toContain('id="github-sync-btn"');
     });
 
     it("shows the no-username reason, not the button, with no bound user", async () => {
       const { app } = setup({ username: null });
-      const html = await (await get(app, "/access")).text();
+      const html = await (await get(app, "/connections")).text();
       expect(html).toContain('data-reason="no-username"');
       expect(html).not.toContain('id="github-sync-btn"');
     });

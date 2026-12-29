@@ -489,7 +489,7 @@ describe("agent services form", () => {
       const { app } = agentSetup(() => json({}), caller);
       for (const [old, now] of [
         ["configuration", "environment"],
-        ["extensions", "integrations"],
+        ["extensions", "tools"],
       ]) {
         const res = await app.request(
           `/admin/agents/${AGENT_ID}/${old}?error=boom&success=ok`,
@@ -513,9 +513,9 @@ describe("agent services form", () => {
       for (const sec of [
         "",
         "/automation",
+        "/connections",
         "/environment",
-        "/integrations",
-        "/access",
+        "/tools",
         "/policy",
       ]) {
         const res = await app.request(`/admin/agents/${AGENT_ID}${sec}`, {
@@ -527,8 +527,8 @@ describe("agent services form", () => {
           "Overview",
           "Automation",
           "Environment &amp; repos",
-          "Integrations",
-          "Access &amp; identity",
+          "Connections",
+          "Tools &amp; plugins",
           "Policy",
         ]) {
           expect(html).toContain(`>${l}</a>`);
