@@ -67,7 +67,7 @@ extension's `specialtyDefaults()` supplies (deduped), so derived images get it w
 per-agent setup. Seeding happens at create time only; existing agents are unchanged.
 
 To enable it on an existing agent, add the plugin row (`POST /agents/:id/plugins` with
-`{"name": "agent-platform@app-vitals-agent"}`, or the Plugins tab in the admin UI) and
+`{"name": "agent-platform@app-vitals-agent"}`, or the Plugins card on the Tools & plugins tab in the admin UI) and
 restart the agent so `installPlugins()` picks it up.
 
 ## Adding a type

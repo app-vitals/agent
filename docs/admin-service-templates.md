@@ -72,16 +72,16 @@ Per-agent identity credentials are never templated: the Anthropic API key, runti
 | `secrets` | environment | The agent's own write-only secrets; a template never holds or copies a secret value |
 | `secretAttachments` | environment | Account secrets attached to this agent directly; a template attaches through its own attachment rows, not by copying |
 | `bakedMarketplaces` | environment | Derived from the image and reported by the runtime at boot |
-| `ownerEmail` | access | Agent identity (who owns it) |
-| `anthropicIdentityName` | access | Provisioned identity |
-| `anthropicServiceAccountId` | access | Provisioned identity |
-| `anthropicFederationRuleId` | access | Provisioned identity |
-| `k8sServiceAccountName` | access | Platform runtime identity, platform-admin only |
-| `podServiceAccountName` | access | Platform runtime identity, platform-admin only |
-| `githubUsername` | access | Agent identity, platform-admin only |
-| `githubApps` | access | Agent identity and credentials; the template carries only the permission request for new apps (provisioning settings githubAppWorkflows and githubAppActions) |
-| `slackBotToken` | access | Agent identity and secret |
-| `tokens` | access | Task store tokens: per-agent credentials minted for that agent |
+| `ownerEmail` | general | Agent identity (who owns it) |
+| `anthropicIdentityName` | general | Provisioned identity |
+| `anthropicServiceAccountId` | general | Provisioned identity |
+| `anthropicFederationRuleId` | general | Provisioned identity |
+| `k8sServiceAccountName` | general | Platform runtime identity, platform-admin only |
+| `podServiceAccountName` | general | Platform runtime identity, platform-admin only |
+| `githubUsername` | general | Agent identity, platform-admin only |
+| `githubApps` | connections | Agent identity and credentials; the template carries only the permission request for new apps (provisioning settings githubAppWorkflows and githubAppActions) |
+| `slackBotToken` | connections | Agent identity and secret |
+| `tokens` | general | Task store tokens: per-agent credentials minted for that agent |
 | `chatTokenUsage` | none | Runtime state reported by the agent |
 | `workQueueSnapshot` | none | Runtime state reported by the agent |
 | `githubInstallationsSnapshot` | none | Runtime state reported by the agent |
