@@ -10,8 +10,12 @@
  * A write that names neither env variable keeps the stored ones; null clears
  * them.
  *
- * Validation is the agent API's (validateCredentialRouteInput), restricted to
- * a literal source: `credentialSource` may be omitted or `literal`; the
+ * A route may instead name a secret: `credentialSource: secret:NAME` with
+ * `secretScope` `shared` or `agent` and no `credentialValue` (see
+ * agent-template-secrets.ts).
+ *
+ * Otherwise validation is the agent API's (validateCredentialRouteInput),
+ * restricted to a literal source: `credentialSource` may be omitted or `literal`; the
  * retired `agent-env:` source, `github-app` and `platform:` sources are a 422,
  * and so is a name a platform-generated route uses (those routes are built
  * from code for every agent and never stored, so a template never creates or
@@ -43,6 +47,11 @@ import {
   GIT_CREDENTIAL_ROUTE_NAME,
 } from "./default-credential-routes.ts";
 import { UnprocessableEntityError } from "./errors.ts";
+import { SECRET_SOURCE_PREFIX } from "./secret-references.ts";
+import {
+  isTemplateSecretScope,
+  type TemplateSecretScope,
+} from "./agent-template-secrets.ts";
 import type { TokenCrypto } from "./token-crypto.ts";
 
 /** Names of the routes the platform generates for every agent. */
@@ -67,6 +76,19 @@ export interface CredentialRouteTemplatePayload {
   /** The shared literal (or the mask "***", resolved by the template service). */
   credentialValue: string;
   /** Null: the write clears the stored name; absent: it does not say. */
+  urlEnvVar?: string | null;
+  tokenEnvVar?: string | null;
+}
+
+/** A validated `credentialRoute` payload that names a secret: no value. */
+export interface SecretCredentialRouteTemplatePayload {
+  kind: CredentialRouteKind;
+  upstream: string;
+  policy: CredentialRoutePolicy;
+  enabled: boolean;
+  /** `secret:NAME`. */
+  credentialSource: string;
+  secretScope: TemplateSecretScope;
   urlEnvVar?: string | null;
   tokenEnvVar?: string | null;
 }
@@ -125,6 +147,46 @@ export function normalizeCredentialRouteTemplateItem(
     policy: v.policy,
     enabled: v.enabled,
     credentialValue: v.literal,
+    ...(payload.urlEnvVar !== undefined
+      ? { urlEnvVar: v.urlEnvVar ?? null }
+      : {}),
+    ...(payload.tokenEnvVar !== undefined
+      ? { tokenEnvVar: v.tokenEnvVar ?? null }
+      : {}),
+  };
+}
+
+/**
+ * Validates a `credentialRoute` item of either form: a `secret:NAME`
+ * reference, or a literal (normalizeCredentialRouteTemplateItem). Throws
+ * UnprocessableEntityError (422).
+ */
+export function normalizeTemplateCredentialRoute(
+  key: string,
+  payload: Record<string, unknown>,
+): CredentialRouteTemplatePayload | SecretCredentialRouteTemplatePayload {
+  const source = payload.credentialSource;
+  if (
+    typeof source !== "string" ||
+    !source.startsWith(SECRET_SOURCE_PREFIX) ||
+    isPlatformCredentialRouteName(key)
+  ) {
+    return normalizeCredentialRouteTemplateItem(key, payload);
+  }
+  const { secretScope, ...rest } = payload;
+  if (!isTemplateSecretScope(secretScope)) {
+    fail(
+      `credentialRoute ${key}: a secret reference needs secretScope shared or agent`,
+    );
+  }
+  const v = validateCredentialRouteInput({ ...rest, name: key });
+  return {
+    kind: v.kind,
+    upstream: v.upstream,
+    policy: v.policy,
+    enabled: v.enabled,
+    credentialSource: source,
+    secretScope,
     ...(payload.urlEnvVar !== undefined
       ? { urlEnvVar: v.urlEnvVar ?? null }
       : {}),
@@ -205,6 +267,10 @@ export interface CredentialRouteRowFields {
   literal: string | null;
   urlEnvVar?: string | null;
   tokenEnvVar?: string | null;
+  /** Set for a `secret:NAME` route: the referenced secret. */
+  secretName?: string;
+  /** The owner's approval of a shared reference's destination. */
+  secretApproval?: string | null;
 }
 
 /** One existing row, with its literal decrypted. */
@@ -222,7 +288,11 @@ export function credentialRouteRowFieldsOf(
   payload: Record<string, unknown>,
 ): CredentialRouteRowFields {
   const p = payload as unknown as CredentialRouteTemplatePayload;
+  const source = payload.credentialSource;
   return {
+    ...(typeof source === "string" && source.startsWith(SECRET_SOURCE_PREFIX)
+      ? { secretName: source.slice(SECRET_SOURCE_PREFIX.length) }
+      : {}),
     kind: p.kind,
     upstream: p.upstream,
     policy: p.policy,
@@ -255,8 +325,11 @@ function sameDefinition(
   row: CredentialRouteRowState,
   want: CredentialRouteRowFields,
 ): boolean {
+  const sameSource = want.secretName
+    ? row.sourceKind === "secret" && row.secretName === want.secretName
+    : row.sourceKind === "literal";
   return (
-    row.sourceKind === "literal" &&
+    sameSource &&
     row.kind === want.kind &&
     row.upstream === want.upstream &&
     (row.urlEnvVar ?? null) === (want.urlEnvVar ?? null) &&
@@ -317,16 +390,20 @@ export function planTemplateCredentialRoutes(
     if (!row) {
       plan.create.push({ name, want });
     } else if (row.source === "template") {
-      const literalSame = sameLiteral(row, want);
+      const literalSame = !!want.secretName || sameLiteral(row, want);
       if (
         row.enabled !== want.enabled ||
         !sameDefinition(row, want) ||
+        (row.secretApproval ?? null) !== (want.secretApproval ?? null) ||
         !literalSame
       ) {
         plan.update.push({ id: row.id, name, want });
         if (!literalSame) plan.rotated.push(name);
       }
     } else if (
+      // A row naming a secret is never adopted: an adopted row follows later
+      // template edits, which would move where the secret is sent.
+      !want.secretName &&
       row.enabled &&
       want.enabled &&
       sameDefinition(row, want) &&

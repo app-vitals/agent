@@ -2005,6 +2005,26 @@ const TemplateReconcileResultSchema = z
         description:
           "Template items whose shared credential this run replaced on the agent (a rotation), by kind and key only; never a value. Absent when none.",
       }),
+    secrets: z
+      .array(
+        z.object({
+          kind: z.enum(["credentialRoute", "mcpServer"]),
+          key: z.string(),
+          name: z.string(),
+          scope: z.enum(["shared", "agent"]),
+          status: z.enum(["agent", "shared", "missing"]),
+          overridesShared: z.boolean().optional(),
+        }),
+      )
+      .optional()
+      .openapi({
+        description:
+          "Where each secret the template's items need stands, by name only; never a value. Absent when they need none.",
+      }),
+    incomplete: z.boolean().optional().openapi({
+      description:
+        "Set with `secrets`: true when a required secret is missing.",
+    }),
   })
   .openapi("TemplateReconcileResult");
 

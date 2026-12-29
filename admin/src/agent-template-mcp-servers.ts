@@ -5,7 +5,10 @@
  * payload is the server definition:
  *
  *   { transport, command, args, url, toolAllowlist, authType, enabled,
- *     credentials?, settings? }
+ *     credentials?, settings?, secretHeaders?, secretScope? }
+ *
+ * `secretHeaders` names secrets to send as headers, with `secretScope`
+ * `shared` or `agent` (see agent-template-secrets.ts).
  *
  * Validation is the agent API's (validateMcpServerInput), plus the auth type:
  * `none` (no credentials), `header` (a static credential map: headers for
@@ -29,10 +32,15 @@
 import {
   type CreateAgentMcpServerInput,
   MASKED_CREDENTIAL,
+  type McpSecretHeaderRef,
   type McpTransport,
   validateMcpServerInput,
 } from "./agent-mcp-server-contract.ts";
 import { UnprocessableEntityError } from "./errors.ts";
+import {
+  isTemplateSecretScope,
+  type TemplateSecretScope,
+} from "./agent-template-secrets.ts";
 import type { SlackBuiltinSettings } from "./mcp-builtin-slack.ts";
 import type { TokenCrypto } from "./token-crypto.ts";
 
@@ -54,6 +62,10 @@ export interface McpServerTemplatePayload {
   credentials?: Record<string, string>;
   /** `builtin` only: the Slack entry's non-secret settings. */
   settings?: SlackBuiltinSettings;
+  /** http only: header name to the secret sent under it. */
+  secretHeaders?: Record<string, McpSecretHeaderRef>;
+  /** Set with secretHeaders. */
+  secretScope?: TemplateSecretScope;
 }
 
 function fail(message: string): never {
@@ -92,6 +104,14 @@ export function normalizeMcpServerTemplateItem(
     ...(payload.credentials !== undefined
       ? { credentials: payload.credentials as Record<string, string> }
       : {}),
+    ...(payload.secretHeaders !== undefined
+      ? {
+          secretHeaders: payload.secretHeaders as Record<
+            string,
+            McpSecretHeaderRef
+          >,
+        }
+      : {}),
     ...(builtin
       ? {
           builtin: "slack",
@@ -111,7 +131,8 @@ export function normalizeMcpServerTemplateItem(
     fail("authType must be none, header or oauth");
   }
   const authType: McpTemplateAuthType =
-    requested ?? (!builtin && names.length > 0 ? "header" : "none");
+    requested ??
+    (!builtin && (names.length > 0 || v.secretHeaders) ? "header" : "none");
   if (builtin && authType !== "none") {
     fail("authType must be none for the builtin transport");
   }
@@ -120,6 +141,16 @@ export function normalizeMcpServerTemplateItem(
   }
   if (authType !== "header" && names.length > 0) {
     fail("credentials are only allowed with authType header");
+  }
+  if (v.secretHeaders) {
+    if (authType === "none") {
+      fail("secretHeaders are not allowed with authType none");
+    }
+    if (!isTemplateSecretScope(payload.secretScope)) {
+      fail(`mcpServer ${key}: secretHeaders need secretScope shared or agent`);
+    }
+  } else if (payload.secretScope !== undefined) {
+    fail("secretScope is only allowed with secretHeaders");
   }
   return {
     transport: v.transport,
@@ -131,6 +162,12 @@ export function normalizeMcpServerTemplateItem(
     enabled: v.enabled,
     ...(authType === "header" ? { credentials: v.credentials } : {}),
     ...(v.settings ? { settings: v.settings } : {}),
+    ...(v.secretHeaders
+      ? {
+          secretHeaders: v.secretHeaders,
+          secretScope: payload.secretScope as TemplateSecretScope,
+        }
+      : {}),
   };
 }
 
@@ -215,6 +252,10 @@ export interface McpServerRowFields {
   settings: SlackBuiltinSettings | null;
   /** Plaintext credential map; empty unless authType is header. */
   credentials: Record<string, string>;
+  /** Present only when the server references a secret. */
+  secretHeaders?: Record<string, McpSecretHeaderRef>;
+  /** The owner's approval of shared references' destination. */
+  secretApproval?: string | null;
 }
 
 /** One existing row, with its credentials decrypted. */
@@ -253,6 +294,7 @@ export function mcpServerRowFieldsOf(
       p.authType === "header" && isRecord(p.credentials)
         ? (p.credentials as Record<string, string>)
         : {},
+    ...(p.secretHeaders ? { secretHeaders: p.secretHeaders } : {}),
   };
 }
 
@@ -286,7 +328,8 @@ function sameDefinition(
     !same(row.args, want.args) ||
     !same(row.toolAllowlist, want.toolAllowlist) ||
     (row.builtin ?? null) !== want.builtin ||
-    !same(row.settings ?? null, want.settings)
+    !same(row.settings ?? null, want.settings) ||
+    !same(row.secretHeaders ?? null, want.secretHeaders ?? null)
   ) {
     return false;
   }
@@ -351,7 +394,8 @@ export function planTemplateMcpServers(
           : want;
       if (
         row.enabled !== wantRow.enabled ||
-        !sameDefinition(row, wantRow, true)
+        !sameDefinition(row, wantRow, true) ||
+        (row.secretApproval ?? null) !== (wantRow.secretApproval ?? null)
       ) {
         plan.update.push({ id: row.id, name, want: wantRow });
       }

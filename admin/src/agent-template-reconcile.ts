@@ -49,6 +49,9 @@
  *   decrypted from the template and re-encrypted for the row, a changed
  *   literal on a template row is reported in `rotated` (key only, never a
  *   value), and platform-generated route names are never written.
+ * - Items that reference secrets (agent-template-secrets.ts) write the names,
+ *   never a value; a `shared` reference also records the approval of its
+ *   destination on the row. Results report which secrets the agent is missing.
  * - The specialty is read on every run, so a changed specialty re-resolves:
  *   the old type's template rows become orphans, the new type's are added.
  * - A detached agent (Agent.templateDetached) and an agent whose specialty is
@@ -82,6 +85,8 @@ import { applySystemCronDefaults, isValidCron } from "./agent-cron-jobs.ts";
 import type { AgentImageApplier } from "./agent-image-assignment.ts";
 import { AgentMarketplaceService } from "./agent-marketplaces.ts";
 import { AgentMemberService } from "./agent-members.ts";
+import { routeSecretFingerprint } from "./agent-credential-routes.ts";
+import { mcpSecretFingerprint } from "./agent-mcp-servers.ts";
 import { isRuntimeCredentialName } from "./agent-runtime-credentials.ts";
 import type { AgentServicesApplier } from "./agent-services-assignment.ts";
 import { loadAllowlistEntries } from "./agent-services-preparer.ts";
@@ -90,7 +95,7 @@ import {
   type CredentialRouteRowState,
   credentialRouteRowFieldsOf,
   isPlatformCredentialRouteName,
-  normalizeCredentialRouteTemplateItem,
+  normalizeTemplateCredentialRoute,
   planTemplateCredentialRoutes,
 } from "./agent-template-credential-routes.ts";
 import {
@@ -140,6 +145,13 @@ import {
   TEMPLATE_REPOS_RECORD_KEY,
   type TemplateRepoPlan,
 } from "./agent-template-repos.ts";
+import {
+  summarizeTemplateSecrets,
+  type TemplateSecretRequirement,
+  type TemplateSecretStatus,
+  type TemplateSecretSummary,
+  templateSecretRefs,
+} from "./agent-template-secrets.ts";
 import type {
   AgentPhaseMethodologyServiceLike,
   PhaseMethodologyApplyResult,
@@ -151,6 +163,7 @@ import type {
   SpecialtyDefaultCron,
   SpecialtyDefaultsResolver,
 } from "./specialty-defaults.ts";
+import type { ReferencedSecretStore } from "./secret-references.ts";
 import type { SpecialtyTypeResolver } from "./specialty-types.ts";
 import type { TokenCrypto } from "./token-crypto.ts";
 
@@ -230,6 +243,13 @@ export interface TemplateReconcileResult {
    * set only when non-empty.
    */
   rotated?: TemplateReconcileRotation[];
+  /**
+   * Where each secret the template's items need stands (names only). Optional
+   * (additive); set only when the items the agent follows reference a secret.
+   */
+  secrets?: TemplateSecretStatus[];
+  /** Set with `secrets`: true when a required secret is missing. */
+  incomplete?: boolean;
 }
 
 /** One rotated shared credential: names the item, never a value. */
@@ -442,6 +462,8 @@ function cronDiff(row: AgentCronJob, want: CronFields): CronFields {
 /** run()'s result plus the phase entries to hand the port after commit. */
 interface RunOutput {
   result: TemplateReconcileResult;
+  /** The secrets the followed items need, resolved after the transaction. */
+  requirements?: TemplateSecretRequirement[];
   /** Undefined when nothing was reconciled (detached / unknown specialty). */
   desired?: PhaseMethodologyTemplateEntry[];
   /** Set with `desired`: what preview()/sync() need beyond the result. */
@@ -457,7 +479,10 @@ interface RunOptions {
 
 /** Thrown by preview() to roll its transaction back; carries the payload. */
 class PreviewRollback {
-  constructor(readonly preview: TemplateReconcilePreview) {}
+  constructor(
+    readonly preview: TemplateReconcilePreview,
+    readonly requirements: readonly TemplateSecretRequirement[],
+  ) {}
 }
 
 /** Template setting values by field key (each valid for its registry field). */
@@ -559,6 +584,113 @@ export class AgentTemplateReconcileService {
     this.servicesApplier = applier;
   }
 
+  /**
+   * Where template secret requirements are checked. Absent: results carry no
+   * `secrets` and secretStatus() reports none. Reads names only.
+   */
+  private secretStore?: Pick<ReferencedSecretStore, "listEffectiveSecrets">;
+
+  setSecretStore(
+    store?: Pick<ReferencedSecretStore, "listEffectiveSecrets">,
+  ): void {
+    this.secretStore = store;
+  }
+
+  /**
+   * Where the secrets of the template items an agent follows stand, for the
+   * agent as it is now (nothing is reconciled). A detached agent follows
+   * none. Names only; authorization is the caller's (agent-scoped routes).
+   */
+  async secretStatus(agentId: string): Promise<TemplateSecretSummary> {
+    const agent = await this.prisma.agent.findUnique({
+      where: { id: agentId },
+      select: { specialty: true, accountId: true, templateDetached: true },
+    });
+    if (!agent) throw new NotFoundError(`agent ${agentId} not found`);
+    const merged = agent.templateDetached
+      ? undefined
+      : await this.resolveMerged(agent);
+    const requirements = merged
+      ? await this.requirementsFor(
+          this.prisma as PrismaTransactionClient,
+          agentId,
+          merged,
+        )
+      : [];
+    return this.summarize(agentId, requirements);
+  }
+
+  /**
+   * The secrets needed by the enabled items the agent follows: an item whose
+   * route or server the agent replaced or deleted (a custom row) asks nothing.
+   */
+  private async requirementsFor(
+    db: PrismaTransactionClient,
+    agentId: string,
+    merged: MergedTemplate,
+  ): Promise<TemplateSecretRequirement[]> {
+    const items = (
+      [
+        ["credentialRoute", merged.credentialRoute],
+        ["mcpServer", merged.mcpServer],
+      ] as const
+    ).flatMap(([kind, map]) =>
+      [...(map?.values() ?? [])]
+        .filter((item) => enabledOf(item.payload))
+        .flatMap((item) =>
+          templateSecretRefs(kind, item.payload).map((ref) => ({
+            kind,
+            key: item.key,
+            ...ref,
+          })),
+        ),
+    );
+    if (items.length === 0) return [];
+    const custom = {
+      where: { agentId, source: "custom" },
+      select: { name: true },
+    };
+    const [routes, servers] = await Promise.all([
+      db.agentCredentialRoute.findMany(custom),
+      db.agentMcpServer.findMany(custom),
+    ]);
+    const replaced = {
+      credentialRoute: new Set(routes.map((r) => r.name)),
+      mcpServer: new Set(servers.map((s) => s.name)),
+    };
+    return items
+      .filter((item) => !replaced[item.kind].has(item.key))
+      .sort((a, b) =>
+        `${a.kind}:${a.key}:${a.name}`.localeCompare(
+          `${b.kind}:${b.key}:${b.name}`,
+        ),
+      );
+  }
+
+  private async summarize(
+    agentId: string,
+    requirements: readonly TemplateSecretRequirement[],
+  ): Promise<TemplateSecretSummary> {
+    if (!this.secretStore || requirements.length === 0) {
+      return { secrets: [], incomplete: false };
+    }
+    return summarizeTemplateSecrets(
+      requirements,
+      await this.secretStore.listEffectiveSecrets(agentId),
+    );
+  }
+
+  /** Adds `secrets` / `incomplete` to a result, after its transaction. */
+  private async reportSecrets(out: RunOutput): Promise<void> {
+    const summary = await this.summarize(
+      out.result.agentId,
+      out.requirements ?? [],
+    );
+    if (summary.secrets.length === 0) return;
+    out.result.secrets = summary.secrets;
+    out.result.incomplete = summary.incomplete;
+  }
+
   /** Late-bind the port: extensions resolve after this service is built. */
   setPhaseMethodologyPort(port?: AgentPhaseMethodologyServiceLike): void {
     this.phaseMethodology = port;
@@ -578,6 +710,7 @@ export class AgentTemplateReconcileService {
     // is skipped; the next standalone reconcile applies it.
     if (tx) return (await this.run(tx, agentId)).result;
     const out = await this.prisma.$transaction((t) => this.run(t, agentId));
+    await this.reportSecrets(out);
     await this.applyPhases(out, "applyTemplate");
     return out.result;
   }
@@ -599,16 +732,18 @@ export class AgentTemplateReconcileService {
           merged && defaults
             ? await this.leftAloneFor(tx, agentId, merged, defaults)
             : zeroLeftAlone();
-        throw new PreviewRollback({
-          ...out.result,
-          settings,
-          repos,
-          members,
-          leftAlone,
-        });
+        throw new PreviewRollback(
+          { ...out.result, settings, repos, members, leftAlone },
+          out.requirements ?? [],
+        );
       });
     } catch (err) {
-      if (err instanceof PreviewRollback) return err.preview;
+      if (err instanceof PreviewRollback) {
+        const summary = await this.summarize(agentId, err.requirements);
+        return summary.secrets.length === 0
+          ? err.preview
+          : { ...err.preview, ...summary };
+      }
       throw err;
     }
     // Unreachable: the callback always throws.
@@ -712,6 +847,7 @@ export class AgentTemplateReconcileService {
       });
     }
     const warning = warnings.join("; ");
+    await this.reportSecrets(out);
     await this.applyPhases(out, "applyTemplate");
     return {
       ...out.result,
@@ -1134,6 +1270,7 @@ export class AgentTemplateReconcileService {
     const out = await this.prisma.$transaction((tx) =>
       this.run(tx, agentId, { only }),
     );
+    await this.reportSecrets(out);
     if (!only || only.kind === "phaseMethodology") {
       await this.applyPhases(out, "resetTemplate", only?.key);
     }
@@ -1189,10 +1326,29 @@ export class AgentTemplateReconcileService {
     await this.reconcileMarketplaces(tx, agentId, merged, result);
     await this.reconcilePlugins(tx, agentId, merged, result);
     await this.reconcileCrons(tx, agentId, merged, defaults.crons, result);
-    await this.reconcileMcpServers(tx, agentId, merged, result);
-    await this.reconcileCredentialRoutes(tx, agentId, merged, result);
+    await this.reconcileMcpServers(
+      tx,
+      agentId,
+      agent.accountId,
+      merged,
+      result,
+    );
+    await this.reconcileCredentialRoutes(
+      tx,
+      agentId,
+      agent.accountId,
+      merged,
+      result,
+    );
     await this.reconcileEnv(tx, agentId, merged, result);
-    return { result, desired: desiredPhases(merged), merged, defaults };
+    const requirements = await this.requirementsFor(tx, agentId, merged);
+    return {
+      result,
+      desired: desiredPhases(merged),
+      merged,
+      defaults,
+      requirements,
+    };
   }
 
   /** Reset step: delete custom rows (incl. tombstones) the template defines. */
@@ -1709,6 +1865,7 @@ export class AgentTemplateReconcileService {
   private async reconcileMcpServers(
     tx: PrismaTransactionClient,
     agentId: string,
+    accountId: string,
     merged: MergedTemplate,
     result: TemplateReconcileResult,
   ): Promise<void> {
@@ -1718,12 +1875,20 @@ export class AgentTemplateReconcileService {
     const invalid = new Set<string>();
     for (const item of merged.mcpServer?.values() ?? []) {
       try {
-        template.set(
-          item.key,
-          mcpServerRowFieldsOf({
-            ...normalizeMcpServerTemplateItem(item.key, item.payload),
-          }),
-        );
+        const payload = normalizeMcpServerTemplateItem(item.key, item.payload);
+        const want = mcpServerRowFieldsOf({ ...payload });
+        // Templates are written by account owners and admins only, so a
+        // shared reference carries their approval of this destination.
+        template.set(item.key, {
+          ...want,
+          secretApproval:
+            payload.secretScope === "shared" && want.secretHeaders
+              ? mcpSecretFingerprint(accountId, {
+                  ...want,
+                  secretHeaders: want.secretHeaders,
+                })
+              : null,
+        });
       } catch {
         invalid.add(item.key);
         console.error(
@@ -1809,6 +1974,13 @@ export class AgentTemplateReconcileService {
       credentials,
       credentialsReadable,
       hasSecretHeaders: Boolean(row.secretHeaders),
+      ...(row.secretHeaders
+        ? {
+            secretHeaders:
+              row.secretHeaders as unknown as McpServerRowFields["secretHeaders"],
+          }
+        : {}),
+      secretApproval: row.secretApproval,
     };
   }
 
@@ -1832,6 +2004,10 @@ export class AgentTemplateReconcileService {
           ? this.crypto.encrypt(JSON.stringify(want.credentials))
           : null,
       credentialKeys: names,
+      secretHeaders: want.secretHeaders
+        ? ({ ...want.secretHeaders } as unknown as Prisma.InputJsonObject)
+        : Prisma.DbNull,
+      secretApproval: want.secretApproval ?? null,
     };
   }
 
@@ -1845,6 +2021,7 @@ export class AgentTemplateReconcileService {
   private async reconcileCredentialRoutes(
     tx: PrismaTransactionClient,
     agentId: string,
+    accountId: string,
     merged: MergedTemplate,
     result: TemplateReconcileResult,
   ): Promise<void> {
@@ -1854,12 +2031,23 @@ export class AgentTemplateReconcileService {
     const invalid = new Set<string>();
     for (const item of merged.credentialRoute?.values() ?? []) {
       try {
-        template.set(
+        const payload = normalizeTemplateCredentialRoute(
           item.key,
-          credentialRouteRowFieldsOf({
-            ...normalizeCredentialRouteTemplateItem(item.key, item.payload),
-          }),
+          item.payload,
         );
+        const want = credentialRouteRowFieldsOf({ ...payload });
+        template.set(item.key, {
+          ...want,
+          secretApproval:
+            "secretScope" in payload &&
+            payload.secretScope === "shared" &&
+            want.secretName !== undefined
+              ? routeSecretFingerprint(accountId, {
+                  ...want,
+                  secretName: want.secretName,
+                })
+              : null,
+        });
       } catch {
         invalid.add(item.key);
         console.error(
@@ -1935,6 +2123,10 @@ export class AgentTemplateReconcileService {
       literalReadable: literal !== undefined && literal !== null,
       urlEnvVar: row.urlEnvVar,
       tokenEnvVar: row.tokenEnvVar,
+      ...(row.sourceKind === "secret" && row.sourceRef !== null
+        ? { secretName: row.sourceRef }
+        : {}),
+      secretApproval: row.secretApproval,
     };
   }
 
@@ -1943,8 +2135,9 @@ export class AgentTemplateReconcileService {
     return {
       kind: want.kind,
       upstream: want.upstream,
-      sourceKind: "literal",
-      sourceRef: null,
+      sourceKind: want.secretName ? "secret" : "literal",
+      sourceRef: want.secretName ?? null,
+      secretApproval: want.secretApproval ?? null,
       urlEnvVar: want.urlEnvVar ?? null,
       tokenEnvVar: want.tokenEnvVar ?? null,
       literalEncrypted:

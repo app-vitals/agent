@@ -38,6 +38,7 @@ import {
   isPlatformCaller,
   requireAccountConfigure,
 } from "./api-auth.ts";
+import type { AgentTemplateReconcileService } from "./agent-template-reconcile.ts";
 import { stageConfigAudit } from "./audit-config-detail.ts";
 import type { CallerScopeResolver } from "./caller-scope.ts";
 import { ApiError, ForbiddenError } from "./errors.ts";
@@ -67,6 +68,11 @@ export interface SecretsApiDeps {
     | "setAgentSecret"
     | "deleteAgentSecret"
   >;
+  /**
+   * Which secrets the agent's template items need and which are missing.
+   * Absent, the agent listing carries no `templateSecrets`.
+   */
+  templateSecrets?: Pick<AgentTemplateReconcileService, "secretStatus">;
   sessionSecret: string;
   adminApiKeys?: Map<string, AdminApiKey>;
   isAdminSession?: IsAdminSession;
@@ -209,6 +215,24 @@ const EffectiveSecretSchema = z
     overrides: z.array(z.string()).optional(),
   })
   .openapi("EffectiveSecret");
+
+const TemplateSecretStatusSchema = z
+  .object({
+    kind: z.enum(["credentialRoute", "mcpServer"]),
+    key: z.string().openapi({ description: "The route or server name." }),
+    name: z.string().openapi({ example: "WIDGET_TOKEN" }),
+    scope: z.enum(["shared", "agent"]).openapi({
+      description:
+        "`shared`: the template references an account secret. `agent`: each agent supplies its own.",
+    }),
+    status: z.enum(["agent", "shared", "missing"]).openapi({
+      description: "Whose secret is used; `missing` when there is none.",
+    }),
+    overridesShared: z.boolean().optional().openapi({
+      description: "The agent's own secret replaces the shared one.",
+    }),
+  })
+  .openapi("TemplateSecretStatus");
 
 const CreateAccountSecretBodySchema = z
   .object({
@@ -401,13 +425,15 @@ const listAgentSecretsRoute = createRoute({
   tags: ["secrets"],
   summary: "List an agent's secrets",
   description:
-    "Anyone admitted to the agent. `secrets` are the agent's own; `effective` is what the agent receives (own secrets override account secrets of the same name; then direct attachments, the type template, the all-types template). Never a value.",
+    "Anyone admitted to the agent. `secrets` are the agent's own; `effective` is what the agent receives (own secrets override account secrets of the same name; then direct attachments, the type template, the all-types template). `templateSecrets` lists what the items of the agent's template need (empty for a detached agent) and `incomplete` is true when one is missing. Never a value.",
   request: { params: AgentParamSchema },
   responses: {
     200: json(
       z.object({
         secrets: z.array(AgentSecretSchema),
         effective: z.array(EffectiveSecretSchema),
+        templateSecrets: z.array(TemplateSecretStatusSchema).optional(),
+        incomplete: z.boolean().optional(),
       }),
       "Agent secrets",
     ),
@@ -740,14 +766,21 @@ export function createSecretsApp(
 
   app.openapi(listAgentSecretsRoute, async (c) => {
     const { id } = c.req.valid("param");
-    const [own, effective] = await Promise.all([
+    const [own, effective, template] = await Promise.all([
       secrets.listAgentSecrets(id),
       secrets.listEffectiveSecrets(id),
+      deps.templateSecrets?.secretStatus(id),
     ]);
     return c.json(
       {
         secrets: own.map(serializeAgentSecret),
         effective: effective.map(serializeEffective),
+        ...(template
+          ? {
+              templateSecrets: template.secrets,
+              incomplete: template.incomplete,
+            }
+          : {}),
       },
       200,
     );
