@@ -13,11 +13,23 @@ import { Hono } from "hono";
 import type { PrismaClient } from "../prisma/client/client.ts";
 import { AccountService } from "./accounts.ts";
 import { makeSessionCookie } from "./admin-ui.fixtures.ts";
+import { AgentCronJobService } from "./agent-cron-jobs.ts";
 import { AgentMemberService } from "./agent-members.ts";
+import { AgentPluginService } from "./agent-plugins.ts";
+import { NoopAgentProvisioner } from "./agent-provisioner.ts";
 import { AgentTemplateReconcileService } from "./agent-template-reconcile.ts";
 import { AgentTokenService } from "./agent-tokens.ts";
-import { AgentService } from "./agents.ts";
-import { parseAdminApiKeys } from "./agents-api.ts";
+import { AgentToolService } from "./agent-tools.ts";
+import {
+  AgentService,
+  type CreateAgentFormInput,
+  createAgent,
+} from "./agents.ts";
+import {
+  type AdminDeps,
+  createAdminApp,
+  parseAdminApiKeys,
+} from "./agents-api.ts";
 import {
   callerScopeDepsFromServices,
   createCallerScopeResolver,
@@ -386,26 +398,126 @@ describeOrSkip("model sign-in", () => {
     });
   });
 
-  describe("templates", () => {
-    const reconciler = () =>
-      new AgentTemplateReconcileService(
-        prisma,
-        makeTokenCrypto(HARNESS_KEY),
-        new SpecialtyTypes(),
-      );
+  const reconciler = () =>
+    new AgentTemplateReconcileService(
+      prisma,
+      makeTokenCrypto(HARNESS_KEY),
+      new SpecialtyTypes(),
+    );
 
-    it("applies a template's method only while the agent holds the last applied one", async () => {
-      const template = await prisma.agentTemplate.create({
-        data: { accountId: h.accountId, specialty: "specialist" },
+  const templateMethod = async (method: string) => {
+    const template = await prisma.agentTemplate.create({
+      data: { accountId: h.accountId, specialty: "specialist" },
+    });
+    await prisma.agentTemplateItem.create({
+      data: {
+        templateId: template.id,
+        kind: "setting",
+        key: "modelSignIn",
+        payload: { value: method },
+      },
+    });
+  };
+
+  describe("creation", () => {
+    const NAME = "Second Gadget Agent";
+    const services = () => ({
+      agentService: agents,
+      agentToolService: new AgentToolService(prisma),
+      agentPluginService: new AgentPluginService(prisma),
+      agentMemberService: new AgentMemberService(prisma),
+      agentEnvService: h.envs,
+      agentCronJobService: new AgentCronJobService(prisma),
+      provisioner: new NoopAgentProvisioner(),
+      specialtyRegistry: new SpecialtyTypes(),
+      modelSignInService: signIn,
+    });
+
+    const create = (input: Partial<CreateAgentFormInput>) =>
+      createAgent({ ...services(), templateReconcile: reconciler() }, {
+        name: NAME,
+        specialty: "specialist",
+        accountId: h.accountId,
+        memberCreator: { platformAdmin: true, ownerOfAccountId: null },
+        ...input,
+      } as CreateAgentFormInput);
+
+    const created = () =>
+      prisma.agent.findMany({ where: { accountId: h.accountId, name: NAME } });
+
+    it("seeds a template's method when the request has no credential", async () => {
+      await templateMethod("claude_subscription");
+      expect((await create({})).ok).toBe(true);
+      const [agent] = await created();
+      expect(agent?.modelSignIn).toBe("claude_subscription");
+      expect(agent?.templateApplied).toMatchObject({
+        modelSignIn: "claude_subscription",
       });
-      await prisma.agentTemplateItem.create({
-        data: {
-          templateId: template.id,
-          kind: "setting",
-          key: "modelSignIn",
-          payload: { value: "claude_subscription" },
+    });
+
+    it("leaves a template's method out when the request has a credential", async () => {
+      await templateMethod("claude_subscription");
+      expect((await create({ anthropicApiKey: API_KEY })).ok).toBe(true);
+      const [agent] = await created();
+      expect(agent?.modelSignIn).toBeNull();
+      const { rawToken } = await new AgentTokenService(prisma).create(
+        agent?.id as string,
+        "rt",
+        "runtime",
+      );
+      const res = await h.app.request(`/agents/${agent?.id}/config`, {
+        headers: { Authorization: `Bearer ${rawToken}` },
+      });
+      expect(res.status).toBe(200);
+      const { env } = (await res.json()) as { env: Record<string, string> };
+      expect(env.ANTHROPIC_API_KEY).toBe(API_KEY);
+    });
+
+    it("removes the new agent when its method cannot be saved", async () => {
+      expect(await create({ modelSignIn: "claude_api_key" })).toMatchObject({
+        ok: false,
+        errorCode: "invalid_model_sign_in",
+      });
+      expect(await created()).toEqual([]);
+    });
+
+    it("POST /agents returns the saved method and no longer lists its value", async () => {
+      const app = createAdminApp({
+        ...services(),
+        agentTokenService: new AgentTokenService(prisma),
+        prisma,
+        sessionSecret: SESSION_SECRET,
+        adminApiKeys: parseAdminApiKeys("root:tok-admin:*"),
+      } as unknown as AdminDeps);
+      const res = await app.request("/agents", {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer tok-admin",
+          "Content-Type": "application/json",
         },
+        body: JSON.stringify({
+          name: NAME,
+          specialty: "specialist",
+          accountId: h.accountId,
+          modelSignIn: "claude_api_key",
+          modelSignInValue: API_KEY,
+        }),
       });
+      expect(res.status).toBe(200);
+      const text = await res.text();
+      expect(text).not.toContain(API_KEY);
+      const body = JSON.parse(text) as {
+        modelSignIn: string | null;
+        missingRequiredEnv: string[];
+      };
+      expect(body.modelSignIn).toBe("claude_api_key");
+      expect(body.missingRequiredEnv).toEqual([]);
+    });
+  });
+
+  describe("templates", () => {
+    it("applies a template's method only while the agent holds the last applied one", async () => {
+      await templateMethod("claude_subscription");
       const id = await accountSecret("TEAM_KEY");
       await signIn.save(
         h.agentId,

@@ -1364,6 +1364,11 @@ export interface CreateAgentDeps {
   >;
   /** Saves `modelSignIn`; without it a request that names a method fails. */
   modelSignInService?: Pick<ModelSignInService, "save">;
+  /**
+   * Re-reads the agent once its sign-in is saved, so the returned record shows
+   * it. Optional (additive); absent, the record from before the save returns.
+   */
+  getAgentDetail?: AgentService["getDetail"];
 }
 
 /**
@@ -1979,7 +1984,7 @@ export async function createAgent(
       errorMessage: txResult.errorMessage,
     };
   }
-  const agent = txResult.agent;
+  let agent = txResult.agent;
 
   // Store the Claude credentials before provisioning so the pod comes up
   // with them already in its env bundle rather than failing its first turn.
@@ -2038,6 +2043,8 @@ export async function createAgent(
         errorMessage: err.message,
       };
     }
+    // The save changed the stored method and what is still missing.
+    agent = (await deps.getAgentDetail?.(agent.id)) ?? agent;
   }
 
   if (deps.toolsTokenService) {

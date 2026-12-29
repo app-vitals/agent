@@ -3801,6 +3801,7 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
         ...(deps.modelSignInService
           ? { modelSignInService: deps.modelSignInService }
           : {}),
+        getAgentDetail: agentService.getDetail.bind(agentService),
         ...(deps.toolsTokenService
           ? { toolsTokenService: deps.toolsTokenService }
           : {}),

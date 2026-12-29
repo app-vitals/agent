@@ -1428,6 +1428,25 @@ describe("model sign-in form", () => {
     expect(gateway).toContain('name="modelSignInValue"');
   });
 
+  it("reports a missing value for a chosen method, not a detected one", async () => {
+    const t = setup({
+      signInEnv: {
+        ANTHROPIC_BASE_URL: "https://gateway.example.com",
+        ANTHROPIC_API_KEY: "•••",
+      },
+    });
+    const detected = await card(t, "member");
+    expect(detected).toContain("Gateway (detected from what the agent has)");
+    expect(detected).not.toContain("value missing");
+
+    const chosen = setup({ signInEnv: {} });
+    await chosen.prisma.agent.update({
+      where: { id: AGENT_ID },
+      data: { modelSignIn: "gateway" },
+    });
+    expect(await card(chosen, "member")).toContain("Gateway: value missing");
+  });
+
   it("saves a pasted value without rendering it back", async () => {
     const t = setup({ signInEnv: {} });
     const res = await save(t, "member", {

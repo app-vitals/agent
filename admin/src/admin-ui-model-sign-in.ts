@@ -163,10 +163,11 @@ export function renderModelSignInCard(opts: ModelSignInCardOptions): string {
   const haveValue = new Set(
     MODEL_SIGN_IN_METHODS.filter(supplies).map((m) => m.id),
   );
+  // An inferred method already works with what the agent has.
   const missing =
-    current !== undefined &&
-    (!supplies(current) ||
-      (current.id === "gateway" && !names.has(GATEWAY_BASE_URL_ENV)));
+    chosen !== undefined &&
+    (!supplies(chosen) ||
+      (chosen.id === "gateway" && !names.has(GATEWAY_BASE_URL_ENV)));
   const status = !current
     ? "Not set up"
     : `${current.label}${chosen ? "" : " (detected from what the agent has)"}${missing ? ": value missing" : ""}`;
