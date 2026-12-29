@@ -116,6 +116,10 @@ Layer structure (from root `CLAUDE.md`): composition roots (`index.ts`, `admin/s
 | `runtime/shutdown.ts` (run gate and ordered, time-bounded shutdown steps; injected clock) | Business logic + error paths + process signals | unit (injected clock) / integration (real signalled process) | high | n/a |
 | `runtime/slack-restart-recovery.ts` (owner-only file of unanswered Slack messages, nudge on the next startup) | Business logic + file I/O (message content) | unit (injected clock) / integration (real files) | high | n/a |
 | `lib/service-metrics.ts`, `admin/src/request-metrics.ts` (request duration, event-loop lag and pool metrics; no-op without a client, errors swallowed) | Shared infrastructure | unit (fake client) / smoke (mounted on the admin and chat apps) | medium | n/a |
+| `admin/src/secret-store.ts` (write-only account and agent secrets, attachments to agents and templates, precedence, closed without an encryption key), `admin/prisma/migrations/*_add_secret_*` | Service boundary (Prisma) + secret handling with error paths | unit (precedence, closed store) / integration (store, attachments, migrations) | critical | n/a |
+| `admin/src/secret-references.ts`, `agent-template-secrets.ts` (delivery of `secret:NAME` routes, MCP secret headers and exposed env; owner-approved destination fingerprint; unresolved references left out), `admin/prisma/migrations/*_add_credential_route_env_vars` | Pure security logic + service boundary (config bundle) | unit (approval, resolution) / integration (delivery through the bundle) | critical | n/a |
+| `admin/src/secrets-api.ts` (account and agent secret routes; no route returns a value) | HTTP routes / public API + authz boundary | smoke (auth gate) / integration (role matrix, no value in responses, audit or logs) | critical | n/a |
+| `admin/src/admin-ui-secrets.ts`, `admin-ui-secrets-pages.ts` (Settings > Secrets; values never echoed), `admin-ui-env-notice.ts` (which env values the agent cannot read) | HTTP routes (server-rendered pages) + pure render helpers | smoke (routes) / unit (render, notice) | high | n/a |
 | `docs/*.md` content contracts | Docs consistency | unit (content tests) | medium | n/a |
 
 ## Critical-path roster (canary suite definition)
@@ -133,8 +137,9 @@ feature. Importance is prioritization-only and never excludes a feature from the
 |---|---|---|---|---|
 | Admin authn/authz and credential crypto | api-auth, tools-token-policy, agent-tools-token, lib/child-env, caller-scope, dev-auth-guard, principal-lookup, secrets-equal, repo-access-rules, user-repo-access-resolver, google/okta auth clients, token-crypto, crypto, push-crypto, anthropic credential/federation modules, lib/redact, lib/secret-env-vars, lib/logger, oidc-id-token, oidc-pkce, secret-store-classifier, secret-store-inventory, secret-crypto-report, runtime/process-hardening, lib/route-auth-sweep, admin-session, runtime/safe-filename | integration | security-path | y |
 | Admin chat API | chat-api, chat-api-state, chat-api-schemas, chat-access, audit-actions-chat | smoke | security-path | y |
-| Admin audit trail | audit-detail, audit-*-detail, audit-settings-diff, audit-actions*, audit-route-exempt, audit-route-sweep, audit-recorder, audit-middleware, audit-context, audit-events, audit-events-api, audit-retention-sweeper, audit migrations | smoke | security-path | y |
+| Admin audit trail | audit-detail, audit-*-detail, audit-settings-diff, audit-actions*, audit-route-exempt, audit-actions-secrets, audit-route-sweep, audit-recorder, audit-middleware, audit-context, audit-events, audit-events-api, audit-retention-sweeper, audit migrations | smoke | security-path | y |
 | Agent credential routing | agent-credential-routes, agent-runtime-credentials, github-pat-env-copy, runtime/runtime-credentials, lib/credential-source, agent_credential_route and agent_runtime_credential migrations | integration | security-path | y |
+| Secret store and delivery | secret-store, secret-references, agent-template-secrets, secrets-api, admin-ui-secrets, admin-ui-secrets-pages, admin-ui-env-notice, secret and route env var migrations | smoke | security-path | y |
 | Chat service auth and tokens | chat auth, token-service, routes/tokens | smoke | security-path | y |
 | GitHub App and Enterprise integration (admin) | github-app-*, github-enterprise-*, github-lookup-*, github-provisioning-service, github-sync*, github-repo-*, installation-*, github-access-*, reconcile/removal open-work | integration | core | y |
 | Credential broker and hardened children | credential-broker*, hardened-child* (incl. sentry reporters), lib/route-policy | integration | security-path | y |
@@ -158,7 +163,7 @@ feature. Importance is prioritization-only and never excludes a feature from the
 | Helm charts | charts/** | integration | core | y |
 | Docs content contracts | docs/*.md content tests | unit | auxiliary | y |
 
-**feature_coverage_pct:** 100 (26 of 26 features covered; Helm charts covered by `chart-checks` in `CI`) (covered_features / total_features x 100 — no exclusion category of any kind)
+**feature_coverage_pct:** 100 (27 of 27 features covered; Helm charts covered by `chart-checks` in `CI`) (covered_features / total_features x 100 — no exclusion category of any kind)
 
 ## Per-category detail
 
