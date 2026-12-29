@@ -390,14 +390,12 @@ for (const method of ["POST", "PATCH"] as const) {
 }
 
 describe("POST /tokens with an empty body", () => {
-  for (const [typeName, headers] of CONTENT_TYPES) {
-    it(`creates an unlabeled admin token ${typeName}`, async () => {
-      const { app, writes } = storedTokenApp();
-      const res = await send(app, "POST", headers, "");
-      expect(res.status).toBe(201);
-      expect(writes).toEqual([
-        expect.objectContaining({ label: null, agentId: null }),
-      ]);
-    });
-  }
+  it("creates an unlabeled admin token", async () => {
+    const { app, writes } = storedTokenApp();
+    const res = await send(app, "POST", {}, "");
+    expect(res.status).toBe(201);
+    expect(writes).toEqual([
+      expect.objectContaining({ label: null, agentId: null }),
+    ]);
+  });
 });

@@ -68,22 +68,6 @@ const checkTokenBody: MiddlewareHandler<ChatAuthEnv> = async (c, next) => {
   await next();
 };
 
-/** As checkTokenBody, and accepts an empty body declared as JSON. */
-const checkOptionalTokenBody: MiddlewareHandler<ChatAuthEnv> = async (
-  c,
-  next,
-) => {
-  const text = await c.req.text();
-  parseTokenBody(text);
-  if (text === "") {
-    // Request validation would reject an empty body declared as JSON.
-    const headers = new Headers(c.req.raw.headers);
-    headers.delete("content-type");
-    c.req.raw = new Request(c.req.url, { method: c.req.method, headers });
-  }
-  await next();
-};
-
 // ─── Route definitions ────────────────────────────────────────────────────────
 
 const listTokensRoute = createRoute({
@@ -114,7 +98,7 @@ const createTokenRoute = createRoute({
   description:
     "Admin-only. Body is optional JSON: `{ label?: string, agentId?: string }`; malformed JSON, a non-object body or an `agentId` that is not a non-empty string returns 400. Omitting `agentId` creates an admin token (unrestricted); setting it creates an agent token scoped to that agent's own threads. Returns 201 with the token record plus `rawToken` — the raw 64-char hex value is returned exactly once and is never stored (only its SHA-256 hash persists).",
   security: [{ bearerAuth: [] }],
-  middleware: checkOptionalTokenBody,
+  middleware: checkTokenBody,
   request: {
     body: {
       required: false,
