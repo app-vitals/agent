@@ -13,6 +13,7 @@ import {
   slackAccess,
   standaloneSecrets,
   suggestRouteNames,
+  unsuppliedEnv,
 } from "./connection-rows.ts";
 import type { EffectiveSecret } from "./secret-store.ts";
 
@@ -69,6 +70,17 @@ describe("routeAccess", () => {
     );
     expect(a.delivery).toBe("exposed");
     expect(a.reader).toContain("The agent can read it");
+  });
+
+  it("an exposed record-only secret stays with the broker", () => {
+    const a = routeAccess(
+      route({
+        credentialSource: "secret:GH_TOKEN",
+        secrets: secrets(own("GH_TOKEN", { delivery: "exposed" })),
+      }),
+    );
+    expect(a.delivery).toBe("broker");
+    expect(a.reader).toContain("Credential broker only");
   });
 
   it("a shared secret names its attachment or template", () => {
@@ -188,6 +200,17 @@ describe("mcpAccess", () => {
     ]);
   });
 
+  it("an exposed secret is readable by the agent, a record-only one is not", () => {
+    const delivery = (name: string) =>
+      mcpAccess({
+        ...base,
+        secretHeaders: { Authorization: { secret: name } },
+        secrets: secrets(own(name, { delivery: "exposed" })),
+      }).delivery;
+    expect(delivery("DOCS_TOKEN")).toBe("exposed");
+    expect(delivery("GH_TOKEN")).toBe("proxy");
+  });
+
   it("an OAuth server that is not signed in needs setup", () => {
     const a = mcpAccess({ ...base, authType: "oauth" });
     expect(a.state).toBe("needs-setup");
@@ -238,6 +261,25 @@ describe("standaloneSecrets", () => {
     expect(list[1]).toMatchObject({ owner: "account" });
     expect(list[1]?.status).toContain("env variable of the same name");
   });
+
+  it("an exposed record-only secret reads as not delivered", () => {
+    const [gh, key] = standaloneSecrets({
+      effective: [
+        own("GH_TOKEN", { delivery: "exposed" }),
+        own("API_KEY", { delivery: "exposed" }),
+      ],
+      referenced: new Set(),
+      envKeys: new Set(),
+    });
+    expect(gh).toMatchObject({
+      delivery: "exposed",
+      effectiveDelivery: "undelivered",
+    });
+    expect(gh?.status).toContain("Not delivered");
+    expect(gh?.reader).toContain("Not readable by the agent");
+    expect(key?.effectiveDelivery).toBe("exposed");
+    expect(key?.reader).toContain("The agent can read it");
+  });
 });
 
 describe("buildNeedsSetup", () => {
@@ -263,20 +305,23 @@ describe("buildNeedsSetup", () => {
       { label: "API_URL", reason: "Required variable is not set", href: "/e" },
     ]);
   });
+});
 
+describe("unsuppliedEnv", () => {
   it("an exposed secret supplies an any-of entry; a brokered one does not", () => {
     const anyOf = "CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY";
     const labels = (delivery: "broker" | "exposed", name: string) =>
-      buildNeedsSetup({
-        connections: [],
-        missingEnv: [anyOf, "API_URL"],
-        secrets: [own(name, { delivery })],
-        envHref: "/e",
-      }).map((i) => i.label);
+      unsuppliedEnv([anyOf, "API_URL"], [own(name, { delivery })]);
     expect(labels("exposed", "CLAUDE_CODE_OAUTH_TOKEN")).toEqual(["API_URL"]);
     expect(labels("exposed", "ANTHROPIC_API_KEY")).toEqual(["API_URL"]);
     expect(labels("broker", "ANTHROPIC_API_KEY")).toEqual([anyOf, "API_URL"]);
     expect(labels("exposed", "OTHER_KEY")).toEqual([anyOf, "API_URL"]);
+  });
+
+  it("an exposed record-only secret supplies nothing", () => {
+    expect(
+      unsuppliedEnv(["GH_TOKEN"], [own("GH_TOKEN", { delivery: "exposed" })]),
+    ).toEqual(["GH_TOKEN"]);
   });
 });
 

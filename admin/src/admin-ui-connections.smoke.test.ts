@@ -11,6 +11,7 @@ import { beforeAll, describe, expect, it } from "bun:test";
 import type { PrismaClient } from "../prisma/client/client.ts";
 import {
   AGENT_ID,
+  makeFakeRuntimeCredentials,
   makeMockDeps,
   makeSessionCookie,
 } from "./admin-ui.fixtures.ts";
@@ -176,7 +177,14 @@ beforeAll(async () => {
   }
 });
 
-function setup(opts: { requiredEnvMissing?: string[] } = {}) {
+interface SetupOptions {
+  requiredEnvMissing?: string[];
+  /** Names in the agent's runtime credential record. */
+  runtimeCredentials?: string[];
+  githubApp?: boolean;
+}
+
+function setup(opts: SetupOptions = {}) {
   const db = fakeDb();
   const store = new SecretStoreService(db.prisma, fakeCrypto);
   const routes = new AgentCredentialRouteService(
@@ -201,6 +209,22 @@ function setup(opts: { requiredEnvMissing?: string[] } = {}) {
     agentSecretStore: store,
     agentCredentialRouteService: routes,
     agentMcpServerService: servers,
+    agentRuntimeCredentialService: makeFakeRuntimeCredentials(
+      opts.runtimeCredentials,
+    ),
+    ...(opts.githubApp
+      ? {
+          agentGitHubAppService: {
+            ...base.agentGitHubAppService,
+            getPrimary: async () => ({
+              appId: "123",
+              slug: null,
+              clientId: null,
+              installationId: null,
+            }),
+          } as never,
+        }
+      : {}),
     agentService: {
       ...base.agentService,
       getDetail: async () => ({
@@ -542,6 +566,45 @@ describe("generic brokered service form", () => {
     expect(t.route.rows[0]?.upstream).toBe("https://widgets.example.com/");
   });
 
+  it("an update renames and clears the route's variables", async () => {
+    const t = setup();
+    await t.post("member", "/credential-routes", routeForm());
+    const id = t.route.rows[0]?.id as string;
+    const res = await t.post("member", `/credential-routes/${id}/update`, {
+      ...routeForm({ urlEnvVar: "RENAMED_URL", tokenEnvVar: "" }),
+      secretMode: "",
+      credentialValue: "",
+    });
+    expect(location(res)).not.toContain("routeError");
+    expect(t.route.rows[0]).toMatchObject({
+      urlEnvVar: "RENAMED_URL",
+      tokenEnvVar: null,
+      sourceRef: "WIDGETS_TOKEN",
+    });
+  });
+
+  it("an update to a non-http kind drops both variables", async () => {
+    const t = setup();
+    await t.post("member", "/credential-routes", routeForm());
+    expect(t.route.rows[0]).toMatchObject({
+      urlEnvVar: "WIDGETS_URL",
+      tokenEnvVar: "WIDGETS_TOKEN",
+    });
+    const id = t.route.rows[0]?.id as string;
+    // The form still posts the variables of the kind it switches from.
+    const res = await t.post("member", `/credential-routes/${id}/update`, {
+      ...routeForm({ kind: "git" }),
+      secretMode: "",
+      credentialValue: "",
+    });
+    expect(location(res)).not.toContain("routeError");
+    expect(t.route.rows[0]).toMatchObject({
+      kind: "git",
+      urlEnvVar: null,
+      tokenEnvVar: null,
+    });
+  });
+
   it("outsider: 403, nothing written", async () => {
     const t = setup();
     const res = await t.post("outsider", "/credential-routes", routeForm());
@@ -582,6 +645,18 @@ describe("standalone secret forms", () => {
       expect(t.agentSecret.rows).toEqual([]);
     });
   }
+
+  it("an exposed GH_TOKEN reads as not delivered and can be switched back", async () => {
+    const t = setup();
+    await t.store.setAgentSecret(AGENT_ID, "GH_TOKEN", {
+      value: VALUE,
+      delivery: "exposed",
+    });
+    const row = slice(await t.get("member"), 'data-secret-row="GH_TOKEN"');
+    expect(row).toContain("Not delivered");
+    expect(row).not.toContain("The agent can read it");
+    expect(row).toContain("Use the broker");
+  });
 
   it("creating a name twice keeps the first value", async () => {
     const t = setup();
@@ -791,6 +866,28 @@ describe("MCP server forms", () => {
     });
   });
 
+  for (const [what, headerName, headerToken] of [
+    ["another header", "X-Api-Key", VALUE],
+    ["a token with its own scheme", "Authorization", "Token abc"],
+  ] as const) {
+    it(`a token pasted after a probe for ${what} gets no scheme`, async () => {
+      const t = setup();
+      const res = await t.post("member", "/mcp-servers", {
+        transport: "http",
+        name: "docs",
+        url: "https://mcp.example.com/mcp",
+        headerName,
+        headerToken,
+        secretName: "DOCS_TOKEN",
+      });
+      expect(location(res)).not.toContain("error");
+      expect(t.agentSecret.rows[0]?.valueEncrypted).toBe(`enc:${headerToken}`);
+      expect(t.server.rows[0]?.secretHeaders).toEqual({
+        [headerName]: { secret: "DOCS_TOKEN" },
+      });
+    });
+  }
+
   it("a refused server leaves no secret behind", async () => {
     const t = setup();
     const res = await t.post(
@@ -876,6 +973,37 @@ describe("GitHub and Slack forms", () => {
     });
   }
 
+  const connected: Array<[string, SetupOptions, string[]]> = [
+    [
+      "stored tokens",
+      { runtimeCredentials: ["SLACK_APP_TOKEN", "GH_TOKEN"] },
+      ["github", "slack"],
+    ],
+    ["a GitHub App", { githubApp: true }, ["github"]],
+  ];
+  for (const [what, opts, ready] of connected) {
+    it(`${what}: connected rows are ready and need no setup`, async () => {
+      // The missing variable keeps the needs-setup card on the page.
+      const t = setup({ ...opts, requiredEnvMissing: ["API_URL"] });
+      const html = await t.get("member");
+      const list = slice(
+        await t.get("member", ""),
+        'id="needs-setup"',
+        "</ul>",
+      );
+      for (const [id, label] of [
+        ["github", "GitHub"],
+        ["slack", "Slack"],
+      ] as const) {
+        const isReady = ready.includes(id);
+        expect(slice(html, `data-connection="${id}"`, "</dl>")).toContain(
+          `data-state="${isReady ? "ready" : "needs-setup"}"`,
+        );
+        expect(list.includes(`<strong>${label}</strong>`)).toBe(!isReady);
+      }
+    });
+  }
+
   it("outsider: 403 on both connect forms", async () => {
     const t = setup();
     for (const path of ["/connect-slack", "/connect-github"]) {
@@ -910,6 +1038,43 @@ describe("Overview needs-setup list", () => {
     const list = slice(await t.get("member", ""), 'id="needs-setup"', "</ul>");
     expect(list).toContain("API_URL");
     expect(list).not.toContain("ANTHROPIC_API_KEY");
+  });
+
+  it("every missing-variable notice leaves out what an exposed secret supplies", async () => {
+    const anyOf = "CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY";
+    const t = setup({ requiredEnvMissing: [anyOf] });
+    const tile = async () =>
+      slice(await t.get("member", ""), "missing env vars</div>", "</span>");
+    expect(await tile()).toContain("<span>1");
+    expect(await t.get("member", "")).toContain(`missing required: ${anyOf}`);
+    expect(await t.get("member", "/environment")).toContain(
+      "Missing required env var",
+    );
+
+    await t.store.setAgentSecret(AGENT_ID, "ANTHROPIC_API_KEY", {
+      value: VALUE,
+      delivery: "exposed",
+    });
+    expect(await tile()).toContain("<span>0");
+    const overview = await t.get("member", "");
+    expect(overview).not.toContain("missing required:");
+    expect(overview).not.toContain(anyOf);
+    expect(await t.get("member", "/environment")).not.toContain(
+      "Missing required env var",
+    );
+  });
+
+  it("keeps a required record-only variable an exposed secret cannot supply", async () => {
+    const t = setup({ requiredEnvMissing: ["GH_TOKEN"] });
+    await t.store.setAgentSecret(AGENT_ID, "GH_TOKEN", {
+      value: VALUE,
+      delivery: "exposed",
+    });
+    const overview = await t.get("member", "");
+    expect(slice(overview, 'id="needs-setup"', "</ul>")).toContain("GH_TOKEN");
+    expect(slice(overview, "missing env vars</div>", "</span>")).toContain(
+      "<span>1",
+    );
   });
 
   for (const role of ["admin", "owner", "member"] as const) {

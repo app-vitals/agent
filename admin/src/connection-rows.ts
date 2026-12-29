@@ -6,7 +6,10 @@
  * names and flags; no value ever reaches this module.
  */
 
-import { PLATFORM_SOURCE_PREFIX } from "@app-vitals/agent-lib/credential-source";
+import {
+  PLATFORM_SOURCE_PREFIX,
+  RECORD_ONLY_CREDENTIAL_NAMES,
+} from "@app-vitals/agent-lib/credential-source";
 import { mcpNeedsAuthorization } from "./admin-ui-agent-configured.ts";
 import type { McpSecretHeaderRef } from "./agent-mcp-server-contract.ts";
 import { SECRET_SOURCE_PREFIX } from "./secret-references.ts";
@@ -18,6 +21,7 @@ export type ConnectionDelivery =
   | "exposed"
   | "proxy"
   | "platform"
+  | "undelivered"
   | "none";
 
 /** Which layer the row comes from. */
@@ -51,6 +55,7 @@ export const DELIVERY_LABELS: Readonly<Record<ConnectionDelivery, string>> = {
   exposed: "Exposed to the agent",
   proxy: "MCP proxy",
   platform: "Platform",
+  undelivered: "Not delivered",
   none: "No credential",
 };
 
@@ -66,6 +71,8 @@ const READERS: Readonly<Record<ConnectionDelivery, string>> = {
   exposed: "The agent can read it: the value is in its environment.",
   proxy: "MCP proxy only. The agent gets tool results, not the credential.",
   platform: "Platform runtime only. The agent does not read it.",
+  undelivered:
+    "Not readable by the agent: the platform never passes a secret of this name to it.",
   none: "Nothing to read.",
 };
 
@@ -73,6 +80,16 @@ const NEEDS_OWNER =
   "Waiting for the account owner to approve sending the shared secret here";
 
 const noValue = (name: string): string => `Secret ${name} has no value`;
+
+/**
+ * Whether the secret's value reaches the agent's environment. A record-only
+ * name never does, whatever its delivery: composeBundleEnv drops it.
+ */
+function reachesAgent(s: EffectiveSecret | undefined): boolean {
+  return (
+    s?.delivery === "exposed" && !RECORD_ONLY_CREDENTIAL_NAMES.includes(s.name)
+  );
+}
 
 function rowSecret(
   name: string,
@@ -116,8 +133,9 @@ export function routeAccess(input: RouteAccessInput): ConnectionAccess {
     ? cs.slice(SECRET_SOURCE_PREFIX.length)
     : null;
   const secret = name === null ? undefined : input.secrets.get(name);
-  const delivery: ConnectionDelivery =
-    secret?.delivery === "exposed" ? "exposed" : "broker";
+  const delivery: ConnectionDelivery = reachesAgent(secret)
+    ? "exposed"
+    : "broker";
   let origin: string;
   let missing = "No credential stored";
   if (name !== null) {
@@ -185,9 +203,7 @@ export function mcpAccess(input: McpAccessInput): ConnectionAccess {
     }),
   );
   const oauth = input.authType === "oauth" || !!input.oauthStatus;
-  const exposed = refs.some(
-    (r) => input.secrets.get(r.name)?.delivery === "exposed",
-  );
+  const exposed = refs.some((r) => reachesAgent(input.secrets.get(r.name)));
   let delivery: ConnectionDelivery = "proxy";
   if (input.transport === "builtin") delivery = "platform";
   else if (exposed) delivery = "exposed";
@@ -296,7 +312,10 @@ export interface StandaloneSecret {
   name: string;
   owner: "agent" | "account";
   source: ConnectionSource;
+  /** The stored choice, which the delivery button switches. */
   delivery: SecretDelivery;
+  /** What happens in fact: an exposed record-only name is not delivered. */
+  effectiveDelivery: ConnectionDelivery;
   status: string;
   reader: string;
   origin: string;
@@ -312,20 +331,26 @@ export function standaloneSecrets(
     .filter((s) => !input.referenced.has(s.name))
     .map((s) => {
       const exposed = s.delivery === "exposed";
+      const undelivered = exposed && !reachesAgent(s);
       const direct = s.source === "account" && s.via === "agent";
       return {
         name: s.name,
         owner: s.source,
         source: s.via === "template" ? "template" : "agent",
         delivery: s.delivery,
-        status: !exposed
-          ? "Not used by a connection"
-          : input.envKeys.has(s.name)
-            ? "An env variable of the same name wins over it"
-            : "Set in the agent's environment",
-        reader: exposed
-          ? READERS.exposed
-          : "Not readable by the agent; only the credential broker may use it.",
+        effectiveDelivery: undelivered ? "undelivered" : s.delivery,
+        status: undelivered
+          ? "Not delivered: the platform reads this name only from its own credential store"
+          : !exposed
+            ? "Not used by a connection"
+            : input.envKeys.has(s.name)
+              ? "An env variable of the same name wins over it"
+              : "Set in the agent's environment",
+        reader: undelivered
+          ? READERS.undelivered
+          : exposed
+            ? READERS.exposed
+            : "Not readable by the agent; only the credential broker may use it.",
         origin:
           s.source === "agent" && s.overrides
             ? "Agent secret (overrides a shared secret of the same name)"
@@ -349,10 +374,8 @@ export interface NeedsSetupConnection {
 
 export interface NeedsSetupInput {
   connections: readonly NeedsSetupConnection[];
-  /** Required env vars the agent has not set; "A or B" when any one will do. */
+  /** Required env vars nothing supplies (see unsuppliedEnv). */
   missingEnv: readonly string[];
-  /** The agent's effective secrets; an exposed one supplies its variable. */
-  secrets?: readonly EffectiveSecret[];
   envHref: string;
 }
 
@@ -362,12 +385,21 @@ export interface NeedsSetupItem {
   href: string;
 }
 
-export function buildNeedsSetup(input: NeedsSetupInput): NeedsSetupItem[] {
-  const exposed = new Set(
-    (input.secrets ?? [])
-      .filter((s) => s.delivery === "exposed")
-      .map((s) => s.name),
+/**
+ * The missing required env vars that no exposed secret supplies. An entry reads
+ * "A or B" when any one will do.
+ */
+export function unsuppliedEnv(
+  missingEnv: readonly string[],
+  secrets: readonly EffectiveSecret[],
+): string[] {
+  const supplied = new Set(secrets.filter(reachesAgent).map((s) => s.name));
+  return missingEnv.filter(
+    (entry) => !entry.split(" or ").some((name) => supplied.has(name)),
   );
+}
+
+export function buildNeedsSetup(input: NeedsSetupInput): NeedsSetupItem[] {
   return [
     ...input.connections
       .filter((c) => c.access.state === "needs-setup")
@@ -376,13 +408,11 @@ export function buildNeedsSetup(input: NeedsSetupInput): NeedsSetupItem[] {
         reason: c.access.status,
         href: c.href,
       })),
-    ...input.missingEnv
-      .filter((name) => !name.split(" or ").some((n) => exposed.has(n)))
-      .map((name) => ({
-        label: name,
-        reason: "Required variable is not set",
-        href: input.envHref,
-      })),
+    ...input.missingEnv.map((name) => ({
+      label: name,
+      reason: "Required variable is not set",
+      href: input.envHref,
+    })),
   ];
 }
 

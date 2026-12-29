@@ -102,6 +102,7 @@ import {
   routeAccess,
   slackAccess,
   standaloneSecrets,
+  unsuppliedEnv,
 } from "./connection-rows.ts";
 import type { CronHelpLookup } from "./cron-help.ts";
 import {
@@ -1965,6 +1966,11 @@ export function renderAgentDetailPage(
       : (envResult as Record<string, string>);
   // Whether the agent has a GitHub App (its primary AgentGitHubApp row).
   const hasGithubApp = opts?.githubApp != null;
+  // Every "missing variable" notice on the page uses this list.
+  const missingRequiredEnv = unsuppliedEnv(
+    agent.missingRequiredEnv,
+    opts?.agentSecrets?.effective ?? [],
+  );
   const secretKeySet = new Set<string>(
     envResult && "secretKeys" in envResult
       ? (envResult as { secretKeys: string[] }).secretKeys
@@ -2498,11 +2504,11 @@ export function renderAgentDetailPage(
       <div class="card-title">Env Vars</div>
       ${renderSettingLinks("envTemplate", opts?.settingLinks?.envTemplate)}
       ${
-        agent.missingRequiredEnv.length > 0
+        missingRequiredEnv.length > 0
           ? `<div class="alert alert-warning">
-        Missing required env var${agent.missingRequiredEnv.length === 1 ? "" : "s"}:
-        ${agent.missingRequiredEnv.map((key) => `<span class="badge badge-warning">${escapeHtml(key)}</span>`).join(" ")}
-        — <a href="#env-vars">set ${agent.missingRequiredEnv.length === 1 ? "it" : "them"} below</a>.
+        Missing required env var${missingRequiredEnv.length === 1 ? "" : "s"}:
+        ${missingRequiredEnv.map((key) => `<span class="badge badge-warning">${escapeHtml(key)}</span>`).join(" ")}
+        — <a href="#env-vars">set ${missingRequiredEnv.length === 1 ? "it" : "them"} below</a>.
       </div>`
           : ""
       }
@@ -3281,7 +3287,7 @@ export function renderAgentDetailPage(
   // 4-tile stat strip rendered on the General section. Each tile
   // derives its count from parameters already passed into this function.
   const cronsActiveCount = topLevelCrons.filter((c) => c.enabled).length;
-  const missingEnvVarsCount = agent.missingRequiredEnv.length;
+  const missingEnvVarsCount = missingRequiredEnv.length;
   const membersCount = members.length;
   const reposCount = agent.repos.length;
 
@@ -3326,7 +3332,7 @@ export function renderAgentDetailPage(
       ),
       reposCount,
       envCount: Object.keys(envVars).length,
-      missingRequiredEnv: agent.missingRequiredEnv,
+      missingRequiredEnv,
       imageId: agent.imageId ?? null,
       servicesCount: agent.servicesCount ?? 0,
       cronsActive: cronsActiveCount,
@@ -3384,8 +3390,7 @@ export function renderAgentDetailPage(
           access: routeAccess({ ...r, secrets: effectiveByName, envKeys }),
         })),
       ],
-      missingEnv: agent.missingRequiredEnv,
-      secrets: secretsView?.effective,
+      missingEnv: missingRequiredEnv,
       envHref: agentSectionPath(agent.id, "environment"),
     }),
   );

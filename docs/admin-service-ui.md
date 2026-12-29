@@ -54,7 +54,7 @@ the runtime's child env filter uses (`lib/child-env.ts`), for the agent's runtim
 | Template | Following its template; or `Following; N fields differ from the template (...)`; or Detached from its template. Absent when templates are not available for the agent. | ✅ following and equal; ⚠️ following with differing fields; • detached | Overview |
 | Slack, GitHub | Connected / Not connected (the setup steps) | ✅ / ⚠️ | the step's own link (Connections) |
 | Repos | `N repos` or No repos | ✅ with repos, • none | Environment & repos |
-| Environment variables | `N set`, plus `missing required: ...` when a required variable is unset | ⚠️ when a required one is missing, ✅ when set, • when none | Environment & repos |
+| Environment variables | `N set`, plus `missing required: ...` when a required variable is unset and no secret exposed to the agent supplies it | ⚠️ when a required one is missing, ✅ when set, • when none | Environment & repos |
 | Image and services | Custom image or Platform default image, and the service count | • always | Environment & repos |
 | Crons | `A of T active` or No crons | ✅ when at least one is active, • otherwise | Automation |
 | Tools & plugins | Counts of tools and plugins | ✅ when anything is set, • when empty | Tools & plugins |

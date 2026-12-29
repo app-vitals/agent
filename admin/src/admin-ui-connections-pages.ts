@@ -254,9 +254,9 @@ export function renderStandaloneSecretsCard(
         (s) => `<tr data-secret-row="${escapeHtml(s.name)}">
               <td class="mono">${escapeHtml(s.name)} ${renderRowSource(s.source)}</td>
               <td>${renderAccess({
-                delivery: s.delivery === "exposed" ? "exposed" : "broker",
+                delivery: s.effectiveDelivery,
                 source: s.source,
-                state: "ready",
+                state: s.effectiveDelivery === "undelivered" ? "off" : "ready",
                 status: s.status,
                 reader: s.reader,
                 origin: s.origin,
