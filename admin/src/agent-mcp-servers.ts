@@ -304,7 +304,7 @@ export class AgentMcpServerService {
         .filter(
           (row) =>
             row.secretApproval ===
-            serverFingerprint(agent.accountId, {
+            mcpSecretFingerprint(agent.accountId, {
               transport: row.transport,
               url: row.url,
               toolAllowlist: row.toolAllowlist,
