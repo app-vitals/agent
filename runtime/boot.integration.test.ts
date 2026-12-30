@@ -25,6 +25,7 @@ import {
   BUNDLE_ENV_HANDOFF_VAR,
   encodeBundleEnvHandoff,
 } from "./bundle-env.ts";
+import { encodeIdentityCommand } from "./mcp-proxy-protocol.ts";
 
 // ─── Fixtures ──────────────────────────────────────────────────────────────────
 
@@ -138,6 +139,8 @@ interface BootOptions {
    * a forked isolation scope (as a request handler would).
    */
   captureErrors?: boolean;
+  /** Logs each line written to a hardened child to child-stdin.log. */
+  recordChildStdin?: boolean;
 }
 
 /** Vars the bundle-env removal tests record on every config-sync tick. */
@@ -190,6 +193,25 @@ function bootAgent(
 globalThis.setInterval = ((fn: () => void, ms?: number, ...rest: unknown[]) =>
   realSetInterval(fn, ms === 60_000 ? ${options.syncIntervalMs} : ms, ...rest)) as typeof setInterval;
 `;
+  // The real children still run; only the writes to their stdin are copied.
+  const spawnPatch = options.recordChildStdin
+    ? `const realSpawn = Bun.spawn;
+Bun.spawn = ((cmd: string[], ...rest: unknown[]) => {
+  const proc = (realSpawn as Function)(cmd, ...rest);
+  const child = /(credential-broker|mcp-proxy)-main\\.ts$/.exec(cmd?.[1] ?? "")?.[1];
+  if (!child) return proc;
+  const { pid, stdin, stdout, stderr, exited } = proc;
+  const write = (data: string) => {
+    appendFileSync(${JSON.stringify(join(tmpRoot, "child-stdin.log"))}, child + " " + data);
+    return stdin.write(data);
+  };
+  return {
+    pid, stdout, stderr, exited, kill: () => proc.kill(),
+    stdin: { write, flush: () => stdin.flush(), end: () => stdin.end() },
+  };
+}) as unknown as typeof Bun.spawn;
+`
+    : "";
   const fakeMgrPatch = options.fakePluginManagers
     ? `const pluginManagerFactory = (runtime: string) => {
   appendFileSync(${JSON.stringify(join(tmpRoot, "plugin-mgr.log"))}, "MGR=" + runtime + "\\n");
@@ -234,7 +256,7 @@ let syncs = 0;
 import { buildChildEnv } from ${JSON.stringify(childEnvPath)};
 import { startAgent } from ${JSON.stringify(bootPath)};
 import { liveClaudeConfig } from ${JSON.stringify(claudePath)};
-${intervalPatch}${fakeMgrPatch}await startAgent([
+${intervalPatch}${spawnPatch}${fakeMgrPatch}await startAgent([
   (ctx) => {
     ${lateRunPatch}${captureBefore}return {
     onConfigSync: (bundle: { specialty: string }) => {
@@ -475,6 +497,68 @@ describe("startAgent — agent name and account on error reports", () => {
         await b.exited;
         admin.stop();
         void ingest.stop(true);
+      }
+    },
+    BOOT_TIMEOUT_MS,
+  );
+});
+
+describe("startAgent — agent name and account for the hardened children", () => {
+  it(
+    "hands both children the identity and sends them a later change",
+    async () => {
+      let identity = { agentName: "Boot Agent", accountId: "acct-boot" };
+      const admin = startFakeAdmin({
+        [`GET /agents/${AGENT_ID}/config`]: () =>
+          Response.json({ ...BUNDLE, ...identity }),
+        [`GET /agents/${AGENT_ID}/credential-routes`]: () =>
+          Response.json({
+            routes: [{ name: "http", kind: "http", enabled: true }],
+          }),
+      });
+      const b = bootAgent(
+        {
+          ...adminEnv(admin),
+          SHIPWRIGHT_CREDENTIAL_BROKER_PORT: String(freePort()),
+        },
+        { syncIntervalMs: 300, recordChildStdin: true },
+      );
+      const children = ["credential-broker", "mcp-proxy"];
+      const logPath = join(tmpRoot, "child-stdin.log");
+      const linesFor = (child: string) =>
+        (existsSync(logPath) ? readFileSync(logPath, "utf8") : "")
+          .split("\n")
+          .filter((l) => l.startsWith(`${child} `))
+          .map((l) => l.slice(child.length + 1));
+      const deadline = Date.now() + BOOT_TIMEOUT_MS - 5_000;
+      const waitForAll = async (done: (lines: string[]) => boolean) => {
+        while (
+          !children.every((c) => done(linesFor(c))) &&
+          Date.now() < deadline
+        ) {
+          await Bun.sleep(50);
+        }
+      };
+      try {
+        await waitForAll((lines) => lines.length > 0);
+        for (const child of children) {
+          expect(JSON.parse(linesFor(child)[0] ?? "{}")).toMatchObject(
+            identity,
+          );
+        }
+
+        // Renamed only once both handoffs are out, so it can only arrive as an
+        // identity line.
+        identity = { agentName: "Renamed Agent", accountId: "acct-moved" };
+        const renamed = encodeIdentityCommand(identity);
+        await waitForAll((lines) => lines.includes(renamed));
+        for (const child of children) {
+          expect(linesFor(child)).toContain(renamed);
+        }
+      } finally {
+        b.proc.kill("SIGKILL");
+        await b.exited;
+        admin.stop();
       }
     },
     BOOT_TIMEOUT_MS,
