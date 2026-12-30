@@ -17,7 +17,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setChildEnvGhRouting } from "@app-vitals/agent-lib/child-env";
 import {
+  GH_NO_TOKEN_MARKER,
   GhAuthError,
+  GhNoTokenError,
   getCurrentUser,
   ghGraphql,
   ghJson,
@@ -161,6 +163,69 @@ printf '%s\\n' '{"ok":true}'
       ghGraphql("query {}", "acme", { baseDelayMs: 1 }),
     ).rejects.toThrow("gh api graphql failed");
     expect(calls(counter)).toBe(1);
+  });
+});
+
+describe("the broker's two 503 answers", () => {
+  let tmpDir: string;
+  let savedPath: string | undefined;
+
+  beforeEach(() => {
+    tmpDir = mkdtempSync(join(tmpdir(), "gh-no-token-test-"));
+    savedPath = process.env.PATH;
+    process.env.PATH = `${tmpDir}:${savedPath}`;
+  });
+
+  afterEach(() => {
+    if (savedPath !== undefined) process.env.PATH = savedPath;
+    rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  /** Fake gh that always fails with `stderr`, counting its calls. */
+  function writeCountingGh(stderr: string): () => number {
+    const counter = join(tmpDir, "count");
+    writeFileSync(
+      join(tmpDir, "gh"),
+      `#!/bin/sh\necho x >> "${counter}"\nprintf '%s\\n' '${stderr}' >&2\nexit 1\n`,
+    );
+    chmodSync(join(tmpDir, "gh"), 0o755);
+    return () => readFileSync(counter, "utf8").split("\n").length - 1;
+  }
+
+  const NO_TOKEN = `gh: credential broker: ${GH_NO_TOKEN_MARKER} (HTTP 503)`;
+  const NO_CREDENTIAL =
+    "gh: credential broker: no credential available for this request (HTTP 503)";
+
+  const helpers = {
+    ghJson: () => ghJson<unknown>(["api", "x"], "acme"),
+    ghRun: () => ghRun(["api", "x"], "acme"),
+    ghGraphql: () => ghGraphql("query {}", "acme", { baseDelayMs: 1 }),
+  };
+
+  for (const [name, call] of Object.entries(helpers)) {
+    test(`${name} throws GhNoTokenError, without a retry, when no token is held`, async () => {
+      const calls = writeCountingGh(NO_TOKEN);
+      const err = await call().catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(GhNoTokenError);
+      expect(err).toBeInstanceOf(Error);
+      expect(err).not.toBeInstanceOf(GhAuthError);
+      expect((err as Error).name).toBe("GhNoTokenError");
+      expect((err as Error).message).toContain(NO_TOKEN);
+      expect(calls()).toBe(1);
+    });
+
+    test(`${name} does not throw GhNoTokenError for the other broker 503`, async () => {
+      writeCountingGh(NO_CREDENTIAL);
+      const err = await call().catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(Error);
+      expect(err).not.toBeInstanceOf(GhNoTokenError);
+    });
+  }
+
+  test("ghGraphql still retries the other broker 503", async () => {
+    const calls = writeCountingGh(NO_CREDENTIAL);
+    await expect(helpers.ghGraphql()).rejects.toThrow("HTTP 503");
+    expect(calls()).toBe(3);
   });
 });
 
