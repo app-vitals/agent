@@ -40,6 +40,7 @@ import {
   type ToolItem,
 } from "./admin-ui-pages.ts";
 import { baseStyles, renderAdminToolbar } from "./admin-ui-styles.ts";
+import type { SlackAppDetailsView } from "./agent-slack-app.ts";
 import type { TemplateReconcilePreview } from "./agent-template-reconcile.ts";
 import type { ChatMessage, ChatThread } from "./http-chat-client.ts";
 
@@ -1290,6 +1291,76 @@ describe("renderAgentDetailPage — connect-later actions", () => {
     expect(sync(false)).toMatch(/required/);
   });
 
+  describe("Slack app details form without a slackId", () => {
+    const NOTHING_STORED: SlackAppDetailsView = {
+      appId: null,
+      clientId: null,
+      hasClientSecret: false,
+      hasSigningSecret: false,
+    };
+    const overview = (
+      slackApp: SlackAppDetailsView,
+      runtimeCredentialNames: string[],
+    ): string =>
+      renderAgentDetailPage(
+        { ...AGENT, slackId: null },
+        {},
+        [],
+        [],
+        [],
+        [],
+        [],
+        USER_NAME,
+        true,
+        {
+          timezone: "UTC",
+          section: "general",
+          slackApp,
+          runtimeCredentialNames,
+        },
+      );
+    const formInputs = (html: string): string[] => {
+      const form = html.match(
+        /<form method="POST" action="\/admin\/agents\/agent-123\/slack-app"[\s\S]*?<\/form>/,
+      )?.[0];
+      return [...(form ?? "").matchAll(/<input name="([^"]+)"/g)].map(
+        (m) => m[1] as string,
+      );
+    };
+    const storedText = (html: string): string =>
+      (html.match(/<p data-slack-app-details[\s\S]*?<\/p>/)?.[0] ?? "").replace(
+        /<[^>]+>/g,
+        " ",
+      );
+    const ALL_INPUTS = ["appId", "clientId", "clientSecret", "signingSecret"];
+
+    test("shows with only a bot token record, every detail not stored", () => {
+      const html = overview(NOTHING_STORED, ["SLACK_BOT_TOKEN"]);
+      expect(formInputs(html)).toEqual(ALL_INPUTS);
+      const text = storedText(html);
+      expect(text).toMatch(/App ID:\s+not stored/);
+      expect(text).toMatch(/Client ID:\s+not stored/);
+      expect(text).toContain("Client secret: not stored.");
+      expect(text).toContain("Signing secret: not stored.");
+    });
+
+    test("shows with only a stored app id", () => {
+      const html = overview({ ...NOTHING_STORED, appId: "A0MADEUP1" }, []);
+      expect(formInputs(html)).toEqual(ALL_INPUTS);
+      const text = storedText(html);
+      expect(text).toMatch(/App ID:\s+A0MADEUP1/);
+      expect(text).toMatch(/Client ID:\s+not stored/);
+      expect(text).toContain("Client secret: not stored.");
+      expect(text).toContain("Signing secret: not stored.");
+    });
+
+    test("is hidden with neither", () => {
+      const html = overview(NOTHING_STORED, []);
+      expect(html).not.toContain("/slack-app");
+      expect(html).not.toContain("Sync Manifest");
+    });
+  });
+
   test("Connect-later copy differs for stored vs not stored", () => {
     const stored = renderAgentDetailPage(
       AGENT,
@@ -1312,7 +1383,7 @@ describe("renderAgentDetailPage — connect-later actions", () => {
     expect(render({})).toContain("Requires a Slack app configuration token");
   });
 
-  test("Connect Slack action is hidden once the record holds SLACK_APP_TOKEN", () => {
+  test("Connect Slack action is hidden once the record holds both Slack tokens", () => {
     const html = renderAgentDetailPage(
       AGENT,
       {},
@@ -1323,7 +1394,10 @@ describe("renderAgentDetailPage — connect-later actions", () => {
       [],
       USER_NAME,
       true,
-      { timezone: "UTC", runtimeCredentialNames: ["SLACK_APP_TOKEN"] },
+      {
+        timezone: "UTC",
+        runtimeCredentialNames: ["SLACK_BOT_TOKEN", "SLACK_APP_TOKEN"],
+      },
     );
     expect(html).not.toContain("Connect Slack<");
   });
@@ -1552,6 +1626,16 @@ describe("renderAgentDetailPage — missingRequiredEnv badge", () => {
     expect(html).toContain("CLAUDE_CODE_OAUTH_TOKEN");
     expect(html).toContain('class="badge badge-warning"');
     expect(html).toContain('class="alert alert-warning"');
+  });
+
+  test("says where to set a missing name that is managed elsewhere", () => {
+    for (const missing of [
+      "CLAUDE_CODE_OAUTH_TOKEN",
+      "CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY",
+    ]) {
+      expect(render([missing])).toContain("Set it with Model sign-in");
+    }
+    expect(render(["SOME_VAR"])).not.toContain("cannot be set as a variable");
   });
 
   test("badge links to the env editor card", () => {
@@ -5391,10 +5475,18 @@ describe("deriveAgentSetupSteps with the runtime credential record", () => {
   const slack = (steps: ReturnType<typeof deriveAgentSetupSteps>) =>
     steps.find((st) => st.id === "slack")?.connected;
 
-  test("SLACK_APP_TOKEN in the record counts as connected", () => {
+  test("both Slack tokens in the record count as connected", () => {
+    expect(
+      slack(
+        deriveAgentSetupSteps("a1", {}, null, [
+          "SLACK_BOT_TOKEN",
+          "SLACK_APP_TOKEN",
+        ]),
+      ),
+    ).toBe(true);
     expect(
       slack(deriveAgentSetupSteps("a1", {}, null, ["SLACK_APP_TOKEN"])),
-    ).toBe(true);
+    ).toBe(false);
   });
 
   test("a bundle-only key does not count (the runtime ignores it), and neither is not connected", () => {

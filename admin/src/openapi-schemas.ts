@@ -1698,6 +1698,7 @@ export const AGENT_PHASES: readonly string[] = [
 /**
  * GET /agents/:id/envs response. Values are decrypted at the service layer.
  * Secret keys are masked as "***" in env and listed in secretKeys.
+ * exposedSecretKeys is only reported to a caller scoped to the agent.
  */
 export const AgentEnvResponseSchema = z
   .object({
@@ -1705,6 +1706,14 @@ export const AgentEnvResponseSchema = z
       .record(z.string(), z.string())
       .openapi({ example: { MY_VAR: "value" } }),
     secretKeys: z.array(z.string()).openapi({ example: ["MY_SECRET"] }),
+    exposedSecretKeys: z
+      .array(z.string())
+      .optional()
+      .openapi({
+        description:
+          "Names of the exposed secrets in the agent's config bundle env, never values. Present only for a key scoped to this agent.",
+        example: ["MY_EXPOSED_SECRET"],
+      }),
   })
   .openapi("AgentEnvResponse");
 
@@ -2188,8 +2197,23 @@ const AgentConfigMarketplaceSchema = z
   })
   .openapi("AgentConfigMarketplace");
 
+const AgentConfigFixLinksSchema = z
+  .object({
+    modelLogin: z.string().openapi({
+      example:
+        "https://admin.example.com/admin/agents/abc/connections#model-sign-in",
+    }),
+    githubLogin: z.string().openapi({
+      example:
+        "https://admin.example.com/admin/agents/abc/connections#github-connection",
+    }),
+  })
+  .openapi("AgentConfigFixLinks");
+
 export const AgentConfigResponseSchema = z
   .object({
+    /** Set only when the admin's public base URL is configured. */
+    fixLinks: AgentConfigFixLinksSchema.optional(),
     env: z
       .record(z.string(), z.string())
       .openapi({ example: { SLACK_BOT_TOKEN: "xoxb-..." } }),

@@ -12,6 +12,7 @@ import type {
   AdminUIGithubAppClient,
   AdminUISlackClient,
 } from "./admin-ui.ts";
+import type { SlackAppDetails } from "./agent-slack-app.ts";
 import type {
   GoogleAuthClient,
   GoogleTokenResponse,
@@ -338,6 +339,25 @@ export function makeFakeRuntimeCredentials(initial: string[] = []) {
   };
 }
 
+/** The agents' Slack app details, in memory, for any agent id. */
+export function makeFakeSlackApps(
+  initial: SlackAppDetails = {},
+): NonNullable<AdminUIDeps["agentSlackAppService"]> {
+  const stored: SlackAppDetails = { ...initial };
+  return {
+    read: async () => ({ ...stored }),
+    save: async (_agentId, details) => {
+      Object.assign(stored, details);
+    },
+    view: async () => ({
+      appId: stored.appId ?? null,
+      clientId: stored.clientId ?? null,
+      hasClientSecret: Boolean(stored.clientSecret),
+      hasSigningSecret: Boolean(stored.signingSecret),
+    }),
+  };
+}
+
 export function makeMockDeps(
   overrides?: Partial<Omit<AdminUIDeps, "slackClient" | "githubAppClient">> & {
     slackClient?: Partial<AdminUISlackClient>;
@@ -415,6 +435,7 @@ export function makeMockDeps(
       },
     },
     agentRuntimeCredentialService: makeFakeRuntimeCredentials(),
+    agentSlackAppService: makeFakeSlackApps(),
     agentGitHubAppService: {
       getPrimary: async () => null,
       applyAppPatch: async () => null,

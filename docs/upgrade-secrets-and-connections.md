@@ -1,6 +1,46 @@
 # Upgrade notes: moving credentials into secrets
 
-How to move the credentials of existing agents and templates into the [secret store](./admin-service-api.md#secret-store) without reading any value. Nothing changes until you do this: old copies keep working.
+How to move the credentials of existing agents and templates into the [secret store](./admin-service-api.md#secret-store) without reading any value. Nothing changes until you do this: old copies keep working. The exception is the breaking change below, which applies as soon as you upgrade.
+
+## Breaking change: managed names are no longer variables
+
+Writing a name that is managed elsewhere as a variable is refused (422 from the API, a message in the admin UI), and nothing is written. Writing or deleting a variable also no longer changes a stored token or Slack app detail.
+
+| Name | Set it with |
+|---|---|
+| `SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN` | **Connections** (Slack card) or `PUT /agents/{id}/runtime-credentials` |
+| `GROQ_API_KEY`, `ELEVENLABS_API_KEY` | **Connections** (Voice card) or `PUT /agents/{id}/runtime-credentials` |
+| `GH_TOKEN` | **Connections** (GitHub card) or `PUT /agents/{id}/runtime-credentials` |
+| `SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN` | `PUT /agents/{id}/runtime-credentials` |
+| `SLACK_APP_ID`, `SLACK_CLIENT_ID`, `SLACK_CLIENT_SECRET`, `SLACK_SIGNING_SECRET` | **Sync Manifest > Slack app details** on the agent page. There is no API for these. |
+| `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CODEX_API_KEY` | Model sign-in (**Connections** or the template setting) or `PUT /agents/{id}/model-sign-in` |
+| `SHIPWRIGHT_AGENT_TOOLS_API_KEY`, `SHIPWRIGHT_AGENT_API_KEY` | Nothing: the platform sets them |
+
+`SENTRY_DSN` stays a normal variable.
+
+What callers must change:
+
+- **`POST` and `PATCH /agents/{id}/envs`:** stop sending these names. To rotate or remove a stored token, use `PUT /agents/{id}/runtime-credentials` or `DELETE /agents/{id}/runtime-credentials/{name}`. `DELETE /agents/{id}/envs/{key}` and a bulk replace that omits a name remove only the variable.
+- **`POST /agents`:** remove these names from `env`. Use `claudeCodeOauthToken`, `anthropicApiKey` or `codexApiKey` for sign-in, and set tokens on the agent after it is created. The same applies to the variable lines of the new-agent form.
+- **Templates:** a new or changed env item under one of these names is a 422. If a template holds `CODEX_API_KEY`, [move it](#templates-that-hold-codex_api_key).
+- **Self-hosted or older runtimes that read `GH_TOKEN` from the environment:** replace the token with **Replace** on the GitHub card, which updates the stored token and the variable. `PUT /agents/{id}/runtime-credentials` updates the stored token only and leaves an existing variable stale.
+
+Leftover variables are not removed by the upgrade and do not block other edits:
+
+- A bulk replace or a re-saved form may send a leftover back unchanged (a secret one as `***`). Changing its value is refused. A secret leftover stays secret, even when it is sent with the secret flag off.
+- A stored template that already holds such an item can still be saved unchanged. Applying it skips the item.
+- You can always delete a leftover. The stored token is not touched.
+
+### Templates that hold `CODEX_API_KEY`
+
+Before this release a template could give its agents a `CODEX_API_KEY` env item. Such an item is now skipped: agents that already have the key keep it, but **a new agent starts without one**. After upgrading, move each such item into an account secret, as an admin or the account owner:
+
+```bash
+api "$ADMIN_URL/templates" | jq '.templates[] | select(any(.items[]; .kind == "env" and .key == "CODEX_API_KEY")) | {id, accountId, specialty}'
+api -X POST "$ADMIN_URL/templates/$TEMPLATE/secret-moves" -d '{"kind":"env","key":"CODEX_API_KEY"}'
+```
+
+New and following agents then get the key from the secret. An agent with its own `CODEX_API_KEY` variable keeps using that. Change the key under **Settings > Secrets**, not in the template. The move needs `SHIPWRIGHT_ENCRYPTION_KEY`, cannot be rolled back and can be refused: see [Templates](#templates).
 
 ## Before you start
 
@@ -27,7 +67,8 @@ A signed-in admin or owner can call the same routes with their browser session.
 | Agent env vars holding a credential, including model sign-in values | [Move](#env-vars) |
 | Env vars under a runtime record name | [Remove the duplicate](#env-copies-of-runtime-record-names) |
 | Runtime credential record: `SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN`, `GROQ_API_KEY`, `ELEVENLABS_API_KEY`, `SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN`, `SHIPWRIGHT_AGENT_TOOLS_API_KEY`, `GH_TOKEN` (GitHub PAT) | [Stays](#what-stays-where-it-is) |
-| Env vars the platform keeps from the agent's session: `SLACK_SIGNING_SECRET`, `SLACK_CLIENT_SECRET` and other platform-only names | [Stays](#what-stays-where-it-is) |
+| Env vars `SLACK_APP_ID`, `SLACK_CLIENT_ID`, `SLACK_CLIENT_SECRET`, `SLACK_SIGNING_SECRET` | Moved at startup into the agent's [Slack app details](./configuration-agent-integrations.md#slack-app-details); nothing to do |
+| Env vars the platform keeps from the agent's session and other platform-only names | [Stays](#what-stays-where-it-is) |
 | Credential route literals | [Move](#credential-route-literals) |
 | Retired `agent-env:KEY` route sources | [Repoint](#retired-agent-env-routes) |
 | MCP server credentials: headers of an `http` server | [Move](#mcp-header-credentials) |
@@ -115,9 +156,7 @@ Switching back to `exposed` undoes it.
 
 ### Env copies of runtime record names
 
-The runtime reads these names from the record only and ignores an env copy.
-
-**Do not delete them with the env editor or `DELETE /agents/{id}/envs/{key}`: that also deletes the record entry**, which is the working credential. Use:
+The runtime reads these names from the record only and ignores an env copy. Deleting the copy (the env editor, `DELETE /agents/{id}/envs/{key}` or a discard) leaves the record entry, which is the working credential. On a release before the [breaking change above](#breaking-change-managed-names-are-no-longer-variables), deleting through the env editor or route also deleted the record entry.
 
 ```json
 {"action":"discard","kind":"env","key":"SLACK_BOT_TOKEN"}
@@ -188,7 +227,7 @@ Converted items are moved like any other [template item](#templates).
 
 ## What stays where it is
 
-- **Runtime credential record.** Already write-only. There is no secret-store form for these names: the runtime reads them from the record only, and a secret of the same name is not delivered in its place. Change them with the Slack and GitHub connect actions or `PUT /agents/{id}/runtime-credentials`. A `platform:slack-bot`, `platform:groq` or `platform:elevenlabs` route keeps reading the record. **Keep the record when removing old copies.**
+- **Runtime credential record.** Already write-only. There is no secret-store form for these names: the runtime reads them from the record only, and a secret of the same name is not delivered in its place. Change them with the Slack and GitHub connect actions, the stored-token forms on the Connections tab (Slack, GitHub PAT and Voice cards: set, replace and remove), or `PUT /agents/{id}/runtime-credentials`. A `platform:slack-bot`, `platform:groq` or `platform:elevenlabs` route keeps reading the record. **Keep the record when removing old copies.**
 - **Platform-only env names** and `SHIPWRIGHT_*` settings stay env vars.
 - **`stdio` MCP server env** is stored write-only on the server; it cannot reference a secret.
 - **GitHub Apps**, **OAuth** connections, Slack app configuration tokens, image registry credentials and agent tokens are platform-managed.

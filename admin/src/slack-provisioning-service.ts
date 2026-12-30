@@ -20,7 +20,11 @@ import { sign, verify } from "hono/jwt";
 import type { AdminUISlackClient } from "./admin-ui.ts";
 import type { AgentCronJobService } from "./agent-cron-jobs.ts";
 import type { AgentEnvService } from "./agent-envs.ts";
-import type { AgentRuntimeCredentialService } from "./agent-runtime-credentials.ts";
+import {
+  type AgentRuntimeCredentialService,
+  hasSlackTokens,
+} from "./agent-runtime-credentials.ts";
+import type { AgentSlackAppService } from "./agent-slack-app.ts";
 import type { AgentService } from "./agents.ts";
 import {
   hasStoredSlackConfigToken,
@@ -93,7 +97,7 @@ export type CompleteConnectResult =
       error: string;
     }
   | {
-      /** Success, and this is a reinstall (SLACK_APP_TOKEN was already set in the runtime credential record or the env bundle) — redirect straight to the agent page. */
+      /** Success, and this is a reinstall (both Slack tokens were already set in the runtime credential record) — redirect straight to the agent page. */
       outcome: "reinstalled";
       agentId: string;
       /**
@@ -155,15 +159,21 @@ interface SlackProvisioningServiceDeps {
    * Required at connect time: without it a connect fails.
    */
   runtimeCredentials?: Pick<AgentRuntimeCredentialService, "set" | "names">;
+  /**
+   * Where the app's ids and secrets are kept for manifest sync, reinstall,
+   * deletion and the runtime. Without it they only travel in the state cookie.
+   */
+  slackApps?: Pick<AgentSlackAppService, "save">;
 }
 
 /**
- * Whether a Slack connect is a reinstall: the app token is already stored in
- * the runtime credential record. A leftover bundle copy does not count: the
- * runtime ignores it.
+ * Whether a Slack connect is a reinstall: both tokens are already stored in
+ * the runtime credential record. An app token alone does not count: connecting
+ * creates a new Slack app, so its app token is still needed. Nor does a
+ * leftover bundle copy: the runtime ignores it.
  */
 export function isSlackReinstall(recordNames: readonly string[]): boolean {
-  return recordNames.includes("SLACK_APP_TOKEN");
+  return hasSlackTokens(recordNames);
 }
 
 // ─── Service ──────────────────────────────────────────────────────────────────
@@ -315,6 +325,20 @@ export class SlackProvisioningService {
 
     const { appId, oauthRedirectUrl, clientId, clientSecret, signingSecret } =
       slackResult;
+
+    // Saved as soon as the app exists. A connected agent keeps the installed
+    // app's details until this one is authorized (completeConnect()).
+    const connected = (
+      (await this.deps.runtimeCredentials?.names(agentId)) ?? []
+    ).includes("SLACK_BOT_TOKEN");
+    if (!connected) {
+      await this.deps.slackApps?.save(agentId, {
+        appId,
+        clientId,
+        clientSecret,
+        signingSecret,
+      });
+    }
 
     const provisionStateToken = await this.signProvisionState(
       agentId,
@@ -475,6 +499,12 @@ export class SlackProvisioningService {
     );
     await this.storeSlackToken(provisionState.agentId, {
       SLACK_BOT_TOKEN: botToken,
+    });
+    await this.deps.slackApps?.save(provisionState.agentId, {
+      appId: provisionState.appId,
+      clientId: provisionState.clientId,
+      clientSecret: provisionState.clientSecret,
+      signingSecret: provisionState.signingSecret,
     });
 
     // Persist unconditionally on every successful completion (both

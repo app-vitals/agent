@@ -15,11 +15,14 @@
  * The record is the only source for these names
  * (RECORD_ONLY_CREDENTIAL_NAMES): the runtime and admin ignore a bundle value
  * under them (runtime/runtime-credentials.ts). Connecting a GitHub PAT stores
- * it here (github-provisioning-service.ts).
+ * it here (github-provisioning-service.ts). Variable writes and deletes never
+ * change the record; these names are refused as variables
+ * (managed-env-names.ts).
  */
 
 import { withoutRecordOnlyCredentials } from "@app-vitals/agent-lib/credential-source";
 import type { PrismaClient } from "../prisma/client/client.ts";
+import { AgentSlackAppService } from "./agent-slack-app.ts";
 import { type Clock, SystemClock } from "./clock.ts";
 import { ApiError, UnprocessableEntityError } from "./errors.ts";
 import {
@@ -33,6 +36,15 @@ export const SLACK_RUNTIME_CREDENTIAL_NAMES: readonly string[] = [
   "SLACK_BOT_TOKEN",
   "SLACK_APP_TOKEN",
 ];
+
+/**
+ * Whether the names include every Slack token. The runtime skips Slack unless
+ * it has both (hasSlackCredentials in runtime/slack.ts), so one alone is not
+ * connected.
+ */
+export function hasSlackTokens(names: readonly string[]): boolean {
+  return SLACK_RUNTIME_CREDENTIAL_NAMES.every((name) => names.includes(name));
+}
 
 /**
  * The voice API keys the runtime reads from the record. ELEVENLABS_VOICE_ID is
@@ -70,11 +82,7 @@ export const GITHUB_PAT_RUNTIME_CREDENTIAL_NAMES: readonly string[] = [
   "GH_TOKEN",
 ];
 
-/**
- * Names the platform mints itself. An env bundle write never mirrors into the
- * record for these (a bulk env replace that omits one must not delete the
- * minted value); only the minting service writes them.
- */
+/** Names the platform mints itself: only the minting service writes them. */
 export const PLATFORM_MINTED_RUNTIME_CREDENTIAL_NAMES: readonly string[] = [
   ...TOOLS_TOKEN_CREDENTIAL_NAMES,
 ];
@@ -159,68 +167,6 @@ export async function resolveRuntimeCredentialsOrEmpty(
   }
 }
 
-/** An env bundle write to mirror into the runtime credential record. */
-export interface RuntimeCredentialEnvWrite {
-  /** Keys written to the bundle, with their new values. */
-  set?: Readonly<Record<string, string>>;
-  /** Keys removed from the bundle. */
-  removed?: readonly string[];
-}
-
-/** Whether an env bundle write of `name` is mirrored into the record. */
-function isMirroredName(name: string): boolean {
-  return (
-    isRuntimeCredentialName(name) &&
-    !PLATFORM_MINTED_RUNTIME_CREDENTIAL_NAMES.includes(name)
-  );
-}
-
-/**
- * Mirrors an env bundle write of a record name (the Slack tokens, the GitHub
- * PAT) into the record, so a rotate or disconnect through the env routes reaches
- * the record, the only copy the runtime reads. PAT connect writes
- * both stores itself and does not use this. A set with a
- * non-empty value upserts the row; a removal or an empty value deletes it.
- * Other keys, and the names the platform mints (the tools token), are
- * ignored. No-op without a service.
- */
-export async function mirrorEnvWriteToRuntimeCredentials(
-  service: Pick<AgentRuntimeCredentialService, "set" | "delete"> | undefined,
-  agentId: string,
-  write: RuntimeCredentialEnvWrite,
-): Promise<void> {
-  if (!service) return;
-  const toSet: Record<string, string> = {};
-  const toDelete = new Set<string>();
-  for (const [name, value] of Object.entries(write.set ?? {})) {
-    if (!isMirroredName(name)) continue;
-    if (value.trim() === "") toDelete.add(name);
-    else toSet[name] = value;
-  }
-  for (const name of write.removed ?? []) {
-    if (isMirroredName(name) && !(name in toSet)) toDelete.add(name);
-  }
-  if (Object.keys(toSet).length > 0) await service.set(agentId, toSet);
-  if (toDelete.size > 0) await service.delete(agentId, [...toDelete]);
-}
-
-/**
- * The record names a bulk env replace removes: every record name the new env
- * omits, except the GitHub PAT, which is removed only when the env held it. A
- * PAT held only in the record is not part of the env the caller replaces.
- */
-export function runtimeCredentialsRemovedByReplace(
-  nextEnv: Readonly<Record<string, string>>,
-  heldEnvKeys: readonly string[],
-): string[] {
-  return RUNTIME_CREDENTIAL_NAMES.filter(
-    (name) =>
-      !(name in nextEnv) &&
-      (!GITHUB_PAT_RUNTIME_CREDENTIAL_NAMES.includes(name) ||
-        heldEnvKeys.includes(name)),
-  );
-}
-
 export class AgentRuntimeCredentialService {
   constructor(
     private prisma: PrismaClient,
@@ -283,7 +229,10 @@ export class AgentRuntimeCredentialService {
   }
 
   /**
-   * The decrypted values by name, for the runtime-only resolved endpoint.
+   * The decrypted values by name, for the runtime-only resolved endpoint,
+   * plus the Slack signing secret from the agent's Slack app details (the
+   * runtime reads it as SLACK_SIGNING_SECRET; it is not a record name, so it
+   * is not listed or writable here).
    * Throws a generic 500 (no ciphertext, no values) when a row cannot be
    * decrypted.
    */
@@ -309,6 +258,24 @@ export class AgentRuntimeCredentialService {
       }
       throw new ApiError(500, "failed to decrypt runtime credentials");
     }
+    const signingSecret = await this.slackSigningSecret(agentId);
+    if (signingSecret) out.SLACK_SIGNING_SECRET = signingSecret;
     return out;
+  }
+
+  /** Socket Mode works without it, so a failure never fails the other values. */
+  private async slackSigningSecret(agentId: string): Promise<string | null> {
+    try {
+      return await new AgentSlackAppService(
+        this.prisma,
+        this.crypto,
+        this.clock,
+      ).signingSecret(agentId);
+    } catch {
+      console.error(
+        `[shipwright admin] could not read the Slack signing secret of agent ${agentId}`,
+      );
+      return null;
+    }
   }
 }

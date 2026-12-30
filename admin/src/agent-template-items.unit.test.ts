@@ -5,6 +5,7 @@
 
 import { describe, expect, it } from "bun:test";
 import { RUNTIME_CREDENTIAL_NAMES } from "./agent-runtime-credentials.ts";
+import { SLACK_APP_ENV_NAMES } from "./agent-slack-app.ts";
 import {
   AGENT_TEMPLATE_ITEM_KINDS,
   assertMarketplaceTemplateItem,
@@ -75,6 +76,21 @@ describe("assertTemplateEnvKeyAllowed", () => {
 
   it("allows ordinary keys", () => {
     expect(() => assertTemplateEnvKeyAllowed("LINEAR_API_KEY")).not.toThrow();
+  });
+
+  it("rejects every Slack app detail name", () => {
+    // Spelled out so that dropping a name from the constant also fails.
+    expect([...SLACK_APP_ENV_NAMES].sort()).toEqual([
+      "SLACK_APP_ID",
+      "SLACK_CLIENT_ID",
+      "SLACK_CLIENT_SECRET",
+      "SLACK_SIGNING_SECRET",
+    ]);
+    for (const name of SLACK_APP_ENV_NAMES) {
+      expect(() => assertTemplateEnvKeyAllowed(name)).toThrow(
+        UnprocessableEntityError,
+      );
+    }
   });
 
   it("denylists every runtime credential name", () => {

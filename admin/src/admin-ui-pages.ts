@@ -25,9 +25,14 @@ import {
 } from "./admin-ui-allowed-services-pages.ts";
 import {
   type AgentSecretsView,
+  CHAT_CONNECTION_TOKENS,
+  type ConnectionToken,
   renderAccess,
+  renderConnectionToken,
   renderNeedsSetupCard,
   renderStandaloneSecretsCard,
+  SOURCE_CONTROL_CONNECTION_TOKEN,
+  VOICE_CONNECTION_TOKENS,
 } from "./admin-ui-connections-pages.ts";
 import {
   type CredentialRouteItem,
@@ -75,6 +80,10 @@ import {
 import type { ManualStep } from "./agent-deletion-checklist.ts";
 import type { GitHubAppPrimary } from "./agent-github-apps.ts";
 import {
+  hasSlackTokens,
+  SLACK_RUNTIME_CREDENTIAL_NAMES,
+} from "./agent-runtime-credentials.ts";
+import {
   AGENT_RUNTIMES,
   codexToolRuleWarning,
   RUNTIME_DEFINITIONS,
@@ -83,6 +92,7 @@ import {
   runtimeFields,
   runtimeFieldViews,
 } from "./agent-runtime-fields.ts";
+import type { SlackAppDetailsView } from "./agent-slack-app.ts";
 import {
   SOURCE_LABEL_BUILT_IN,
   SOURCE_LABEL_CUSTOM,
@@ -130,6 +140,7 @@ import type {
   MessageTokens,
   ThreadStats,
 } from "./http-chat-client.ts";
+import { managedEnvNamesMessage } from "./managed-env-names.ts";
 import {
   isModelSignInEnv,
   MODEL_SIGN_IN_METHODS,
@@ -719,6 +730,27 @@ export interface NewAgentTemplateItem {
   scope: string;
 }
 
+/** The stored Slack app details, and the form that enters missing ones. */
+function slackAppDetailsForm(
+  agentId: string,
+  app: SlackAppDetailsView,
+): string {
+  const stored = (has: boolean) => (has ? "stored" : "not stored");
+  const input = (name: string, type: string, placeholder: string) =>
+    `<input name="${name}" type="${type}" class="form-input mono" placeholder="${placeholder}" autocomplete="off" style="font-size:12px" />`;
+  return `<details${app.appId ? "" : " open"} style="margin-top:10px">
+              <summary style="cursor:pointer;font-size:12px">Slack app details</summary>
+              <p data-slack-app-details style="font-size:12px;color:var(--vos-text-muted);margin:8px 0">App ID: <span class="mono">${app.appId ? escapeHtml(app.appId) : "not stored"}</span><br>Client ID: <span class="mono">${app.clientId ? escapeHtml(app.clientId) : "not stored"}</span><br>Client secret: ${stored(app.hasClientSecret)}. Signing secret: ${stored(app.hasSigningSecret)}.<br>Copy them from the app's Basic Information page on api.slack.com. Sync and deletion need the App ID; automatic reinstall needs all four. Blank fields are left as they are.</p>
+              <form method="POST" action="/admin/agents/${escapeHtml(agentId)}/slack-app" style="display:flex;flex-direction:column;gap:8px">
+                ${input("appId", "text", "App ID (A0123ABCD)")}
+                ${input("clientId", "text", "Client ID")}
+                ${input("clientSecret", "password", "Client secret")}
+                ${input("signingSecret", "password", "Signing secret")}
+                <button type="submit" class="btn btn-secondary" style="font-size:12px;align-self:flex-start">Save details</button>
+              </form>
+            </details>`;
+}
+
 /**
  * Shared Slack config-token copy (SWI-18.1). When a stored token resolves, the
  * pasted token is an optional override that can target a different Slack
@@ -1185,8 +1217,8 @@ ${codexFieldsHtml}
  * A single "connect later" action on the agent detail page (Connect Slack /
  * Set up GitHub App / Add GitHub PAT / Use existing GitHub App) — a
  * `<details>/<summary>` popover mirroring the "Sync Manifest" pattern.
- * `envKey` is the per-agent AgentEnv key whose presence in `envVars` means
- * this integration is already configured, hiding the action; `appBacked`
+ * `envKeys` are the keys that must all be in `envVars` for this integration to
+ * count as configured, hiding the action; `appBacked`
  * actions hide instead once the agent has a GitHub App (AgentGitHubApp row).
  *
  * `inputs` is an array so an action can collect more than one field (e.g.
@@ -1194,7 +1226,7 @@ ${codexFieldsHtml}
  * Key file upload) — every existing action still supplies exactly one entry.
  */
 interface ConnectActionConfig {
-  envKey?: string;
+  envKeys?: readonly string[];
   appBacked?: true;
   label: string;
   description: string;
@@ -1218,7 +1250,10 @@ function renderConnectAction(
   cfg: ConnectActionConfig,
   hasGithubApp: boolean,
 ): string {
-  if (cfg.appBacked ? hasGithubApp : (cfg.envKey ?? "") in envVars) return "";
+  const configured = cfg.appBacked
+    ? hasGithubApp
+    : cfg.envKeys?.every((key) => key in envVars);
+  if (configured) return "";
   const hiddenInputs = Object.entries(cfg.hiddenFields ?? {})
     .map(
       ([k, v]) =>
@@ -1267,7 +1302,7 @@ export interface AgentSetupStep {
 /**
  * The env keys a connect signal checks: the env bundle minus the record-only
  * credential names (a leftover bundle copy the runtime ignores), plus the
- * runtime credential record's names (masked). So SLACK_APP_TOKEN and GH_TOKEN
+ * runtime credential record's names (masked). So the Slack tokens and GH_TOKEN
  * count only when the record holds them.
  */
 function withRuntimeCredentialNames<T>(
@@ -1282,9 +1317,9 @@ function withRuntimeCredentialNames<T>(
 
 /**
  * Setup steps derived from the agent's env keys and GitHub App, the same
- * signals the agent page connect cards hide on: SLACK_APP_TOKEN in the runtime
- * credential record for Slack, a GitHub App row or GH_TOKEN in the record for
- * GitHub (a bundle copy of either token does not count). Pure and stateless.
+ * signals the agent page connect cards hide on: both Slack tokens in the
+ * runtime credential record for Slack, a GitHub App row or GH_TOKEN in the
+ * record for GitHub (a bundle copy of a token does not count). Pure and stateless.
  */
 export function deriveAgentSetupSteps(
   agentId: string,
@@ -1299,7 +1334,7 @@ export function deriveAgentSetupSteps(
     {
       id: "slack",
       label: "Connect Slack",
-      connected: "SLACK_APP_TOKEN" in envVars,
+      connected: hasSlackTokens(Object.keys(envVars)),
       href,
     },
     {
@@ -1711,6 +1746,7 @@ export const AGENT_POST_SECTIONS: Readonly<Record<string, AgentSection>> = {
   "/tokens": "general",
   "/tokens/:tokenId/revoke": "general",
   "/sync-manifest": "general",
+  "/slack-app": "general",
   "/connect-slack": "connections",
   "/connect-slack/app-token": "connections",
   "/connect-github": "connections",
@@ -1892,6 +1928,8 @@ export interface RenderAgentDetailPageOptions {
    * an env bundle key.
    */
   runtimeCredentialNames?: readonly string[];
+  /** The agent's Slack app ids and which secrets are stored. No secret. */
+  slackApp?: SlackAppDetailsView;
   /**
    * IRM-1.4: every repo (owner/repo) on the agent App's installation, when it
    * could be listed. Absent means unknown: no coverage warning is shown.
@@ -2132,14 +2170,14 @@ export function renderAgentDetailPage(
           )
           .join("\n");
 
-  // "Connect later" actions (UAP-2.3) — each hidden once its AgentEnv key is
-  // already set, mirroring the "Sync Manifest" visibility pattern.
+  // "Connect later" actions (UAP-2.3) — each hidden once its keys are
+  // all set, mirroring the "Sync Manifest" visibility pattern.
   const slackStored = opts?.slackConfigTokenStored === true;
   const slackMismatch =
     slackStored && opts?.slackConfigTokenWorkspaceMismatch === true;
   const slackConnectActionConfigs: ConnectActionConfig[] = [
     {
-      envKey: "SLACK_APP_TOKEN",
+      envKeys: SLACK_RUNTIME_CREDENTIAL_NAMES,
       label: "Connect Slack",
       description: `Connects this agent to a Slack app. ${slackTokenCopy(slackStored).help}`,
       action: `/admin/agents/${escapeHtml(agent.id)}/connect-slack`,
@@ -2190,7 +2228,7 @@ export function renderAgentDetailPage(
       ],
     },
     {
-      envKey: "GH_TOKEN",
+      envKeys: ["GH_TOKEN"],
       label: "Add GitHub PAT",
       description:
         "Connects this agent to GitHub using a personal access token.",
@@ -2561,6 +2599,13 @@ export function renderAgentDetailPage(
       </div>`
     : "";
 
+  // A missing name managed elsewhere cannot be added in the form below.
+  // An any-of group arrives as one "A or B" entry.
+  const managedHint = managedEnvNamesMessage(
+    missingRequiredEnv.flatMap((entry) => entry.split(" or ")),
+  );
+  const missingManagedHint = managedHint ? ` ${escapeHtml(managedHint)}` : "";
+
   const envVarsSection = !agent.selfHosted
     ? `<div class="card" id="env-vars">
       <div class="card-title">Env Vars</div>
@@ -2570,7 +2615,7 @@ export function renderAgentDetailPage(
           ? `<div class="alert alert-warning">
         Missing required env var${missingRequiredEnv.length === 1 ? "" : "s"}:
         ${missingRequiredEnv.map((key) => `<span class="badge badge-warning">${escapeHtml(key)}</span>`).join(" ")}
-        — ${missingEnvLinks}.
+        — ${missingEnvLinks}.${missingManagedHint}
       </div>`
           : ""
       }
@@ -2843,14 +2888,27 @@ export function renderAgentDetailPage(
   const canAdminister = opts?.canAdminister ?? isAdmin;
 
   const slackStatus = slackAccess({
-    connected: "SLACK_APP_TOKEN" in connectEnv,
+    connected: hasSlackTokens(Object.keys(connectEnv)),
   });
+  // Stored chat and voice tokens are set, replaced and removed on their cards.
+  const storedTokens = new Set(opts?.runtimeCredentialNames);
+  const storedTokenRows = (tokens: readonly ConnectionToken[]): string =>
+    tokens
+      .map((token) =>
+        renderConnectionToken({
+          agentId: agent.id,
+          token,
+          stored: storedTokens.has(token.name),
+        }),
+      )
+      .join("\n      ");
   const slackSection = canManage
     ? `<div class="card">
       <div class="card-title">Slack</div>
       ${renderAccess(slackStatus, ' id="slack-connection" data-connection="slack"')}
       ${renderSettingLinks("slack", opts?.settingLinks?.slack)}
       ${slackConnectActionsHtml}
+      ${storedTokenRows(CHAT_CONNECTION_TOKENS)}
       <form method="POST" action="/admin/agents/${escapeHtml(agent.id)}/settings">
         <div class="form-group" style="display:flex;align-items:center;gap:6px">
           <input
@@ -2873,6 +2931,14 @@ export function renderAgentDetailPage(
         ${renderInlineHelp("restrict-slack-to-members", "font-size:12px;color:var(--vos-text-muted);margin:4px 0 12px")}
         <button type="submit" class="btn btn-primary">Save</button>
       </form>
+    </div>`
+    : "";
+
+  const voiceSection = canManage
+    ? `<div class="card" id="voice-connection">
+      <div class="card-title">Voice</div>
+      <p style="font-size:12px;color:var(--vos-text-muted);margin:0 0 8px">API keys for voice messages. A stored key is never shown.</p>
+      ${storedTokenRows(VOICE_CONNECTION_TOKENS)}
     </div>`
     : "";
 
@@ -3192,17 +3258,18 @@ export function renderAgentDetailPage(
   // with its reason when the App is missing), the Apps list and add forms, and
   // a link to the repo list on the Environment & repos tab.
   const reposLinkHtml = `<div style="margin-top:16px"><a id="github-repos-link" href="${escapeHtml(agentSectionPath(agent.id, "environment"))}#agent-repos">Manage this agent's repos on the Environment &amp; repos tab</a></div>`;
-  // The PAT in the runtime credential record is named and removed here, also
-  // when the env still holds a copy (which the runtime ignores). The env delete
-  // route removes the record value too.
-  const recordPatHtml =
-    (opts?.runtimeCredentialNames?.includes("GH_TOKEN") ?? false)
-      ? `<form id="github-pat-record" method="POST" action="/admin/agents/${escapeHtml(agent.id)}/envs/delete" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:16px">
-        <input type="hidden" name="key" value="GH_TOKEN" />
-        <span style="font-size:13px">A GitHub personal access token is stored for this agent.</span>
-        <button type="submit" class="btn btn-danger" style="font-size:12px">Remove GitHub PAT</button>
-      </form>`
-      : "";
+  // The PAT in the runtime credential record is replaced and removed here; a
+  // first one is added by the Add GitHub PAT action.
+  const recordPatHtml = storedTokens.has(SOURCE_CONTROL_CONNECTION_TOKEN.name)
+    ? `<div id="github-pat-record" style="margin-bottom:16px">${renderConnectionToken(
+        {
+          agentId: agent.id,
+          token: SOURCE_CONTROL_CONNECTION_TOKEN,
+          stored: true,
+          removeLabel: "Remove GitHub PAT",
+        },
+      )}</div>`
+    : "";
   const githubCardBody = isAdmin
     ? `${recordPatHtml}${githubConnectActionsHtml}${renderGithubSyncCard(agent.id, { hasAppId: hasGithubApp, githubUsername: agent.githubUsername, ...(appsState === "both" ? {} : { appsState }) })}${renderGithubAppsCard(agent.id, opts?.githubApps ?? [], opts?.githubInstallations ?? [], appsState)}${reposLinkHtml}`
     : `${recordPatHtml}${githubConnectActionsHtml}`;
@@ -3539,7 +3606,9 @@ export function renderAgentDetailPage(
         </div>
       </div>
       ${
-        agent.slackId
+        agent.slackId ||
+        opts?.slackApp?.appId ||
+        opts?.runtimeCredentialNames?.includes("SLACK_BOT_TOKEN")
           ? `<div>
         <details>
           <summary class="btn btn-secondary" style="cursor:pointer;font-size:12px;list-style:none">Sync Manifest</summary>
@@ -3556,6 +3625,7 @@ export function renderAgentDetailPage(
               />
               <button type="submit" class="btn btn-primary" style="font-size:12px;align-self:flex-start">Confirm Sync</button>
             </form>
+            ${opts?.slackApp ? slackAppDetailsForm(agent.id, opts.slackApp) : ""}
           </div>
         </details>
       </div>`
@@ -3577,7 +3647,7 @@ export function renderAgentDetailPage(
 
     ${dangerZoneSection}`,
     automation: cronJobsSection,
-    connections: `${signInCard}${githubSection}${slackSection}${
+    connections: `${signInCard}${githubSection}${slackSection}${voiceSection}${
       opts?.mcpServers
         ? renderMcpServersCard(agent.id, opts.mcpServers, canManage, {
             ...opts.mcpCard,

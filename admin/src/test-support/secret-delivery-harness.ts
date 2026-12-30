@@ -23,6 +23,7 @@ import {
   callerScopeDepsFromServices,
   createCallerScopeResolver,
 } from "../caller-scope.ts";
+import { createExposedSecretKeyLister } from "../config-env.ts";
 import { SecretStoreService } from "../secret-store.ts";
 import { makeStrictTokenCrypto, makeTokenCrypto } from "../token-crypto.ts";
 
@@ -46,6 +47,8 @@ export interface SecretDeliveryHarnessOptions {
   wireSecrets?: boolean;
   /** The secret store's key; null closes the store. */
   storeKey?: string | null;
+  /** Anthropic federation is on. Defaults to false. */
+  anthropicFederationEnabled?: boolean;
 }
 
 export interface SecretDeliveryHarness {
@@ -121,20 +124,24 @@ export async function createSecretDeliveryHarness(
         agentMemberService,
       }),
     );
+    const agentPluginService = new AgentPluginService(prisma);
+    const secretDeps = secrets
+      ? { agentSecretService: secrets, modelSignInSecretStore: secrets }
+      : {};
+    const { anthropicFederationEnabled } = options;
     const app = new Hono();
     app.route(
       "/agents",
       createAgentRuntimeApp({
         agentEnvService: envs,
         agentService,
-        agentPluginService: new AgentPluginService(prisma),
+        agentPluginService,
         agentCronJobService: { list: async () => [] },
         agentTokenService: tokens,
         sessionSecret: SESSION_SECRET,
         adminApiKeys,
-        ...(secrets
-          ? { agentSecretService: secrets, modelSignInSecretStore: secrets }
-          : {}),
+        ...secretDeps,
+        anthropicFederationEnabled,
       }),
     );
     app.route(
@@ -163,6 +170,13 @@ export async function createSecretDeliveryHarness(
         ),
         sessionSecret: SESSION_SECRET,
         adminApiKeys,
+        anthropicFederationEnabled,
+        listExposedSecretKeys: createExposedSecretKeyLister({
+          agentService,
+          agentEnvService: envs,
+          ...secretDeps,
+          anthropicFederationEnabled,
+        }),
       } as never),
     );
     return app;

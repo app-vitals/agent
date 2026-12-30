@@ -1873,7 +1873,7 @@ describe("admin API — POST /agents", () => {
     expect(typeof body.updatedAt).toBe("string");
   });
 
-  it("env.GH_TOKEN in the body is stored in the runtime credential record", async () => {
+  it("env.GH_TOKEN in the body is refused (422) and nothing is stored", async () => {
     const sets: Array<{ agentId: string; values: Record<string, string> }> = [];
     const deps: AdminDeps = {
       ...makeMockDeps(),
@@ -1900,11 +1900,11 @@ describe("admin API — POST /agents", () => {
         Authorization: `Bearer ${ADMIN_API_KEY}`,
       },
     });
-    expect(res.status).toBe(200);
-    const body = (await res.json()) as { id: string };
-    expect(sets).toEqual([
-      { agentId: body.id, values: { GH_TOKEN: "ghp_example_token" } },
-    ]);
+    expect(res.status).toBe(422);
+    const text = await res.text();
+    expect(text).toContain("Connections tab (GitHub card)");
+    expect(text).not.toContain("ghp_example_token");
+    expect(sets).toEqual([]);
   });
 
   it("valid input + session cookie → 200 (same admin auth tier as other admin-only routes)", async () => {
@@ -2352,11 +2352,8 @@ describe("admin API — delete agent", () => {
       ...base,
       prisma: {
         ...base.prisma,
-        agentEnv: {
-          findMany: async () => [
-            { key: "SLACK_APP_ID", value: "A123", secret: true },
-          ],
-        },
+        agentEnv: { findMany: async () => [] },
+        agentSlackApp: { findUnique: async () => ({ appId: "A123" }) },
       } as unknown as AdminDeps["prisma"],
       slack: {
         deleteApp: async (token: string, appId: string) => {
@@ -2423,11 +2420,8 @@ describe("admin API — delete agent", () => {
                 opts.accountId === undefined ? "acct-1" : opts.accountId,
             }),
           },
-          agentEnv: {
-            findMany: async () => [
-              { key: "SLACK_APP_ID", value: "A123", secret: true },
-            ],
-          },
+          agentEnv: { findMany: async () => [] },
+          agentSlackApp: { findUnique: async () => ({ appId: "A123" }) },
         } as unknown as AdminDeps["prisma"],
         slack: {
           deleteApp: async (token: string, appId: string) => {
@@ -6615,6 +6609,7 @@ describe("admin API — Anthropic credential guards (WIF-2.1)", () => {
         updateMany: async () => ({ count: 0 }),
         deleteMany: async () => ({ count: 0 }),
         findMany: async () => [],
+        findUnique: async () => null,
         create: async ({ data }: { data: { key: string } }) => {
           writes.push(data.key);
         },
@@ -6635,8 +6630,16 @@ describe("admin API — Anthropic credential guards (WIF-2.1)", () => {
 
   function appFor(opts: { selfHosted: boolean; federation: boolean }) {
     const { service, writes } = envServiceFor(opts);
+    const base = makeMockDeps();
     const app = createAdminApp({
-      ...makeMockDeps(),
+      ...base,
+      agentService: {
+        ...base.agentService,
+        getDetail: async (id: string) => {
+          const agent = await base.agentService.getDetail(id);
+          return agent && { ...agent, selfHosted: opts.selfHosted };
+        },
+      },
       agentEnvService: service,
       provisioner: new RecordingProvisioner(),
       anthropicFederationEnabled: opts.federation,
@@ -6690,23 +6693,22 @@ describe("admin API — Anthropic credential guards (WIF-2.1)", () => {
     });
   }
 
-  it("self-hosted agents may still set the keys under federation", async () => {
-    const { app, writes } = appFor({ selfHosted: true, federation: true });
-    const res = await send(app, "PATCH", `/agents/${AGENT_ID}/envs`, {
-      env: { ANTHROPIC_API_KEY: "sk-ant" },
+  for (const [label, opts] of [
+    ["a self-hosted agent", { selfHosted: true, federation: true }],
+    ["federation disabled", { selfHosted: false, federation: false }],
+  ] as const) {
+    it(`${label}: the keys are refused as names managed elsewhere (422)`, async () => {
+      const { app, writes } = appFor(opts);
+      const res = await send(app, "PATCH", `/agents/${AGENT_ID}/envs`, {
+        env: { ANTHROPIC_API_KEY: "sk-ant" },
+      });
+      expect(res.status).toBe(422);
+      expect(((await res.json()) as { error: string }).error).toContain(
+        "/model-sign-in",
+      );
+      expect(writes).toEqual([]);
     });
-    expect(res.status).toBe(200);
-    expect(writes).toEqual(["ANTHROPIC_API_KEY"]);
-  });
-
-  it("federation disabled (default): the keys are accepted", async () => {
-    const { app, writes } = appFor({ selfHosted: false, federation: false });
-    const res = await send(app, "POST", `/agents/${AGENT_ID}/envs`, {
-      CLAUDE_CODE_OAUTH_TOKEN: "tok",
-    });
-    expect(res.status).toBe(201);
-    expect(writes).toEqual(["CLAUDE_CODE_OAUTH_TOKEN"]);
-  });
+  }
 
   describe("POST /agents (createAgent)", () => {
     const create = (

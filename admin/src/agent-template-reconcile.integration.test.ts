@@ -8,6 +8,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { AGENT_PLATFORM_PLUGIN } from "@app-vitals/agent-lib/default-plugins";
 import type { Prisma, PrismaClient } from "../prisma/client/client.ts";
+import { AgentSlackAppService } from "./agent-slack-app.ts";
 import {
   type AgentTemplateItemKind,
   sealTemplateItemPayload,
@@ -1148,6 +1149,33 @@ describeOrSkip("AgentTemplateReconcileService (integration)", () => {
     expect(await env(agentId)).toEqual({
       GROQ_API_KEY: "gsk-old|template",
     });
+  });
+
+  it("keeps a template-sourced Slack app secret until it is moved", async () => {
+    const agentId = await agent();
+    await prisma.agentEnv.create({
+      data: {
+        agentId,
+        key: "SLACK_CLIENT_SECRET",
+        value: crypto.encrypt("made-up-client-secret"),
+        secret: true,
+        source: "template",
+      },
+    });
+    await template(home, null, []);
+
+    const result = await service.reconcile(agentId);
+    expect(result.counts.env.deleted).toBe(0);
+    expect(await env(agentId)).toEqual({
+      SLACK_CLIENT_SECRET: "made-up-client-secret|template",
+    });
+
+    const slackApps = new AgentSlackAppService(prisma, crypto);
+    expect(await slackApps.moveFromEnv()).toEqual({ moved: 1, failed: 0 });
+    expect(await env(agentId)).toEqual({});
+    expect((await slackApps.read(agentId)).clientSecret).toBe(
+      "made-up-client-secret",
+    );
   });
 
   // ─── marketplaces (TMK-2.3) ───────────────────────────────────────────────

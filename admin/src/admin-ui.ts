@@ -74,6 +74,7 @@ import { registerAdminAuditEventsRoutes } from "./admin-ui-audit-events.ts";
 import {
   type AgentSecretsUiStore,
   registerAgentSecretRoutes,
+  registerConnectionTokenRoutes,
   type SecretChoice,
   withSecret,
 } from "./admin-ui-connections.ts";
@@ -211,10 +212,12 @@ import {
 } from "./agent-members.ts";
 import type { AgentPluginService } from "./agent-plugins.ts";
 import type { AgentProvisioner } from "./agent-provisioner.ts";
+import type { AgentRuntimeCredentialService } from "./agent-runtime-credentials.ts";
 import {
-  type AgentRuntimeCredentialService,
-  mirrorEnvWriteToRuntimeCredentials,
-} from "./agent-runtime-credentials.ts";
+  type AgentSlackAppService,
+  SLACK_APP_ID_RE,
+  type SlackAppDetails,
+} from "./agent-slack-app.ts";
 import type { TemplateLayerLookup } from "./agent-source-label.ts";
 import { classifyTemplateSettings } from "./agent-template-fields.ts";
 import type { TemplateLayer } from "./agent-template-merge.ts";
@@ -296,6 +299,10 @@ import {
   toPolledMessage,
 } from "./http-chat-client.ts";
 import { parseByteRange } from "./http-range.ts";
+import {
+  assertManagedEnvWrite,
+  ManagedEnvNameError,
+} from "./managed-env-names.ts";
 import { SLACK_BUILTIN_NAME } from "./mcp-builtin-slack.ts";
 import { CIMD_CALLBACK_PATH, parseCimdState } from "./mcp-oauth-cimd.ts";
 import type { McpOAuthConnectService } from "./mcp-oauth-connect.ts";
@@ -541,6 +548,12 @@ export interface AdminUIDepsAccountServices {
 export interface AdminUIDeps {
   prisma: PrismaLike;
   /**
+   * The agents' Slack app details (agent-slack-app.ts): saved at connect, read
+   * by manifest sync and reinstall, and entered on the agent page. Absent, the
+   * sync reports that no app ID is stored.
+   */
+  agentSlackAppService?: Pick<AgentSlackAppService, "read" | "save" | "view">;
+  /**
    * The AgentGitHubApp table. Pages and provisioning read the agent's GitHub
    * App from it and write it.
    */
@@ -626,8 +639,7 @@ export interface AdminUIDeps {
   /**
    * Runtime-only credential record (Slack tokens). Optional (additive); when
    * present Slack connect writes the tokens there and the connect signals
-   * also read its names, and env editor writes of those names are mirrored
-   * into it. Absent keeps the env bundle writes.
+   * also read its names. Absent keeps the env bundle writes.
    */
   agentRuntimeCredentialService?: Pick<
     AgentRuntimeCredentialService,
@@ -1571,6 +1583,9 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       : {}),
     ...(agentRuntimeCredentialService
       ? { runtimeCredentials: agentRuntimeCredentialService }
+      : {}),
+    ...(deps.agentSlackAppService
+      ? { slackApps: deps.agentSlackAppService }
       : {}),
   });
 
@@ -4005,33 +4020,35 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
             ? "Manifest synced successfully."
             : successParam === "reinstalled"
               ? "Slack app reinstalled successfully."
-              : successParam === "github_username_saved"
-                ? "GitHub username saved."
-                : successParam === "github_username_cleared"
-                  ? "GitHub username cleared."
-                  : successParam === "github_refresh_requested"
-                    ? "Refresh requested. Reload the page to see progress."
-                    : successParam === "github_app_installed"
-                      ? "Agent app installed."
-                      : successParam === "github_app_already_installed"
-                        ? "The agent app was already installed on that organization."
-                        : successParam === "github_app_uninstalled"
-                          ? "Agent app uninstalled."
-                          : successParam === "github_app_updated"
-                            ? "GitHub App updated."
-                            : successParam === "github_app_removed"
-                              ? "GitHub App removed."
-                              : successParam === "github_app_added"
-                                ? "GitHub App added."
-                                : successParam === "mcp_connected"
-                                  ? "MCP server connected."
-                                  : successParam === "mcp_disconnected"
-                                    ? "MCP server disconnected."
-                                    : successParam === "agent_image_saved"
-                                      ? "Agent image saved."
-                                      : successParam === "template_synced"
-                                        ? "Synced with template."
-                                        : undefined;
+              : successParam === "slack_app_saved"
+                ? "Slack app details saved."
+                : successParam === "github_username_saved"
+                  ? "GitHub username saved."
+                  : successParam === "github_username_cleared"
+                    ? "GitHub username cleared."
+                    : successParam === "github_refresh_requested"
+                      ? "Refresh requested. Reload the page to see progress."
+                      : successParam === "github_app_installed"
+                        ? "Agent app installed."
+                        : successParam === "github_app_already_installed"
+                          ? "The agent app was already installed on that organization."
+                          : successParam === "github_app_uninstalled"
+                            ? "Agent app uninstalled."
+                            : successParam === "github_app_updated"
+                              ? "GitHub App updated."
+                              : successParam === "github_app_removed"
+                                ? "GitHub App removed."
+                                : successParam === "github_app_added"
+                                  ? "GitHub App added."
+                                  : successParam === "mcp_connected"
+                                    ? "MCP server connected."
+                                    : successParam === "mcp_disconnected"
+                                      ? "MCP server disconnected."
+                                      : successParam === "agent_image_saved"
+                                        ? "Agent image saved."
+                                        : successParam === "template_synced"
+                                          ? "Synced with template."
+                                          : undefined;
     const warningParam = c.req.query("warning");
     const warning =
       warningParam === "restrict_slack_no_members"
@@ -4316,6 +4333,9 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
             : {}),
           ...(appsState ? { githubAppsState: appsState } : {}),
           runtimeCredentialNames: await runtimeCredentialNames(agentId),
+          ...(deps.agentSlackAppService
+            ? { slackApp: await deps.agentSlackAppService.view(agentId) }
+            : {}),
           slackConfigTokenStored: await hasStoredSlackConfigToken(
             deps.slackConfigTokens,
             agent.accountId ?? null,
@@ -4463,24 +4483,27 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     }
     if (key && value !== undefined) {
       const isSecret = secretStr === "true";
-      const secretSet = isSecret ? new Set([key]) : new Set<string>();
       const before = await snapshotEnv(agentEnvService, agentId);
       try {
-        await agentEnvService.patch(agentId, { [key]: value }, secretSet);
-        // Record names are read from the record only: keep it in step.
-        await mirrorEnvWriteToRuntimeCredentials(
-          agentRuntimeCredentialService,
+        // Refuses names managed elsewhere (managed-env-names.ts).
+        const { env, secretKeys } = await assertManagedEnvWrite({
           agentId,
-          { set: { [key]: value } },
-        );
-        auditDetail(
-          c,
-          describeEnvWrite(before, { keys: [key], secretKeys: secretSet }),
-        );
+          env: { [key]: value },
+          secretKeys: new Set(isSecret ? [key] : []),
+          store: agentEnvService,
+          isFederated: async () =>
+            deps.anthropicFederationEnabled === true &&
+            (await agentService.getDetail(agentId))?.selfHosted === false,
+        });
+        await agentEnvService.patch(agentId, env, secretKeys);
+        auditDetail(c, describeEnvWrite(before, { keys: [key], secretKeys }));
       } catch (err) {
         // WIF-2.1: surface the typed rejection (key names only, never the
         // value) on the agent page instead of a 500.
-        if (err instanceof AnthropicCredentialsBlockedError) {
+        if (
+          err instanceof AnthropicCredentialsBlockedError ||
+          err instanceof ManagedEnvNameError
+        ) {
           return c.redirect(
             agentSectionPath(agentId, "environment", { error: err.message }),
             302,
@@ -4509,11 +4532,6 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     if (key) {
       const before = await snapshotEnv(agentEnvService, agentId);
       await agentEnvService.deleteKey(agentId, key);
-      await mirrorEnvWriteToRuntimeCredentials(
-        agentRuntimeCredentialService,
-        agentId,
-        { removed: [key] },
-      );
       auditDetail(c, describeEnvDelete(before, key));
     }
     return c.redirect(agentSectionPath(agentId, "environment"), 302);
@@ -6363,12 +6381,24 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       );
     }
 
-    const envBundle = await agentEnvService.getConfigBundle(agentId);
-    const appId = envBundle?.env.SLACK_APP_ID;
+    let slackApp: SlackAppDetails;
+    try {
+      slackApp = (await deps.agentSlackAppService?.read(agentId)) ?? {};
+    } catch {
+      return c.redirect(
+        agentSectionPath(agentId, "general", {
+          error:
+            "The stored Slack app details cannot be read. Enter them again.",
+        }),
+        302,
+      );
+    }
+    const { appId, clientId, clientSecret, signingSecret } = slackApp;
     if (!appId) {
       return c.redirect(
         agentSectionPath(agentId, "general", {
-          error: "SLACK_APP_ID is not set — provision the agent first.",
+          error:
+            "No Slack app ID is stored for this agent. Enter it under Slack app details.",
         }),
         302,
       );
@@ -6392,10 +6422,6 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     }
 
     // If the agent has OAuth credentials stored, trigger a reinstall via Slack OAuth
-    const clientId = envBundle?.env.SLACK_CLIENT_ID;
-    const clientSecret = envBundle?.env.SLACK_CLIENT_SECRET;
-    const signingSecret = envBundle?.env.SLACK_SIGNING_SECRET;
-
     if (clientId && clientSecret && signingSecret) {
       // Sign a provision-state cookie so the connect-slack callback can exchange the code
       const now = Math.floor(Date.now() / 1000);
@@ -6440,6 +6466,50 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       agentSectionPath(agentId, "general", { success: "manifest_synced" }),
       302,
     );
+  });
+
+  // Enters the Slack app's details for an agent that has none (provisioned
+  // before they were saved). Blank fields keep what is stored; the secrets are
+  // never shown again.
+  app.post("/admin/agents/:id/slack-app", requireAuth, async (c) => {
+    const agentId = c.req.param("id");
+    if (
+      !(await assertCanManageAgent(agentId, c.var.userEmail, c.var.isAdmin))
+    ) {
+      return new Response("Forbidden", { status: 403 });
+    }
+    if (!(await agentService.getDetail(agentId))) {
+      return new Response("Agent not found", { status: 404 });
+    }
+    const back = (query: Record<string, string>) =>
+      c.redirect(agentSectionPath(agentId, "general", query), 302);
+    if (!deps.agentSlackAppService) {
+      return back({ error: "Slack app details are not configured." });
+    }
+
+    const details: SlackAppDetails = {};
+    try {
+      const formData = await c.req.formData();
+      for (const field of [
+        "appId",
+        "clientId",
+        "clientSecret",
+        "signingSecret",
+      ] as const) {
+        const value = formData.get(field)?.toString().trim();
+        if (value) details[field] = value;
+      }
+    } catch {
+      return back({ error: "missing_fields" });
+    }
+    if (Object.keys(details).length === 0) {
+      return back({ error: "missing_fields" });
+    }
+    if (details.appId && !SLACK_APP_ID_RE.test(details.appId)) {
+      return back({ error: "A Slack app ID looks like A0123ABCD." });
+    }
+    await deps.agentSlackAppService.save(agentId, details);
+    return back({ success: "slack_app_saved" });
   });
 
   // ─── connect-slack (UAP-1.1) ───────────────────────────────────────────────
@@ -7165,6 +7235,16 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     canManageAgent: (c, agentId) =>
       assertCanManageAgent(agentId, c.var.userEmail, c.var.isAdmin),
     accountSecretAccess,
+  });
+
+  registerConnectionTokenRoutes(app, {
+    requireAuth,
+    record: agentRuntimeCredentialService,
+    env: agentEnvService,
+    slack: slackProvisioningService,
+    github: githubProvisioningService,
+    canManageAgent: (c, agentId) =>
+      assertCanManageAgent(agentId, c.var.userEmail, c.var.isAdmin),
   });
 
   if (deps.secretStore && accountServices) {

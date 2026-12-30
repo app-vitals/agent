@@ -15,7 +15,7 @@
  *
  * Names in the runtime credential record have no secret form: `move` copies an
  * env-only value into the record and `discard` removes a duplicate env copy,
- * neither touching the record entry (unlike the env delete routes).
+ * leaving the record entry.
  *
  * Who may do what: env vars, anyone who configures the agent (the agent is
  * already given the value). Route literals and MCP headers, which the agent is
@@ -41,6 +41,7 @@ import {
   isRuntimeCredentialName,
   PLATFORM_MINTED_RUNTIME_CREDENTIAL_NAMES,
 } from "./agent-runtime-credentials.ts";
+import { isSlackAppEnvName } from "./agent-slack-app.ts";
 import {
   ConflictError,
   ForbiddenError,
@@ -211,6 +212,7 @@ export function envStaysReason(key: string): string | null {
     return "No longer read: delete it.";
   }
   if (key.startsWith("SHIPWRIGHT_")) return "A platform setting.";
+  if (isSlackAppEnvName(key)) return "Part of the agent's Slack app details.";
   if (isPlatformOnlySecretName(key)) {
     return "Platform-only: it cannot be exposed to the agent, so it stays a variable.";
   }
@@ -258,6 +260,8 @@ export class SecretMoveService {
     const items: SecretMoveItem[] = [];
 
     for (const row of envRows) {
+      // Not variables: moved into the Slack app details (agent-slack-app.ts).
+      if (isSlackAppEnvName(row.key)) continue;
       const base = {
         kind: "env" as const,
         key: row.key,

@@ -56,7 +56,8 @@ The secrets app is mounted before the accounts app (`platform-routes.ts`): the a
 
 `secret-references.ts` resolves secrets on the server when the runtime reads its config, so the response shapes are the ones every runtime already reads and a replaced value arrives at the next config sync with no restart.
 
-- **Exposed secrets** are added to the `env` of `GET /agents/{id}/config`, only for the agent's own runtime identity (its runtime-kind token, or an API key scoped to it). Admin keys, sessions and platform keys never see them; tools tokens do not see even their names. An **env var wins** over a secret of the same name, so an existing var keeps working until it is removed. Names the runtime reads only from its credential record (`RECORD_ONLY_CREDENTIAL_NAMES`, e.g. `GH_TOKEN`) are not added, nor is a value containing a NUL.
+- **Exposed secrets** are added to the `env` of `GET /agents/{id}/config`, only for the agent's own runtime identity (its runtime-kind token, or an API key scoped to it). Admin keys, sessions and platform keys never see them, and tools tokens never receive their values. An **env var wins** over a secret of the same name, so an existing var keeps working until it is removed. Names the runtime reads only from its credential record (`RECORD_ONLY_CREDENTIAL_NAMES`, e.g. `GH_TOKEN`) are not added, nor is a value containing a NUL.
+- **Exposed secret names.** `GET /agents/{id}/envs` has an optional `exposedSecretKeys: string[]` for a caller whose key is scoped to that agent (its tools-kind token, or an API key scoped to it), so the agent can tell which of its variables are exposed secrets. It holds names only, never values, sorted: the exposed secrets the config bundle actually delivers, so a name that an env var overrides, that is record-only, or that the chosen model sign-in or federation removes or fills with another value is left out. Brokered secrets are not listed. The field is omitted for admins, sessions and platform keys. **Contract consumers:** this is an additive, optional response field; `env` and `secretKeys` are unchanged.
 - **Brokered secrets** are never in `env` and are not decrypted to build it. An env var of the same name is a separate value and stays in `env`, readable by the agent, until it is removed.
 - **Credential routes** (`http`, `git` and `npm`) take `credentialSource: "secret:NAME"`. `credential-routes/resolved` serves it as `{source: "literal", value}`.
 - **MCP servers** (`http`) take `secretHeaders: {"Authorization": {"secret": "NAME", "scheme": "Bearer"}}`. `mcp-servers/resolved` adds the header to `credentials`. A write cannot put a header name in both `credentials` and `secretHeaders`; only a move does, and then the secret reference applies and the stored credential is never sent. An OAuth token wins over a secret header of the same name. Template items can carry the same references with a `secretScope` (see [templates](admin-service-templates.md)).
@@ -75,7 +76,7 @@ A `tools` token (`AdminScope.tokenKind === "tools"`) is the per-agent token the 
 | Area | Method and path | Tools token |
 |---|---|---|
 | Token minting and listing | `POST`/`GET /agents/{id}/tokens`, `DELETE /agents/{id}/tokens/{tokenId}` | Denied (403) |
-| Env | `GET /agents/{id}/envs` (masked) | Allowed |
+| Env | `GET /agents/{id}/envs` (masked; exposed secret names for the agent's own key) | Allowed |
 | Env | `POST /agents/{id}/envs`, `PATCH /agents/{id}/envs`, `DELETE /agents/{id}/envs/{key}` | Denied (403) |
 | Config bundle | `GET /agents/{id}/config` | Allowed, `env: {}` |
 | Allowed tools | `GET /agents/{id}/tools` | Allowed |

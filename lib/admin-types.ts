@@ -729,7 +729,7 @@ export interface paths {
         put?: never;
         /**
          * Create an agent
-         * @description Admin-only. Validates name/specialty, creates the Agent row, seeds AgentTool/AgentPlugin rows from the resolved type, attaches repos/allowlists/members, patches Claude credentials, and provisions Kubernetes when `runtime` is "in-cluster" — the same createAgent() implementation (APA-1.1) the web UI form at /admin/agents/new uses. Transactional: on any failure zero rows persist, and this route never returns a partial-success 200. Returns the created agent in the same shape as GET /agents/:id.
+         * @description Admin-only. Validates name/specialty, creates the Agent row, seeds AgentTool/AgentPlugin rows from the resolved type, attaches repos/allowlists/members, patches Claude credentials, and provisions Kubernetes when `runtime` is "in-cluster" — the same createAgent() implementation (APA-1.1) the web UI form at /admin/agents/new uses. Transactional: on any failure zero rows persist, and this route never returns a partial-success 200. Returns the created agent in the same shape as GET /agents/:id. A name managed elsewhere in `env` (a stored token, chat app value, model sign-in value or platform-minted name) is refused with 422.
          */
         post: {
             parameters: {
@@ -771,6 +771,15 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
+                /** @description A name in env is managed elsewhere */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
             };
         };
         delete?: never;
@@ -788,7 +797,7 @@ export interface paths {
         };
         /**
          * Get env vars
-         * @description Returns the agent's env vars. Non-secret values are decrypted; values flagged secret are masked as `***` and their keys listed in `secretKeys`.
+         * @description Returns the agent's env vars. Non-secret values are decrypted; values flagged secret are masked as `***` and their keys listed in `secretKeys`. For a key scoped to the agent, `exposedSecretKeys` also names (never the values) the exposed secrets in its config bundle env; a name an env var overrides, or the bundle otherwise does not deliver as that secret, is not listed.
          */
         get: {
             parameters: {
@@ -815,7 +824,7 @@ export interface paths {
         put?: never;
         /**
          * Replace all env vars
-         * @description Bulk-replaces all env vars for the agent atomically. Values are stored encrypted (AES-256-GCM). Runtime env keys: `SHIPWRIGHT_AGENT_RUNTIME` selects the runtime (`claude`, `codex`). Per runtime: `claude`: `ANTHROPIC_MODEL`, `ANTHROPIC_FALLBACK_MODEL`, `ANTHROPIC_EFFORT_LEVEL`, `ANTHROPIC_API_KEY` (secret), `CLAUDE_CODE_OAUTH_TOKEN` (secret); `codex`: `CODEX_MODEL`, `CODEX_API_KEY` (secret).
+         * @description Bulk-replaces all env vars for the agent atomically. Values are stored encrypted (AES-256-GCM). Runtime env keys: `SHIPWRIGHT_AGENT_RUNTIME` selects the runtime (`claude`, `codex`). Per runtime: `claude`: `ANTHROPIC_MODEL`, `ANTHROPIC_FALLBACK_MODEL`, `ANTHROPIC_EFFORT_LEVEL`, `ANTHROPIC_API_KEY` (secret), `CLAUDE_CODE_OAUTH_TOKEN` (secret); `codex`: `CODEX_MODEL`, `CODEX_API_KEY` (secret). Names managed elsewhere (`SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN`, `GROQ_API_KEY`, `ELEVENLABS_API_KEY`, `GH_TOKEN`, `SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN`, `SHIPWRIGHT_AGENT_TOOLS_API_KEY`, `SHIPWRIGHT_AGENT_API_KEY`, `SLACK_APP_ID`, `SLACK_CLIENT_ID`, `SLACK_CLIENT_SECRET`, `SLACK_SIGNING_SECRET`, `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CODEX_API_KEY`) are refused with 422, saying where to set them, and nothing is written. A leftover variable of such a name may be re-submitted unchanged (a secret one as `***`, and it stays secret); deleting it, including by omitting it from a bulk replace, removes only the variable.
          */
         post: {
             parameters: {
@@ -850,6 +859,15 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
+                /** @description A name is managed elsewhere */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
             };
         };
         delete?: never;
@@ -857,7 +875,7 @@ export interface paths {
         head?: never;
         /**
          * Update specific env vars
-         * @description Updates only the specified keys, leaving other existing env vars untouched. Runtime env keys: `SHIPWRIGHT_AGENT_RUNTIME` selects the runtime (`claude`, `codex`). Per runtime: `claude`: `ANTHROPIC_MODEL`, `ANTHROPIC_FALLBACK_MODEL`, `ANTHROPIC_EFFORT_LEVEL`, `ANTHROPIC_API_KEY` (secret), `CLAUDE_CODE_OAUTH_TOKEN` (secret); `codex`: `CODEX_MODEL`, `CODEX_API_KEY` (secret).
+         * @description Updates only the specified keys, leaving other existing env vars untouched. Runtime env keys: `SHIPWRIGHT_AGENT_RUNTIME` selects the runtime (`claude`, `codex`). Per runtime: `claude`: `ANTHROPIC_MODEL`, `ANTHROPIC_FALLBACK_MODEL`, `ANTHROPIC_EFFORT_LEVEL`, `ANTHROPIC_API_KEY` (secret), `CLAUDE_CODE_OAUTH_TOKEN` (secret); `codex`: `CODEX_MODEL`, `CODEX_API_KEY` (secret). Names managed elsewhere (`SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN`, `GROQ_API_KEY`, `ELEVENLABS_API_KEY`, `GH_TOKEN`, `SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN`, `SHIPWRIGHT_AGENT_TOOLS_API_KEY`, `SHIPWRIGHT_AGENT_API_KEY`, `SLACK_APP_ID`, `SLACK_CLIENT_ID`, `SLACK_CLIENT_SECRET`, `SLACK_SIGNING_SECRET`, `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CODEX_API_KEY`) are refused with 422, saying where to set them, and nothing is written. A leftover variable of such a name may be re-submitted unchanged (a secret one as `***`, and it stays secret); deleting it, including by omitting it from a bulk replace, removes only the variable.
          */
         patch: {
             parameters: {
@@ -885,6 +903,15 @@ export interface paths {
                 };
                 /** @description Bad request */
                 400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description A name is managed elsewhere */
+                422: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -7267,7 +7294,7 @@ export interface paths {
         };
         /**
          * Create or replace an agent template
-         * @description Creates the template for the (accountId, specialty) scope, or replaces the items of the existing one (201 / 200). Account callers may only write their own account (403 otherwise); platform admins must name an account (templates are per account, there is no deployment-wide template). 422 for a missing or unknown account, an unknown specialty, a denylisted env key (per-agent credentials: Slack tokens, GH_TOKEN, Anthropic credentials, task-store URL/token), an invalid item payload, a cron item without a name key, a marketplace item with an invalid name, source or ref (same messages as POST /agents/:id/marketplaces), or a duplicate (kind, key). Env values are encrypted at rest; a secret env item sent as `"***"` keeps its stored value.
+         * @description Creates the template for the (accountId, specialty) scope, or replaces the items of the existing one (201 / 200). Account callers may only write their own account (403 otherwise); platform admins must name an account (templates are per account, there is no deployment-wide template). 422 for a missing or unknown account, an unknown specialty, a new or changed env item under a denylisted key (names managed elsewhere, such as stored tokens and model sign-in values, and the task-store URL/token), an invalid item payload, a cron item without a name key, a marketplace item with an invalid name, source or ref (same messages as POST /agents/:id/marketplaces), or a duplicate (kind, key). Env values are encrypted at rest; a secret env item sent as `"***"` keeps its stored value.
          */
         put: {
             parameters: {
@@ -10287,6 +10314,13 @@ export interface components {
              *     ]
              */
             secretKeys: string[];
+            /**
+             * @description Names of the exposed secrets in the agent's config bundle env, never values. Present only for a key scoped to this agent.
+             * @example [
+             *       "MY_EXPOSED_SECRET"
+             *     ]
+             */
+            exposedSecretKeys?: string[];
         };
         AgentEnvPatchBody: {
             /**
@@ -12090,6 +12124,7 @@ export interface components {
             confirmRemovals?: boolean;
         };
         AgentConfigResponse: {
+            fixLinks?: components["schemas"]["AgentConfigFixLinks"];
             /**
              * @example {
              *       "SLACK_BOT_TOKEN": "xoxb-..."
@@ -12183,6 +12218,12 @@ export interface components {
                 [key: string]: string | null;
             };
             features?: components["schemas"]["AgentConfigFeatures"];
+        };
+        AgentConfigFixLinks: {
+            /** @example https://admin.example.com/admin/agents/abc/connections#model-sign-in */
+            modelLogin: string;
+            /** @example https://admin.example.com/admin/agents/abc/connections#github-connection */
+            githubLogin: string;
         };
         AgentConfigPlugin: {
             /** @example shipwright */

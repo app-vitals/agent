@@ -376,13 +376,8 @@ describeOrSkip("deleteAgentFully (integration)", () => {
           accountId: account.id,
         },
       });
-      await prisma.agentEnv.create({
-        data: {
-          agentId: agent.id,
-          key: "SLACK_APP_ID",
-          value: "A777",
-          secret: true,
-        },
+      await prisma.agentSlackApp.create({
+        data: { agentId: agent.id, appId: "A777" },
       });
       return agent.id;
     }

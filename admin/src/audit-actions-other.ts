@@ -31,6 +31,14 @@ export const AUDIT_ACTIONS_OTHER: readonly AuditActionEntry[] = [
   },
   {
     method: "POST",
+    path: "/admin/agents/:id/slack-app",
+    action: "agent.slack.app-details",
+    targetType: "agent",
+    targetParam: "id",
+    agentParam: "id",
+  },
+  {
+    method: "POST",
     path: "/admin/settings/slack-config-token/save",
     action: "settings.slack-config-token.save",
     targetType: "setting",

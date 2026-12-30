@@ -168,6 +168,16 @@ interface DeleteAgentPrisma {
       select: { name: true };
     }): Promise<{ name: string }[]>;
   };
+  /**
+   * The agent's Slack app details (the app id only). Optional: a double without
+   * it falls back to an old SLACK_APP_ID env row.
+   */
+  agentSlackApp?: {
+    findUnique(args: {
+      where: { agentId: string };
+      select: { appId: true };
+    }): Promise<{ appId: string | null } | null>;
+  };
 }
 
 export interface DeleteAgentFullyDeps {
@@ -189,9 +199,10 @@ export interface DeleteAgentFullyDeps {
   slack: Pick<SlackProvisioningClient, "deleteApp">;
   /**
    * Decrypt a stored AgentEnv value. AgentEnv values are AES-256-GCM encrypted
-   * at rest; only the SLACK_APP_ID value is decrypted here (to pass to the
-   * Slack delete call). Injected so the orchestration stays free of concrete
-   * crypto and is trivially unit-testable.
+   * at rest; only an old SLACK_APP_ID row not yet moved into the Slack app
+   * details is decrypted here (to pass to the Slack delete call). Injected so
+   * the orchestration stays free of concrete crypto and is trivially
+   * unit-testable.
    */
   decrypt(value: string): string;
   /**
@@ -345,12 +356,21 @@ export async function deleteAgentFully(
   });
 
   // ── Step 5: (optional) delete the Slack app ─────────────────────────────────
-  // Only present when the agent stores a SLACK_APP_ID. Gated on a supplied user
+  // Only present when the agent has a stored Slack app id (its Slack app
+  // details, or an old SLACK_APP_ID row). Gated on a supplied user
   // token: with one we auto-delete (a real cleanup step that can fail); without
   // one it's an expected manual gap that adds a checklist entry, not a failure.
-  const slackAppIdRow = envRows.find((r) => r.key === "SLACK_APP_ID");
   const manualSlackSteps: ManualStep[] = [];
-  let storedSlackAppId: string | undefined;
+  let storedSlackAppId: string | undefined =
+    (
+      await deps.prisma.agentSlackApp?.findUnique({
+        where: { agentId },
+        select: { appId: true },
+      })
+    )?.appId ?? undefined;
+  const slackAppIdRow = storedSlackAppId
+    ? undefined
+    : envRows.find((r) => r.key === "SLACK_APP_ID");
   if (slackAppIdRow) {
     // A SLACK_APP_ID that cannot be decrypted (strict crypto: plaintext or
     // undecryptable) is recorded as a failed slack-app step instead of throwing

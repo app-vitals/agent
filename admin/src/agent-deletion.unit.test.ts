@@ -40,7 +40,16 @@ class FakePrisma {
     private readonly row: AgentRow | null,
     private readonly envRows: EnvRow[] = [],
     private readonly recordNames: string[] = [],
+    private readonly slackAppId: string | null = null,
   ) {}
+
+  agentSlackApp = {
+    findUnique: async (_args: {
+      where: { agentId: string };
+      select: { appId: true };
+    }): Promise<{ appId: string | null } | null> =>
+      this.slackAppId ? { appId: this.slackAppId } : null,
+  };
 
   agent = {
     findUnique: async (_args: {
@@ -193,11 +202,10 @@ const AGENT = { id: "agent-1", name: "dude-bot" };
 describe("deleteAgentFully — happy path", () => {
   it("runs every automated step, deletes the Agent row, and returns agentDeleted: true", async () => {
     const envRows: EnvRow[] = [
-      { key: "SLACK_APP_ID", value: "A123", secret: true },
       { key: "GH_TOKEN", value: "ghp_x", secret: true },
       { key: "PORT", value: "3000", secret: false },
     ];
-    const prisma = new FakePrisma(AGENT, envRows);
+    const prisma = new FakePrisma(AGENT, envRows, [], "A123");
     const { deps, log } = makeDeps({
       prisma,
       tsTokens: [{ id: "ts-1" }],
@@ -230,7 +238,7 @@ describe("deleteAgentFully — happy path", () => {
     expect(keys).toEqual(["GH_TOKEN"]);
   });
 
-  it("omits the slack-app step entirely when no SLACK_APP_ID is set", async () => {
+  it("omits the slack-app step entirely when no app ID is stored", async () => {
     const prisma = new FakePrisma(AGENT, [
       { key: "GH_TOKEN", value: "ghp_x", secret: true },
     ]);
@@ -396,9 +404,7 @@ describe("deleteAgentFully — retry", () => {
 
 describe("deleteAgentFully — Slack app without a token", () => {
   it("adds a manual Slack checklist entry and does NOT mark agentDeleted: false", async () => {
-    const prisma = new FakePrisma(AGENT, [
-      { key: "SLACK_APP_ID", value: "A999", secret: true },
-    ]);
+    const prisma = new FakePrisma(AGENT, [], [], "A999");
     const { deps, log } = makeDeps({ prisma });
 
     // No xoxpToken supplied.
@@ -419,9 +425,7 @@ describe("deleteAgentFully — Slack app without a token", () => {
   });
 
   it("records slack-app as failed (row not deleted) when a token IS supplied but the delete throws", async () => {
-    const prisma = new FakePrisma(AGENT, [
-      { key: "SLACK_APP_ID", value: "A999", secret: true },
-    ]);
+    const prisma = new FakePrisma(AGENT, [], [], "A999");
     const { deps } = makeDeps({
       prisma,
       fail: { slack: new Error("slack rejected") },
@@ -439,7 +443,7 @@ describe("deleteAgentFully — Slack app without a token", () => {
   });
 });
 
-describe("deleteAgentFully — unreadable SLACK_APP_ID", () => {
+describe("deleteAgentFully — unreadable old SLACK_APP_ID row (not yet moved)", () => {
   it("records slack-app as failed with the failure class and still returns a result", async () => {
     const prisma = new FakePrisma(AGENT, [
       { key: "SLACK_APP_ID", value: "A-legacy", secret: true },
@@ -508,9 +512,7 @@ function fakeStored(rows: string[], rejectFirst = false, slackTeamId?: string) {
 
 describe("deleteAgentFully — stored Slack config token", () => {
   const withApp = (accountId: string | null) =>
-    new FakePrisma({ ...AGENT, accountId }, [
-      { key: "SLACK_APP_ID", value: "A777", secret: true },
-    ]);
+    new FakePrisma({ ...AGENT, accountId }, [], [], "A777");
 
   it("deletes the Slack app with a minted token when none is pasted", async () => {
     const { resolver, minted } = fakeStored(["acct-1"]);
@@ -686,9 +688,12 @@ describe("deleteAgentFully — anthropic identity step", () => {
 
 describe("deleteAgentFully — Slack workspace mismatch (SWI-18.3)", () => {
   const withApp = (slackTeamId: string | null) =>
-    new FakePrisma({ ...AGENT, accountId: "acct-1", slackTeamId }, [
-      { key: "SLACK_APP_ID", value: "A777", secret: true },
-    ]);
+    new FakePrisma(
+      { ...AGENT, accountId: "acct-1", slackTeamId },
+      [],
+      [],
+      "A777",
+    );
 
   it("mismatch + no pasted token: manual step, no Slack call, row still deleted", async () => {
     const { resolver, minted } = fakeStored(["acct-1"], false, "T-stored");

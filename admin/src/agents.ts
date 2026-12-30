@@ -31,10 +31,7 @@ import {
   policyIntegerError,
 } from "./agent-policy-validators.ts";
 import type { AgentProvisioner } from "./agent-provisioner.ts";
-import {
-  type AgentRuntimeCredentialService,
-  mirrorEnvWriteToRuntimeCredentials,
-} from "./agent-runtime-credentials.ts";
+import type { AgentRuntimeCredentialService } from "./agent-runtime-credentials.ts";
 import {
   AGENT_RUNTIMES,
   CODEX_API_KEY_ENV_KEY,
@@ -60,6 +57,10 @@ import {
   type MemberCreator,
 } from "./ensure-account-member.ts";
 import { ApiError, UnprocessableEntityError } from "./errors.ts";
+import {
+  managedEnvNamesMessage,
+  whereToSetManagedName,
+} from "./managed-env-names.ts";
 import { deleteAgentMembersOutsideAccount } from "./member-rows.ts";
 import {
   activeModelSignIn,
@@ -1325,6 +1326,7 @@ type CreateAgentErrorCode =
   | "member_not_permitted"
   | "invalid_agent_runtime"
   | "invalid_model_sign_in"
+  | "managed_env_name"
   | typeof ANTHROPIC_CREDENTIALS_BLOCKED_CODE;
 
 type CreateAgentResult =
@@ -1613,12 +1615,7 @@ export async function createAgent(
   // A credential given with the request chooses for itself: a template's
   // method must not leave it out.
   const hasRequestCredential = Boolean(
-    input.claudeCodeOauthToken ||
-      input.anthropicApiKey ||
-      input.codexApiKey ||
-      Object.keys(input.env ?? {}).some((k) =>
-        MODEL_CREDENTIAL_ENV_NAMES.includes(k),
-      ),
+    input.claudeCodeOauthToken || input.anthropicApiKey || input.codexApiKey,
   );
 
   // WIF-2.1: federated (in-cluster) agents must never carry Anthropic
@@ -1634,6 +1631,18 @@ export async function createAgent(
       ok: false,
       errorCode: ANTHROPIC_CREDENTIALS_BLOCKED_CODE,
       errorMessage: `${ANTHROPIC_CREDENTIALS_BLOCKED_CODE}: Claude credentials cannot be set on an agent that uses Anthropic workload identity federation`,
+    };
+  }
+
+  // Names managed elsewhere are not variables: refuse before any row exists.
+  const managedEnv = Object.keys(input.env ?? {}).filter(
+    (k) => whereToSetManagedName(k) !== null,
+  );
+  if (managedEnv.length > 0) {
+    return {
+      ok: false,
+      errorCode: "managed_env_name",
+      errorMessage: managedEnvNamesMessage(managedEnv),
     };
   }
 
@@ -2081,13 +2090,6 @@ export async function createAgent(
     initialEnv,
     new Set(allSecretEnvVars()),
   );
-  if (input.env?.GH_TOKEN) {
-    await mirrorEnvWriteToRuntimeCredentials(
-      deps.agentRuntimeCredentialService,
-      agent.id,
-      { set: { GH_TOKEN: input.env.GH_TOKEN } },
-    );
-  }
   // Before provisioning, like the credentials above. A choice that cannot be
   // saved removes the new agent rather than leaving it half made.
   if (signInInput && deps.modelSignInService) {

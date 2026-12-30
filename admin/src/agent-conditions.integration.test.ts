@@ -260,8 +260,17 @@ describeOrSkip("/agents/:id/conditions (integration)", () => {
     expect(await prisma.agentConditionsSnapshot.count()).toBe(0);
   });
 
-  it("keeps GET off the runtime token, as for github-installations", async () => {
-    expect((await request("GET", bearer(ownToken))).status).toBe(403);
+  it("lets the runtime token read its conditions back, unlike github-installations", async () => {
+    await request("PUT", bearer(ownToken), { conditions: CONDITIONS });
+    const get = await request("GET", bearer(ownToken));
+    expect(get.status).toBe(200);
+    expect((await get.json()).snapshot.conditions).toEqual([...CONDITIONS]);
+
+    const installations = await app.request(
+      `/agents/${agentId}/github-installations`,
+      { headers: bearer(ownToken) },
+    );
+    expect(installations.status).toBe(403);
   });
 
   it("denies another agent's token on PUT and GET", async () => {

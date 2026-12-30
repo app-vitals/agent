@@ -11,6 +11,7 @@ import { beforeAll, describe, expect, it } from "bun:test";
 import {
   AGENT_ID,
   BASE_SLACK_CLIENT,
+  makeFakeSlackApps,
   makeMockDeps,
   makeSessionCookie,
 } from "./admin-ui.fixtures.ts";
@@ -113,12 +114,9 @@ describe("admin UI — stored Slack config token flows", () => {
       upsert: async () => {},
       patch: async () => {},
       deleteKey: async () => {},
-      getConfigBundle: async () => ({
-        env: { SLACK_APP_ID: "A123456" },
-        agentId: AGENT_ID,
-        allowedTools: [],
-      }),
+      getConfigBundle: async () => null,
     },
+    agentSlackAppService: makeFakeSlackApps({ appId: "A123456" }),
     slackClient: {
       updateAppManifest: async (token: string) => {
         tokens.push(token);
@@ -327,12 +325,7 @@ describe("admin UI — stored Slack config token flows", () => {
               return {};
             },
           },
-          agentEnv: {
-            ...base.prisma.agentEnv,
-            findMany: async () => [
-              { key: "SLACK_APP_ID", value: "A777", secret: true },
-            ],
-          },
+          agentSlackApp: { findUnique: async () => ({ appId: "A777" }) },
         } as never,
       }),
     );

@@ -114,6 +114,10 @@ import { AgentPluginService } from "./agent-plugins.ts";
 import { AgentRuntimeCredentialService } from "./agent-runtime-credentials.ts";
 import { agentServicesApplier } from "./agent-services-assignment.ts";
 import { AgentServicesPreparer } from "./agent-services-preparer.ts";
+import {
+  AgentSlackAppService,
+  backfillSlackAppIds,
+} from "./agent-slack-app.ts";
 import { convertAllTypesTemplates } from "./agent-template-all-types.ts";
 import { AgentTemplateReconcileService } from "./agent-template-reconcile.ts";
 import { AgentTemplateService } from "./agent-templates.ts";
@@ -142,6 +146,7 @@ import { parseChatApiConfig } from "./chat-api.ts";
 import { parseChatCredentialConfig } from "./chat-credential-config.ts";
 import { HttpChatServiceProvisioningClient } from "./chat-service-provisioning-client.ts";
 import { SystemClock } from "./clock.ts";
+import { createExposedSecretKeyLister } from "./config-env.ts";
 import {
   consoleOriginCheck,
   parseConsoleOriginMode,
@@ -342,6 +347,7 @@ export async function startAdmin(
     crypto,
     SystemClock(),
   );
+  const slackApps = new AgentSlackAppService(prisma, crypto);
   // Extension-supplied specialty defaults (crons/tools/plugins), consulted by
   // the cron reconcile and create-time seeding before the built-in type.
   const specialtyDefaults = collectSpecialtyDefaults(extensions);
@@ -820,9 +826,19 @@ export async function startAdmin(
         agentTokenService,
         anthropicFederationEnabled,
         repoAccessCheckEnabled: repoAccessConfig.enabled,
+        // Not appBaseUrl: its localhost default makes no usable link.
+        adminAppBaseUrl: process.env.SHIPWRIGHT_ADMIN_APP_BASE_URL,
+        modelSignInAvailable: true,
       },
       adminApi: {
         modelSignInService,
+        listExposedSecretKeys: createExposedSecretKeyLister({
+          agentService,
+          agentEnvService,
+          agentSecretService: secretStore,
+          modelSignInSecretStore: secretStore,
+          anthropicFederationEnabled,
+        }),
         accountImageService,
         accountImageListService: accountImageService,
         ...(accountRegistryService ? { accountRegistryService } : {}),
@@ -1098,6 +1114,7 @@ export async function startAdmin(
     slack: slackClient,
     decrypt: crypto.decrypt,
     slackConfigTokens,
+    agentSlackAppService: slackApps,
     sessionSecret,
     googleClientId,
     googleClientSecret,
@@ -1358,6 +1375,29 @@ export async function startAdmin(
   // above. Fire-and-forget: neither throws (an account that cannot be
   // converted keeps its template; an invalid seed logs one error and writes
   // nothing) and they must not delay serving.
+  // Slack app details: moves old SLACK_APP_ID/CLIENT_ID/CLIENT_SECRET/
+  // SIGNING_SECRET env rows into them, then looks up the app id of connected
+  // agents that have none. Fire-and-forget: it never delays or fails startup.
+  void slackApps
+    .moveFromEnv(console)
+    .catch((err) =>
+      console.error("[admin] slack app env move failed:", errorMessage(err)),
+    )
+    .then(() =>
+      backfillSlackAppIds({
+        prisma,
+        slackApps,
+        runtimeCredentials: agentRuntimeCredentialService,
+        agentEnvs: agentEnvService,
+        slack: slackClient,
+        logger: console,
+        ...(sentryClient ? { reporter: sentryClient } : {}),
+      }),
+    )
+    .catch((err) =>
+      console.error("[admin] slack app id backfill failed:", errorMessage(err)),
+    );
+
   void convertAllTypesTemplates({
     prisma,
     registry: specialtyRegistry,

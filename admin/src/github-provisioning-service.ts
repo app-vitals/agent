@@ -159,8 +159,8 @@ interface GithubProvisioningServiceDeps {
   githubAppClient: AdminUIGithubAppClient;
   agentService: Pick<AgentService, "getDetail">;
   /**
-   * The env store. PAT connect writes it directly, never through the record
-   * mirroring, so removing an env copy leaves the record value. Without
+   * The env store. PAT connect writes it directly; removing an env copy
+   * leaves the record value. Without
    * `deleteKey` an env copy is overwritten with the new token instead.
    */
   agentEnvService: Pick<AgentEnvService, "patch"> &

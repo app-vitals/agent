@@ -226,6 +226,11 @@ const STORE_ACCESS: Record<string, StoreAccess> = {
     select: OWN_AGENT_ID,
     where: {},
   },
+  AgentSlackApp: {
+    delegateName: "agentSlackApp",
+    select: OWN_AGENT_ID,
+    where: {},
+  },
   McpOAuthConnection: {
     delegateName: "mcpOAuthConnection",
     select: { server: { select: { agentId: true } } },

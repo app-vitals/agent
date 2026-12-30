@@ -1200,7 +1200,9 @@ describe("GitHub and Slack forms", () => {
   const connected: Array<[string, SetupOptions, string[]]> = [
     [
       "stored tokens",
-      { runtimeCredentials: ["SLACK_APP_TOKEN", "GH_TOKEN"] },
+      {
+        runtimeCredentials: ["SLACK_BOT_TOKEN", "SLACK_APP_TOKEN", "GH_TOKEN"],
+      },
       ["github", "slack"],
     ],
     ["a GitHub App", { githubApp: true }, ["github"]],

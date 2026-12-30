@@ -722,6 +722,7 @@ export const RUNTIME_TOKEN_POLICY: readonly RoutePolicyRule[] = [
   { method: "PUT", path: "/agents/{id}/github-installations" },
   { method: "PUT", path: "/agents/{id}/baked-marketplaces" },
   { method: "PUT", path: "/agents/{id}/conditions" },
+  { method: "GET", path: "/agents/{id}/conditions" },
   { method: "GET", path: "/agents/{id}/mcp-servers/resolved" },
   { method: "PUT", path: "/agents/{id}/mcp-servers/status" },
   { method: "GET", path: "/agents/{id}/credential-routes" },

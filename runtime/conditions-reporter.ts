@@ -18,6 +18,7 @@ import { errorMessage } from "@app-vitals/agent-lib/error-message";
 import type { AgentCondition, AgentConditions } from "./agent-conditions.ts";
 import type { RuntimeKind } from "./agent-run/types.ts";
 import { type Clock, SystemClock } from "./clock.ts";
+import type { RestoredCondition } from "./condition-messages.ts";
 
 export const CONDITIONS_HEARTBEAT_MS = 5 * 60 * 1000;
 /** How often the list is read again: retries, heartbeat and end times. */
@@ -111,6 +112,41 @@ export class HttpConditionsReporter implements ConditionsReporter {
       this.failing = true;
     }
   }
+}
+
+export interface FetchReportedConditionsOptions {
+  apiUrl: string;
+  agentId: string;
+  apiKey: string;
+  fetchFn?: typeof fetch;
+}
+
+interface ConditionsSnapshotResponse {
+  snapshot: { conditions: ReportedCondition[] };
+}
+
+/**
+ * Reads what was last reported, for condition-messages.ts after a restart.
+ * Empty when nothing ever was; rejects when it cannot be read.
+ */
+export async function fetchReportedConditions(
+  opts: FetchReportedConditionsOptions,
+): Promise<RestoredCondition[]> {
+  const { apiUrl, agentId, apiKey, fetchFn = fetch } = opts;
+  const res = await fetchFn(`${apiUrl}/agents/${agentId}/conditions`, {
+    method: "GET",
+    headers: { Authorization: `Bearer ${apiKey}` },
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  });
+  if (res.status === 404) return [];
+  if (!res.ok) throw new Error(`GET returned ${res.status}`);
+  const { snapshot } = (await res.json()) as ConditionsSnapshotResponse;
+  return snapshot.conditions.map(({ type, runtime, startedAt, endsAt }) => ({
+    type,
+    ...(runtime && { runtime }),
+    startedAt: new Date(startedAt),
+    ...(endsAt && { endsAt: new Date(endsAt) }),
+  }));
 }
 
 export interface StartConditionsReportingOptions {
