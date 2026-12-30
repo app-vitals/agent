@@ -19,7 +19,10 @@ import type { AccountImageService } from "./account-images.ts";
 import type { AccountMemberService } from "./account-members.ts";
 import type { AccountService } from "./accounts.ts";
 import type { AdminUIEnv } from "./admin-ui.ts";
-import { defaultNpmPolicy } from "./admin-ui-credential-routes.ts";
+import {
+  defaultNpmPolicy,
+  ignoredCredentialInput,
+} from "./admin-ui-credential-routes.ts";
 import {
   isUnknownAccountId,
   selectedSingleAdminAccountId,
@@ -40,6 +43,7 @@ import {
   type AgentTemplateItemKind,
 } from "./agent-template-items.ts";
 import { resolveSpecialtyDefaultSet } from "./agent-template-merge.ts";
+import { templateSecretRefs } from "./agent-template-secrets.ts";
 import type {
   AgentTemplateService,
   TemplateActor,
@@ -121,6 +125,35 @@ function npmSecretFromForm(
     mode,
     name: text(mode === "existing" ? "existingSecret" : "secretName"),
   };
+}
+
+/**
+ * Why an npm item cannot be saved as posted: it carries a value or secret
+ * choice the save would drop. The Connections form refuses the same input. The
+ * name of the secret the saved item uses is prefilled, so it is not a change.
+ */
+function ignoredNpmSecretInput(form: FormData, saved: unknown): string | null {
+  const [ref] = templateSecretRefs("credentialRoute", saved);
+  const current = ref?.name ?? "";
+  const mode = npmSecretFromForm(form)?.mode;
+  if (mode === "existing" || mode === "new") {
+    return ignoredCredentialInput(
+      form,
+      `${SECRET_SOURCE_PREFIX}${current}`,
+      true,
+    );
+  }
+  const names = (k: string) =>
+    !["", current].includes((form.get(k)?.toString() ?? "").trim());
+  if (mode === "agent") {
+    return (form.get("credentialValue")?.toString() ?? "") !== "" ||
+      names("existingSecret")
+      ? "each agent supplies its own value: clear the credential and the existing secret choice, or choose a new or existing account secret"
+      : null;
+  }
+  return names("secretName") || names("existingSecret")
+    ? "the value is stored on this route: clear the secret fields, or choose one of the secret options"
+    : null;
 }
 
 /**
@@ -714,6 +747,8 @@ export function registerAdminTemplatesRoutes(
         const prior = template?.items.find(
           (i) => i.kind === item.kind && i.key === item.key,
         )?.payload as { kind?: unknown; policy?: unknown } | undefined;
+        const ignored = ignoredNpmSecretInput(form, prior);
+        if (ignored) throw new ApiError(422, ignored);
         if (prior?.kind === "npm" && item.payload) {
           item.payload.policy = prior.policy;
         }

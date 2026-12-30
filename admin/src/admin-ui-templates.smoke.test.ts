@@ -1433,7 +1433,11 @@ describe("/admin/settings/templates npm credential routes", () => {
 
   it("takes a secret each agent supplies, or a value stored on the route", async () => {
     const t = npmSetup();
-    await t.save({ secretMode: "agent", secretName: "OWN_TOKEN" });
+    await t.save({
+      secretMode: "agent",
+      secretName: "OWN_TOKEN",
+      credentialValue: "",
+    });
     expect(t.payloads()[0]).toMatchObject({
       credentialSource: "secret:OWN_TOKEN",
       secretScope: "agent",
@@ -1442,12 +1446,14 @@ describe("/admin/settings/templates npm credential routes", () => {
     const html = await tab(t.app, "connections");
     expect(html).toContain('value="OWN_TOKEN"');
 
-    await t.save({ secretMode: "literal" });
+    // The saved name is still in the form and is not a change.
+    await t.save({ secretMode: "literal", secretName: "OWN_TOKEN" });
     expect(t.payloads()[0]).toMatchObject({ credentialValue: VALUE });
     expect(t.payloads()[0]).not.toHaveProperty("secretScope");
     // Blank keeps the saved value.
     await t.save({
       secretMode: "literal",
+      secretName: "",
       credentialValue: "",
       keepCredential: "1",
     });
@@ -1460,8 +1466,105 @@ describe("/admin/settings/templates npm credential routes", () => {
     const policy = { methods: ["GET"], paths: ["/a/**"] };
     const item = t.rows[0]?.items[0];
     Object.assign(item?.payload as object, { policy });
-    await t.save({ secretMode: "agent" });
+    await t.save({ secretMode: "agent", credentialValue: "" });
     expect(t.payloads()[0]).toMatchObject({ policy });
+  });
+
+  const dropped: Array<[string, Record<string, string>, string]> = [
+    [
+      "a value typed for an existing secret",
+      { secretMode: "existing", existingSecret: "TEAM_TOKEN", secretName: "" },
+      "an existing secret keeps its own name and value",
+    ],
+    [
+      "a new name beside an existing secret",
+      {
+        secretMode: "existing",
+        existingSecret: "TEAM_TOKEN",
+        secretName: "NEW_TOKEN",
+        credentialValue: "",
+      },
+      "an existing secret keeps its own name and value",
+    ],
+    [
+      "an existing secret chosen beside a new one",
+      { secretName: "NEW_TOKEN", existingSecret: "OTHER_TOKEN" },
+      "clear the existing secret choice",
+    ],
+    [
+      "a value typed for a secret each agent supplies",
+      { secretMode: "agent", secretName: "OWN_TOKEN" },
+      "each agent supplies its own value",
+    ],
+    [
+      "an existing secret chosen beside one each agent supplies",
+      {
+        secretMode: "agent",
+        secretName: "OWN_TOKEN",
+        existingSecret: "OTHER_TOKEN",
+        credentialValue: "",
+      },
+      "each agent supplies its own value",
+    ],
+    [
+      "a secret name beside a stored value",
+      { secretMode: "literal", secretName: "NEW_TOKEN" },
+      "the value is stored on this route",
+    ],
+  ];
+  for (const [what, over, message] of dropped) {
+    for (const path of ["add", "edit"]) {
+      it(`${path} refuses ${what}, and changes nothing`, async () => {
+        const t = npmSetup();
+        for (const name of ["TEAM_TOKEN", "OTHER_TOKEN"]) {
+          await t.account.store.createAccountSecret("acct-1", {
+            name,
+            value: "before",
+          });
+        }
+        if (path === "edit") {
+          const res = await t.save({
+            secretMode: "existing",
+            existingSecret: "TEAM_TOKEN",
+            secretName: "",
+            credentialValue: "",
+          });
+          expect(res.status).toBe(302);
+        }
+        const before = structuredClone(t.payloads());
+        const res = await t.save({ scopes: "@third-scope", ...over });
+        expect(res.status).toBe(422);
+        const html = await res.text();
+        expect(html).toContain(message);
+        expect(html).not.toContain(VALUE);
+        expect(t.payloads()).toEqual(before);
+        expect(t.account.secrets.map((s) => s.name)).toEqual([
+          "TEAM_TOKEN",
+          "OTHER_TOKEN",
+        ]);
+      });
+    }
+  }
+
+  it("moves off a shared secret whose name is still preselected", async () => {
+    const moves: Array<[Record<string, string>, Record<string, unknown>]> = [
+      [
+        { secretName: "NEW_TOKEN" },
+        { credentialSource: "secret:NEW_TOKEN", secretScope: "shared" },
+      ],
+      [
+        { secretMode: "agent", secretName: "OWN_TOKEN", credentialValue: "" },
+        { credentialSource: "secret:OWN_TOKEN", secretScope: "agent" },
+      ],
+      [{ secretMode: "literal", secretName: "" }, { credentialValue: VALUE }],
+    ];
+    for (const [over, saved] of moves) {
+      const t = npmSetup();
+      await t.save();
+      const res = await t.save({ existingSecret: "PACKAGES_TOKEN", ...over });
+      expect(res.status).toBe(302);
+      expect(t.payloads()[0]).toMatchObject(saved);
+    }
   });
 
   const invalid: Array<[string, Record<string, string>, string]> = [
@@ -1480,7 +1583,12 @@ describe("/admin/settings/templates npm credential routes", () => {
     ["a new secret with no value", { credentialValue: "" }, "value"],
     [
       "an unknown account secret",
-      { secretMode: "existing", existingSecret: "NOPE" },
+      {
+        secretMode: "existing",
+        existingSecret: "NOPE",
+        secretName: "",
+        credentialValue: "",
+      },
       "the account has no secret NOPE",
     ],
   ];
