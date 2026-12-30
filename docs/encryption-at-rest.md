@@ -48,7 +48,7 @@ The runtime reads the PAT from the record only. **A PAT left only in the agent's
 - The "Add GitHub PAT" connect action stores the PAT in the record. It removes an older env copy when the agent no longer needs one, and otherwise writes the new token to the env too, so an env copy is never stale.
 - Env writes of `GH_TOKEN` (env routes, the env editor and the env lines of the new-agent form) are mirrored into the record, removals included, so a rotate or removal made there reaches the runtime. Removing an env copy this way removes both.
 - A bulk replace (`POST /agents/{id}/envs`) that omits `GH_TOKEN` removes the record value only if the env held a copy. A PAT held only in the record is kept.
-- A PAT held only in the record is removed with `DELETE /agents/{id}/runtime-credentials/GH_TOKEN`, or with **Remove GitHub PAT** on the agent's GitHub card. To replace it, remove it and add the new one.
+- A PAT held only in the record is removed with `DELETE /agents/{id}/runtime-credentials/GH_TOKEN`, or with **Remove GitHub PAT** on the agent's GitHub card, which also deletes any env copy. To replace it, save the new one with **Replace** beside it. The Slack tokens (Slack card) and voice keys (Voice card) are set, replaced and removed the same way.
 
 **When an env copy is still written** (`admin/src/github-pat-env-copy.ts`). The current runtime ignores it; it is kept for a runtime that reads the env:
 

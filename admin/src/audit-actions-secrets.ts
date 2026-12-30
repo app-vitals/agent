@@ -4,7 +4,8 @@
  * admin-ui-secrets.ts and the agent page admin-ui-connections.ts; the console
  * handlers stage the account themselves). Detail carries the
  * secret name, attachment and target ids and the delivery, staged by the
- * handlers; the request body (which holds the value) is never read.
+ * handlers; the request body (which holds the value) is never read. Also the
+ * agent page's stored chat, source-control and voice tokens (by name).
  */
 
 import type { AuditActionEntry } from "./audit-middleware.ts";
@@ -152,6 +153,22 @@ export const AUDIT_ACTIONS_SECRETS: readonly AuditActionEntry[] = [
     path: "/admin/agents/:id/secrets/:name/delete",
     action: "agent.secret.delete",
     targetType: "agent-secret",
+    targetParam: "name",
+    agentParam: "id",
+  },
+  {
+    method: "POST",
+    path: "/admin/agents/:id/connection-tokens/:name",
+    action: "agent.connection-token.set",
+    targetType: "connection-token",
+    targetParam: "name",
+    agentParam: "id",
+  },
+  {
+    method: "POST",
+    path: "/admin/agents/:id/connection-tokens/:name/delete",
+    action: "agent.connection-token.delete",
+    targetType: "connection-token",
     targetParam: "name",
     agentParam: "id",
   },

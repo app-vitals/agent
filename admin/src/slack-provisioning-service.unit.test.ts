@@ -215,12 +215,13 @@ describe("SlackProvisioningService without a runtime credential record", () => {
 });
 
 describe("isSlackReinstall", () => {
-  it("is false when the record has no app token", () => {
+  it("is false unless the record has both tokens", () => {
     expect(isSlackReinstall([])).toBe(false);
     expect(isSlackReinstall(["SLACK_BOT_TOKEN"])).toBe(false);
+    expect(isSlackReinstall(["SLACK_APP_TOKEN"])).toBe(false);
   });
 
-  it("is true when the record has the app token", () => {
-    expect(isSlackReinstall(["SLACK_APP_TOKEN"])).toBe(true);
+  it("is true when the record has both tokens", () => {
+    expect(isSlackReinstall(["SLACK_BOT_TOKEN", "SLACK_APP_TOKEN"])).toBe(true);
   });
 });

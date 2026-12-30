@@ -3988,11 +3988,11 @@
           },
           "urlEnvVar": {
             "type": "string",
-            "description": "http routes only. An env variable the runtime sets to the route's broker address in the agent's env while the route is enabled. Reserved names (platform, runtime, shell, loader, git and proxy variables) are rejected, and a name another enabled route of the agent sets is a 409. A variable set by hand wins. Null or \"\" sets none."
+            "description": "http routes only. An env variable the runtime sets to the route's broker address in the agent's env while the route is enabled. Reserved names (platform, runtime, shell, loader, git and proxy variables) are rejected, and a name another enabled route of the agent sets is a 409. An agent env var or exposed secret of the same name wins; a value inherited from the container is replaced. Null or \"\" sets none."
           },
           "tokenEnvVar": {
             "type": "string",
-            "description": "Needs `urlEnvVar`. An env variable set to the placeholder token (never a real value), with the same name rules. Not set while `urlEnvVar` is set by hand."
+            "description": "Needs `urlEnvVar`. An env variable set to the placeholder token (never a real value), with the same name rules. Not set while an agent env var or exposed secret holds the `urlEnvVar` name."
           },
           "source": {
             "type": "string",
@@ -4132,14 +4132,14 @@
               "string",
               "null"
             ],
-            "description": "http routes only. An env variable the runtime sets to the route's broker address in the agent's env while the route is enabled. Reserved names (platform, runtime, shell, loader, git and proxy variables) are rejected, and a name another enabled route of the agent sets is a 409. A variable set by hand wins. Null or \"\" sets none."
+            "description": "http routes only. An env variable the runtime sets to the route's broker address in the agent's env while the route is enabled. Reserved names (platform, runtime, shell, loader, git and proxy variables) are rejected, and a name another enabled route of the agent sets is a 409. An agent env var or exposed secret of the same name wins; a value inherited from the container is replaced. Null or \"\" sets none."
           },
           "tokenEnvVar": {
             "type": [
               "string",
               "null"
             ],
-            "description": "Needs `urlEnvVar`. An env variable set to the placeholder token (never a real value), with the same name rules. Not set while `urlEnvVar` is set by hand."
+            "description": "Needs `urlEnvVar`. An env variable set to the placeholder token (never a real value), with the same name rules. Not set while an agent env var or exposed secret holds the `urlEnvVar` name."
           }
         },
         "required": [
@@ -4259,14 +4259,14 @@
               "string",
               "null"
             ],
-            "description": "Omitted keeps the stored name. http routes only. An env variable the runtime sets to the route's broker address in the agent's env while the route is enabled. Reserved names (platform, runtime, shell, loader, git and proxy variables) are rejected, and a name another enabled route of the agent sets is a 409. A variable set by hand wins. Null or \"\" sets none."
+            "description": "Omitted keeps the stored name. http routes only. An env variable the runtime sets to the route's broker address in the agent's env while the route is enabled. Reserved names (platform, runtime, shell, loader, git and proxy variables) are rejected, and a name another enabled route of the agent sets is a 409. An agent env var or exposed secret of the same name wins; a value inherited from the container is replaced. Null or \"\" sets none."
           },
           "tokenEnvVar": {
             "type": [
               "string",
               "null"
             ],
-            "description": "Omitted keeps the stored name. Needs `urlEnvVar`. An env variable set to the placeholder token (never a real value), with the same name rules. Not set while `urlEnvVar` is set by hand."
+            "description": "Omitted keeps the stored name. Needs `urlEnvVar`. An env variable set to the placeholder token (never a real value), with the same name rules. Not set while an agent env var or exposed secret holds the `urlEnvVar` name."
           }
         },
         "additionalProperties": {},
@@ -5812,6 +5812,9 @@
       "AgentConfigResponse": {
         "type": "object",
         "properties": {
+          "fixLinks": {
+            "$ref": "#/components/schemas/AgentConfigFixLinks"
+          },
           "env": {
             "type": "object",
             "additionalProperties": {
@@ -5992,6 +5995,23 @@
           "memberEmails",
           "specialty",
           "phaseMethodology"
+        ]
+      },
+      "AgentConfigFixLinks": {
+        "type": "object",
+        "properties": {
+          "modelLogin": {
+            "type": "string",
+            "example": "https://admin.example.com/admin/agents/abc/connections#model-sign-in"
+          },
+          "githubLogin": {
+            "type": "string",
+            "example": "https://admin.example.com/admin/agents/abc/connections#github-connection"
+          }
+        },
+        "required": [
+          "modelLogin",
+          "githubLogin"
         ]
       },
       "AgentConfigPlugin": {

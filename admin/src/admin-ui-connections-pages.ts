@@ -1,8 +1,8 @@
 /**
  * admin/src/admin-ui-connections-pages.ts
  * Markup of the Connections tab's shared parts: what a row says about its
- * credential, the secret forms on a row, the secrets tied to no connection,
- * the secret fields of the generic forms and the Overview's needs-setup list.
+ * credential, the stored token forms, the secret forms on a row, the secrets
+ * tied to no connection, the secret fields of the generic forms and the Overview's needs-setup list.
  * Takes names and flags only; no value is ever rendered.
  */
 
@@ -45,6 +45,60 @@ const SMALL_BTN = 'style="font-size:11px;padding:3px 8px"';
 
 const agentBase = (agentId: string): string =>
   `/admin/agents/${escapeHtml(agentId)}`;
+
+/** A stored token the Connections tab sets, replaces and removes. */
+export interface ConnectionToken {
+  name: string;
+  label: string;
+}
+
+export const CHAT_CONNECTION_TOKENS: readonly ConnectionToken[] = [
+  { name: "SLACK_BOT_TOKEN", label: "Slack bot token" },
+  { name: "SLACK_APP_TOKEN", label: "Slack app-level token" },
+];
+
+export const SOURCE_CONTROL_CONNECTION_TOKEN: ConnectionToken = {
+  name: "GH_TOKEN",
+  label: "GitHub personal access token",
+};
+
+export const VOICE_CONNECTION_TOKENS: readonly ConnectionToken[] = [
+  { name: "GROQ_API_KEY", label: "Groq API key" },
+  { name: "ELEVENLABS_API_KEY", label: "ElevenLabs API key" },
+];
+
+export const CONNECTION_TOKEN_NAMES: readonly string[] = [
+  ...CHAT_CONNECTION_TOKENS,
+  SOURCE_CONTROL_CONNECTION_TOKEN,
+  ...VOICE_CONNECTION_TOKENS,
+].map((t) => t.name);
+
+export interface ConnectionTokenRowOptions {
+  agentId: string;
+  token: ConnectionToken;
+  /** The runtime credential record holds a value. */
+  stored: boolean;
+  removeLabel?: string;
+}
+
+/** Set or replace, and remove, one stored token. The value is write-only. */
+export function renderConnectionToken(opts: ConnectionTokenRowOptions): string {
+  const { token, stored } = opts;
+  const action = `${agentBase(opts.agentId)}/connection-tokens/${token.name}`;
+  const remove = stored
+    ? `<form method="POST" action="${action}/delete">
+          <button type="submit" class="btn btn-danger" ${SMALL_BTN}>${opts.removeLabel ?? "Remove"}</button>
+        </form>`
+    : "";
+  return `<div data-connection-token="${token.name}" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px">
+        <span style="font-size:13px">${token.label}: ${stored ? "stored" : "not set"}</span>
+        <form method="POST" action="${action}" style="display:flex;gap:6px">
+          ${valueInput(`${stored ? "new " : ""}${token.label}`)}
+          <button type="submit" class="btn btn-secondary" ${SMALL_BTN}>${stored ? "Replace" : "Save"}</button>
+        </form>
+        ${remove}
+      </div>`;
+}
 
 export function renderRowSource(source: ConnectionSource): string {
   return `<span class="badge badge-gray" data-row-source="${source}">${SOURCE_LABELS[source]}</span>`;

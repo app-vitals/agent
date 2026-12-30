@@ -150,7 +150,7 @@ A route still on `agent-env:KEY` is not served. Move env var `KEY`, then `PATCH 
 
 ## Hand-set route variables
 
-A route's `urlEnvVar` and `tokenEnvVar` now set what used to be typed as variables. Set them on the route (**Connections** tab, or `PATCH .../credential-routes/{routeId}`), then delete the hand-set variables: a hand-set variable [wins until removed](./credential-broker.md#a-routes-own-variables). They hold a URL and a placeholder, not a credential. To roll back, add them again.
+A route's `urlEnvVar` and `tokenEnvVar` now set what used to be typed as variables. Set them on the route (**Connections** tab, or `PATCH .../credential-routes/{routeId}`), then delete the hand-set variables: an agent env var or exposed secret [wins until removed](./credential-broker.md#a-routes-own-variables). They hold a URL and a placeholder, not a credential. To roll back, add them again.
 
 ## Templates
 
@@ -189,7 +189,7 @@ Converted items are moved like any other [template item](#templates).
 
 ## What stays where it is
 
-- **Runtime credential record.** Already write-only. There is no secret-store form for these names: the runtime reads them from the record only, and a secret of the same name is not delivered in its place. Change them with the Slack and GitHub connect actions or `PUT /agents/{id}/runtime-credentials`. A `platform:slack-bot`, `platform:groq` or `platform:elevenlabs` route keeps reading the record. **Keep the record when removing old copies.**
+- **Runtime credential record.** Already write-only. There is no secret-store form for these names: the runtime reads them from the record only, and a secret of the same name is not delivered in its place. Change them with the Slack and GitHub connect actions, the stored-token forms on the Connections tab (Slack, GitHub PAT and Voice cards: set, replace and remove), or `PUT /agents/{id}/runtime-credentials`. A `platform:slack-bot`, `platform:groq` or `platform:elevenlabs` route keeps reading the record. **Keep the record when removing old copies.**
 - **Platform-only env names** and `SHIPWRIGHT_*` settings stay env vars.
 - **`stdio` MCP server env** is stored write-only on the server; it cannot reference a secret.
 - **GitHub Apps**, **OAuth** connections, Slack app configuration tokens, image registry credentials and agent tokens are platform-managed.

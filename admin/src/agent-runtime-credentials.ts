@@ -36,6 +36,15 @@ export const SLACK_RUNTIME_CREDENTIAL_NAMES: readonly string[] = [
 ];
 
 /**
+ * Whether the names include every Slack token. The runtime skips Slack unless
+ * it has both (hasSlackCredentials in runtime/slack.ts), so one alone is not
+ * connected.
+ */
+export function hasSlackTokens(names: readonly string[]): boolean {
+  return SLACK_RUNTIME_CREDENTIAL_NAMES.every((name) => names.includes(name));
+}
+
+/**
  * The voice API keys the runtime reads from the record. ELEVENLABS_VOICE_ID is
  * a voice choice, not a secret, and stays in the env bundle.
  */

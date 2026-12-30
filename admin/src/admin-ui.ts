@@ -74,6 +74,7 @@ import { registerAdminAuditEventsRoutes } from "./admin-ui-audit-events.ts";
 import {
   type AgentSecretsUiStore,
   registerAgentSecretRoutes,
+  registerConnectionTokenRoutes,
   type SecretChoice,
   withSecret,
 } from "./admin-ui-connections.ts";
@@ -7230,6 +7231,16 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     canManageAgent: (c, agentId) =>
       assertCanManageAgent(agentId, c.var.userEmail, c.var.isAdmin),
     accountSecretAccess,
+  });
+
+  registerConnectionTokenRoutes(app, {
+    requireAuth,
+    record: agentRuntimeCredentialService,
+    env: agentEnvService,
+    slack: slackProvisioningService,
+    github: githubProvisioningService,
+    canManageAgent: (c, agentId) =>
+      assertCanManageAgent(agentId, c.var.userEmail, c.var.isAdmin),
   });
 
   if (deps.secretStore && accountServices) {
