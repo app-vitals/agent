@@ -788,7 +788,7 @@ export interface paths {
         };
         /**
          * Get env vars
-         * @description Returns the agent's env vars. Non-secret values are decrypted; values flagged secret are masked as `***` and their keys listed in `secretKeys`.
+         * @description Returns the agent's env vars. Non-secret values are decrypted; values flagged secret are masked as `***` and their keys listed in `secretKeys`. For a key scoped to the agent, `exposedSecretKeys` also names (never the values) the exposed secrets in its config bundle env; a name an env var overrides, or the bundle otherwise does not deliver as that secret, is not listed.
          */
         get: {
             parameters: {
@@ -10287,6 +10287,13 @@ export interface components {
              *     ]
              */
             secretKeys: string[];
+            /**
+             * @description Names of the exposed secrets in the agent's config bundle env, never values. Present only for a key scoped to this agent.
+             * @example [
+             *       "MY_EXPOSED_SECRET"
+             *     ]
+             */
+            exposedSecretKeys?: string[];
         };
         AgentEnvPatchBody: {
             /**

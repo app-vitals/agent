@@ -30,13 +30,12 @@ import {
   toConfigBundleApps,
 } from "./agent-github-apps.ts";
 import type { AgentTokenService } from "./agent-tokens.ts";
-import { anthropicCredentialKeysIn } from "./anthropic-credential-guard.ts";
 import {
   type AdminApiKey,
   type AdminScope,
   createAdminAuthFactory,
 } from "./api-auth.ts";
-import { composeModelSignInEnv } from "./model-sign-in-service.ts";
+import { composeConfigEnv } from "./config-env.ts";
 import {
   AGENT_PHASES,
   AgentConfigResponseSchema,
@@ -44,10 +43,9 @@ import {
   AgentIdParamSchema,
   RuntimeErrorSchema,
 } from "./openapi-schemas.ts";
-import {
-  composeBundleEnv,
-  type ExposedSecretStore,
-  type ReferencedSecretStore,
+import type {
+  ExposedSecretStore,
+  ReferencedSecretStore,
 } from "./secret-references.ts";
 import {
   blankAppsForToolsToken,
@@ -444,9 +442,6 @@ export function createAgentRuntimeApp(deps: AgentRuntimeDeps): OpenAPIHono {
       deps.agentGitHubAppService?.listCredentials(id),
     ]);
 
-    // WIF-2.1: with federation enabled, a non-self-hosted agent must never be
-    // handed Anthropic credentials, even ones already stored in its bundle
-    // (the agent re-reads this endpoint every 60s). Log names only.
     // Tools-kind tokens never receive the env values (the auth middleware has
     // set the scope; the app has no typed Env, hence the cast).
     const scope = (
@@ -462,36 +457,26 @@ export function createAgentRuntimeApp(deps: AgentRuntimeDeps): OpenAPIHono {
         `[api] withheld config env and GitHub App credentials from ${configCallerKind(scope, isAdminCaller)} caller for agent ${id}`,
       );
     }
-    let env = secretsAllowed
-      ? blankEnvForToolsToken(scope, bundle?.env ?? {})
-      : {};
-    if (canReceiveExposedSecrets(scope, id)) {
-      env = await composeBundleEnv({
-        agentId: id,
-        env,
-        store: deps.agentSecretService,
-      });
-    }
-    // A chosen sign-in method delivers its own credential and no other.
-    env = await composeModelSignInEnv({
+    const receivesSecrets = canReceiveExposedSecrets(scope, id);
+    const { env, blockedKeys } = await composeConfigEnv({
       agentId: id,
-      env,
+      env: secretsAllowed
+        ? blankEnvForToolsToken(scope, bundle?.env ?? {})
+        : {},
       agent,
       anthropicFederationEnabled: deps.anthropicFederationEnabled,
-      ...(canReceiveExposedSecrets(scope, id)
-        ? { store: deps.modelSignInSecretStore }
+      ...(receivesSecrets
+        ? {
+            exposedStore: deps.agentSecretService,
+            signInStore: deps.modelSignInSecretStore,
+          }
         : {}),
     });
-    if (deps.anthropicFederationEnabled && !agent.selfHosted) {
-      const blocked = anthropicCredentialKeysIn(Object.keys(env));
-      if (blocked.length > 0) {
-        console.warn(
-          `[api] stripped Anthropic credentials from agent ${id} config under federation: ${blocked.join(", ")}`,
-        );
-        env = Object.fromEntries(
-          Object.entries(env).filter(([k]) => !blocked.includes(k)),
-        );
-      }
+    // The agent re-reads this endpoint every 60s. Log names only.
+    if (blockedKeys.length > 0) {
+      console.warn(
+        `[api] stripped Anthropic credentials from agent ${id} config under federation: ${blockedKeys.join(", ")}`,
+      );
     }
 
     // Every phase defaults to null; override rows (if any) fill in the rest.

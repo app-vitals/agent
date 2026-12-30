@@ -60,6 +60,7 @@ import {
   registerAgentAskRoutes,
 } from "./agent-ask.ts";
 import type { AgentChatTokenService } from "./agent-chat-tokens.ts";
+import type { AgentConditionsService } from "./agent-conditions.ts";
 import {
   type AgentCredentialRouteService,
   serializeAgentCredentialRoute,
@@ -77,7 +78,6 @@ import {
   type AgentGitHubAppService,
   serializeAgentGitHubApp,
 } from "./agent-github-apps.ts";
-import type { AgentConditionsService } from "./agent-conditions.ts";
 import type { AgentGitHubInstallationsService } from "./agent-github-installations.ts";
 import { IMAGE_UPDATED_REASON } from "./agent-image-assignment.ts";
 import { AgentMarketplaceService } from "./agent-marketplaces.ts";
@@ -148,6 +148,7 @@ import {
   scopeCanConfigureAgent,
 } from "./caller-scope.ts";
 import type { ChatServiceProvisioningClient } from "./chat-service-provisioning-client.ts";
+import type { ListExposedSecretKeys } from "./config-env.ts";
 import {
   type CronRunNowDeps,
   registerCronRunNowRoutes,
@@ -174,6 +175,7 @@ import type { ModelSignInService } from "./model-sign-in-service.ts";
 import {
   AddAgentReposBodySchema,
   AgentChatTokenUsageDailySchema,
+  AgentConditionsSnapshotSchema,
   AgentCredentialRouteIdParamSchema,
   AgentCredentialRouteResolvedSchema,
   AgentCredentialRouteSchema,
@@ -184,7 +186,6 @@ import {
   AgentEnvResponseSchema,
   AgentGitHubAppIdParamSchema,
   AgentGitHubAppSchema,
-  AgentConditionsSnapshotSchema,
   AgentGitHubInstallationsSnapshotSchema,
   AgentIdParamSchema,
   AgentMarketplaceSchema,
@@ -240,8 +241,8 @@ import {
   PatchAgentPluginBodySchema,
   PatchAgentToolBodySchema,
   PluginNameQuerySchema,
-  PutBakedMarketplacesBodySchema,
   PutAgentConditionsBodySchema,
+  PutBakedMarketplacesBodySchema,
   PutGitHubInstallationsBodySchema,
   PutMcpServerStatusBodySchema,
   ServicesRejectionSchema,
@@ -297,6 +298,12 @@ export interface AdminDeps {
     AgentEnvService,
     "upsert" | "patch" | "getByAgentId" | "deleteKey"
   >;
+  /**
+   * Names of the exposed secrets in an agent's config bundle, reported by
+   * GET /agents/:id/envs to a key scoped to that agent. Optional (additive);
+   * absent leaves the field out.
+   */
+  listExposedSecretKeys?: ListExposedSecretKeys;
   agentCronJobService: Pick<
     AgentCronJobService,
     | "list"
@@ -1335,7 +1342,7 @@ const getEnvsRoute = createRoute({
   path: "/agents/{id}/envs",
   summary: "Get env vars",
   description:
-    "Returns the agent's env vars. Non-secret values are decrypted; values flagged secret are masked as `***` and their keys listed in `secretKeys`.",
+    "Returns the agent's env vars. Non-secret values are decrypted; values flagged secret are masked as `***` and their keys listed in `secretKeys`. For a key scoped to the agent, `exposedSecretKeys` also names (never the values) the exposed secrets in its config bundle env; a name an env var overrides, or the bundle otherwise does not deliver as that secret, is not listed.",
   request: { params: AgentIdParamSchema },
   responses: {
     200: {
@@ -3988,8 +3995,17 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
   app.openapi(getEnvsRoute, async (c) => {
     const { id: agentId } = c.req.valid("param");
     const result = await agentEnvService.getByAgentId(agentId);
+    const scope = c.get("scope");
+    const exposedSecretKeys =
+      scope?.kind === "agent" && scope.agentId === agentId
+        ? await deps.listExposedSecretKeys?.(agentId)
+        : undefined;
     return c.json(
-      { env: result?.env ?? {}, secretKeys: result?.secretKeys ?? [] },
+      {
+        env: result?.env ?? {},
+        secretKeys: result?.secretKeys ?? [],
+        ...(exposedSecretKeys ? { exposedSecretKeys } : {}),
+      },
       200,
     );
   });
