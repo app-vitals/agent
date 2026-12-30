@@ -37,15 +37,22 @@ to `environment`, `tools`, `tools` and `connections`
 | Overview | header info (type, runtime, Slack ID) and Sync Manifest, header extension cards, Needs setup card (only when something needs setup), Configured card (one row per area with its status and a link to the tab that edits it; rendered by `admin-ui-agent-configured.ts` from data the page already holds), template card (Sync with template, Reset to template, Stop following / Follow template again), stat strip, People card (owner email, platform identity rows and GitHub username for platform admins, and members for callers who can manage the agent), Task Store Tokens (shown directly for a self-hosted agent, otherwise inside a closed "Advanced" disclosure), Danger Zone |
 | Automation | Cron Jobs |
 | Connections | GitHub (stored PAT, connect actions, GitHub Apps, GitHub Sync), Slack (stored tokens, access), Voice (stored API keys), MCP Servers, Credential routes, Other secrets (the agent's secrets tied to no connection, `admin-ui-connections-pages.ts`), then extension cards placed in `access` |
-| Environment & repos | Env vars, Services, Repos, image, then extension cards placed in `environment` (and the deprecated `configuration` alias, after those) |
+| Environment & repos | Env vars, the read-only "Set by connections" card (when the agent has credential routes), Services, Repos, image, then extension cards placed in `environment` (and the deprecated `configuration` alias, after those) |
 | Tools & plugins (`tools`) | Runtime, Tools, Plugins, Marketplaces, then extension cards placed in `integrations` |
 | Policy | Agent Policy, review and patch author allowlists, then extension cards placed in `policy` |
 
 An extension card's `AgentDetailCardPlacement` (`admin/src/admin-extension.ts`) is `header` (Overview), `environment`, `integrations` (rendered on Tools & plugins), `access` (rendered on Connections) or `policy`; `configuration` is a deprecated alias for `environment`. Each placement's extension cards render at the end of its tab, in order.
 
-The env editor on Environment & repos states which names the agent cannot read
-even when set there. `admin-ui-env-notice.ts` derives the list from the lists
-the runtime's child env filter uses (`lib/child-env.ts`), for the agent's runtime.
+The env editor on Environment & repos notes, on its row, each variable the
+agent does not receive, or receives only as a placeholder while the credential
+broker serves it. Below it, the read-only "Set by connections" card lists the
+variables connections set (an http route's URL and token variables, and
+`GH_TOKEN`), with the placeholder and the connection that sets each.
+`admin-ui-env-notes.ts` derives both from the lists and rules of the runtime's
+child env filter (`lib/child-env.ts`); the page adds the names the runtime reads
+only from the runtime credential record (`RECORD_ONLY_CREDENTIAL_NAMES`), whose
+variable copy it ignores. The built-in platform routes are not
+listed: they redirect variables the platform already provides.
 
 **Configured card (Overview).** The Configured card follows the Needs setup card (when that shows) and reads "Configured: nothing needs attention" or "Configured: N areas need attention". It has one row per area, each marked ✅ (set up), ⚠️ (needs attention) or • (informational), with a **Fix** link on a ⚠️ row and a **View** link otherwise, pointing at the tab that edits the area. Rows come from `buildConfiguredRows()` in `admin-ui-agent-configured.ts`, pure functions over data the page already holds (no extra queries); only the renderer escapes and lays them out.
 

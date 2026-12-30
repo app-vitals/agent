@@ -284,21 +284,3 @@ describe("agent form posts land on the card's tab", () => {
     });
   }
 });
-
-describe("env editor notice", () => {
-  it("names what the agent cannot read", async () => {
-    const html = await (await get(makeDeps(), "/environment")).text();
-    const start = html.indexOf('id="env-visibility-notice"');
-    const notice = html.slice(start, html.indexOf("</div>", start));
-    expect(notice).toContain("cannot read values set under these names");
-    for (const name of [
-      "SLACK_BOT_TOKEN",
-      "SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN",
-      "SHIPWRIGHT_AGENT_API_KEY",
-      "CODEX_API_KEY",
-    ]) {
-      expect(notice).toContain(name);
-    }
-    expect(notice).not.toContain("ANTHROPIC_API_KEY");
-  });
-});

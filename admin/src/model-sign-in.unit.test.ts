@@ -256,6 +256,13 @@ describe("applyModelSignIn", () => {
       WIDGET: "1",
     });
   });
+
+  it("still strips other credentials for a Claude method on a federated agent", () => {
+    expect(apply("claude_api_key", { federated: true })).toEqual({
+      ANTHROPIC_API_KEY: API,
+      WIDGET: "1",
+    });
+  });
 });
 
 describe("isModelSignInMethod", () => {

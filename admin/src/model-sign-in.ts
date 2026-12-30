@@ -295,17 +295,32 @@ export interface ApplyModelSignInOptions {
 }
 
 /**
+ * The stored method if delivery acts on it. Looser than activeModelSignIn: a
+ * Claude method on a federated agent still strips the other credentials.
+ */
+export function deliveredModelSignIn(
+  method: string | null | undefined,
+  agent: Pick<ModelSignInFit, "runtime" | "federated">,
+): ModelSignInDefinition | undefined {
+  const def = modelSignInDefinition(method);
+  if (!def || (def.runtime !== null && def.runtime !== agent.runtime)) {
+    return undefined;
+  }
+  return def.id === "workload_identity" && !agent.federated ? undefined : def;
+}
+
+/**
  * The env with only the chosen method's credential in it. With no method, or
- * one the agent cannot use (another runtime, no federation), `env` itself.
+ * one delivery does not act on (another runtime, no federation), `env` itself.
  */
 export function applyModelSignIn(
   opts: ApplyModelSignInOptions,
 ): Record<string, string> {
-  const def = modelSignInDefinition(opts.method);
+  const def = deliveredModelSignIn(opts.method, {
+    runtime: opts.env.SHIPWRIGHT_AGENT_RUNTIME || "claude",
+    federated: opts.federated,
+  });
   if (!def) return opts.env;
-  const runtime = opts.env.SHIPWRIGHT_AGENT_RUNTIME || "claude";
-  if (def.runtime !== null && def.runtime !== runtime) return opts.env;
-  if (def.id === "workload_identity" && !opts.federated) return opts.env;
 
   const out = { ...opts.env };
   for (const name of undeliveredByModelSignIn(def.id)) delete out[name];
