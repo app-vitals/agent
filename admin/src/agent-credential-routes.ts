@@ -1,9 +1,9 @@
 /**
  * admin/src/agent-credential-routes.ts
- * AgentCredentialRouteService — where an agent's outbound http/git/gh calls
+ * AgentCredentialRouteService — where an agent's outbound http/git/gh/npm calls
  * get their credential injected, so the agent itself never holds the value.
  *
- * A route has a name, a kind (http|git|gh), an upstream URL, a credential
+ * A route has a name, a kind (http|git|gh|npm), an upstream URL, a credential
  * source and a method/path policy. The source is `platform:NAME`,
  * `github-app`, `secret:NAME` or a write-only literal. A `secret:NAME` route
  * (http and git) is resolved by listResolved() from the agent's effective
@@ -32,6 +32,12 @@
  * is not served while a generated route of that name exists. Who may call `resolved` is decided
  * by the endpoint and is the same for generated and stored routes.
  *
+ * `npm` routes: `upstream` is a private package registry, sent the credential
+ * for the packages of `scopes` only; everything else goes to `publicUpstream`
+ * with none. They are read-only (GET and HEAD), and an agent has at most one
+ * enabled, checked under a lock on the agent row (the template reconcile holds
+ * the same lock).
+ *
  * Template rows (CFGUX-10.5): a stored row carries `source` (`template` or
  * `custom`). The template reconcile writes `template` rows; any edit here
  * makes a row `custom`, and deleting a `template` row keeps it as a disabled
@@ -41,6 +47,7 @@
 
 import { routeEnvVarNameProblem } from "@app-vitals/agent-lib/child-env";
 import {
+  NPM_PUBLIC_REGISTRY_URL,
   PLATFORM_SOURCE_PREFIX,
   platformCredentialSource,
   platformRecordName,
@@ -87,7 +94,7 @@ export { MASKED_CREDENTIAL };
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 // biome-ignore lint/plugin: literal type kept on purpose: other types and callers derive from it (typeof/keyof).
-export const CREDENTIAL_ROUTE_KINDS = ["http", "git", "gh"] as const;
+export const CREDENTIAL_ROUTE_KINDS = ["http", "git", "gh", "npm"] as const;
 export type CredentialRouteKind = (typeof CREDENTIAL_ROUTE_KINDS)[number];
 
 // biome-ignore lint/plugin: literal type kept on purpose: other types and callers derive from it (typeof/keyof).
@@ -145,6 +152,10 @@ export interface CreateAgentCredentialRouteInput {
   urlEnvVar?: string | null;
   /** With `urlEnvVar`: a variable set to the placeholder token. */
   tokenEnvVar?: string | null;
+  /** `npm` routes only, required there: the private registry's scopes. */
+  scopes?: string[];
+  /** `npm` routes only. Null or "" means the public npm registry. */
+  publicUpstream?: string | null;
 }
 
 /**
@@ -172,6 +183,9 @@ export interface ValidatedCredentialRoute {
    * `sourceKind` then reads `literal`, which is how it is served.
    */
   secretName?: string;
+  /** Set on `npm` routes only. */
+  scopes?: string[];
+  publicUpstream?: string;
 }
 
 export interface ValidateCredentialRouteOptions {
@@ -204,6 +218,8 @@ interface AgentCredentialRouteRow {
   secretApproval?: string | null;
   urlEnvVar?: string | null;
   tokenEnvVar?: string | null;
+  scopes?: string[] | null;
+  publicUpstream?: string | null;
   /** CFGUX-10.5: "template" | "custom". */
   source?: string;
   createdAt: Date;
@@ -232,6 +248,9 @@ export interface AgentCredentialRouteView {
   tokenEnvVar?: string;
   /** CFGUX-10.5: optional so the exported shape stays additive. */
   source?: CredentialRouteRowSource;
+  /** Set on `npm` routes only. */
+  scopes?: string[];
+  publicUpstream?: string;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -252,6 +271,9 @@ export interface AgentCredentialRouteWire {
   tokenEnvVar?: string;
   /** CFGUX-10.5: optional so the exported shape stays additive. */
   source?: CredentialRouteRowSource;
+  /** Set on `npm` routes only. */
+  scopes?: string[];
+  publicUpstream?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -270,6 +292,9 @@ export interface AgentCredentialRouteResolved {
   upstream: string;
   policy: CredentialRoutePolicy;
   credential: ResolvedCredential;
+  /** Set on `npm` routes only. */
+  scopes?: string[];
+  publicUpstream?: string;
 }
 
 /** Upstreams of the generated `api` group routes (see the module comment). */
@@ -299,7 +324,14 @@ const INPUT_FIELDS: readonly string[] = [
   "enabled",
   "urlEnvVar",
   "tokenEnvVar",
+  "scopes",
+  "publicUpstream",
 ];
+
+/** An npm scope, `@name`: lower case, and nothing a URL would escape. */
+const NPM_SCOPE_RE = /^@[a-z0-9~-][a-z0-9._~-]{0,213}$/;
+const NPM_SCOPES_MAX = 50;
+const NPM_METHODS: readonly string[] = ["GET", "HEAD"];
 
 function fail(message: string): never {
   throw new UnprocessableEntityError(message);
@@ -461,31 +493,92 @@ export function parseCredentialSource(
   return fail(fmt);
 }
 
-function validateUpstream(kind: CredentialRouteKind, raw: unknown): string {
+function validateUpstream(
+  kind: CredentialRouteKind,
+  raw: unknown,
+  field = "upstream",
+): string {
   if (typeof raw !== "string" || raw.trim() === "") {
-    return fail("upstream is required");
+    return fail(`${field} is required`);
   }
   let parsed: URL;
   try {
     parsed = new URL(raw.trim());
   } catch {
-    return fail("upstream must be a valid URL");
+    return fail(`${field} must be a valid URL`);
   }
   const okProtocols = kind === "http" ? ["http:", "https:"] : ["https:"];
   if (!okProtocols.includes(parsed.protocol)) {
     fail(
       kind === "http"
-        ? "upstream must be an http(s) URL"
-        : "upstream must be an https URL for git and gh routes",
+        ? `${field} must be an http(s) URL`
+        : `${field} must be an https URL for git, gh and npm routes`,
     );
   }
   if (parsed.username || parsed.password) {
-    fail("upstream must not embed credentials; use credentialSource instead");
+    fail(`${field} must not embed credentials; use credentialSource instead`);
   }
   if (parsed.search || parsed.hash) {
-    fail("upstream must not carry a query or fragment");
+    fail(`${field} must not carry a query or fragment`);
   }
   return parsed.toString();
+}
+
+function parseNpmScopes(raw: unknown): string[] {
+  if (!Array.isArray(raw) || raw.length === 0) {
+    return fail("scopes must be a non-empty array for npm routes");
+  }
+  if (raw.length > NPM_SCOPES_MAX) {
+    fail(`scopes must have at most ${NPM_SCOPES_MAX} entries`);
+  }
+  const out: string[] = [];
+  for (const scope of raw) {
+    if (typeof scope !== "string" || !NPM_SCOPE_RE.test(scope)) {
+      fail(
+        "scopes entries must be lower-case npm scopes such as @example-scope",
+      );
+    }
+    if (!out.includes(scope)) out.push(scope);
+  }
+  return out;
+}
+
+/** The npm-only fields: parsed for an npm route, refused on any other. */
+function parseNpmFields(
+  kind: CredentialRouteKind,
+  input: Record<string, unknown>,
+  policy: CredentialRoutePolicy,
+): { scopes?: string[]; publicUpstream?: string } {
+  const { scopes, publicUpstream } = input;
+  const noPublic =
+    publicUpstream === undefined ||
+    publicUpstream === null ||
+    publicUpstream === "";
+  if (kind !== "npm") {
+    const noScopes =
+      scopes === undefined || (Array.isArray(scopes) && scopes.length === 0);
+    if (!noScopes || !noPublic) {
+      fail("scopes and publicUpstream are only allowed for npm routes");
+    }
+    return {};
+  }
+  const methods = [
+    ...policy.methods,
+    ...(policy.rules ?? []).map((r) => r.method),
+  ];
+  if (methods.some((m) => !NPM_METHODS.includes(m))) {
+    fail("npm routes are read-only: policy methods must be GET or HEAD");
+  }
+  return {
+    scopes: parseNpmScopes(scopes),
+    // Normalized like any URL, the default included, so a value read back and
+    // saved again does not change.
+    publicUpstream: validateUpstream(
+      kind,
+      noPublic ? NPM_PUBLIC_REGISTRY_URL : publicUpstream,
+      "publicUpstream",
+    ),
+  };
 }
 
 function parseEnvVarName(raw: unknown, field: string): string | undefined {
@@ -548,7 +641,7 @@ export function validateCredentialRouteInput(
   }
   const kind = input.kind;
   if (!(CREDENTIAL_ROUTE_KINDS as readonly unknown[]).includes(kind)) {
-    fail("kind must be http, git or gh");
+    fail("kind must be http, git, gh or npm");
   }
   const routeKind = kind as CredentialRouteKind;
   const upstream = validateUpstream(routeKind, input.upstream);
@@ -561,7 +654,9 @@ export function validateCredentialRouteInput(
       : undefined;
   if (secretName !== undefined && routeKind === "gh") {
     // The gh socket never sends a route's own credential.
-    fail("a secret credentialSource is only allowed for http and git routes");
+    fail(
+      "a secret credentialSource is only allowed for http, git and npm routes",
+    );
   }
   const source: {
     kind: ValidatedCredentialRoute["sourceKind"];
@@ -578,6 +673,10 @@ export function validateCredentialRouteInput(
           });
   if (source.kind === "github-app" && routeKind === "http") {
     fail("credentialSource github-app is only allowed for git and gh routes");
+  }
+  // A registry token is the route's own: a literal or a secret.
+  if (routeKind === "npm" && source.kind !== "literal") {
+    fail("npm routes take a literal or secret:NAME credentialSource");
   }
   const value = input.credentialValue;
   let literal: string | null = null;
@@ -600,6 +699,7 @@ export function validateCredentialRouteInput(
   if (enabled !== undefined && typeof enabled !== "boolean") {
     fail("enabled must be a boolean");
   }
+  const policy = parseCredentialRoutePolicy(input.policy);
   return {
     name,
     kind: routeKind,
@@ -607,7 +707,8 @@ export function validateCredentialRouteInput(
     sourceKind: source.kind,
     sourceRef: source.ref,
     literal,
-    policy: parseCredentialRoutePolicy(input.policy),
+    policy,
+    ...parseNpmFields(routeKind, input, policy),
     enabled: enabled ?? true,
     ...parseRouteEnvVars(routeKind, input),
     ...(secretName !== undefined ? { secretName } : {}),
@@ -628,6 +729,8 @@ export interface RouteSecretDestination {
   upstream: string;
   policy: CredentialRoutePolicy;
   secretName: string | null;
+  /** `npm` routes: which packages the secret is sent for. */
+  scopes?: readonly string[] | null;
 }
 
 /** What an approval of a route's secret reference covers. */
@@ -645,7 +748,22 @@ export function routeSecretFingerprint(
     paths,
     (rules ?? []).map((r) => [r.method, r.path]),
     route.secretName,
+    // Appended for npm only, so other kinds' recorded approvals still match.
+    ...(route.kind === "npm" ? [route.scopes ?? []] : []),
   ]);
+}
+
+/** The npm columns of a row, absent on other kinds. */
+function npmFields(row: {
+  kind: string;
+  scopes?: string[] | null;
+  publicUpstream?: string | null;
+}): { scopes?: string[]; publicUpstream?: string } {
+  if (row.kind !== "npm") return {};
+  return {
+    scopes: [...(row.scopes ?? [])],
+    publicUpstream: row.publicUpstream ?? NPM_PUBLIC_REGISTRY_URL,
+  };
 }
 
 /** The row's recorded approval matches its current destination. */
@@ -661,6 +779,7 @@ function routeSecretApproved(
         upstream: row.upstream,
         policy: storedPolicy(row.policy),
         secretName: row.sourceRef,
+        scopes: row.scopes,
       })
   );
 }
@@ -710,6 +829,7 @@ export function toAgentCredentialRouteView(
     policy: storedPolicy(row.policy),
     enabled: row.enabled,
     ...routeEnvVarFields(row.urlEnvVar, row.tokenEnvVar),
+    ...npmFields(row),
     source: row.source === "template" ? "template" : "custom",
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
@@ -732,6 +852,7 @@ export function serializeAgentCredentialRoute(
     policy: view.policy,
     enabled: view.enabled,
     ...routeEnvVarFields(view.urlEnvVar, view.tokenEnvVar),
+    ...npmFields(view),
     // Generated platform routes have no stored row and no source.
     ...(view.source ? { source: view.source } : {}),
     createdAt: view.createdAt.toISOString(),
@@ -871,6 +992,37 @@ export class AgentCredentialRouteService {
   }
 
   /**
+   * Runs `write` for a change that would give the agent another enabled npm
+   * route: 409 when it has one. npm can swap only one private registry host
+   * in a lockfile, so one is the limit. The agent row lock serializes this
+   * with other such writes and with the template reconcile.
+   */
+  private async writeNpmRoute<T>(
+    agentId: string,
+    ownId: string | undefined,
+    write: (db: Prisma.TransactionClient) => Promise<T>,
+  ): Promise<T> {
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT "id" FROM "Agent" WHERE "id" = ${agentId} FOR UPDATE`;
+      const other = await tx.agentCredentialRoute.findFirst({
+        where: {
+          agentId,
+          kind: "npm",
+          enabled: true,
+          ...(ownId ? { id: { not: ownId } } : {}),
+        },
+        select: { name: true },
+      });
+      if (other) {
+        throw new ConflictError(
+          `agent already has an npm credential route (${other.name}); an agent can have only one, because npm can redirect only one private registry. Add the scope to that route, or delete or disable it first`,
+        );
+      }
+      return write(tx);
+    });
+  }
+
+  /**
    * Create a route. 409 when the agent already has this name, 403 when `scope`
    * may not point it at the shared secret it names.
    */
@@ -902,8 +1054,8 @@ export class AgentCredentialRouteService {
           });
     await this.assertEnvVarsFree(agentId, v);
     const now = this.clock.now();
-    try {
-      const row = await this.prisma.agentCredentialRoute.create({
+    const insert = (db: Prisma.TransactionClient) =>
+      db.agentCredentialRoute.create({
         data: {
           agentId,
           name: v.name,
@@ -917,10 +1069,17 @@ export class AgentCredentialRouteService {
           enabled: v.enabled,
           urlEnvVar: v.urlEnvVar ?? null,
           tokenEnvVar: v.tokenEnvVar ?? null,
+          scopes: v.scopes ?? [],
+          publicUpstream: v.publicUpstream ?? null,
           createdAt: now,
           updatedAt: now,
         },
       });
+    try {
+      const row =
+        v.kind === "npm" && v.enabled
+          ? await this.writeNpmRoute(agentId, undefined, insert)
+          : await insert(this.prisma);
       return toAgentCredentialRouteView(row);
     } catch (err) {
       if (isUniqueViolation(err)) {
@@ -964,6 +1123,15 @@ export class AgentCredentialRouteService {
       input.credentialSource !== undefined &&
       input.credentialSource !==
         sourceString(existing.sourceKind, existing.sourceRef);
+    // The npm fields carry over only while the route stays an npm route.
+    const staysNpm = (input.kind ?? existing.kind) === "npm";
+    const wasNpm = existing.kind === "npm";
+    const scopes =
+      input.scopes ?? (staysNpm && wasNpm ? existing.scopes : undefined);
+    const publicUpstream =
+      input.publicUpstream === undefined && staysNpm && wasNpm
+        ? existing.publicUpstream
+        : input.publicUpstream;
     // Re-validate the merged definition so a kind/source switch stays consistent.
     const merged = validateCredentialRouteInput(
       {
@@ -985,6 +1153,8 @@ export class AgentCredentialRouteService {
           input.tokenEnvVar === undefined
             ? existing.tokenEnvVar
             : input.tokenEnvVar,
+        ...(scopes === undefined ? {} : { scopes }),
+        ...(publicUpstream === undefined ? {} : { publicUpstream }),
       },
       {
         keepLiteral:
@@ -1026,6 +1196,7 @@ export class AgentCredentialRouteService {
             policy: storedPolicy(existing.policy),
             secretName:
               existing.sourceKind === "secret" ? existing.sourceRef : null,
+            scopes: existing.scopes,
           }),
         },
         referenceSet: input.credentialSource !== undefined,
@@ -1043,6 +1214,8 @@ export class AgentCredentialRouteService {
       enabled: merged.enabled,
       urlEnvVar: merged.urlEnvVar ?? null,
       tokenEnvVar: merged.tokenEnvVar ?? null,
+      scopes: merged.scopes ?? [],
+      publicUpstream: merged.publicUpstream ?? null,
       // CFGUX-10.5: an edit takes ownership; the template reconcile never
       // touches a custom row again.
       source: "custom",
@@ -1065,11 +1238,15 @@ export class AgentCredentialRouteService {
     } else if (merged.literal !== null) {
       data.literalEncrypted = this.crypto.encrypt(merged.literal);
     }
+    const apply = (db: Prisma.TransactionClient) =>
+      db.agentCredentialRoute.updateMany({ where: { id, agentId }, data });
+    // Checked on every write that leaves it enabled: `existing` was read
+    // outside the lock.
+    const claimsNpm = merged.kind === "npm" && merged.enabled;
     try {
-      const result = await this.prisma.agentCredentialRoute.updateMany({
-        where: { id, agentId },
-        data,
-      });
+      const result = claimsNpm
+        ? await this.writeNpmRoute(agentId, id, apply)
+        : await apply(this.prisma);
       if (result.count === 0) {
         throw new NotFoundError("credential route not found");
       }
@@ -1134,6 +1311,7 @@ export class AgentCredentialRouteService {
           kind: view.kind,
           upstream: view.upstream,
           policy: view.policy,
+          ...npmFields(view),
           // A reference is served as a literal, which every runtime knows.
           credential: secretValues.has(view.id)
             ? { source: "literal", value: secretValues.get(view.id) ?? null }

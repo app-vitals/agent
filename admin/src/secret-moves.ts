@@ -610,6 +610,7 @@ export class SecretMoveService {
             upstream: row.upstream,
             policy: row.policy as unknown as CredentialRoutePolicy,
             secretName: name,
+            scopes: row.scopes,
           }),
         }),
       );
@@ -636,6 +637,7 @@ export class SecretMoveService {
             upstream: row.upstream,
             policy: row.policy as unknown as CredentialRoutePolicy,
             secretName,
+            scopes: row.scopes,
           }),
       );
       await update({ literalEncrypted: null });

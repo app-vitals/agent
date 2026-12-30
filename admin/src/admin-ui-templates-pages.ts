@@ -903,17 +903,22 @@ function credentialRoutesCard(o: TemplatesPageOpts): string {
       const p = i.payload;
       const secret = usesSecrets(i);
       const stored = p.credentialValue !== undefined;
+      // The form has no npm fields: saving it would change the route's kind.
+      const npm = p.kind === "npm";
+      const npmNote = npm
+        ? `<div class="help-text">${escapeHtml(`Scopes ${Array.isArray(p.scopes) ? p.scopes.map(str).join(", ") : ""}; everything else from ${str(p.publicUpstream)}. Edit through the templates API.`)}</div>`
+        : "";
       return templateRow(
         o,
         i,
         [
           `${escapeHtml(i.key)}${sourceValueBadge("data-source", "template")}${managedByBadge(i)}${p.enabled === false ? ` ${enabledBadge(false)}` : ""}`,
           escapeHtml(str(p.kind)),
-          escapeHtml(str(p.upstream)),
+          `${escapeHtml(str(p.upstream))}${npmNote}`,
           escapeHtml(str(p.credentialSource) || "literal"),
           secret ? secretItemNote(i) : stored ? "available" : "missing",
         ],
-        secret ? "" : credentialRouteFields(p, false),
+        secret || npm ? "" : credentialRouteFields(p, false),
       );
     })
     .join("");

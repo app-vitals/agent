@@ -35,6 +35,7 @@ import { MCP_TRANSPORTS } from "./agent-mcp-server-contract.ts";
 import type { AgentServicesPreparer } from "./agent-services-preparer.ts";
 import { SLACK_APP_SECRET_ENV_NAMES } from "./agent-slack-app.ts";
 import {
+  assertOneTemplateNpmRoute,
   keepCredentialRouteEnvVars,
   maskCredentialRoutePayload,
   normalizeTemplateCredentialRoute,
@@ -269,6 +270,8 @@ const PAYLOAD_SCHEMAS = {
       secretScope: z.string().optional(),
       urlEnvVar: z.string().nullable().optional(),
       tokenEnvVar: z.string().nullable().optional(),
+      scopes: z.array(z.string()).optional(),
+      publicUpstream: z.string().nullable().optional(),
     })
     .strict(),
 } satisfies Record<AgentTemplateItemKind, z.ZodType>;
@@ -883,6 +886,7 @@ export class AgentTemplateService {
       accountId,
       this.servicesPreparer,
     );
+    assertOneTemplateNpmRoute(items);
 
     let outcome: { template: TemplateView; created: boolean };
     const rotated: string[] = [];
@@ -1265,6 +1269,14 @@ export class AgentTemplateService {
     );
     const rotated: string[] = [];
     const payload = this.seal(item, prior?.payload, rotated);
+    // Only a write of an npm route can break the limit; other writes to a
+    // template that already holds two (a converted all-types one) still work.
+    if (item.kind === "credentialRoute" && item.payload.kind === "npm") {
+      assertOneTemplateNpmRoute([
+        ...existing.items.filter((it) => it !== prior),
+        { ...item, payload },
+      ]);
+    }
     await this.prisma.$transaction(async (tx) => {
       await tx.agentTemplateItem.upsert({
         where: {
@@ -1365,6 +1377,7 @@ export class AgentTemplateService {
       accountId,
       this.servicesPreparer,
     );
+    assertOneTemplateNpmRoute(items);
     const result = await this.prisma.$transaction(
       async (tx) => {
         await tx.$queryRaw`SELECT pg_advisory_xact_lock(${MANAGED_ITEMS_LOCK_KEY}::bigint)::text`;

@@ -115,7 +115,7 @@ kubelet probes stay green during setup.
    [agent-ops.md](./agent-ops.md#removal-and-the-ledger)), clone newly
    configured repos, and start Slack if credentials have appeared. Each tick then
   refreshes the credential broker (`syncCredentialBroker()` in `boot.ts`), which
-  stays unstarted until the agent has an enabled `http` or `git` credential route.
+  stays unstarted until the agent has an enabled `http`, `git`, `gh` or `npm` credential route.
   The platform route groups are on for every agent, so their generated routes
   (`api` `http` routes) satisfy that check on every agent without a stored row.
   While a `git` route is enabled and the broker runs, each sync re-asserts

@@ -197,6 +197,31 @@ describeOrSkip("Credential routes card (real DB)", () => {
     expect(after?.policy.rules).toEqual(rules);
   });
 
+  it("refuses the edit form on an npm route and leaves it unchanged", async () => {
+    const created = await service.create(agentId, {
+      name: "packages",
+      kind: "npm",
+      upstream: "https://registry.example.com",
+      credentialSource: "literal",
+      credentialValue: "npm-secret-value-6",
+      scopes: ["@example-scope"],
+      policy: { methods: ["GET"], paths: ["/**"] },
+    });
+    const res = await post(
+      `${base()}/${created.id}/update`,
+      fields({ name: "packages", upstream: "https://other.example.com" }),
+    );
+    expect(res.headers.get("location")).toContain("routeError=");
+    const after = await prisma.agentCredentialRoute.findUniqueOrThrow({
+      where: { id: created.id },
+    });
+    expect([after.kind, after.upstream, after.scopes]).toEqual([
+      "npm",
+      "https://registry.example.com/",
+      ["@example-scope"],
+    ]);
+  });
+
   it("rotates the secret when a value is sent", async () => {
     const before = await prisma.agentCredentialRoute.findFirstOrThrow({
       where: { agentId, name: "widgets-api" },

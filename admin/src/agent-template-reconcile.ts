@@ -195,7 +195,9 @@ export interface TemplateReconcileConflict {
     /** CFGUX-8.6: the template's services no longer parse or pass the account allowlist. */
     | "services_not_allowed"
     /** CFGUX-10.2: a template member has no account membership and cannot be added. */
-    | "member_not_addable";
+    | "member_not_addable"
+    /** The agent already has another npm credential route; only one works. */
+    | "npm_route_exists";
 }
 
 export interface TemplateReconcilePhaseMethodology
@@ -2133,6 +2135,16 @@ export class AgentTemplateReconcileService {
       rows: rows.map((r) => this.routeRowState(r)),
       invalid,
     });
+    for (const key of plan.npmBlocked ?? []) {
+      result.conflicts.push({
+        kind: "credentialRoute",
+        key,
+        reason: "npm_route_exists",
+      });
+      console.warn(
+        `template reconcile: credentialRoute item ${key} not applied (agent ${agentId}): the agent already has another npm route, and can have only one; delete or disable that one to use the template's`,
+      );
+    }
     const now = new Date();
     for (const { name, want } of plan.create) {
       await tx.agentCredentialRoute.create({
@@ -2199,6 +2211,12 @@ export class AgentTemplateReconcileService {
         ? { secretName: row.sourceRef }
         : {}),
       secretApproval: row.secretApproval,
+      ...(row.kind === "npm"
+        ? {
+            scopes: row.scopes,
+            publicUpstream: row.publicUpstream ?? undefined,
+          }
+        : {}),
     };
   }
 
@@ -2212,6 +2230,8 @@ export class AgentTemplateReconcileService {
       secretApproval: want.secretApproval ?? null,
       urlEnvVar: want.urlEnvVar ?? null,
       tokenEnvVar: want.tokenEnvVar ?? null,
+      scopes: want.scopes ?? [],
+      publicUpstream: want.publicUpstream ?? null,
       literalEncrypted:
         want.literal === null ? null : this.crypto.encrypt(want.literal),
       policy: {

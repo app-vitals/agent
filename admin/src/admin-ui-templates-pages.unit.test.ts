@@ -1071,6 +1071,36 @@ describe("renderTemplatesPage credential route editor (CFGUX-10.6)", () => {
     expect(html).toContain("never sees it");
   });
 
+  it("shows an npm route's scopes and offers no form that would change its kind", () => {
+    const page = renderAllTabs({
+      ...base,
+      templateExists: true,
+      items: [
+        {
+          ...route,
+          key: "packages",
+          payload: {
+            ...route.payload,
+            kind: "npm",
+            upstream: "https://registry.example.com/",
+            scopes: ["@example-scope", "@other"],
+            publicUpstream: "https://registry.npmjs.org/",
+          },
+        },
+      ],
+    });
+    const start = page.indexOf(
+      'data-kind="credentialRoute" data-key="packages"',
+    );
+    expect(start).toBeGreaterThan(-1);
+    const row = page.slice(start, page.indexOf("</tr>", start));
+    expect(row).toContain(
+      "Scopes @example-scope, @other; everything else from https://registry.npmjs.org/",
+    );
+    expect(row).not.toContain('name="routeKind"');
+    expect(row).not.toContain('name="keepCredential"');
+  });
+
   it("the add form has no keep flag and takes a new literal", () => {
     const empty = renderAllTabs(base);
     expect(empty).toContain('id="template-credentialRoute"');

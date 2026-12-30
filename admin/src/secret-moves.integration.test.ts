@@ -742,6 +742,30 @@ describeOrSkip("moving old credential copies into secrets", () => {
       expect(await routeCredential(agentB, "widgets")).toBe(VALUE);
     });
 
+    it("moves an npm route to a shared secret and discards the literal", async () => {
+      // An npm approval covers the scopes, unlike the other kinds'.
+      const { id } = await routes.create(agentA, {
+        ...route("packages"),
+        kind: "npm",
+        upstream: "https://registry.example.com",
+        policy: { methods: ["GET", "HEAD"], paths: ["/**"] },
+        scopes: ["@example-scope"],
+      });
+      const packages = { kind: "route", key: "packages" };
+      await move("owner", agentA, {
+        ...packages,
+        secretName: "NPM_TOKEN",
+        scope: "account",
+      });
+      expect(await routeCredential(agentA, "packages")).toBe(VALUE);
+      await move("owner", agentA, { ...packages, action: "discard" });
+      expect(await routeCredential(agentA, "packages")).toBe(VALUE);
+      const row = await prisma.agentCredentialRoute.findUniqueOrThrow({
+        where: { id },
+      });
+      expect(row.literalEncrypted).toBeNull();
+    });
+
     it("keeps the literal when the shared secret's approval lapsed", async () => {
       await moveIt({ scope: "account" });
       await prisma.agentCredentialRoute.update({

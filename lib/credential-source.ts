@@ -147,3 +147,6 @@ export function credentialSourceTokenVar(source: string): string | null {
  */
 export const CREDENTIAL_ROUTES_NOT_CONFIGURED_MESSAGE: string =
   "Credential routes are not configured";
+
+/** The public registry of an `npm` credential route that names none. */
+export const NPM_PUBLIC_REGISTRY_URL: string = "https://registry.npmjs.org";

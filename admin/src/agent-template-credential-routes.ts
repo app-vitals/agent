@@ -5,7 +5,11 @@
  * AgentCredentialRoute row carries); the payload is the route definition:
  *
  *   { kind, upstream, policy, enabled, credentialValue, credentialSource?,
- *     urlEnvVar?, tokenEnvVar? }
+ *     urlEnvVar?, tokenEnvVar?, scopes?, publicUpstream? }
+ *
+ * `scopes` and `publicUpstream` are `npm` routes only. An agent has at most
+ * one enabled npm route: a template holds one, and a hand-added one on the
+ * agent wins over the template's (see planTemplateCredentialRoutes).
  *
  * A write that names neither env variable keeps the stored ones; null clears
  * them.
@@ -78,6 +82,9 @@ export interface CredentialRouteTemplatePayload {
   /** Null: the write clears the stored name; absent: it does not say. */
   urlEnvVar?: string | null;
   tokenEnvVar?: string | null;
+  /** `npm` items only. */
+  scopes?: string[];
+  publicUpstream?: string;
 }
 
 /** A validated `credentialRoute` payload that names a secret: no value. */
@@ -91,6 +98,9 @@ export interface SecretCredentialRouteTemplatePayload {
   secretScope: TemplateSecretScope;
   urlEnvVar?: string | null;
   tokenEnvVar?: string | null;
+  /** `npm` items only. */
+  scopes?: string[];
+  publicUpstream?: string;
 }
 
 function fail(message: string): never {
@@ -99,6 +109,50 @@ function fail(message: string): never {
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** The validated npm fields, absent on other kinds. */
+function npmPayloadFields(v: { scopes?: string[]; publicUpstream?: string }): {
+  scopes?: string[];
+  publicUpstream?: string;
+} {
+  return v.scopes === undefined
+    ? {}
+    : { scopes: v.scopes, publicUpstream: v.publicUpstream };
+}
+
+/** An item or row that would be the agent's enabled npm route. */
+function isEnabledNpm(v: { kind?: unknown; enabled?: unknown }): boolean {
+  return v.kind === "npm" && v.enabled !== false;
+}
+
+/** A template item as the one-npm-route rule reads it. */
+export interface TemplateNpmRouteCandidate {
+  kind: string;
+  key: string;
+  payload?: unknown;
+}
+
+/**
+ * 422 when `items` (a template's items after a write) hold a second enabled
+ * npm credential route: agents may have only one.
+ */
+export function assertOneTemplateNpmRoute(
+  items: readonly TemplateNpmRouteCandidate[],
+): void {
+  const names = items
+    .filter(
+      (it) =>
+        it.kind === "credentialRoute" &&
+        isRecord(it.payload) &&
+        isEnabledNpm(it.payload),
+    )
+    .map((it) => it.key);
+  if (names.length > 1) {
+    fail(
+      `credentialRoute ${names.join(", ")}: a template can have only one npm route, because npm can redirect only one private registry per agent. Put every scope on one route`,
+    );
+  }
+}
 
 /**
  * Validates a `credentialRoute` item (key = route name) with the agent API's
@@ -147,6 +201,7 @@ export function normalizeCredentialRouteTemplateItem(
     policy: v.policy,
     enabled: v.enabled,
     credentialValue: v.literal,
+    ...npmPayloadFields(v),
     ...(payload.urlEnvVar !== undefined
       ? { urlEnvVar: v.urlEnvVar ?? null }
       : {}),
@@ -187,6 +242,7 @@ export function normalizeTemplateCredentialRoute(
     enabled: v.enabled,
     credentialSource: source,
     secretScope,
+    ...npmPayloadFields(v),
     ...(payload.urlEnvVar !== undefined
       ? { urlEnvVar: v.urlEnvVar ?? null }
       : {}),
@@ -271,6 +327,9 @@ export interface CredentialRouteRowFields {
   secretName?: string;
   /** The owner's approval of a shared reference's destination. */
   secretApproval?: string | null;
+  /** `npm` items only. */
+  scopes?: string[];
+  publicUpstream?: string;
 }
 
 /** One existing row, with its literal decrypted. */
@@ -300,6 +359,7 @@ export function credentialRouteRowFieldsOf(
     literal: typeof p.credentialValue === "string" ? p.credentialValue : null,
     ...(p.urlEnvVar ? { urlEnvVar: p.urlEnvVar } : {}),
     ...(p.tokenEnvVar ? { tokenEnvVar: p.tokenEnvVar } : {}),
+    ...npmPayloadFields(p),
   };
 }
 
@@ -334,6 +394,9 @@ function sameDefinition(
     row.upstream === want.upstream &&
     (row.urlEnvVar ?? null) === (want.urlEnvVar ?? null) &&
     (row.tokenEnvVar ?? null) === (want.tokenEnvVar ?? null) &&
+    (want.kind !== "npm" ||
+      (same(row.scopes, want.scopes) &&
+        row.publicUpstream === want.publicUpstream)) &&
     same(row.policy, want.policy)
   );
 }
@@ -357,6 +420,11 @@ export interface TemplateCredentialRoutePlan {
   leftAlone: string[];
   /** Names of updated template rows whose literal changes (never values). */
   rotated: string[];
+  /**
+   * Template npm routes not applied because the agent keeps another enabled
+   * npm route. Set only when non-empty.
+   */
+  npmBlocked?: string[];
 }
 
 export interface PlanTemplateCredentialRoutesOptions {
@@ -369,6 +437,28 @@ export interface PlanTemplateCredentialRoutesOptions {
    * (never removed as orphans).
    */
   invalid?: ReadonlySet<string>;
+}
+
+/**
+ * The one name that may be the agent's enabled npm route. A row the reconcile
+ * does not rewrite (hand-added, or of a skipped item) keeps its place; else the
+ * template route the agent already has, else the first by name.
+ */
+function templateNpmRouteName(
+  opts: PlanTemplateCredentialRoutesOptions,
+): string | undefined {
+  const enabled = opts.rows.filter((r) => r.kind === "npm" && r.enabled);
+  const kept = enabled.find(
+    (r) => r.source !== "template" || opts.invalid?.has(r.name),
+  );
+  if (kept) return kept.name;
+  const wanted = [...opts.template]
+    .filter(([, want]) => isEnabledNpm(want))
+    .map(([name]) => name)
+    .sort();
+  return (
+    wanted.find((name) => enabled.some((r) => r.name === name)) ?? wanted[0]
+  );
 }
 
 /** Classifies the agent's rows against the template (pure). */
@@ -384,10 +474,19 @@ export function planTemplateCredentialRoutes(
     rotated: [],
   };
   const byName = new Map(opts.rows.map((r) => [r.name, r]));
+  const npmName = templateNpmRouteName(opts);
   for (const [name, want] of opts.template) {
     // Platform-generated routes are never stored by the template.
     if (isPlatformCredentialRouteName(name)) continue;
     const row = byName.get(name);
+    if (
+      isEnabledNpm(want) &&
+      name !== npmName &&
+      (!row || row.source === "template")
+    ) {
+      plan.npmBlocked = [...(plan.npmBlocked ?? []), name];
+      continue;
+    }
     if (!row) {
       plan.create.push({ name, want });
     } else if (row.source === "template") {

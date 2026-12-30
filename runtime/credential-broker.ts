@@ -6,7 +6,8 @@
  * method/path policy allows the call, it forwards to `<upstream><path>` with
  * the route's credential in `Authorization: Bearer ...` (HTTP Basic for `git`
  * routes; any client-supplied Authorization is replaced), so the caller never
- * holds the value.
+ * holds the value. An `npm` route has a second, public upstream that gets no
+ * credential (credential-broker-npm.ts).
  *
  * - Policy: credential-broker-policy.ts. A disallowed call gets 403 and never
  *   reaches the upstream.
@@ -24,6 +25,11 @@ import {
   ownerFromRequest,
 } from "./credential-broker-app-tokens.ts";
 import { gitBasicAuth, gitRequestAllowed } from "./credential-broker-git.ts";
+import {
+  type NpmTarget,
+  npmRequestHeaders,
+  resolveNpmTarget,
+} from "./credential-broker-npm.ts";
 import {
   type CredentialRoutePolicy,
   isSafeRoutePath,
@@ -43,6 +49,14 @@ import { assertLoopbackHost, loopbackHostHeaders } from "./hardened-child.ts";
 export const CREDENTIAL_BROKER_DEFAULT_PORT: number = 3462;
 const CREDENTIAL_BROKER_DEFAULT_HOST: string = "127.0.0.1";
 
+/** What an `npm` route holds beyond its private registry (`upstream`). */
+export interface BrokerNpmSettings {
+  /** Package scopes (`@name`) served by the private registry. */
+  scopes: readonly string[];
+  /** Registry for everything else; never sent a credential. */
+  publicUpstream: string;
+}
+
 /** A route the broker serves. `credential` is a secret: never log it. */
 export interface BrokerRoute {
   name: string;
@@ -53,8 +67,9 @@ export interface BrokerRoute {
    * unredacted (packfiles are binary; headers are still redacted).
    * `gh`: served on the broker's gh unix socket
    * (credential-broker-gh-socket.ts), never over this HTTP listener.
+   * `npm`: read-only package registry (credential-broker-npm.ts).
    */
-  kind?: "http" | "git" | "gh";
+  kind?: "http" | "git" | "gh" | "npm";
   /** Base URL; the request path below the route name is appended to it. */
   upstream: string;
   policy: CredentialRoutePolicy;
@@ -66,6 +81,8 @@ export interface BrokerRoute {
    * (credential-broker-app-tokens.ts) instead of `credential`.
    */
   credentialSource?: "github-app";
+  /** `npm` routes only. */
+  npm?: BrokerNpmSettings;
 }
 
 type CredentialBrokerDecision =
@@ -280,22 +297,32 @@ export function createCredentialBrokerHandler(
       return jsonError(404, "unknown credential route");
     }
     const isGit = route.kind === "git";
-    const allowed =
-      isSafeRoutePath(path) &&
-      (isGit
-        ? gitRequestAllowed(route.policy, method, path, url.search)
-        : policyAllows(route.policy, method, path));
+    const isNpm = route.kind === "npm";
+    // npm paths have their own safety rules (an encoded scope separator) and
+    // are read-only whatever the policy says.
+    let npmTarget: NpmTarget | null = null;
+    if (isNpm && route.npm && (method === "GET" || method === "HEAD")) {
+      npmTarget = resolveNpmTarget(path, route.npm.scopes, route.upstream);
+    }
+    const allowed = isNpm
+      ? npmTarget !== null && policyAllows(route.policy, method, npmTarget.path)
+      : isSafeRoutePath(path) &&
+        (isGit
+          ? gitRequestAllowed(route.policy, method, path, url.search)
+          : policyAllows(route.policy, method, path));
     if (!allowed) {
       finish("denied", 403, route.name);
       return jsonError(403, "forbidden by credential route policy");
     }
+    // The public registry is called with no credential, so needs none.
+    const isPublic = npmTarget !== null && !npmTarget.isPrivate;
     const credential =
       route.credentialSource === "github-app"
         ? (options.appTokens?.tokenFor(
             ownerFromRequest(isGit ? "git" : "http", method, path, url.search),
           ) ?? null)
         : route.credential;
-    if (!credential) {
+    if (!isPublic && !credential) {
       finish("unavailable", 503, route.name);
       return jsonError(
         503,
@@ -303,22 +330,29 @@ export function createCredentialBrokerHandler(
       );
     }
 
-    const headers = new Headers();
-    req.headers.forEach((value, key) => {
-      if (!BROKER_DROP_REQUEST_HEADERS.has(key.toLowerCase())) {
-        headers.set(key, value);
-      }
-    });
+    const headers = isNpm ? npmRequestHeaders(req.headers) : new Headers();
+    if (!isNpm) {
+      req.headers.forEach((value, key) => {
+        if (!BROKER_DROP_REQUEST_HEADERS.has(key.toLowerCase())) {
+          headers.set(key, value);
+        }
+      });
+    }
     // Overwrite, never append: the client's Authorization was dropped above.
-    headers.set(
-      "authorization",
-      isGit ? gitBasicAuth(credential) : `Bearer ${credential}`,
-    );
+    if (!isPublic && credential) {
+      headers.set(
+        "authorization",
+        isGit ? gitBasicAuth(credential) : `Bearer ${credential}`,
+      );
+    }
+    const base =
+      isPublic && route.npm ? route.npm.publicUpstream : route.upstream;
 
     let upstream: Response;
     try {
       const hasBody = method !== "GET" && method !== "HEAD";
-      upstream = await fetchFn(joinUpstream(route.upstream, path, url.search), {
+      const target = joinUpstream(base, npmTarget?.path ?? path, url.search);
+      upstream = await fetchFn(target, {
         method,
         headers,
         body: hasBody ? req.body : undefined,

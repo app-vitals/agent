@@ -7,9 +7,9 @@
  * the broker child, which holds the runtime key.
  *
  * This phase serves `http`, `git` and `gh` routes whose credential is an
- * agent env value or a stored literal, plus `git` and `gh` routes with the
- * `github-app` source (token chosen per owner from broker memory); `http`
- * routes with `github-app` are skipped.
+ * agent env value or a stored literal, `npm` routes with a literal, plus `git`
+ * and `gh` routes with the `github-app` source (token chosen per owner from
+ * broker memory); `http` routes with `github-app` are skipped.
  *
  * Also the runtime-side opt-in probe (hasEnabledCredentialRoutes), which reads
  * the masked list and never sees a credential.
@@ -21,6 +21,7 @@ import type { components } from "@app-vitals/agent-lib/admin-types";
 import type { ChildEnvBrokerRouting } from "@app-vitals/agent-lib/child-env";
 import {
   CREDENTIAL_ROUTES_NOT_CONFIGURED_MESSAGE,
+  NPM_PUBLIC_REGISTRY_URL,
   credentialSourceTokenVar,
   PLATFORM_SOURCE_PREFIX,
   platformCredentialSource,
@@ -40,6 +41,15 @@ function isServedSource(source: string): boolean {
 function isServed(r: ResolvedCredentialRoute): boolean {
   if (r.credential.source === "github-app") {
     return r.kind === "git" || r.kind === "gh";
+  }
+  if (r.kind === "npm") {
+    // Without scopes there is nothing to tell private from public. A registry
+    // token is the route's own, never a runtime-held one.
+    return (
+      r.credential.source === "literal" &&
+      isStringArray(r.scopes) &&
+      r.scopes.length > 0
+    );
   }
   return (
     (r.kind === "http" || r.kind === "git" || r.kind === "gh") &&
@@ -77,7 +87,9 @@ export function toBrokerRoutes(
 ): BrokerRoute[] {
   return routes.filter(isServed).map((r) => ({
     name: r.name,
-    ...(r.kind === "git" || r.kind === "gh" ? { kind: r.kind } : {}),
+    ...(r.kind === "git" || r.kind === "gh" || r.kind === "npm"
+      ? { kind: r.kind }
+      : {}),
     upstream: r.upstream,
     policy: {
       methods: [...r.policy.methods],
@@ -89,6 +101,14 @@ export function toBrokerRoutes(
     credential: credentialFor(r, runtimeEnv),
     ...(r.credential.source === "github-app"
       ? { credentialSource: "github-app" as const }
+      : {}),
+    ...(r.kind === "npm"
+      ? {
+          npm: {
+            scopes: [...(r.scopes ?? [])],
+            publicUpstream: r.publicUpstream || NPM_PUBLIC_REGISTRY_URL,
+          },
+        }
       : {}),
   }));
 }
@@ -416,7 +436,7 @@ export async function fetchEnabledHttpCredentialRoutes(
 }
 
 /**
- * True when the agent has at least one enabled `http`, `git` or `gh`
+ * True when the agent has at least one enabled `http`, `git`, `gh` or `npm`
  * credential route; false otherwise, so the broker stays off.
  */
 export async function hasEnabledCredentialRoutes(
@@ -424,7 +444,11 @@ export async function hasEnabledCredentialRoutes(
 ): Promise<boolean> {
   const routes = await listEnabledCredentialRoutes(options);
   return routes.some(
-    (r) => r.kind === "http" || r.kind === "git" || r.kind === "gh",
+    (r) =>
+      r.kind === "http" ||
+      r.kind === "git" ||
+      r.kind === "gh" ||
+      r.kind === "npm",
   );
 }
 
