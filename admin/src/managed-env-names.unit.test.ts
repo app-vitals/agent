@@ -7,6 +7,10 @@ import { describe, expect, it } from "bun:test";
 import { RUNTIME_CREDENTIAL_NAMES } from "./agent-runtime-credentials.ts";
 import { SLACK_APP_ENV_NAMES } from "./agent-slack-app.ts";
 import {
+  assertTemplateEnvKeyAllowed,
+  TEMPLATE_ENV_DENYLIST,
+} from "./agent-template-items.ts";
+import {
   assertManagedEnvWrite,
   MANAGED_ENV_NAMES,
   ManagedEnvNameError,
@@ -99,5 +103,15 @@ describe("managed env names", () => {
         env: { ANTHROPIC_API_KEY: "v", GH_TOKEN: "v" },
       }),
     ).rejects.toThrow("GH_TOKEN cannot be set");
+  });
+});
+
+describe("assertTemplateEnvKeyAllowed", () => {
+  it("says where to set every key a template refuses", () => {
+    for (const key of TEMPLATE_ENV_DENYLIST) {
+      expect(() => assertTemplateEnvKeyAllowed(key)).toThrow(
+        /in a template\. (Set it|The platform)/,
+      );
+    }
   });
 });

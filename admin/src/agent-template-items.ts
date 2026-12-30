@@ -234,9 +234,12 @@ export const TEMPLATE_ENV_DENYLIST: ReadonlySet<string> = new Set([
 /** Throws UnprocessableEntityError (422) for a denylisted env key (case-insensitive). */
 export function assertTemplateEnvKeyAllowed(key: string): void {
   if (TEMPLATE_ENV_DENYLIST.has(key.toUpperCase())) {
-    const where = whereToSetManagedName(key.toUpperCase());
+    // The task-store names are not managed elsewhere: they are set per agent.
+    const where =
+      whereToSetManagedName(key.toUpperCase()) ??
+      "Set it as a variable on the agent.";
     throw new UnprocessableEntityError(
-      `env key ${key} is a per-agent credential and cannot be set in a template${where ? `. ${where}` : ""}`,
+      `env key ${key} is a per-agent credential and cannot be set in a template. ${where}`,
     );
   }
 }
