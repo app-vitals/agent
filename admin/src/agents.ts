@@ -325,6 +325,8 @@ interface AgentIdAndRepos {
    * Optional for the same fixture-compat reason as trialExpiresAt.
    */
   accountStatus?: string | null;
+  /** Read by the runtime config route. Optional for fixture compat. */
+  name?: string;
   /**
    * ARD-6.1: the agent's Specialty name, surfaced on the runtime config
    * response so the agent process can pick its workspace template directory.
@@ -996,6 +998,7 @@ export class AgentService {
       where: { id },
       select: {
         id: true,
+        name: true,
         repos: true,
         reviewAuthorAllowlist: true,
         patchAuthorAllowlist: true,

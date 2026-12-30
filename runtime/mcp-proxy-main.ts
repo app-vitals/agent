@@ -13,6 +13,7 @@ import {
   initChildSentry,
   installChildFatalHandlers,
   tagChildAgent,
+  tagChildIdentity,
 } from "./hardened-child-sentry.ts";
 import { runProxyChild, startProxy } from "./mcp-proxy-child.ts";
 import { encodeChildEvent } from "./mcp-proxy-protocol.ts";
@@ -30,6 +31,7 @@ try {
       tagChildAgent(handoff);
       return startProxy(handoff);
     },
+    onIdentity: (identity) => tagChildIdentity(identity),
   });
   process.exit(0);
 } catch (err) {

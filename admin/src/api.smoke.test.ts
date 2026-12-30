@@ -41,6 +41,7 @@ interface MockAgent {
   restrictSlackToMembers: boolean;
   memberEmails: string[];
   accountStatus?: string | null;
+  accountId?: string;
   specialty?: string;
   selfHosted?: boolean;
   // APM-1.5: the 6 agent-policy fields passed through by GET /:id/config.
@@ -93,6 +94,8 @@ function makeMockAgentCronJobService(crons: Map<string, AgentCronJob[]>): {
 function makeMockAgentService(agents: Map<string, MockAgent>): {
   getById: (agentId: string) => Promise<{
     id: string;
+    name?: string;
+    accountId?: string;
     repos: string[];
     reviewAuthorAllowlist: string[];
     patchAuthorAllowlist: string[];
@@ -114,6 +117,8 @@ function makeMockAgentService(agents: Map<string, MockAgent>): {
   return {
     async getById(agentId: string): Promise<{
       id: string;
+      name?: string;
+      accountId?: string;
       repos: string[];
       reviewAuthorAllowlist: string[];
       patchAuthorAllowlist: string[];
@@ -135,6 +140,8 @@ function makeMockAgentService(agents: Map<string, MockAgent>): {
       return agent
         ? {
             id: agent.id,
+            name: agent.name,
+            accountId: agent.accountId,
             repos: agent.repos,
             reviewAuthorAllowlist: agent.reviewAuthorAllowlist,
             patchAuthorAllowlist: agent.patchAuthorAllowlist,
@@ -258,6 +265,7 @@ function buildApp(opts?: {
   reviewOnRequest?: boolean;
   reviewRetentionDays?: number;
   repoAccessCheckEnabled?: boolean;
+  accountId?: string;
 }) {
   const hasAgent = opts?.hasAgent ?? true;
   const bundle: AgentEnvBundle | null =
@@ -300,6 +308,7 @@ function buildApp(opts?: {
       patchAuthorAllowlist,
       restrictSlackToMembers,
       memberEmails,
+      accountId: opts?.accountId,
       accountStatus: opts?.accountStatus,
       specialty: opts?.specialty,
       selfHosted: opts?.selfHosted,
@@ -458,6 +467,26 @@ describe("GET /:id/config (mounted as GET /agents/:id/config from root)", () => 
     expect(body.maxFindings).toBe(12);
     expect(body.cleanupMergedWorktrees).toBe(false);
     expect(body.cleanupAfterDays).toBe(30);
+  });
+
+  test("200 returns the agent name and account id when known", async () => {
+    const app = buildApp({ accountId: "acct-1" });
+    const res = await app.request(`/${KNOWN_AGENT_ID}/config`, {
+      headers: { Authorization: `Bearer ${VALID_ADMIN_KEY}` },
+    });
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.agentName).toBeString();
+    expect(body.accountId).toBe("acct-1");
+  });
+
+  test("200 omits the account id when the agent service does not supply one", async () => {
+    const app = buildApp({});
+    const res = await app.request(`/${KNOWN_AGENT_ID}/config`, {
+      headers: { Authorization: `Bearer ${VALID_ADMIN_KEY}` },
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).not.toHaveProperty("accountId");
   });
 
   test("200 returns accountStatus null when the agent has no account", async () => {

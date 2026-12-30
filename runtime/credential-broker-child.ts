@@ -13,6 +13,7 @@
  * stdout carries protocol events only; logs and audit lines go to stderr.
  */
 
+import type { AgentIdentity } from "@app-vitals/agent-lib/sentry";
 import { errorMessage } from "@app-vitals/agent-lib/error-message";
 import { serveCredentialBroker } from "./credential-broker.ts";
 import { AppTokenStore } from "./credential-broker-app-tokens.ts";
@@ -40,6 +41,7 @@ interface BrokerChildDeps {
   stdin: ReadableStream<Uint8Array>;
   emit(event: ChildEvent): void;
   start(handoff: BrokerHandoff): Promise<RunningHardenedService>;
+  onIdentity?(identity: AgentIdentity): void;
 }
 
 /** Runs the broker child protocol; resolves when stdin closes. */

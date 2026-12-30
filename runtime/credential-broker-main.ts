@@ -16,6 +16,7 @@ import {
   initChildSentry,
   installChildFatalHandlers,
   tagChildAgent,
+  tagChildIdentity,
 } from "./hardened-child-sentry.ts";
 import { encodeChildEvent } from "./mcp-proxy-protocol.ts";
 import { hardenBrokerProcess } from "./process-hardening.ts";
@@ -34,6 +35,7 @@ try {
         reportAudit: sentryOn ? createBrokerAuditReporter() : undefined,
       });
     },
+    onIdentity: (identity) => tagChildIdentity(identity),
   });
   process.exit(0);
 } catch (err) {

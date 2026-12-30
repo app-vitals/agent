@@ -25,6 +25,7 @@ When `SENTRY_DSN` is set, a service reports to Sentry. The table summarizes what
 | Request path and method for HTTP errors | Yes |
 | Caller identity (which admin key, agent token or session triggered an admin API error) | Yes, in the logged error line |
 | Tags: `service` (always) and `agent_id` (agent runtime) | Yes |
+| Tags: `agent_name` and `account_id` (agent runtime, once the agent's configuration is loaded) | Yes |
 | `Authorization` and `Cookie` header values | Redacted, replaced with `[Filtered]` regardless of configuration |
 | Request or response bodies | No, never attached to an event |
 | The live value of any secret-shaped env var | Redacted, scrubbed wherever it appears, including nested inside longer strings |

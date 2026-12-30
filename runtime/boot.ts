@@ -32,7 +32,13 @@ import {
 } from "@app-vitals/agent-lib/child-env";
 import { DEFAULT_ANTHROPIC_MODEL } from "@app-vitals/agent-lib/default-agent-env";
 import { errorMessage } from "@app-vitals/agent-lib/error-message";
-import { initSentry } from "@app-vitals/agent-lib/sentry";
+import {
+  type AgentIdentity,
+  initSentry,
+  readAgentIdentity,
+  redactAgentIdentity,
+  setAgentIdentityTags,
+} from "@app-vitals/agent-lib/sentry";
 import * as Sentry from "@sentry/bun";
 import { WebClient } from "@slack/web-api";
 import nodeCron from "node-cron";
@@ -736,12 +742,19 @@ export async function startAgent(
     // or admin calls are missing.
     const warnIgnoredBundleCredentials = createIgnoredBundleCredentialWarner();
     const pluginSyncGate = createPluginSyncGate();
+    // The agent's name and account from the last fetched bundle, tagged on
+    // error reports here and handed to the hardened children.
+    let agentIdentity: AgentIdentity = {};
+    const childIdentity = () => redactAgentIdentity(agentIdentity);
     /** One bundle sync; true when the bundle was fetched and applied. */
     async function syncConfig(): Promise<boolean> {
       if (!runtimeClient || !agentId) return false;
       try {
         const bundle = await runtimeClient.getAgentConfigBundle(agentId);
         configNotFoundLogged = false;
+        // First, so a failure in the rest of this sync is already tagged.
+        agentIdentity = readAgentIdentity(bundle);
+        setAgentIdentityTags(agentIdentity);
 
         // Apply env vars — log changed keys (mask values). WIF-2.1: under
         // federation the Anthropic credential keys never reach process.env,
@@ -938,6 +951,7 @@ export async function startAgent(
       apiUrl: config.shipwright.apiUrl ?? "",
       agentId,
       apiKey: config.shipwright.apiKey ?? "",
+      identity: childIdentity,
       slackBotToken: () => process.env.SLACK_BOT_TOKEN,
       claudeJsonPath: join(process.env.HOME ?? homedir(), ".claude.json"),
       codexConfigPath: process.env.CODEX_HOME
@@ -971,6 +985,7 @@ export async function startAgent(
     const ghConfigDir = join(agentHome, ".shipwright", "gh-config");
     credentialBroker = new CredentialBrokerSupervisor({
       ...brokerOptions,
+      identity: childIdentity,
       port: resolveCredentialBrokerPort(
         process.env.SHIPWRIGHT_CREDENTIAL_BROKER_PORT,
       ),

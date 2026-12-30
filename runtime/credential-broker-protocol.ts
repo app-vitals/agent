@@ -7,6 +7,10 @@
  * port to bind (non-secret, but kept off argv so argv stays fixed).
  */
 
+import {
+  type AgentIdentity,
+  readAgentIdentity,
+} from "@app-vitals/agent-lib/sentry";
 import type { AppTokenSnapshot } from "./credential-broker-app-tokens.ts";
 
 /**
@@ -33,7 +37,7 @@ export function pickBrokerRuntimeEnv(
 }
 
 /** What the broker child needs. `apiKey` is a secret. */
-export interface BrokerHandoff {
+export interface BrokerHandoff extends AgentIdentity {
   apiUrl: string;
   agentId: string;
   apiKey: string;
@@ -97,6 +101,7 @@ export function encodeBrokerHandoff(handoff: BrokerHandoff): string {
     ...(handoff.appTokens ? { appTokens: handoff.appTokens } : {}),
     ...(hasKeys(runtimeEnv) ? { runtimeEnv } : {}),
     ...(handoff.ghSocketPath ? { ghSocketPath: handoff.ghSocketPath } : {}),
+    ...readAgentIdentity(handoff),
   })}\n`;
 }
 
@@ -161,5 +166,6 @@ export function parseBrokerHandoff(line: string): BrokerHandoff {
     ...(v.appTokens ? { appTokens: v.appTokens as AppTokenSnapshot } : {}),
     ...(hasKeys(runtimeEnv) ? { runtimeEnv } : {}),
     ...(v.ghSocketPath ? { ghSocketPath: v.ghSocketPath as string } : {}),
+    ...readAgentIdentity(v),
   };
 }

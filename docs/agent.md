@@ -76,7 +76,8 @@ The admin process serves four groups of routes; see "Boot order" in
   `plugins` (split into marketplace and plugin), `repos`, the review and patch author
   allowlists, `restrictSlackToMembers` with the derived `memberEmails`, `trialExpiresAt`,
   `accountStatus` (the owning account's status, `null` when the agent has no account),
-  `specialty`, the six agent-policy fields, and `phaseMethodology` when a coding
+  `specialty`, `agentName` and `accountId` (tagged on the runtime's error reports),
+  the six agent-policy fields, and `phaseMethodology` when a coding
   extension supplies it. It responds `404` for an unknown agent. When Anthropic
   federation is on, Anthropic credential keys are stripped from `env` for managed agents.
   The runtime syncs `trialExpiresAt` and `accountStatus` into live refs

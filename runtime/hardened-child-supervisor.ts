@@ -11,15 +11,18 @@
  *   ours) and only then writes the handoff line to the child's stdin. A child
  *   that is not locked down is killed, never handed the key.
  * - Once the child reports `ready` with its loopback port, `onReady` runs.
- * - `refresh()` is called from the runtime's config sync (~60s): it tells the
+ * - `refresh()` is called from the runtime's config sync (~60s): it sends the
+ *   agent name and account, tells the
  *   child to re-fetch its configuration and waits for the acknowledgement,
  *   runs `onReady` again, and restarts a child that died.
  *
  * The child side is hardened-child.ts; the protocol is mcp-proxy-protocol.ts.
  */
 
+import type { AgentIdentity } from "@app-vitals/agent-lib/sentry";
 import {
   type ChildEvent,
+  encodeIdentityCommand,
   parseChildEvent,
   REFRESH_COMMAND,
   readLines,
@@ -139,6 +142,11 @@ export interface HardenedChildSupervisorOptions {
    * verified locked down; it may hold secrets.
    */
   handoff: () => string;
+  /**
+   * The current agent name and account, sent to a running child before each
+   * refresh. A (re)started child gets them in its handoff.
+   */
+  identity?: () => AgentIdentity;
   /** Runs once the child is ready and after each acknowledged refresh. */
   onReady?: (port: number) => void;
   /** Source of the allowlisted child env; defaults to process.env. */
@@ -243,6 +251,10 @@ export class HardenedChildSupervisor {
       };
       // Registered before the write: the ack may arrive immediately.
       running.refreshWaiters.push(done);
+      const identity = this.options.identity?.();
+      if (identity) {
+        running.child.stdin.write(`${encodeIdentityCommand(identity)}\n`);
+      }
       running.child.stdin.write(`${REFRESH_COMMAND}\n`);
     });
     this.options.onReady?.(running.port);

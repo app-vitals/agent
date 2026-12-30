@@ -73,6 +73,8 @@ describe("child Sentry reporting", () => {
         `${JSON.stringify({
           apiUrl: "http://127.0.0.1:1",
           agentId: "agent-int-1",
+          agentName: "Int Agent One",
+          accountId: "acct-int-1",
           apiKey: "int-secret-key-77",
           port: ingestPort,
         })}\n`,
@@ -80,6 +82,8 @@ describe("child Sentry reporting", () => {
     expect(code).toBe(1);
     expect(body).toContain("credential-broker");
     expect(body).toContain("agent-int-1");
+    expect(body).toContain('"agent_name":"Int Agent One"');
+    expect(body).toContain('"account_id":"acct-int-1"');
     expect(body).not.toContain("int-secret-key-77");
   });
 
@@ -95,12 +99,16 @@ describe("child Sentry reporting", () => {
         `${JSON.stringify({
           apiUrl: "http://127.0.0.1:1",
           agentId: "agent-int-2\uD800",
+          agentName: "Int Agent Two",
+          accountId: "acct-int-2",
           apiKey: "int-secret-key-77",
         })}\n`,
     );
     expect(code).toBe(1);
     expect(body).toContain("mcp-proxy");
     expect(body).toContain("agent-int-2");
+    expect(body).toContain('"agent_name":"Int Agent Two"');
+    expect(body).toContain('"account_id":"acct-int-2"');
     expect(body).not.toContain("int-secret-key-77");
   });
 });

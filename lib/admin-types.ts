@@ -11957,6 +11957,10 @@ export interface components {
             accountStatus?: string | null;
             /** @example specialist */
             specialty: string;
+            /** @example Example Agent */
+            agentName?: string;
+            /** @example acct_123 */
+            accountId?: string;
             /**
              * @deprecated
              * @example specialist

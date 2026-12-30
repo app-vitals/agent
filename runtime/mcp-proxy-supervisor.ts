@@ -22,6 +22,7 @@
  * (hardened-child-supervisor.ts).
  */
 
+import type { AgentIdentity } from "@app-vitals/agent-lib/sentry";
 import {
   lstatSync,
   readFileSync,
@@ -171,6 +172,8 @@ interface McpProxySupervisorOptions {
   agentId: string;
   /** The runtime-kind key; handed to the child over stdin only. */
   apiKey: string;
+  /** The agent's name and account, once its configuration is loaded. */
+  identity?: () => AgentIdentity;
   /**
    * The Slack bot token, read when the child starts and handed over stdin
    * with the key (never env or argv). Absent or empty: no Slack backend.
@@ -211,9 +214,11 @@ export class McpProxySupervisor {
           apiUrl: options.apiUrl,
           agentId: options.agentId,
           apiKey: options.apiKey,
+          ...options.identity?.(),
           slackBotToken: options.slackBotToken?.() || undefined,
         }),
       onReady: (port) => this.register(port),
+      identity: options.identity,
       parentEnv: options.parentEnv,
       spawn: options.spawn,
       isLockedDown: options.isLockedDown,

@@ -107,6 +107,12 @@ export interface AgentConfigResponse {
    */
   specialty: string;
   /**
+   * The agent's name and owning account id, tagged on the runtime's error
+   * reports. Optional: an older admin does not send them.
+   */
+  agentName?: string;
+  accountId?: string;
+  /**
    * @deprecated Back-compat alias of `specialty` for pre-AGR-6.3 runtime
    * images (their entrypoint reads `config.typeName`). Remove once every
    * runtime image reads `specialty`.
@@ -173,6 +179,8 @@ interface AgentCronJobServiceLike {
 interface AgentServiceLike {
   getById(agentId: string): Promise<{
     id: string;
+    name?: string;
+    accountId?: string | null;
     repos: string[];
     reviewAuthorAllowlist: string[];
     patchAuthorAllowlist: string[];
@@ -532,6 +540,8 @@ export function createAgentRuntimeApp(deps: AgentRuntimeDeps): OpenAPIHono {
         : null,
       accountStatus: agent.accountStatus ?? null,
       specialty: agent.specialty,
+      ...(agent.name ? { agentName: agent.name } : {}),
+      ...(agent.accountId ? { accountId: agent.accountId } : {}),
       // DEPRECATED (AGR-6.3): back-compat alias for pre-AGR-6.3 runtime images,
       // whose entrypoint only reads `config.typeName` to set
       // SHIPWRIGHT_AGENT_TYPE. Without it those pods silently fall back to

@@ -21,6 +21,7 @@
  * only; logs go to stderr.
  */
 
+import type { AgentIdentity } from "@app-vitals/agent-lib/sentry";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import {
   loopbackHostHeaders,
@@ -52,6 +53,7 @@ interface ProxyChildDeps {
   stdin: ReadableStream<Uint8Array>;
   emit(event: ChildEvent): void;
   start(handoff: ProxyHandoff): Promise<RunningProxy>;
+  onIdentity?(identity: AgentIdentity): void;
 }
 
 /** Runs the child protocol; resolves when stdin closes. */

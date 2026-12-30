@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { SECRET_ENV_VARS } from "./secret-env-vars.ts";
 import {
+  type AgentIdentityTagClient,
+  readAgentIdentity,
+  redactAgentIdentity,
+  setAgentIdentityTags,
   initSentry,
   SENTRY_DATA_COLLECTION,
   liveSecretValues,
@@ -333,5 +337,58 @@ describe("liveSecretValues — additional secret env vars", () => {
     expect(
       liveSecretValues({ CODEX_API_KEY: "sk-codex-live-secret" }),
     ).toContain("sk-codex-live-secret");
+  });
+});
+
+function fakeTagClient() {
+  const tags: Record<string, string | undefined> = {};
+  const client: AgentIdentityTagClient = {
+    getGlobalScope: () => ({
+      setTag: (key, value) => {
+        tags[key] = value;
+      },
+    }),
+  };
+  return { tags, client };
+}
+
+describe("agent identity tags", () => {
+  test("reads only the non-empty name and account strings", () => {
+    const bundle = {
+      agentName: "Test Agent",
+      accountId: "acct-1",
+      memberEmails: ["dev@example.com"],
+    };
+    expect(readAgentIdentity(bundle)).toEqual({
+      agentName: "Test Agent",
+      accountId: "acct-1",
+    });
+    expect(readAgentIdentity({})).toEqual({});
+    expect(readAgentIdentity({ agentName: "", accountId: null })).toEqual({});
+    expect(readAgentIdentity({ agentName: 7, accountId: "a" })).toEqual({
+      accountId: "a",
+    });
+  });
+
+  test("sets the tags on the global scope and removes a value that went away", () => {
+    const { tags, client } = fakeTagClient();
+    setAgentIdentityTags(
+      { agentName: "Test Agent", accountId: "acct-1" },
+      client,
+    );
+    expect(tags).toEqual({ agent_name: "Test Agent", account_id: "acct-1" });
+    setAgentIdentityTags({ accountId: "acct-2" }, client);
+    expect(tags).toEqual({ agent_name: undefined, account_id: "acct-2" });
+  });
+
+  test("redacts live secret values", () => {
+    process.env[SECRET_ENV_VARS[0]] = "secret-value-123";
+    expect(
+      redactAgentIdentity({
+        agentName: "bot secret-value-123",
+        accountId: "acct-1",
+      }),
+    ).toEqual({ agentName: "bot [Filtered]", accountId: "acct-1" });
+    expect(redactAgentIdentity({})).toEqual({});
   });
 });
