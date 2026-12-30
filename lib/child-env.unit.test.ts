@@ -7,6 +7,7 @@ import {
   buildRuntimeGhEnv,
   CHILD_ALLOWED_SECRET_ENV_VARS,
   MAPPED_ENV_VARS,
+  npmRouteEnvVars,
   RUNTIME_ONLY_ENV_VARS,
   RUNTIME_SCOPED_ENV_VARS,
   resetChildEnvWarning,
@@ -727,5 +728,181 @@ describe("buildChildEnv route env vars", () => {
     });
     expect(child.WIDGET_URL).toBe(`${BASE}/widgets`);
     expect(child.WIDGET_TOKEN).toBe(BROKER_PLACEHOLDER_TOKEN);
+  });
+});
+
+describe("npm route variables", () => {
+  const BASE = "http://127.0.0.1:3462";
+  const HOST = "registry.private.example";
+  const NPM = {
+    name: "npm",
+    upstream: `https://${HOST}/repo/`,
+    scopes: ["@example-scope", "@other-scope"],
+    credentialSource: "secret:EXAMPLE_REGISTRY_TOKEN",
+  };
+  const EXPECTED = {
+    npm_config_registry: `${BASE}/npm`,
+    "npm_config_@example-scope:registry": `${BASE}/npm`,
+    "npm_config_@other-scope:registry": `${BASE}/npm`,
+    npm_config_replace_registry_host: HOST,
+    npm_config_allow_remote: "all",
+    EXAMPLE_REGISTRY_TOKEN: BROKER_PLACEHOLDER_TOKEN,
+  };
+  const env = { PATH: "/bin", SHIPWRIGHT_AGENT_TOOLS_API_KEY: "tools" };
+
+  const routed = (npm: Partial<typeof NPM> = {}) =>
+    setChildEnvBrokerRouting({
+      baseUrl: BASE,
+      routes: [],
+      npm: { ...NPM, ...npm },
+    });
+
+  /** The variables the npm route added to, or changed in, `parent`. */
+  const changed = (parent: Record<string, string>) => {
+    const child = buildChildEnv(parent);
+    setChildEnvBrokerRouting(null);
+    const without = buildChildEnv(parent);
+    return Object.fromEntries(
+      Object.entries(child).filter(([k, v]) => without[k] !== v),
+    );
+  };
+
+  afterEach(() => {
+    setChildEnvBrokerRouting(null);
+    setChildEnvOperatorVars(null);
+    resetChildEnvWarning();
+  });
+
+  test("sets the registry, scope registries, host replacement and token", () => {
+    routed();
+    expect(changed(env)).toEqual(EXPECTED);
+  });
+
+  test("leaves the env exactly as before without an npm route", () => {
+    const parent = {
+      ...env,
+      npm_config_registry: "https://mirror.example",
+      NPM_CONFIG_REPLACE_REGISTRY_HOST: "never",
+      EXAMPLE_REGISTRY_TOKEN: "inherited",
+    };
+    const before = buildChildEnv(parent);
+    setChildEnvBrokerRouting({ baseUrl: BASE, routes: [] });
+    expect(buildChildEnv(parent)).toEqual(before);
+  });
+
+  test("replaces only the replacement host's name, never host:port", () => {
+    routed({ upstream: `https://${HOST}:8443/repo` });
+    expect(buildChildEnv(env).npm_config_replace_registry_host).toBe(HOST);
+  });
+
+  test("replaces inherited values in any spelling", () => {
+    routed();
+    setChildEnvOperatorVars(() => new Set());
+    const child = buildChildEnv({
+      ...env,
+      npm_config_registry: "https://mirror.example",
+      NPM_CONFIG_REGISTRY: "https://mirror.example",
+      "npm_config_replace-registry-host": "never",
+      "NPM_CONFIG_@EXAMPLE-SCOPE:REGISTRY": "https://mirror.example",
+      NPM_CONFIG_ALLOW_REMOTE: "none",
+      npm_config_cache: "/tmp/cache",
+      EXAMPLE_REGISTRY_TOKEN: "inherited",
+    });
+    expect(child).toMatchObject(EXPECTED);
+    for (const gone of [
+      "NPM_CONFIG_REGISTRY",
+      "npm_config_replace-registry-host",
+      "NPM_CONFIG_@EXAMPLE-SCOPE:REGISTRY",
+      "NPM_CONFIG_ALLOW_REMOTE",
+    ]) {
+      expect(gone in child).toBe(false);
+    }
+    expect(child.npm_config_cache).toBe("/tmp/cache");
+  });
+
+  test("keeps the operator's variable, in the operator's spelling", () => {
+    routed();
+    const operator = {
+      "NPM_CONFIG_@example-scope:registry": "https://mine.example",
+      npm_config_allow_remote: "",
+      EXAMPLE_REGISTRY_TOKEN: "operator-value",
+    };
+    setChildEnvOperatorVars(() => new Set(Object.keys(operator)));
+    const child = buildChildEnv({
+      ...env,
+      ...operator,
+      "npm_config_@example-scope:registry": "https://inherited.example",
+    });
+    expect(child).toMatchObject(operator);
+    expect("npm_config_@example-scope:registry" in child).toBe(false);
+    expect(child.npm_config_registry).toBe(`${BASE}/npm`);
+  });
+
+  test("leaves host replacement alone when the operator set the registry", () => {
+    routed();
+    setChildEnvOperatorVars(() => new Set(["NPM_CONFIG_REGISTRY"]));
+    const child = buildChildEnv({
+      ...env,
+      NPM_CONFIG_REGISTRY: "https://mine.example",
+      npm_config_replace_registry_host: "never",
+    });
+    expect(child.NPM_CONFIG_REGISTRY).toBe("https://mine.example");
+    expect("npm_config_registry" in child).toBe(false);
+    expect(child.npm_config_replace_registry_host).toBe("never");
+    expect("npm_config_allow_remote" in child).toBe(false);
+  });
+
+  test("treats every present value as the operator's by default", () => {
+    routed();
+    const child = buildChildEnv({ ...env, EXAMPLE_REGISTRY_TOKEN: "mine" });
+    expect(child.EXAMPLE_REGISTRY_TOKEN).toBe("mine");
+  });
+
+  test("sets the conventional NODE_AUTH_TOKEN, but no other reserved name", () => {
+    routed({ credentialSource: "secret:NODE_AUTH_TOKEN" });
+    expect(buildChildEnv(env).NODE_AUTH_TOKEN).toBe(BROKER_PLACEHOLDER_TOKEN);
+    for (const name of ["NODE_OPTIONS", "GITHUB_TOKEN", "PATH", "not a name"]) {
+      routed({ credentialSource: `secret:${name}` });
+      expect(changed(env)).not.toHaveProperty([name]);
+    }
+  });
+
+  test("sets no token variable for a literal route", () => {
+    routed({ credentialSource: "literal" });
+    const { EXAMPLE_REGISTRY_TOKEN: _, ...rest } = EXPECTED;
+    expect(changed(env)).toEqual(rest);
+  });
+
+  test("leaves a name an http route claimed to that route", () => {
+    setChildEnvBrokerRouting({
+      baseUrl: BASE,
+      routes: [
+        {
+          name: "widgets",
+          upstream: "https://api.widgets.test",
+          tokenVar: null,
+          urlEnvVar: "EXAMPLE_REGISTRY_TOKEN",
+        },
+      ],
+      npm: NPM,
+    });
+    expect(buildChildEnv(env).EXAMPLE_REGISTRY_TOKEN).toBe(`${BASE}/widgets`);
+  });
+
+  test("skips a scope npm cannot read from the env", () => {
+    // npm turns every `_` of an env config key into `-`.
+    expect(
+      npmRouteEnvVars(
+        BASE,
+        { ...NPM, scopes: ["@under_score"] },
+        new Set(),
+      ).map((v) => v.name),
+    ).not.toContain("npm_config_@under_score:registry");
+  });
+
+  test("sets nothing for an upstream that is not a URL", () => {
+    expect(
+      npmRouteEnvVars(BASE, { ...NPM, upstream: "nope" }, new Set()),
+    ).toEqual([]);
   });
 });

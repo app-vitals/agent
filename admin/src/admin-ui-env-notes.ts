@@ -6,6 +6,7 @@ import {
   BROKER_PLACEHOLDER_ENV_VARS,
   BROKER_PLACEHOLDER_TOKEN,
   MAPPED_ENV_VARS,
+  npmRouteEnvVars,
   RUNTIME_ONLY_ENV_VARS,
   RUNTIME_SCOPED_ENV_VARS,
   routeEnvVarNameProblem,
@@ -63,6 +64,9 @@ export interface ConnectionEnvRoute {
   enabled?: boolean;
   urlEnvVar?: string;
   tokenEnvVar?: string;
+  /** npm routes only. */
+  upstream?: string;
+  scopes?: readonly string[];
 }
 
 export interface ConnectionEnvInput {
@@ -83,9 +87,10 @@ export interface ConnectionEnvVar {
 
 /**
  * The variables connections set for the agent: each enabled http route's own
- * URL and token variables, and the GitHub token placeholder. Follows the
- * runtime's rules (lib/child-env.ts applyRouteEnvVars): the first route by name
- * takes a variable, and a value the operator supplies wins.
+ * URL and token variables, the npm route's npm settings, and the GitHub token
+ * placeholder. Follows the runtime's rules (lib/child-env.ts applyRouteEnvVars
+ * and npmRouteEnvVars): the first route by name takes a variable, and a value
+ * the operator supplies wins.
  */
 export function connectionEnvVars(
   input: ConnectionEnvInput,
@@ -134,6 +139,30 @@ export function connectionEnvVars(
         name: tokenEnvVar,
         placeholder: BROKER_PLACEHOLDER_TOKEN,
         source,
+      });
+    }
+  }
+  // As the runtime: one npm route, on a served source, with scopes.
+  const npm = enabled.find(
+    (r) =>
+      r.kind === "npm" &&
+      r.scopes?.length &&
+      (r.credentialSource === "literal" ||
+        r.credentialSource.startsWith("secret:")),
+  );
+  if (npm) {
+    const { name, upstream = "", scopes = [], credentialSource } = npm;
+    const route = { name, upstream, scopes, credentialSource };
+    for (const v of npmRouteEnvVars(
+      "<broker address>",
+      route,
+      input.suppliedNames,
+    )) {
+      if (claimed.has(v.name)) continue;
+      out.push({
+        name: v.name,
+        placeholder: v.value,
+        source: `Route ${name}`,
       });
     }
   }

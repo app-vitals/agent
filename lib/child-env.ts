@@ -135,17 +135,31 @@ export interface ChildEnvBrokerRoute {
   tokenEnvVar?: string;
 }
 
+/** The agent's `npm` route, as far as it configures npm. */
+export interface ChildEnvNpmRoute {
+  /** Route name: the first path segment on the broker. */
+  name: string;
+  /** The private registry. */
+  upstream: string;
+  /** Package scopes (`@name`) served by the private registry. */
+  scopes: readonly string[];
+  /** `secret:NAME` or `literal`; NAME is the variable a repo's .npmrc reads. */
+  credentialSource: string;
+}
+
 export interface ChildEnvBrokerRouting {
   /** Broker base URL, e.g. `http://127.0.0.1:3462`. */
   baseUrl: string;
   routes: readonly ChildEnvBrokerRoute[];
+  /** Set while the agent has a served `npm` route. */
+  npm?: ChildEnvNpmRoute;
 }
 
 let brokerRouting: ChildEnvBrokerRouting | null = null;
 
 /**
  * Set by the runtime while the credential broker is running with enabled http
- * routes; null (the default) leaves every child env untouched.
+ * or npm routes; null (the default) leaves every child env untouched.
  */
 export function setChildEnvBrokerRouting(
   routing: ChildEnvBrokerRouting | null,
@@ -274,18 +288,15 @@ export function setChildEnvOperatorVars(
  * (setChildEnvOperatorVars), and while the operator's URL is kept no
  * placeholder is added, so it is never sent to that address. A name belongs to
  * the first route that asks for it; a later route asking for it sets nothing.
+ * Returns the claimed names.
  */
 function applyRouteEnvVars(
   child: Record<string, string | undefined>,
   routing: ChildEnvBrokerRouting,
-): void {
+): Set<string> {
   const base = normalizeUrl(routing.baseUrl);
   const claimed = new Set<string>();
-  const operator = operatorVars?.();
-  const handSet = (name: string) =>
-    Object.hasOwn(child, name) &&
-    child[name] !== undefined &&
-    (operator?.has(name) ?? true);
+  const handSet = handSetNames(child);
   for (const { name, urlEnvVar, tokenEnvVar } of routing.routes) {
     if (!urlEnvVar) continue;
     const names = tokenEnvVar ? [urlEnvVar, tokenEnvVar] : [urlEnvVar];
@@ -295,12 +306,131 @@ function applyRouteEnvVars(
       continue;
     }
     for (const n of names) claimed.add(n);
-    if (handSet(urlEnvVar)) continue;
+    if (handSet.has(urlEnvVar)) continue;
     child[urlEnvVar] = `${base}/${name}`;
-    if (tokenEnvVar && !handSet(tokenEnvVar)) {
+    if (tokenEnvVar && !handSet.has(tokenEnvVar)) {
       child[tokenEnvVar] = BROKER_PLACEHOLDER_TOKEN;
     }
   }
+  return claimed;
+}
+
+/** The names in `child` the operator set (setChildEnvOperatorVars). */
+function handSetNames(child: Record<string, string | undefined>): Set<string> {
+  const operator = operatorVars?.();
+  return new Set(
+    Object.keys(child).filter(
+      (n) => child[n] !== undefined && (operator?.has(n) ?? true),
+    ),
+  );
+}
+
+/** One variable an `npm` route sets. */
+export interface NpmRouteEnvVar {
+  name: string;
+  value: string;
+}
+
+/**
+ * The npm config key npm reads from env var `name`, the way npm itself derives
+ * it (any case of the prefix, `_` for `-`), or null when it reads none.
+ */
+function npmConfigKey(name: string): string | null {
+  const match = /^npm_config_(.*)$/i.exec(name);
+  return match?.[1]?.replace(/(?!^)_/g, "-").toLowerCase() ?? null;
+}
+
+const SECRET_SOURCE_PREFIX = "secret:";
+
+/** The conventional npm token variable, in the reserved `NODE_` family. */
+const NPM_AUTH_TOKEN_VAR = "NODE_AUTH_TOKEN";
+
+/**
+ * The variables an `npm` route sets, given the names the operator supplies (an
+ * operator's variable wins, in whatever spelling npm reads as the same key):
+ *
+ * - the default registry and each scope's registry: the broker. A scope with
+ *   `_` gets none, as npm reads `_` in an env key as `-`; its packages still
+ *   reach the private registry through the default one.
+ * - `replace-registry-host`: the private registry's host name, so tarball URLs
+ *   in a lockfile go to the default registry. npm matches it without a port.
+ * - `allow-remote=all`: a tarball URL on another host (the public registry) is
+ *   then fetched directly, which npm 12 refuses by default.
+ * - for a `secret:NAME` source, NAME as the placeholder, so a repo .npmrc that
+ *   references it resolves. Never the value.
+ *
+ * With the operator's own default registry kept, the two settings that only
+ * make sense with the broker as the default are left alone.
+ */
+export function npmRouteEnvVars(
+  baseUrl: string,
+  route: ChildEnvNpmRoute,
+  suppliedNames: ReadonlySet<string>,
+): NpmRouteEnvVar[] {
+  if (!URL.canParse(route.upstream)) return [];
+  const broker = `${normalizeUrl(baseUrl)}/${route.name}`;
+  const held = new Set([...suppliedNames].map(npmConfigKey));
+  const config: NpmRouteEnvVar[] = [
+    { name: "npm_config_registry", value: broker },
+    ...route.scopes
+      .filter((scope) => !scope.includes("_"))
+      .map((scope) => ({
+        name: `npm_config_${scope}:registry`,
+        value: broker,
+      })),
+    ...(held.has("registry")
+      ? []
+      : [
+          {
+            name: "npm_config_replace_registry_host",
+            value: new URL(route.upstream).hostname,
+          },
+          { name: "npm_config_allow_remote", value: "all" },
+        ]),
+  ];
+  const out = config.filter((v) => !held.has(npmConfigKey(v.name)));
+  const tokenVar = route.credentialSource.startsWith(SECRET_SOURCE_PREFIX)
+    ? route.credentialSource.slice(SECRET_SOURCE_PREFIX.length)
+    : null;
+  if (
+    tokenVar !== null &&
+    !suppliedNames.has(tokenVar) &&
+    (tokenVar === NPM_AUTH_TOKEN_VAR ||
+      routeEnvVarNameProblem(tokenVar) === null)
+  ) {
+    out.push({ name: tokenVar, value: BROKER_PLACEHOLDER_TOKEN });
+  }
+  return out;
+}
+
+/**
+ * Sets the npm route's variables (npmRouteEnvVars), leaving names an http route
+ * `claimed`. An inherited value of a key the route or the operator holds is
+ * removed in every spelling, so npm cannot read it instead.
+ */
+function applyNpmRouteEnv(
+  child: Record<string, string | undefined>,
+  baseUrl: string,
+  route: ChildEnvNpmRoute,
+  claimed: ReadonlySet<string>,
+): void {
+  const supplied = handSetNames(child);
+  const vars = npmRouteEnvVars(baseUrl, route, supplied).filter(
+    (v) => !claimed.has(v.name),
+  );
+  const managed = new Set(
+    npmRouteEnvVars(baseUrl, route, new Set()).map((v) => npmConfigKey(v.name)),
+  );
+  const held = new Set(
+    [...supplied, ...vars.map((v) => v.name)].map(npmConfigKey),
+  );
+  for (const name of Object.keys(child)) {
+    const key = npmConfigKey(name);
+    if (key && !supplied.has(name) && managed.has(key) && held.has(key)) {
+      delete child[name];
+    }
+  }
+  for (const v of vars) child[v.name] = v.value;
 }
 
 /** Points routed URL vars at the broker and blanks their tokens in place. */
@@ -417,8 +547,9 @@ export function resetChildEnvWarning(): void {
  * still wins.
  *
  * While broker routing is set, routed upstream URLs become broker URLs and
- * their tokens a placeholder, and each route's own variables are set
- * (applyRouteEnvVars); with none set the output is unchanged. While gh
+ * their tokens a placeholder, each route's own variables are set
+ * (applyRouteEnvVars) and npm is pointed at the broker for an npm route
+ * (applyNpmRouteEnv); with none set the output is unchanged. While gh
  * routing is set, gh gets the socket config dir and a placeholder GH_TOKEN
  * and no token file. While a PAT is hidden (setChildEnvPatHidden) GH_TOKEN is
  * the placeholder, also when the env has none.
@@ -454,7 +585,9 @@ export function buildChildEnv(
   for (const key of RUNTIME_SCOPED_ENV_VARS[other]) delete child[key];
   if (brokerRouting) {
     applyBrokerRouting(child, brokerRouting);
-    applyRouteEnvVars(child, brokerRouting);
+    const claimed = applyRouteEnvVars(child, brokerRouting);
+    const { baseUrl, npm } = brokerRouting;
+    if (npm) applyNpmRouteEnv(child, baseUrl, npm, claimed);
   }
   if (patHidden) child.GH_TOKEN = BROKER_PLACEHOLDER_TOKEN;
   if (ghRouting) applyGhRouting(child, ghRouting, BROKER_PLACEHOLDER_TOKEN);

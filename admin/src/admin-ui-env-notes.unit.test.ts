@@ -169,3 +169,65 @@ describe("connectionEnvVars", () => {
     expect(names("gh", false, false)).toEqual([]);
   });
 });
+
+describe("connectionEnvVars npm route", () => {
+  afterEach(() => {
+    setChildEnvBrokerRouting(null);
+    resetChildEnvWarning();
+  });
+
+  const NPM = {
+    name: "npm",
+    kind: "npm",
+    credentialSource: "secret:EXAMPLE_REGISTRY_TOKEN",
+    upstream: "https://registry.private.example/repo/",
+    scopes: ["@example-scope"],
+  };
+
+  for (const supplied of [
+    [],
+    ["EXAMPLE_REGISTRY_TOKEN"],
+    ["NPM_CONFIG_REGISTRY"],
+  ] as string[][]) {
+    test(`lists what the child env filter sets with [${supplied}] supplied`, () => {
+      const operator = Object.fromEntries(supplied.map((n) => [n, "mine"]));
+      setChildEnvBrokerRouting({
+        baseUrl: "http://broker.test",
+        routes: [],
+        npm: NPM,
+      });
+      const child = buildChildEnv({ ...operator });
+      const listed = connectionEnvVars({
+        routes: [NPM],
+        suppliedNames: new Set(supplied),
+        hasGithubApp: false,
+        hasGithubPat: false,
+      });
+      expect(listed.map((v) => v.name).sort()).toEqual(
+        Object.keys(child)
+          .filter((n) => child[n] !== operator[n])
+          .sort(),
+      );
+      for (const v of listed) {
+        expect(child[v.name]).toBe(
+          v.placeholder.replace("<broker address>", "http://broker.test"),
+        );
+        expect(v.source).toBe("Route npm");
+      }
+    });
+  }
+
+  test("lists nothing for a disabled or legacy npm route", () => {
+    expect(
+      connectionEnvVars({
+        routes: [
+          { ...NPM, enabled: false },
+          { ...NPM, name: "old", credentialSource: "agent-env:X" },
+        ],
+        suppliedNames: new Set(),
+        hasGithubApp: false,
+        hasGithubPat: false,
+      }),
+    ).toEqual([]);
+  });
+});
