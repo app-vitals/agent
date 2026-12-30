@@ -293,4 +293,104 @@ describeOrSkip("agent credential routes", () => {
       ).toBe(1);
     });
   });
+
+  describe("npm routes", () => {
+    const npmBody = {
+      name: "packages",
+      kind: "npm",
+      upstream: "https://registry.example.com",
+      credentialSource: "literal",
+      credentialValue: SECRET,
+      scopes: ["@example-scope"],
+      policy: { methods: ["GET", "HEAD"], paths: ["/**"] },
+    };
+    const idOf = async (res: Response) =>
+      ((await res.json()) as { route: { id: string } }).route.id;
+    const patch = (id: string, body: unknown) =>
+      call(ADMIN_KEY, "PATCH", `${base()}/${id}`, body);
+
+    it("stores one and serves it with the private registry as upstream", async () => {
+      expect((await create(npmBody)).status).toBe(201);
+      const res = await call(runtimeKey, "GET", `${base()}/resolved`);
+      const { routes } = (await res.json()) as {
+        routes: Record<string, unknown>[];
+      };
+      expect(routes.find((r) => r.name === "packages")).toMatchObject({
+        kind: "npm",
+        upstream: "https://registry.example.com/",
+        scopes: ["@example-scope"],
+        publicUpstream: "https://registry.npmjs.org/",
+        credential: { source: "literal", value: SECRET },
+      });
+    });
+
+    it("refuses writes in the policy", async () => {
+      const res = await create({
+        ...npmBody,
+        policy: { methods: ["GET", "PUT"], paths: ["/**"] },
+      });
+      expect(res.status).toBe(422);
+      expect(await res.text()).toContain("read-only");
+    });
+
+    it("refuses a second one, saying why", async () => {
+      expect((await create(npmBody)).status).toBe(201);
+      const res = await create({ ...npmBody, name: "more-packages" });
+      expect(res.status).toBe(409);
+      expect(await res.text()).toContain("only one");
+    });
+
+    it("refuses one of two concurrent creates", async () => {
+      const results = await Promise.all(
+        ["one", "two", "three"].map((name) => create({ ...npmBody, name })),
+      );
+      expect(results.map((r) => r.status).sort()).toEqual([201, 409, 409]);
+    });
+
+    it("applies the limit to a kind change and to re-enabling", async () => {
+      const first = await idOf(await create(npmBody));
+      const http = await idOf(await create());
+      const change = await patch(http, {
+        kind: "npm",
+        scopes: ["@other"],
+        policy: npmBody.policy,
+      });
+      expect(change.status).toBe(409);
+
+      expect((await patch(first, { enabled: false })).status).toBe(200);
+      expect((await create({ ...npmBody, name: "second" })).status).toBe(201);
+      expect((await patch(first, { enabled: true })).status).toBe(409);
+    });
+
+    it("allows a disabled second route", async () => {
+      expect((await create(npmBody)).status).toBe(201);
+      const res = await create({ ...npmBody, name: "spare", enabled: false });
+      expect(res.status).toBe(201);
+      expect((await patch(await idOf(res), { enabled: true })).status).toBe(
+        409,
+      );
+    });
+
+    it("keeps the npm settings on a partial update and drops them with the kind", async () => {
+      const id = await idOf(
+        await create({
+          ...npmBody,
+          publicUpstream: "https://public.example.org",
+        }),
+      );
+      const kept = await patch(id, { scopes: ["@other"] });
+      expect(await kept.json()).toMatchObject({
+        route: {
+          scopes: ["@other"],
+          publicUpstream: "https://public.example.org/",
+        },
+      });
+      const changed = await patch(id, { kind: "http" });
+      expect(changed.status).toBe(200);
+      const row = await prisma.agentCredentialRoute.findUniqueOrThrow({
+        where: { id },
+      });
+      expect([row.scopes, row.publicUpstream]).toEqual([[], null]);
+    });
+  });
 });

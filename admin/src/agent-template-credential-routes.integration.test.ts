@@ -558,4 +558,77 @@ describeOrSkip("template credential routes (integration)", () => {
       tokenEnvVar: null,
     });
   });
+
+  describe("npm routes", () => {
+    const npm = (key: string, over: Record<string, unknown> = {}) =>
+      route(key, {
+        kind: "npm",
+        policy: { methods: ["GET", "HEAD"], paths: ["/**"] },
+        scopes: ["@example-scope"],
+        ...over,
+      });
+
+    it("creates the agent's route with its scopes", async () => {
+      await setItems([npm("packages")]);
+      const agentId = await create();
+      const row = await rowOf(agentId, "packages");
+      expect(row.kind).toBe("npm");
+      expect(row.scopes).toEqual(["@example-scope"]);
+      expect(row.publicUpstream).toBe("https://registry.npmjs.org/");
+    });
+
+    it("refuses a second npm item, on replace and on a single put", async () => {
+      await expect(setItems([npm("one"), npm("two")])).rejects.toThrow(
+        "only one npm route",
+      );
+      const { template } = await setItems([npm("one")]);
+      await expect(
+        templates.putItem({ kind: "admin" }, template.id, npm("two")),
+      ).rejects.toThrow("only one npm route");
+      await templates.putItem({ kind: "admin" }, template.id, npm("one"));
+    });
+
+    it("leaves a hand-added npm route in place and reports the conflict", async () => {
+      await setItems([]);
+      const agentId = await create();
+      await routes.create(agentId, {
+        name: "mine",
+        kind: "npm",
+        upstream: "https://own.example.com",
+        credentialSource: "literal",
+        credentialValue: ROTATED,
+        scopes: ["@mine"],
+        policy: { methods: ["GET"], paths: ["/**"] },
+      });
+      await setItems([npm("packages")]);
+      expect((await rowsOf(agentId)).map((r) => r.name)).toEqual(["mine"]);
+      const result = await engine.reconcile(agentId);
+      expect(result.conflicts).toContainEqual({
+        kind: "credentialRoute",
+        key: "packages",
+        reason: "npm_route_exists",
+      });
+    });
+
+    it("lets the agent add its own only after removing the template's", async () => {
+      await setItems([npm("packages")]);
+      const agentId = await create();
+      const own = {
+        name: "mine",
+        kind: "npm" as const,
+        upstream: "https://own.example.com",
+        credentialSource: "literal",
+        credentialValue: ROTATED,
+        scopes: ["@mine"],
+        policy: { methods: ["GET"], paths: ["/**"] },
+      };
+      await expect(routes.create(agentId, own)).rejects.toThrow("only one");
+      await routes.delete(agentId, (await rowOf(agentId, "packages")).id);
+      await routes.create(agentId, own);
+      await engine.reconcile(agentId);
+      expect(
+        (await rowsOf(agentId)).filter((r) => r.enabled).map((r) => r.name),
+      ).toEqual(["mine"]);
+    });
+  });
 });

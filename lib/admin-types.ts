@@ -10433,7 +10433,7 @@ export interface components {
                 kind: "env" | "tool" | "plugin" | "cron" | "marketplace" | "setting" | "phaseMethodology" | "repo" | "member" | "mcpServer" | "credentialRoute";
                 key: string;
                 /** @enum {string} */
-                reason: "cron_name_conflict" | "invalid_cron_schedule" | "denylisted_env_key" | "marketplace_conflict" | "phase_methodology_conflict" | "image_deleted" | "services_not_allowed" | "member_not_addable";
+                reason: "cron_name_conflict" | "invalid_cron_schedule" | "denylisted_env_key" | "marketplace_conflict" | "phase_methodology_conflict" | "image_deleted" | "services_not_allowed" | "member_not_addable" | "npm_route_exists";
             }[];
             toolsEmptyGuarded: boolean;
             /** @description Template items whose shared credential this run replaced on the agent (a rotation), by kind and key only; never a value. Absent when none. */
@@ -11416,14 +11416,14 @@ export interface components {
             /** @example widgets-api */
             name: string;
             /**
-             * @description `http` routes plain HTTP(S) calls, `git` git-over-https, `gh` GitHub API calls. `git` and `gh` upstreams must be https.
+             * @description `http` routes plain HTTP(S) calls, `git` git-over-https, `gh` GitHub API calls, `npm` a private package registry. `git`, `gh` and `npm` upstreams must be https. An `npm` route is read-only (policy methods GET and HEAD only), takes a `literal` or `secret:NAME` source, and an agent has at most one enabled (409 otherwise).
              * @enum {string}
              */
-            kind: "http" | "git" | "gh";
+            kind: "http" | "git" | "gh" | "npm";
             /** @example https://api.example.com/ */
             upstream: string;
             /**
-             * @description `platform:slack-bot`, `platform:groq` or `platform:elevenlabs` (a platform-held runtime credential), `github-app` (git and gh routes only), `secret:NAME` (one of the agent's secrets; http and git routes only; the resolved endpoint serves it as a `literal`, with no value when it cannot be resolved; only the account owner or an admin can point a route at a shared account secret) or `literal` (the value is sent in `credentialValue`).
+             * @description `platform:slack-bot`, `platform:groq` or `platform:elevenlabs` (a platform-held runtime credential), `github-app` (git and gh routes only), `secret:NAME` (one of the agent's secrets; http, git and npm routes only; the resolved endpoint serves it as a `literal`, with no value when it cannot be resolved; only the account owner or an admin can point a route at a shared account secret) or `literal` (the value is sent in `credentialValue`).
              * @example literal
              */
             credentialSource: string;
@@ -11434,6 +11434,10 @@ export interface components {
             credentialValue: string | null;
             policy: components["schemas"]["CredentialRoutePolicy"];
             enabled: boolean;
+            /** @description npm routes only, required there. The package scopes (`@name`, lower case) served by `upstream`, the private registry, with the credential. */
+            scopes?: string[];
+            /** @description npm routes only. The https registry for every other package, which gets no credential. Null or "" means https://registry.npmjs.org. */
+            publicUpstream?: string;
             /** @description http routes only. An env variable the runtime sets to the route's broker address in the agent's env while the route is enabled. Reserved names (platform, runtime, shell, loader, git and proxy variables) are rejected, and a name another enabled route of the agent sets is a 409. An agent env var or exposed secret of the same name wins; a value inherited from the container is replaced. Null or "" sets none. */
             urlEnvVar?: string;
             /** @description Needs `urlEnvVar`. An env variable set to the placeholder token (never a real value), with the same name rules. Not set while an agent env var or exposed secret holds the `urlEnvVar` name. */
@@ -11485,18 +11489,22 @@ export interface components {
             /** @example widgets-api */
             name: string;
             /**
-             * @description `http` routes plain HTTP(S) calls, `git` git-over-https, `gh` GitHub API calls. `git` and `gh` upstreams must be https.
+             * @description `http` routes plain HTTP(S) calls, `git` git-over-https, `gh` GitHub API calls, `npm` a private package registry. `git`, `gh` and `npm` upstreams must be https. An `npm` route is read-only (policy methods GET and HEAD only), takes a `literal` or `secret:NAME` source, and an agent has at most one enabled (409 otherwise).
              * @enum {string}
              */
-            kind: "http" | "git" | "gh";
+            kind: "http" | "git" | "gh" | "npm";
             /** @example https://api.example.com */
             upstream: string;
-            /** @description `platform:slack-bot`, `platform:groq` or `platform:elevenlabs` (a platform-held runtime credential), `github-app` (git and gh routes only), `secret:NAME` (one of the agent's secrets; http and git routes only; the resolved endpoint serves it as a `literal`, with no value when it cannot be resolved; only the account owner or an admin can point a route at a shared account secret) or `literal` (the value is sent in `credentialValue`). */
+            /** @description `platform:slack-bot`, `platform:groq` or `platform:elevenlabs` (a platform-held runtime credential), `github-app` (git and gh routes only), `secret:NAME` (one of the agent's secrets; http, git and npm routes only; the resolved endpoint serves it as a `literal`, with no value when it cannot be resolved; only the account owner or an admin can point a route at a shared account secret) or `literal` (the value is sent in `credentialValue`). */
             credentialSource: string;
             /** @description Required with (and only allowed for) a `literal` source. Write-only: encrypted at rest, shown as `***`. */
             credentialValue?: string;
             policy: components["schemas"]["CredentialRoutePolicy"];
             enabled?: boolean;
+            /** @description npm routes only, required there. The package scopes (`@name`, lower case) served by `upstream`, the private registry, with the credential. */
+            scopes?: string[];
+            /** @description npm routes only. The https registry for every other package, which gets no credential. Null or "" means https://registry.npmjs.org. */
+            publicUpstream?: string | null;
             /** @description http routes only. An env variable the runtime sets to the route's broker address in the agent's env while the route is enabled. Reserved names (platform, runtime, shell, loader, git and proxy variables) are rejected, and a name another enabled route of the agent sets is a 409. An agent env var or exposed secret of the same name wins; a value inherited from the container is replaced. Null or "" sets none. */
             urlEnvVar?: string | null;
             /** @description Needs `urlEnvVar`. An env variable set to the placeholder token (never a real value), with the same name rules. Not set while an agent env var or exposed secret holds the `urlEnvVar` name. */
@@ -11511,12 +11519,16 @@ export interface components {
             id: string;
             name: string;
             /**
-             * @description `http` routes plain HTTP(S) calls, `git` git-over-https, `gh` GitHub API calls. `git` and `gh` upstreams must be https.
+             * @description `http` routes plain HTTP(S) calls, `git` git-over-https, `gh` GitHub API calls, `npm` a private package registry. `git`, `gh` and `npm` upstreams must be https. An `npm` route is read-only (policy methods GET and HEAD only), takes a `literal` or `secret:NAME` source, and an agent has at most one enabled (409 otherwise).
              * @enum {string}
              */
-            kind: "http" | "git" | "gh";
+            kind: "http" | "git" | "gh" | "npm";
             upstream: string;
             policy: components["schemas"]["CredentialRoutePolicy"];
+            /** @description npm routes only, required there. The package scopes (`@name`, lower case) served by `upstream`, the private registry, with the credential. */
+            scopes?: string[];
+            /** @description npm routes only. The https registry for every other package, which gets no credential. Null or "" means https://registry.npmjs.org. */
+            publicUpstream?: string;
             credential: components["schemas"]["AgentCredentialRouteResolvedCredential"];
         };
         AgentCredentialRouteResolvedCredential: {
@@ -11528,17 +11540,21 @@ export interface components {
         UpdateAgentCredentialRouteBody: {
             name?: string;
             /**
-             * @description `http` routes plain HTTP(S) calls, `git` git-over-https, `gh` GitHub API calls. `git` and `gh` upstreams must be https.
+             * @description `http` routes plain HTTP(S) calls, `git` git-over-https, `gh` GitHub API calls, `npm` a private package registry. `git`, `gh` and `npm` upstreams must be https. An `npm` route is read-only (policy methods GET and HEAD only), takes a `literal` or `secret:NAME` source, and an agent has at most one enabled (409 otherwise).
              * @enum {string}
              */
-            kind?: "http" | "git" | "gh";
+            kind?: "http" | "git" | "gh" | "npm";
             upstream?: string;
-            /** @description `platform:slack-bot`, `platform:groq` or `platform:elevenlabs` (a platform-held runtime credential), `github-app` (git and gh routes only), `secret:NAME` (one of the agent's secrets; http and git routes only; the resolved endpoint serves it as a `literal`, with no value when it cannot be resolved; only the account owner or an admin can point a route at a shared account secret) or `literal` (the value is sent in `credentialValue`). */
+            /** @description `platform:slack-bot`, `platform:groq` or `platform:elevenlabs` (a platform-held runtime credential), `github-app` (git and gh routes only), `secret:NAME` (one of the agent's secrets; http, git and npm routes only; the resolved endpoint serves it as a `literal`, with no value when it cannot be resolved; only the account owner or an admin can point a route at a shared account secret) or `literal` (the value is sent in `credentialValue`). */
             credentialSource?: string;
             /** @description Rotates a stored literal. Write-only. Changing `credentialSource` away from `literal` clears the stored value. */
             credentialValue?: string;
             policy?: components["schemas"]["CredentialRoutePolicy"];
             enabled?: boolean;
+            /** @description npm routes only, required there. The package scopes (`@name`, lower case) served by `upstream`, the private registry, with the credential. */
+            scopes?: string[];
+            /** @description npm routes only. The https registry for every other package, which gets no credential. Null or "" means https://registry.npmjs.org. */
+            publicUpstream?: string | null;
             /** @description Omitted keeps the stored name. http routes only. An env variable the runtime sets to the route's broker address in the agent's env while the route is enabled. Reserved names (platform, runtime, shell, loader, git and proxy variables) are rejected, and a name another enabled route of the agent sets is a 409. An agent env var or exposed secret of the same name wins; a value inherited from the container is replaced. Null or "" sets none. */
             urlEnvVar?: string | null;
             /** @description Omitted keeps the stored name. Needs `urlEnvVar`. An env variable set to the placeholder token (never a real value), with the same name rules. Not set while an agent env var or exposed secret holds the `urlEnvVar` name. */
@@ -12535,7 +12551,7 @@ export interface components {
              */
             key: string;
             /**
-             * @description Kind-specific fields. env: {value, secret?}; tool: {enabled?}; plugin: {version?, enabled?}; cron: {schedule, prompt, channel?, user?, silent?, enabled?, preCheck?}; marketplace: {source, ref?} (key = marketplace name); setting: {value: boolean} (key = an allowlisted agent field, currently restrictSlackToMembers; applied only when an agent is created, never to existing agents); phaseMethodology: {subagentType: string} (key = phase name; validated by the coding extension when installed, 422 for an unknown phase or invalid value); mcpServer: {transport, command?, args?, url?, toolAllowlist?, authType?: none|header|oauth, enabled?, credentials?, settings?, secretHeaders?, secretScope?} (key = server name; same rules as POST /agents/:id/mcp-servers, 422 otherwise; credentials only with authType header and returned masked as "***", sending "***" back keeps the stored value; oauth is http only; builtin must be named slack with no command, url or credentials; secretHeaders (http only, header name to {secret, scheme?}) need secretScope shared|agent, and no value); credentialRoute: {kind: http|git|gh, upstream, policy: {methods, paths, rules?}, enabled?, credentialSource?: literal|secret:NAME, credentialValue?, secretScope?, urlEnvVar?, tokenEnvVar?} (omitting both env variable names keeps the stored ones, null clears them; key = route name; same rules as POST /agents/:id/credential-routes, 422 otherwise; the source must be a literal or secret:NAME (agent-env:, github-app and platform: sources are rejected); secret:NAME takes secretScope shared (the account secret of that name, which the template then attaches with delivery broker; 422 when the account has none) or agent (each agent supplies its own) and never a credentialValue, the name may not be a platform-generated route name (task-store, admin, chat, git, gh); credentialValue is returned masked as "***", sending "***" back keeps the stored value).
+             * @description Kind-specific fields. env: {value, secret?}; tool: {enabled?}; plugin: {version?, enabled?}; cron: {schedule, prompt, channel?, user?, silent?, enabled?, preCheck?}; marketplace: {source, ref?} (key = marketplace name); setting: {value: boolean} (key = an allowlisted agent field, currently restrictSlackToMembers; applied only when an agent is created, never to existing agents); phaseMethodology: {subagentType: string} (key = phase name; validated by the coding extension when installed, 422 for an unknown phase or invalid value); mcpServer: {transport, command?, args?, url?, toolAllowlist?, authType?: none|header|oauth, enabled?, credentials?, settings?, secretHeaders?, secretScope?} (key = server name; same rules as POST /agents/:id/mcp-servers, 422 otherwise; credentials only with authType header and returned masked as "***", sending "***" back keeps the stored value; oauth is http only; builtin must be named slack with no command, url or credentials; secretHeaders (http only, header name to {secret, scheme?}) need secretScope shared|agent, and no value); credentialRoute: {kind: http|git|gh|npm, upstream, policy: {methods, paths, rules?}, enabled?, scopes? and publicUpstream? (npm only; one enabled npm item per template), credentialSource?: literal|secret:NAME, credentialValue?, secretScope?, urlEnvVar?, tokenEnvVar?} (omitting both env variable names keeps the stored ones, null clears them; key = route name; same rules as POST /agents/:id/credential-routes, 422 otherwise; the source must be a literal or secret:NAME (agent-env:, github-app and platform: sources are rejected); secret:NAME takes secretScope shared (the account secret of that name, which the template then attaches with delivery broker; 422 when the account has none) or agent (each agent supplies its own) and never a credentialValue, the name may not be a platform-generated route name (task-store, admin, chat, git, gh); credentialValue is returned masked as "***", sending "***" back keeps the stored value).
              * @example {
              *       "value": "lin_abc",
              *       "secret": true

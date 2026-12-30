@@ -69,6 +69,9 @@ export interface CredentialRouteItem {
   /** The variables the runtime sets to the broker address and placeholder. */
   urlEnvVar?: string;
   tokenEnvVar?: string;
+  /** `npm` routes: the private registry's scopes and the other registry. */
+  scopes?: string[];
+  publicUpstream?: string;
 }
 
 /** What the page knows about an agent, to judge credential availability. */
@@ -130,6 +133,8 @@ export function toCredentialRouteItem(
     ...(view.enabled === false ? { enabled: false } : {}),
     ...(view.urlEnvVar ? { urlEnvVar: view.urlEnvVar } : {}),
     ...(view.tokenEnvVar ? { tokenEnvVar: view.tokenEnvVar } : {}),
+    ...(view.scopes ? { scopes: view.scopes } : {}),
+    ...(view.publicUpstream ? { publicUpstream: view.publicUpstream } : {}),
   };
 }
 
@@ -149,11 +154,18 @@ export interface CredentialRoutesCardOptions {
 
 const BTN = 'style="font-size:11px;padding:3px 8px"';
 
+/** Shown where an npm route would be edited. */
+export const NPM_EDIT_NOTE: string =
+  "npm routes are edited through the credential routes API.";
+
 function routeKindOptions(selected?: string): string {
-  return CREDENTIAL_ROUTE_KINDS.map(
-    (k) =>
-      `<option value="${k}"${k === selected ? " selected" : ""}>${k}</option>`,
-  ).join("");
+  // The forms have no fields for npm routes, so they neither add nor edit one.
+  return CREDENTIAL_ROUTE_KINDS.filter((k) => k !== "npm")
+    .map(
+      (k) =>
+        `<option value="${k}"${k === selected ? " selected" : ""}>${k}</option>`,
+    )
+    .join("");
 }
 
 /** Shared fields of the add and edit forms. Never renders a secret value. */
@@ -209,6 +221,8 @@ function routeDetails(r: CredentialRouteItem): string {
                 <summary style="cursor:pointer;color:var(--vos-text-muted)">Route details</summary>
                 ${line("Kind", r.kind)}
                 ${line("Upstream", r.upstream)}
+                ${r.scopes ? line("Scopes", r.scopes.join(", ")) : ""}
+                ${r.publicUpstream ? line("Public registry", r.publicUpstream) : ""}
                 ${line("Methods", (r.methods ?? []).join(", "))}
                 ${line("Paths", (r.paths ?? []).join(", "))}
                 ${r.rules?.length ? line("Extra rules", rulesText(r.rules)) : ""}
@@ -268,7 +282,11 @@ function renderRow(
     actions = `
         <form method="POST" action="${base}/delete" style="display:inline">
           <button type="submit" class="btn btn-danger" ${BTN}>Delete</button>
-        </form>
+        </form>`;
+    actions +=
+      r.kind === "npm"
+        ? `<div style="font-size:12px;color:var(--vos-text-muted)">${escapeHtml(NPM_EDIT_NOTE)}</div>`
+        : `
         <details style="margin-top:6px">
           <summary class="btn btn-secondary" style="cursor:pointer;font-size:11px;padding:3px 8px;list-style:none;display:inline-block">Edit</summary>
           <form method="POST" action="${base}/update" class="edit-credential-route-form" style="display:flex;flex-direction:column;gap:6px;margin-top:6px;min-width:280px">

@@ -262,7 +262,7 @@ model AgentCredentialRoute {
   agentId          String
   agent            Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
   name             String
-  kind             String   // 'http' | 'git' | 'gh'
+  kind             String   // 'http' | 'git' | 'gh' | 'npm'
   upstream         String
   sourceKind       String   // 'agent-env' | 'github-app' | 'literal' | 'platform' | 'secret'
   sourceRef        String?  // AgentEnv key for 'agent-env'; secret name for 'secret'
@@ -280,6 +280,10 @@ model AgentCredentialRoute {
   // and to the placeholder token. Null sets none.
   urlEnvVar        String?
   tokenEnvVar      String?
+  // npm routes (upstream is the private registry): the package scopes it
+  // serves and the registry for everything else. Empty/null on other kinds.
+  scopes           String[] @default([])
+  publicUpstream   String?
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
 

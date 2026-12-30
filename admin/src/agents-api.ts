@@ -2012,6 +2012,7 @@ const TemplateReconcileResultSchema = z
           "image_deleted",
           "services_not_allowed",
           "member_not_addable",
+          "npm_route_exists",
         ]),
       }),
     ),

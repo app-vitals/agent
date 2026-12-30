@@ -1526,7 +1526,7 @@ export function renderTemplateSyncPage(
       <ul id="template-sync-conflicts" style="font-size:13px">${preview.conflicts
         .map(
           (x) =>
-            `<li><span class="mono">${escapeHtml(x.kind)}</span> <span class="mono">${escapeHtml(x.key)}</span>: <span class="mono">${escapeHtml(x.reason)}</span></li>`,
+            `<li><span class="mono">${escapeHtml(x.kind)}</span> <span class="mono">${escapeHtml(x.key)}</span>: <span class="mono">${escapeHtml(x.reason)}</span>${x.reason === "npm_route_exists" ? ": the agent already has another npm route and can have only one. Delete or disable it to use the template's." : ""}</li>`,
         )
         .join("")}</ul>`;
   const nothing = preview.status === "unknown_specialty";

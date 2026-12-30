@@ -79,6 +79,7 @@ import {
 } from "./admin-ui-connections.ts";
 import type { AgentSecretsView } from "./admin-ui-connections-pages.ts";
 import {
+  NPM_EDIT_NOTE,
   readCredentialRouteForm,
   routeApprovalToken,
   toCredentialRouteItem,
@@ -5907,6 +5908,11 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
           existing.id.startsWith(PLATFORM_CREDENTIAL_ROUTE_ID_PREFIX)
         ) {
           throw new NotFoundError("credential route not found");
+        }
+        // The form has no npm fields: saving it would turn the route into
+        // another kind and send its token for every path.
+        if (existing.kind === "npm") {
+          throw new UnprocessableEntityError(NPM_EDIT_NOTE);
         }
         const f = readCredentialRouteForm(form);
         if (
