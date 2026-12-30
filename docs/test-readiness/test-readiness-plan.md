@@ -23,7 +23,7 @@ The report is complete (unit, integration and smoke) and clears both the 90% tar
 
 | Layer | Existing tests | Inventory items | Coverage gap |
 |---|---|---|---|
-| Unit | 443 files (incl. docs content tests) | ~15 logic families | a handful of modules without a direct test, including the new Codex and Claude runtime adapter helpers (see test-migration.md Promote / deepen) |
+| Unit | 461 files (incl. 18 content tests) | ~15 logic families | a handful of modules without a direct test, including the new Codex and Claude runtime adapter helpers (see test-migration.md Promote / deepen) |
 | Integration | 226 files | ~18 boundary families | the shared hardened-child and credential-broker entry modules without a same-named test (exercised through other suites) |
 | Smoke | 120 files | 2 apps (admin, chat) plus runtime container contract | none identified (the chat composition root is booted by the `chat docker build` CI job) |
 | E2E | 24 Playwright files | 2 journey groups (mocked, real-stack) | none identified |
@@ -89,7 +89,7 @@ The suite matches the blueprint: naming convention, per-layer runner configs, ca
 
 | Layer | Current | Target | Closed by |
 |---|---|---|---|
-| Integration suite | 224 to 263 s | <180 s | T-029, T-031 |
+| Integration suite | 224 to 263 s | <180 s | T-029, T-031 (in part: about 170 to 210 s projected) |
 | Integration per-test cap | 13.7 s worst | <10 s | T-029 |
 | Unit per-test cap | 306 ms worst | <200 ms | T-030 |
 
@@ -124,14 +124,15 @@ Flat, ordered, agent-executable. Format: `T-NNN | M# | files | layer | bucket | 
 
 | T-NNN | M# | files | layer | bucket | outcome | verify |
 |---|---|---|---|---|---|---|
-| T-029 | M5 | `runtime/agent-conditions.integration.test.ts` | integration | rebuild | Fixed quiet sleeps are replaced by waits on an observable signal or the injected clock; every case is under 10 s, the file under 30 s, and each "nothing was sent" assertion still fails if a message is sent | `bun test --config=bunfig.integration.toml runtime/agent-conditions.integration.test.ts` |
+| T-029 | M5 | `runtime/agent-conditions.integration.test.ts` | integration | rebuild | Fixed quiet sleeps are replaced by waits on an observable signal or the injected clock; every case is under 10 s, the file under 50 s (the quiet sleeps are 27.5 s of its 72 to 75 s; a faster first-failure schedule than `*/5` is in scope for more headroom), and each "nothing was sent" assertion still fails if a message is sent | `bun test --config=bunfig.integration.toml runtime/agent-conditions.integration.test.ts` |
 | T-030 | M5 | `runtime/claude.unit.test.ts`, `runtime/mcp-proxy-main.unit.test.ts`, `runtime/credential-broker-signed-push.unit.test.ts` (plus the integration files receiving moved cases) | unit / integration | rebuild | Process-spawning cases live in integration files and the signed-push case uses a shorter timeout; no unit case exceeds 200 ms and no case is lost | `bun run test`; `bun test --config=bunfig.integration.toml runtime/claude.integration.test.ts runtime/mcp-proxy-main.integration.test.ts` |
-| T-031 | M5 | `runtime/boot.integration.test.ts`, `scripts/check-breaking-change-exports.integration.test.ts` | integration | promote | Both files run at least 30 s faster in total with the same cases; with T-029 the `CI` integration test step is under 180 s | `bun test --config=bunfig.integration.toml runtime/boot.integration.test.ts scripts/check-breaking-change-exports.integration.test.ts`; step time of the `integration` job on the PR |
+| T-031 | M5 | `runtime/boot.integration.test.ts`, `scripts/check-breaking-change-exports.integration.test.ts` | integration | promote | Both files run at least 30 s faster in total with the same cases | `bun test --config=bunfig.integration.toml runtime/boot.integration.test.ts scripts/check-breaking-change-exports.integration.test.ts` |
 
 ## 6. Open risks
 
-- The merged coverage (96.12%) sits about 1.2 points above the 94.9 minimum, so a PR that adds code without tests may turn `CI` red; consider a minimum with a small tolerance or round-down policy in `scripts/check-coverage-min.ts`.
+- The merged coverage (96.22%) sits about 1.3 points above the 94.9 minimum, so a PR that adds code without tests may turn `CI` red; consider a minimum with a small tolerance or round-down policy in `scripts/check-coverage-min.ts`.
 - CI wall time (about 8.5 to 10 min) is past the 7.5 min point that triggers per-layer speed measurement. The integration test step has a 5 min `timeout-minutes` and reached 263 s.
+- T-029 and T-031 together save at least about 50 s, which may leave the integration test step over its 180 s target on slower runs; re-measure after both land and add a further speed task if so.
 - Branch coverage is not measured (lcov from bun carries no branch data), so the 80% branch target cannot be checked.
 - Canary: deploy_model is undeclared, so Milestone 3 is skipped. Declare `## Deploy model` in CLAUDE.md to enable.
 - Tier promotion signals (feature flag removed, traffic ramp to 10% of users, general availability milestone, explicit engineer flag) should trigger re-tiering; out-of-band `/test-inventory` re-run on a new service boundary or top-level journey.
