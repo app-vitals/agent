@@ -19,6 +19,7 @@ import { AgentEnvService } from "./agent-envs.ts";
 import { AgentMcpServerService } from "./agent-mcp-servers.ts";
 import { AgentMemberService } from "./agent-members.ts";
 import { AgentRuntimeCredentialService } from "./agent-runtime-credentials.ts";
+import { SLACK_APP_ENV_NAMES } from "./agent-slack-app.ts";
 import { AgentTemplateReconcileService } from "./agent-template-reconcile.ts";
 import { AgentTemplateService } from "./agent-templates.ts";
 import { createAgentTemplatesApp } from "./agent-templates-api.ts";
@@ -568,6 +569,25 @@ describeOrSkip("moving old credential copies into secrets", () => {
         expect(await stateOf(agentA, key)).toBe("stays");
         await move("owner", agentA, { kind: "env", key }, 422);
       }
+    });
+
+    it("neither lists nor moves old Slack app rows", async () => {
+      // Seeded directly: AgentEnvService no longer writes these names.
+      await prisma.agentEnv.createMany({
+        data: SLACK_APP_ENV_NAMES.map((key) => ({
+          agentId: agentA,
+          key,
+          value: crypto.encrypt(VALUE),
+          secret: true,
+        })),
+      });
+      const keys = (await inventory(agentA)).map((i) => i.key);
+      expect(keys).toContain("WIDGET_TOKEN");
+      for (const key of SLACK_APP_ENV_NAMES) {
+        expect(keys).not.toContain(key);
+        await move("owner", agentA, { kind: "env", key }, 422);
+      }
+      expect(await store.listAgentSecrets(agentA)).toEqual([]);
     });
 
     it("removes a duplicate of a record entry without touching the record", async () => {
