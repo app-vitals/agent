@@ -5,6 +5,7 @@
 
 import { formatSyncTime } from "./admin-ui-installation-repos-pages.ts";
 import { type AgentSection, relativeTime } from "./admin-ui-pages.ts";
+import { loginFixPaths } from "./agent-login-fix-paths.ts";
 
 export type ConfiguredRowStatus = "ok" | "attention" | "neutral";
 
@@ -100,10 +101,10 @@ export function conditionRows(
     stale
       ? `Last updated ${relativeTime(reportedAt, now)}: ${text.charAt(0).toLowerCase()}${text.slice(1)}`
       : text;
-  const github = `${href("connections")}#github-connection`;
-  const modelLogin = input.modelSignInAvailable
-    ? `${href("connections")}#model-sign-in`
-    : `${href("environment")}#env-vars`;
+  const { githubLogin: github, modelLogin } = loginFixPaths(
+    href,
+    input.modelSignInAvailable,
+  );
 
   const rows: ConfiguredRow[] = [];
   let pausedUntil: number | undefined;

@@ -25,6 +25,7 @@
 
 import { homedir } from "node:os";
 import { join } from "node:path";
+import type { AgentConfigResponse } from "@app-vitals/agent-admin";
 import {
   setChildEnvBrokerRouting,
   setChildEnvPatHidden,
@@ -82,6 +83,12 @@ import { detectRuntimeCliVersions } from "./cli-version.ts";
 import { type Clock, SystemClock } from "./clock.ts";
 import { createRunCodex } from "./codex-runner.ts";
 import {
+  createConditionMessages,
+  startConditionMessages,
+  withCarriedConditions,
+} from "./condition-messages.ts";
+import {
+  fetchReportedConditions,
   HttpConditionsReporter,
   startConditionsReporting,
 } from "./conditions-reporter.ts";
@@ -323,7 +330,23 @@ export async function startAgent(
   // Reasons not to start scheduled runs right now. Each runtime's runner is
   // watched, so a login problem is noticed whatever kind of run hit it.
   const conditionsClock = options.clock ?? SystemClock();
-  const conditions = createConditionList({ clock: conditionsClock });
+  // Login conditions are also announced on Slack (condition-messages.ts). The
+  // links to the fix come with each config sync.
+  let fixLinks: AgentConfigResponse["fixLinks"];
+  const { apiUrl, apiKey } = config.shipwright;
+  const conditionMessages = createConditionMessages({
+    clock: conditionsClock,
+    restore:
+      apiUrl && apiKey && agentId
+        ? () => fetchReportedConditions({ apiUrl, agentId, apiKey })
+        : undefined,
+    getSlack: slackClientRef.get,
+    getFixLinks: () => fixLinks,
+  });
+  const conditions = createConditionList({
+    clock: conditionsClock,
+    onEnd: conditionMessages.ended,
+  });
   const modelLogin = createModelLoginWatch({ conditions });
   const createWatchedRunners = (store: typeof sessions) => ({
     claude: modelLogin.watch(
@@ -660,14 +683,21 @@ export async function startAgent(
     config.shipwright.apiKey &&
     config.shipwright.agentId
       ? startConditionsReporting(
-          new HttpConditionsReporter({
-            apiUrl: config.shipwright.apiUrl,
-            agentId: config.shipwright.agentId,
-            apiKey: config.shipwright.apiKey,
-          }),
+          withCarriedConditions(
+            new HttpConditionsReporter({
+              apiUrl: config.shipwright.apiUrl,
+              agentId: config.shipwright.agentId,
+              apiKey: config.shipwright.apiKey,
+            }),
+            conditionMessages,
+          ),
           conditions,
         )
       : undefined;
+  const stopConditionMessages = startConditionMessages(
+    conditionMessages,
+    conditions,
+  );
 
   async function shutdown(signal: string) {
     if (runGate.isClosed()) return;
@@ -676,6 +706,7 @@ export async function startAgent(
     markSlackDisconnected(slackClock);
     for (const timer of syncTimers) clearInterval(timer);
     stopConditionsReporting?.();
+    stopConditionMessages();
 
     // Intake first, so no new work arrives during the drain.
     const stopIntake: ShutdownStep[] = [...cronTasks].map(([id, { task }]) => ({
@@ -803,6 +834,7 @@ export async function startAgent(
         // First, so a failure in the rest of this sync is already tagged.
         agentIdentity = readAgentIdentity(bundle);
         setAgentIdentityTags(agentIdentity);
+        fixLinks = bundle.fixLinks;
 
         // Apply env vars — log changed keys (mask values). WIF-2.1: under
         // federation the Anthropic credential keys never reach process.env,

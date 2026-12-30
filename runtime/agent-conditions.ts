@@ -80,6 +80,8 @@ export interface ConditionList extends AgentConditions {
 
 export interface ConditionListOptions {
   clock: Clock;
+  /** Called on every `end()`, also when the condition was not current. */
+  onEnd?: (type: string, runtime?: RuntimeKind) => void;
 }
 
 interface Entry {
@@ -157,7 +159,14 @@ export function createConditionList(opts: ConditionListOptions): ConditionList {
       changed();
     },
 
-    end: (type, runtime) => remove(keyOf(type, runtime)),
+    end(type, runtime) {
+      remove(keyOf(type, runtime));
+      try {
+        opts.onEnd?.(type, runtime);
+      } catch (err) {
+        console.error("[conditions] onEnd failed:", errorMessage(err));
+      }
+    },
 
     list() {
       expire();

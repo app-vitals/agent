@@ -2948,9 +2948,29 @@
         ],
         "additionalProperties": false
       },
+      "AgentConfigFixLinks": {
+        "type": "object",
+        "properties": {
+          "modelLogin": {
+            "type": "string",
+            "example": "https://admin.example.com/admin/agents/abc/connections#model-sign-in"
+          },
+          "githubLogin": {
+            "type": "string",
+            "example": "https://admin.example.com/admin/agents/abc/connections#github-connection"
+          }
+        },
+        "required": [
+          "modelLogin",
+          "githubLogin"
+        ]
+      },
       "AgentConfigResponse": {
         "type": "object",
         "properties": {
+          "fixLinks": {
+            "$ref": "#/components/schemas/AgentConfigFixLinks"
+          },
           "env": {
             "type": "object",
             "additionalProperties": {
