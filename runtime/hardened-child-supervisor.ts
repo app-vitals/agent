@@ -12,9 +12,9 @@
  *   that is not locked down is killed, never handed the key.
  * - Once the child reports `ready` with its loopback port, `onReady` runs.
  * - `refresh()` is called from the runtime's config sync (~60s): it sends the
- *   agent name and account, tells the
- *   child to re-fetch its configuration and waits for the acknowledgement,
- *   runs `onReady` again, and restarts a child that died.
+ *   agent name and account, tells the child to re-fetch its configuration,
+ *   waits for the acknowledgement, runs `onReady` again, and restarts a child
+ *   that died.
  *
  * The child side is hardened-child.ts; the protocol is mcp-proxy-protocol.ts.
  */

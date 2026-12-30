@@ -105,9 +105,9 @@ export function tagChildIdentity(
 }
 
 /**
- * Tags later events with the agent id, name and account, once the handoff has delivered
- * them. Takes the whole handoff so the fields read are fixed here, not by each
- * main.
+ * Tags later events with the agent id, name and account, once the handoff has
+ * delivered them. Takes the whole handoff so the fields read are fixed here,
+ * not by each main.
  */
 export function tagChildAgent(
   handoff: ChildAgentHandoff,
