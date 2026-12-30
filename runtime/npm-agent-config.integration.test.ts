@@ -5,7 +5,8 @@
  *
  * Registry URLs use made-up host names, reached through a proxy fixture that
  * stands for the network: whatever npm fetches without the broker shows up
- * there. Set NPM_TEST_CLI to another npm's `bin/npm-cli.js` to run with it.
+ * there. Set NPM_TEST_CLI to another npm's `bin/npm-cli.js` and
+ * NPM_TEST_VERSION to its version to run with it, as CI does for the image's npm.
  */
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
@@ -303,6 +304,19 @@ describe("npm configured from an npm route (integration)", () => {
     for (const s of servers) s.close();
     rmSync(dir, { recursive: true, force: true });
   });
+
+  it.if(process.env.NPM_TEST_CLI !== undefined)(
+    "runs the npm version NPM_TEST_VERSION names",
+    async () => {
+      await start();
+      const { stdout } = Bun.spawnSync([...NPM, "--version"], {
+        cwd: join(dir, "app"),
+        env: childEnv(),
+      });
+      expect(stdout.toString().trim()).toBe(process.env.NPM_TEST_VERSION ?? "");
+    },
+    TIMEOUT,
+  );
 
   it.each([
     ["on the default port", PRIVATE_HOST],

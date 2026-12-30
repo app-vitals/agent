@@ -57,6 +57,10 @@ While the route is enabled and the broker is running, every child env the runtim
   - Looking up or adding a package of a scope that a repo's `.npmrc` points at the private registry fails: npm goes there directly with the placeholder and gets `401`. Run that command outside a script, or from `bash`.
 - A scope with `_` in it gets no variable in any shell, because npm reads `_` in an env key as `-`. It behaves like the `sh` case above.
 - `npm pack` of a package fetched through the route's private registry fails (`404 unknown credential route`, or `401`), because npm rewrites that tarball URL without the broker's route path. `npm install`, `ci` and `exec` are not affected.
+- **pnpm** (checked with the image's 10.18.0) reads the same variables but not `replace-registry-host`, and the broker does not rewrite tarball URLs in package metadata:
+  - `pnpm install` works from a lockfile whose entries have no `tarball:` line, private packages included.
+  - Adding or updating a public package works, but writes a `tarball:` line with its registry URL for each newly resolved package into `pnpm-lock.yaml`. `pnpm add --registry=https://registry.npmjs.org <package>` avoids it; the scopes still use the broker.
+  - Adding or updating a private package fails with `401`: pnpm fetches its tarball directly from the private registry with the placeholder. So does installing from a lockfile that has a `tarball:` line for one.
 - The route is read-only and is the default registry, so `npm publish`, `login` and `audit` are refused (the audit step of an install is skipped).
 
 Signed pushes (`scripts/signed-push.ts`) run inside the broker, so the commit-signing path never needs a token in the model's process.
