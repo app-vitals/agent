@@ -27,6 +27,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import {
   setChildEnvBrokerRouting,
+  setChildEnvOperatorVars,
   setChildEnvPatHidden,
   setRuntimeGhPat,
 } from "@app-vitals/agent-lib/child-env";
@@ -230,6 +231,9 @@ export async function startAgent(
   const applyBundleEnv = createBundleEnvSync({
     afterRemoval: () => runToolCacheStartup(agentHome),
   });
+  // What the operator set for this agent: a credential route's own variables
+  // replace any other value a child would inherit.
+  setChildEnvOperatorVars(applyBundleEnv.suppliedNames);
   const { config } = createConfig(agentHome);
 
   // Discovery-based startup validation: fail loudly now (log) rather than

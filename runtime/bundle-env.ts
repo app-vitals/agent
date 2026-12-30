@@ -92,7 +92,14 @@ interface BundleEnvSyncOptions {
  * Applies one bundle env (the complete set, not a patch). Returns the names of
  * the vars whose value changed.
  */
-type BundleEnvSync = (env: Record<string, string>) => string[];
+interface BundleEnvSync {
+  (env: Record<string, string>): string[];
+  /**
+   * Names of the vars the bundle supplies now: the entrypoint's until the
+   * first sync, then those of the last one applied.
+   */
+  suppliedNames(): ReadonlySet<string>;
+}
 
 /**
  * Creates the server's sync. Reads BUNDLE_ENV_HANDOFF_VAR and deletes it from
@@ -106,7 +113,7 @@ export function createBundleEnvSync(
   const tracked = decodeHandoff(processEnv[BUNDLE_ENV_HANDOFF_VAR]);
   delete processEnv[BUNDLE_ENV_HANDOFF_VAR];
 
-  return (env) => {
+  const sync = (env: Record<string, string>) => {
     const changed: string[] = [];
     let removed = false;
     // Removals first, so the federation guard below also covers a restored
@@ -131,4 +138,7 @@ export function createBundleEnvSync(
     }
     return changed;
   };
+  return Object.assign(sync, {
+    suppliedNames: () => new Set(tracked.keys()),
+  });
 }

@@ -149,7 +149,7 @@ A route still on `agent-env:KEY` is not served. Move env var `KEY`, then `PATCH 
 
 ## Hand-set route variables
 
-A route's `urlEnvVar` and `tokenEnvVar` now set what used to be typed as variables. Set them on the route (**Connections** tab, or `PATCH .../credential-routes/{routeId}`), then delete the hand-set variables: a hand-set variable [wins until removed](./credential-broker.md#a-routes-own-variables). They hold a URL and a placeholder, not a credential. To roll back, add them again.
+A route's `urlEnvVar` and `tokenEnvVar` now set what used to be typed as variables. Set them on the route (**Connections** tab, or `PATCH .../credential-routes/{routeId}`), then delete the hand-set variables: an agent env var or exposed secret [wins until removed](./credential-broker.md#a-routes-own-variables). They hold a URL and a placeholder, not a credential. To roll back, add them again.
 
 ## Templates
 

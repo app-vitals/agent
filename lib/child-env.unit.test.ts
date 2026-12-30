@@ -13,6 +13,7 @@ import {
   routeEnvVarNameProblem,
   setChildEnvBrokerRouting,
   setChildEnvGhRouting,
+  setChildEnvOperatorVars,
   setChildEnvPatHidden,
   setRuntimeGhPat,
 } from "./child-env.ts";
@@ -617,6 +618,75 @@ describe("buildChildEnv route env vars", () => {
     });
     expect(child.WIDGET_URL).toBe("https://direct.example.com");
     expect("WIDGET_TOKEN" in child).toBe(false);
+  });
+
+  describe("with the operator's variable names installed", () => {
+    const inherited = {
+      ...env,
+      WIDGET_URL: "https://image.example.com",
+      WIDGET_TOKEN: "made-up-image-value",
+    };
+    let operator: Set<string>;
+
+    beforeEach(() => {
+      operator = new Set();
+      setChildEnvOperatorVars(() => operator);
+      routed(route("widgets", "WIDGET_URL", "WIDGET_TOKEN"));
+    });
+    afterEach(() => setChildEnvOperatorVars(null));
+
+    test("replaces values inherited from the container", () => {
+      const child = buildChildEnv(inherited);
+      expect(child.WIDGET_URL).toBe(`${BASE}/widgets`);
+      expect(child.WIDGET_TOKEN).toBe(BROKER_PLACEHOLDER_TOKEN);
+      expect(inherited.WIDGET_URL).toBe("https://image.example.com");
+    });
+
+    test("replaces an inherited URL when no token is inherited", () => {
+      const child = buildChildEnv({
+        ...env,
+        WIDGET_URL: "https://image.example.com",
+      });
+      expect(child.WIDGET_URL).toBe(`${BASE}/widgets`);
+      expect(child.WIDGET_TOKEN).toBe(BROKER_PLACEHOLDER_TOKEN);
+    });
+
+    test("sets both when neither is present", () => {
+      const child = buildChildEnv(env);
+      expect(child.WIDGET_URL).toBe(`${BASE}/widgets`);
+      expect(child.WIDGET_TOKEN).toBe(BROKER_PLACEHOLDER_TOKEN);
+    });
+
+    test("an operator-set URL wins and holds back the placeholder", () => {
+      operator.add("WIDGET_URL");
+      const child = buildChildEnv({
+        ...env,
+        WIDGET_URL: "https://direct.example.com",
+      });
+      expect(child.WIDGET_URL).toBe("https://direct.example.com");
+      expect("WIDGET_TOKEN" in child).toBe(false);
+    });
+
+    test("an operator-set token wins, also when empty", () => {
+      operator.add("WIDGET_TOKEN");
+      const child = buildChildEnv({ ...inherited, WIDGET_TOKEN: "" });
+      expect(child.WIDGET_URL).toBe(`${BASE}/widgets`);
+      expect(child.WIDGET_TOKEN).toBe("");
+    });
+
+    test("reads the names on every call", () => {
+      operator.add("WIDGET_URL");
+      expect(buildChildEnv(inherited).WIDGET_URL).toBe(inherited.WIDGET_URL);
+      operator.delete("WIDGET_URL");
+      expect(buildChildEnv(inherited).WIDGET_URL).toBe(`${BASE}/widgets`);
+    });
+
+    test("a per-run override still wins", () => {
+      const child = buildChildEnv(inherited, {
+        WIDGET_URL: "https://run.example.com",
+      });
+      expect(child.WIDGET_URL).toBe("https://run.example.com");
+    });
   });
 
   test("the first route to name a variable keeps it; the later one sets none", () => {

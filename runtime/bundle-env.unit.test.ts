@@ -223,3 +223,30 @@ describe("createBundleEnvSync: dependents", () => {
     expect(store.isEmpty).toBe(true);
   });
 });
+
+describe("createBundleEnvSync: suppliedNames", () => {
+  test("lists the handoff keys before the first sync", () => {
+    const processEnv = bootedEnv({ A: "pod", POD: "p" }, { A: "1", B: "2" });
+    const sync = createBundleEnvSync({ processEnv });
+    expect([...sync.suppliedNames()].sort()).toEqual(["A", "B"]);
+  });
+
+  test("is empty without a handoff until a sync applies the bundle", () => {
+    const processEnv: Env = { A: "pod", POD: "p" };
+    const sync = createBundleEnvSync({ processEnv });
+    expect(sync.suppliedNames().size).toBe(0);
+    // Also when the bundle repeats the value already there, or an empty one.
+    sync({ A: "pod", EMPTY: "" });
+    expect([...sync.suppliedNames()].sort()).toEqual(["A", "EMPTY"]);
+  });
+
+  test("drops a removed name and takes it back when supplied again", () => {
+    const processEnv = bootedEnv({ A: "pod" }, { A: "1" });
+    const sync = createBundleEnvSync({ processEnv });
+    sync({});
+    expect(processEnv.A).toBe("pod");
+    expect(sync.suppliedNames().has("A")).toBe(false);
+    sync({ A: "2" });
+    expect(sync.suppliedNames().has("A")).toBe(true);
+  });
+});
