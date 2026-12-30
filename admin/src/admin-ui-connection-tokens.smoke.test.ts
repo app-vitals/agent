@@ -199,6 +199,31 @@ describe("stored token forms on the Connections tab", () => {
     expect(html).not.toContain(`action="${setAction("GH_TOKEN")}`);
   });
 
+  for (const [stored, missing] of [
+    ["SLACK_BOT_TOKEN", "SLACK_APP_TOKEN"],
+    ["SLACK_APP_TOKEN", "SLACK_BOT_TOKEN"],
+  ] as const) {
+    it(`only ${stored} left: Slack needs setup and both token forms stay reachable`, async () => {
+      const t = setup(["SLACK_BOT_TOKEN", "SLACK_APP_TOKEN"]);
+      const slackState = (html: string) =>
+        html
+          .slice(html.indexOf('data-connection="slack"'))
+          .match(/data-state="([^"]+)"/)?.[1];
+      const connectSlack = `action="${BASE}/connect-slack"`;
+      const before = await t.get("member");
+      expect(slackState(before)).toBe("ready");
+      expect(before).not.toContain(connectSlack);
+
+      await t.post("member", `/connection-tokens/${missing}/delete`);
+
+      const html = await t.get("member");
+      expect(slackState(html)).toBe("needs-setup");
+      expect(html).toContain(connectSlack);
+      expect(html).toContain(`action="${setAction(missing)}"`);
+      expect(html).toContain(`action="${setAction(stored)}/delete"`);
+    });
+  }
+
   it("removing the source-control token no longer uses the variable route", async () => {
     const html = await setup(["GH_TOKEN"]).get("admin");
     const card = html.slice(

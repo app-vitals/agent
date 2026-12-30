@@ -81,9 +81,9 @@ function build(state: State = {}, viewer: Viewer = "admin") {
       return state.conditions?.() ?? new Response(null, { status: 404 });
     }) as never,
     // Slack and GitHub are connected when the runtime credential record holds
-    // the app token and the PAT.
+    // both Slack tokens and the PAT.
     agentRuntimeCredentialService: makeFakeRuntimeCredentials([
-      ...(state.slack === false ? [] : ["SLACK_APP_TOKEN"]),
+      ...(state.slack === false ? [] : ["SLACK_BOT_TOKEN", "SLACK_APP_TOKEN"]),
       ...(state.github === false ? [] : ["GH_TOKEN"]),
     ]),
     templateReconcile: {

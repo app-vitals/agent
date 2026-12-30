@@ -1312,7 +1312,7 @@ describe("renderAgentDetailPage — connect-later actions", () => {
     expect(render({})).toContain("Requires a Slack app configuration token");
   });
 
-  test("Connect Slack action is hidden once the record holds SLACK_APP_TOKEN", () => {
+  test("Connect Slack action is hidden once the record holds both Slack tokens", () => {
     const html = renderAgentDetailPage(
       AGENT,
       {},
@@ -1323,7 +1323,10 @@ describe("renderAgentDetailPage — connect-later actions", () => {
       [],
       USER_NAME,
       true,
-      { timezone: "UTC", runtimeCredentialNames: ["SLACK_APP_TOKEN"] },
+      {
+        timezone: "UTC",
+        runtimeCredentialNames: ["SLACK_BOT_TOKEN", "SLACK_APP_TOKEN"],
+      },
     );
     expect(html).not.toContain("Connect Slack<");
   });
@@ -5391,10 +5394,18 @@ describe("deriveAgentSetupSteps with the runtime credential record", () => {
   const slack = (steps: ReturnType<typeof deriveAgentSetupSteps>) =>
     steps.find((st) => st.id === "slack")?.connected;
 
-  test("SLACK_APP_TOKEN in the record counts as connected", () => {
+  test("both Slack tokens in the record count as connected", () => {
+    expect(
+      slack(
+        deriveAgentSetupSteps("a1", {}, null, [
+          "SLACK_BOT_TOKEN",
+          "SLACK_APP_TOKEN",
+        ]),
+      ),
+    ).toBe(true);
     expect(
       slack(deriveAgentSetupSteps("a1", {}, null, ["SLACK_APP_TOKEN"])),
-    ).toBe(true);
+    ).toBe(false);
   });
 
   test("a bundle-only key does not count (the runtime ignores it), and neither is not connected", () => {

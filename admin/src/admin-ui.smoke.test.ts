@@ -1228,10 +1228,11 @@ describe("admin UI — authenticated pages", () => {
       expect(html.indexOf("/connect-github", githubStart)).toBeGreaterThan(-1);
     });
 
-    it("SLACK_APP_TOKEN in the record: hides Connect Slack but still shows the GitHub actions", async () => {
+    it("both Slack tokens in the record: hides Connect Slack but still shows the GitHub actions", async () => {
       const app = createAdminUIApp(
         makeMockDeps({
           agentRuntimeCredentialService: makeFakeRuntimeCredentials([
+            "SLACK_BOT_TOKEN",
             "SLACK_APP_TOKEN",
           ]),
           agentEnvService: {
@@ -1359,10 +1360,11 @@ describe("admin UI — authenticated pages", () => {
       expect(html).not.toContain("Add GitHub PAT");
     });
 
-    it("Slack token and PAT in the record plus an App: none of the connect-later actions render", async () => {
+    it("Slack tokens and PAT in the record plus an App: none of the connect-later actions render", async () => {
       const app = createAdminUIApp(
         makeMockDeps({
           agentRuntimeCredentialService: makeFakeRuntimeCredentials([
+            "SLACK_BOT_TOKEN",
             "SLACK_APP_TOKEN",
             "GH_TOKEN",
           ]),

@@ -52,7 +52,7 @@ the runtime's child env filter uses (`lib/child-env.ts`), for the agent's runtim
 | Row | Text | Status | Link |
 |---|---|---|---|
 | Template | Following its template; or `Following; N fields differ from the template (...)`; or Detached from its template. Absent when templates are not available for the agent. | ✅ following and equal; ⚠️ following with differing fields; • detached | Overview |
-| Slack, GitHub | Connected / Not connected (the setup steps) | ✅ / ⚠️ | the step's own link (Connections) |
+| Slack, GitHub | Connected / Not connected (the setup steps; Slack needs both its bot and app-level tokens stored) | ✅ / ⚠️ | the step's own link (Connections) |
 | Repos | `N repos` or No repos | ✅ with repos, • none | Environment & repos |
 | Environment variables | `N set`, plus `missing required: ...` when a required variable is unset and no secret exposed to the agent supplies it | ⚠️ when a required one is missing, ✅ when set, • when none | Environment & repos |
 | Image and services | Custom image or Platform default image, and the service count | • always | Environment & repos |

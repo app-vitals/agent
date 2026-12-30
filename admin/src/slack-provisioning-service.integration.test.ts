@@ -637,7 +637,7 @@ describe("SlackProvisioningService.completeConnect", () => {
     });
   });
 
-  it("reinstall (SLACK_APP_TOKEN already in the record) → returns reinstalled outcome, still resolves and persists slackId via auth.test", async () => {
+  it("reinstall (both tokens already in the record) → returns reinstalled outcome, still resolves and persists slackId via auth.test", async () => {
     const patchCalls: PatchCall[] = [];
     const updateFieldsCalls: UpdateFieldsCall[] = [];
     const service = makeService({
@@ -689,7 +689,7 @@ describe("SlackProvisioningService.completeConnect", () => {
     expect(patchCalls).toEqual([]);
   });
 
-  it("reinstall detected from the record alone (bundle has no SLACK_APP_TOKEN)", async () => {
+  it("an app token alone is not a reinstall: the new Slack app needs its own", async () => {
     const service = makeService({
       runtimeCredentials: new FakeRuntimeCredentials(["SLACK_APP_TOKEN"]),
     });
@@ -698,7 +698,7 @@ describe("SlackProvisioningService.completeConnect", () => {
       "valid-oauth-code",
       CONNECT_SLACK_CALLBACK,
     );
-    expect(result.outcome).toBe("reinstalled");
+    expect(result.outcome).toBe("needs_app_token");
   });
 
   it("a bundle SLACK_APP_TOKEN does not make a connect a reinstall (the runtime ignores it)", async () => {

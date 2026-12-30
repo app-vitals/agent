@@ -80,6 +80,10 @@ import {
 import type { ManualStep } from "./agent-deletion-checklist.ts";
 import type { GitHubAppPrimary } from "./agent-github-apps.ts";
 import {
+  hasSlackTokens,
+  SLACK_RUNTIME_CREDENTIAL_NAMES,
+} from "./agent-runtime-credentials.ts";
+import {
   AGENT_RUNTIMES,
   codexToolRuleWarning,
   RUNTIME_DEFINITIONS,
@@ -1190,8 +1194,8 @@ ${codexFieldsHtml}
  * A single "connect later" action on the agent detail page (Connect Slack /
  * Set up GitHub App / Add GitHub PAT / Use existing GitHub App) — a
  * `<details>/<summary>` popover mirroring the "Sync Manifest" pattern.
- * `envKey` is the per-agent AgentEnv key whose presence in `envVars` means
- * this integration is already configured, hiding the action; `appBacked`
+ * `envKeys` are the keys that must all be in `envVars` for this integration to
+ * count as configured, hiding the action; `appBacked`
  * actions hide instead once the agent has a GitHub App (AgentGitHubApp row).
  *
  * `inputs` is an array so an action can collect more than one field (e.g.
@@ -1199,7 +1203,7 @@ ${codexFieldsHtml}
  * Key file upload) — every existing action still supplies exactly one entry.
  */
 interface ConnectActionConfig {
-  envKey?: string;
+  envKeys?: readonly string[];
   appBacked?: true;
   label: string;
   description: string;
@@ -1223,7 +1227,10 @@ function renderConnectAction(
   cfg: ConnectActionConfig,
   hasGithubApp: boolean,
 ): string {
-  if (cfg.appBacked ? hasGithubApp : (cfg.envKey ?? "") in envVars) return "";
+  const configured = cfg.appBacked
+    ? hasGithubApp
+    : cfg.envKeys?.every((key) => key in envVars);
+  if (configured) return "";
   const hiddenInputs = Object.entries(cfg.hiddenFields ?? {})
     .map(
       ([k, v]) =>
@@ -1272,7 +1279,7 @@ export interface AgentSetupStep {
 /**
  * The env keys a connect signal checks: the env bundle minus the record-only
  * credential names (a leftover bundle copy the runtime ignores), plus the
- * runtime credential record's names (masked). So SLACK_APP_TOKEN and GH_TOKEN
+ * runtime credential record's names (masked). So the Slack tokens and GH_TOKEN
  * count only when the record holds them.
  */
 function withRuntimeCredentialNames<T>(
@@ -1287,9 +1294,9 @@ function withRuntimeCredentialNames<T>(
 
 /**
  * Setup steps derived from the agent's env keys and GitHub App, the same
- * signals the agent page connect cards hide on: SLACK_APP_TOKEN in the runtime
- * credential record for Slack, a GitHub App row or GH_TOKEN in the record for
- * GitHub (a bundle copy of either token does not count). Pure and stateless.
+ * signals the agent page connect cards hide on: both Slack tokens in the
+ * runtime credential record for Slack, a GitHub App row or GH_TOKEN in the
+ * record for GitHub (a bundle copy of a token does not count). Pure and stateless.
  */
 export function deriveAgentSetupSteps(
   agentId: string,
@@ -1304,7 +1311,7 @@ export function deriveAgentSetupSteps(
     {
       id: "slack",
       label: "Connect Slack",
-      connected: "SLACK_APP_TOKEN" in envVars,
+      connected: hasSlackTokens(Object.keys(envVars)),
       href,
     },
     {
@@ -2137,14 +2144,14 @@ export function renderAgentDetailPage(
           )
           .join("\n");
 
-  // "Connect later" actions (UAP-2.3) — each hidden once its AgentEnv key is
-  // already set, mirroring the "Sync Manifest" visibility pattern.
+  // "Connect later" actions (UAP-2.3) — each hidden once its keys are
+  // all set, mirroring the "Sync Manifest" visibility pattern.
   const slackStored = opts?.slackConfigTokenStored === true;
   const slackMismatch =
     slackStored && opts?.slackConfigTokenWorkspaceMismatch === true;
   const slackConnectActionConfigs: ConnectActionConfig[] = [
     {
-      envKey: "SLACK_APP_TOKEN",
+      envKeys: SLACK_RUNTIME_CREDENTIAL_NAMES,
       label: "Connect Slack",
       description: `Connects this agent to a Slack app. ${slackTokenCopy(slackStored).help}`,
       action: `/admin/agents/${escapeHtml(agent.id)}/connect-slack`,
@@ -2195,7 +2202,7 @@ export function renderAgentDetailPage(
       ],
     },
     {
-      envKey: "GH_TOKEN",
+      envKeys: ["GH_TOKEN"],
       label: "Add GitHub PAT",
       description:
         "Connects this agent to GitHub using a personal access token.",
@@ -2848,7 +2855,7 @@ export function renderAgentDetailPage(
   const canAdminister = opts?.canAdminister ?? isAdmin;
 
   const slackStatus = slackAccess({
-    connected: "SLACK_APP_TOKEN" in connectEnv,
+    connected: hasSlackTokens(Object.keys(connectEnv)),
   });
   // Stored chat and voice tokens are set, replaced and removed on their cards.
   const storedTokens = new Set(opts?.runtimeCredentialNames);
