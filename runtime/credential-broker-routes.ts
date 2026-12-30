@@ -7,10 +7,9 @@
  * the broker child, which holds the runtime key.
  *
  * This phase serves `http`, `git` and `gh` routes whose credential is an
- * agent env value or a stored literal, `npm` routes with a literal, plus
- * `git` and `gh` routes with the
- * `github-app` source (token chosen per owner from broker memory); `http`
- * routes with `github-app` are skipped.
+ * agent env value or a stored literal, `npm` routes with a literal, plus `git`
+ * and `gh` routes with the `github-app` source (token chosen per owner from
+ * broker memory); `http` routes with `github-app` are skipped.
  *
  * Also the runtime-side opt-in probe (hasEnabledCredentialRoutes), which reads
  * the masked list and never sees a credential.

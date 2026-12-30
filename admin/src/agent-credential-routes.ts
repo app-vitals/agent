@@ -1,6 +1,6 @@
 /**
  * admin/src/agent-credential-routes.ts
- * AgentCredentialRouteService — where an agent's outbound http/git/gh calls
+ * AgentCredentialRouteService — where an agent's outbound http/git/gh/npm calls
  * get their credential injected, so the agent itself never holds the value.
  *
  * A route has a name, a kind (http|git|gh|npm), an upstream URL, a credential
