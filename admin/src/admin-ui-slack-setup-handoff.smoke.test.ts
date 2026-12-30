@@ -178,7 +178,10 @@ describe("Slack -> setup hand-off (SWI-17.3)", () => {
   });
 
   it("carried GitHub step on a Slack reinstall redirects straight to setup", async () => {
-    const app = makeApp({}, false, false, ["SLACK_APP_TOKEN"]);
+    const app = makeApp({}, false, false, [
+      "SLACK_BOT_TOKEN",
+      "SLACK_APP_TOKEN",
+    ]);
     const cb = await callback(app, { githubOrg: "o", resumeGithub: true });
     expect(cb.status).toBe(302);
     expect(cb.headers.get("Location")).toBe(`/admin/agents/${AGENT_ID}/setup`);
