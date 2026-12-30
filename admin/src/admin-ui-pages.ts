@@ -2155,21 +2155,22 @@ export function renderAgentDetailPage(
     : "";
 
   // Names the agent is never given, whatever holds them.
-  const withheldNames = new Set([
+  const alwaysWithheld = [
     ...unreadableEnvNames(envVars),
     ...federationStripped,
-    ...(signInMethod ? undeliveredByModelSignIn(signInMethod.id) : []),
-  ]);
-  // An unfederated workload identity sign-in strips nothing from variables.
+  ];
+  const signInWithheld = signInMethod
+    ? undeliveredByModelSignIn(signInMethod.id)
+    : [];
+  const withheldNames = new Set([...alwaysWithheld, ...signInWithheld]);
+  // An unfederated workload identity sign-in strips nothing from variables,
+  // and a picked account secret replaces the variable of its name.
+  const stripsVariables =
+    signInMethod?.id !== "workload_identity" ||
+    opts?.anthropicFederationEnabled;
   const withheldVars = new Set([
-    ...unreadableEnvNames(envVars),
-    ...federationStripped,
-    ...(signInMethod &&
-    (signInMethod.id !== "workload_identity" ||
-      opts?.anthropicFederationEnabled)
-      ? undeliveredByModelSignIn(signInMethod.id)
-      : []),
-    // A picked account secret replaces the variable.
+    ...alwaysWithheld,
+    ...(stripsVariables ? signInWithheld : []),
     ...(pickedEnv ? [pickedEnv] : []),
   ]);
   const envRows =
