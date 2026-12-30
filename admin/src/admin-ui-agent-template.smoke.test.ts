@@ -296,7 +296,8 @@ describe("detach / reattach (ATP-2.4)", () => {
     const res = await post(app, `/admin/agents/${AGENT_ID}/template/detach`);
     expect(res.status).toBe(302);
     expect(res.headers.get("Location")).toBe(`/admin/agents/${AGENT_ID}`);
-    expect(calls).toEqual([
+    // Rendering the Overview only reads; the writes are what matter here.
+    expect(calls.filter((c) => c.method !== "GET")).toEqual([
       {
         path: `/agents/${AGENT_ID}/template/detach`,
         method: "POST",
@@ -320,7 +321,7 @@ describe("detach / reattach (ATP-2.4)", () => {
     const res = await post(app, `/admin/agents/${AGENT_ID}/template/reattach`);
     expect(res.status).toBe(302);
     expect(res.headers.get("Location")).toBe(`/admin/agents/${AGENT_ID}`);
-    expect(calls.map((c) => c.path)).toEqual([
+    expect(calls.filter((c) => c.method !== "GET").map((c) => c.path)).toEqual([
       `/agents/${AGENT_ID}/template/reattach`,
     ]);
   });
