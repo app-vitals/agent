@@ -1252,4 +1252,29 @@ describe("renderTemplatesPage secret items", () => {
       expect(row).not.toContain(">Edit<");
     }
   });
+
+  it("keeps an http route's secret read-only when the account secrets are listed", () => {
+    const html = renderAllTabs({
+      ...base,
+      accountSecretNames: ["WIDGET_TOKEN"],
+      items: [
+        {
+          kind: "credentialRoute",
+          key: "widgets",
+          payload: {
+            kind: "http",
+            upstream: "https://api.example.com",
+            credentialSource: "secret:WIDGET_TOKEN",
+            secretScope: "shared",
+          },
+        },
+      ],
+    });
+    const row = rowOf(html, "credentialRoute", "widgets");
+    expect(row).toContain("<code>WIDGET_TOKEN</code> (shared account secret)");
+    expect(row).toContain("Remove");
+    expect(row).not.toContain(">Save<");
+    expect(row).not.toContain(">Edit<");
+    expect(row).not.toContain('name="routeKind"');
+  });
 });
