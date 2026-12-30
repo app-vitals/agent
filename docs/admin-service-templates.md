@@ -87,4 +87,5 @@ Per-agent identity credentials are never templated: the Anthropic API key, runti
 | `tokens` | general | Task store tokens: per-agent credentials minted for that agent |
 | `chatTokenUsage` | none | Runtime state reported by the agent |
 | `workQueueSnapshot` | none | Runtime state reported by the agent |
+| `conditionsSnapshot` | none | Runtime state reported by the agent |
 | `githubInstallationsSnapshot` | none | Runtime state reported by the agent |

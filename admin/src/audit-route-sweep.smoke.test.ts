@@ -130,6 +130,20 @@ describe("audit route sweep (API and console apps)", () => {
     );
   });
 
+  it("the runtime's repeated status reports are exempt, not audited", () => {
+    for (const path of [
+      "/agents/:id/mcp-servers/status",
+      "/agents/:id/conditions",
+    ]) {
+      expect(AUDIT_EXEMPT_ROUTES).toContainEqual(
+        expect.objectContaining({ method: "PUT", path }),
+      );
+      expect(AUDIT_ACTIONS.map((a) => `${a.method} ${a.path}`)).not.toContain(
+        `PUT ${path}`,
+      );
+    }
+  });
+
   it("every exempt route gives a reason", () => {
     for (const e of AUDIT_EXEMPT_ROUTES) {
       expect(e.reason.trim().length).toBeGreaterThan(0);

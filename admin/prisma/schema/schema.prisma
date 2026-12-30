@@ -138,6 +138,7 @@ model Agent {
   chatTokenUsage   AgentChatTokenUsageDailyByModel[]
   workQueueSnapshot AgentWorkQueueSnapshot?
   githubInstallationsSnapshot AgentGitHubInstallationsSnapshot?
+  conditionsSnapshot AgentConditionsSnapshot?
   phaseMethodologies AgentPhaseMethodology[]
 
   @@index([accountId])
@@ -989,6 +990,19 @@ model AgentGitHubInstallationsSnapshot {
   installations Json     // GitHubInstallation[]
   repoAccess    Json?    // RepoAccessEntry[] — per-repo read/write probe (COS-44.1); null until a flagged runtime reports it
   createdAt     DateTime @default(now())
+}
+
+// ─── Agent Conditions Snapshot ──────────────────────────────────────────────
+// The agent's current conditions (e.g. a rejected login), as last reported by
+// the runtime. One row per agent; each push replaces the whole list.
+
+model AgentConditionsSnapshot {
+  id         String   @id @default(cuid())
+  agentId    String   @unique
+  agent      Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  reportedAt DateTime // set by the server on each push
+  conditions Json     // AgentConditionEntry[]
+  createdAt  DateTime @default(now())
 }
 
 // ─── Push Subscription ──────────────────────────────────────────────────────

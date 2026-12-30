@@ -53,6 +53,19 @@ export async function seedAdminDb(databaseUrl: string): Promise<void> {
         },
       });
     }
+    // What `gamma` last reported: the overview spec reads its Configured card.
+    await prisma.agentConditionsSnapshot.create({
+      data: {
+        agentId: AGENTS.gamma.id,
+        reportedAt: new Date(),
+        conditions: [
+          {
+            type: "github-login-rejected",
+            startedAt: new Date().toISOString(),
+          },
+        ],
+      },
+    });
     for (const image of Object.values(IMAGES)) {
       await prisma.accountRegistry.create({
         data: {

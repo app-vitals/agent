@@ -13,6 +13,7 @@
   "type": "module",
   "exports": {
     "./admin-types": "./admin-types.ts",
+    "./agent-condition-types": "./agent-condition-types.ts",
     "./chat-notify": "./chat-notify.ts",
     "./child-env": "./child-env.ts",
     "./claude-timeout": "./claude-timeout.ts",

@@ -42,6 +42,12 @@ export const AUDIT_EXEMPT_ROUTES: readonly AuditExemptRoute[] = [
       "MCP server status report from the agent runtime; telemetry, not an admin change",
   },
   {
+    method: "PUT",
+    path: "/agents/:id/conditions",
+    reason:
+      "conditions report from the agent runtime, resent every few minutes; telemetry, not an admin change",
+  },
+  {
     method: "POST",
     path: "/agents/:id/ask",
     reason:

@@ -4717,6 +4717,148 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agents/{id}/conditions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the agent's latest reported conditions
+         * @description Returns the most recently reported conditions, or 404 if the agent has never reported any.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Latest conditions */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AgentConditionsSnapshotWrapper"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Forbidden — token does not own this agent */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description No conditions reported yet */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Agent conditions are not configured */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        /**
+         * Replace the agent's reported conditions
+         * @description Runtime-only report, authenticated with the agent's own key. Replaces the stored list of current conditions wholesale; `reportedAt` is set by the server. Unknown types and fields are rejected with 400. Other callers, including another agent's key, get 403.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["PutAgentConditionsBody"];
+                };
+            };
+            responses: {
+                /** @description Conditions replaced */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AgentConditionsSnapshotWrapper"];
+                    };
+                };
+                /** @description Bad request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Forbidden — only the agent's own key may report */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Agent conditions are not configured */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/agents/{id}/baked-marketplaces": {
         parameters: {
             query?: never;
@@ -11713,6 +11855,51 @@ export interface components {
             installations: components["schemas"]["GitHubInstallation"][];
             /** @description Per-repo access probe result (COS-44.1). Omit to leave the stored result unchanged; send [] to clear it. */
             repos?: components["schemas"]["RepoAccessEntry"][];
+        };
+        AgentConditionsSnapshotWrapper: {
+            snapshot: components["schemas"]["AgentConditionsSnapshot"];
+        };
+        AgentConditionsSnapshot: {
+            /** @example clx1234567890 */
+            id: string;
+            /** @example clx1234567890 */
+            agentId: string;
+            /**
+             * Format: date-time
+             * @example 2026-01-01T00:00:00.000Z
+             */
+            reportedAt: string;
+            conditions: components["schemas"]["AgentConditionEntry"][];
+            /**
+             * Format: date-time
+             * @example 2026-01-01T00:00:00.000Z
+             */
+            createdAt: string;
+        };
+        AgentConditionEntry: {
+            /**
+             * @example github-rate-limit
+             * @enum {string}
+             */
+            type: "model-login-rejected" | "github-login-rejected" | "github-login-missing" | "github-rate-limit";
+            /**
+             * @description Model runtime the condition applies to.
+             * @enum {string}
+             */
+            runtime?: "claude" | "codex";
+            /**
+             * Format: date-time
+             * @example 2026-01-01T00:00:00.000Z
+             */
+            startedAt: string;
+            /**
+             * Format: date-time
+             * @example 2026-01-01T01:00:00.000Z
+             */
+            endsAt?: string;
+        };
+        PutAgentConditionsBody: {
+            conditions: components["schemas"]["AgentConditionEntry"][];
         };
         BakedMarketplacesResult: {
             /**

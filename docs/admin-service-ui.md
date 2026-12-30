@@ -62,6 +62,14 @@ the runtime's child env filter uses (`lib/child-env.ts`), for the agent's runtim
 | Members | `N members` | • always | Overview (People card) |
 | Author allowlists | Whether the review and patch allowlists are set | • always | Policy |
 
+**Reported conditions.** On the Overview the page also reads `GET /agents/{id}/conditions` and puts a row first for each thing the agent reports as broken or paused. With no report (an agent that never sends one), an empty list or a failed read, the card has no such rows. A report older than 15 minutes (three heartbeats) is stale: each row then starts `Last updated <time ago>:`.
+
+| Condition | Row and text | Status | Link |
+|---|---|---|---|
+| `model-login-rejected` | Claude login or Codex login: `The Claude login was rejected; scheduled runs are paused` | ⚠️ | Connections, Model sign-in card (Environment & repos env vars when that card is not wired) |
+| `github-login-rejected`, `github-login-missing` | GitHub login: `The GitHub login was rejected` or `No GitHub login is available to the agent` | ⚠️ | Connections, GitHub card |
+| `github-rate-limit` | GitHub rate limit: `Paused until <time>`, in the viewer's timezone; left out once that time has passed | • | Connections, GitHub card |
+
 **Role-aware cross-links.** Cards on the agent tabs link to the page that governs the setting: the Slack card to the account's Slack config token page, the Environment & repos card to the template's Environment section ("Set for every agent of this type"), the GitHub card to GitHub Enterprise settings, the Services card to the account's allowed services, the image card to Images and Registries, and the template card to the template for the agent's type. Links are built by `agentSettingLinks()` in `admin-ui-agent-setting-links.ts` and rendered as a `help-text` paragraph tagged `data-setting-link`. Only a platform admin or the owner of the agent's account (`canConfigureAccount`) sees them; members and other callers get none. A link is also left out when its target page is not registered in the deployment (Slack config token, GitHub Enterprise, allowed services, images, templates), so no link can 404. Links carry the agent's `accountId`, and the template links also its `specialty`.
 
 **Inline help.** Key controls show one always-visible sentence under them (`INLINE_HELP` and `renderInlineHelp()` in `admin-ui-help-catalogue.ts`, tagged `data-inline-help`): Restrict Slack to members, the review and patch author allowlists, Services, and each Agent Policy field. They are the short form of the tooltip summaries and match what the code does, for example an empty review allowlist reviews every author, an empty patch allowlist patches only the agent's own pull requests, and Restrict Slack to members with no members blocks every Slack sender.

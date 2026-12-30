@@ -245,6 +245,12 @@ scheduled run, loop or generic. A paused run does not start. Direct messages,
 chat and "Run now" never go through the check, and an error inside the check
 lets the run go ahead. A restart clears the list.
 
+The list is also reported to the admin, which shows each condition on the agent's
+Overview card (see [admin-service-ui.md](./admin-service-ui.md)). The reporter
+(`conditions-reporter.ts`) sends the full list when it changes, on a 5-minute
+heartbeat, and retries a failed send on the next 30-second tick. It sends only
+`type`, `runtime` and the times, never the `reason`.
+
 | Field | Meaning |
 |---|---|
 | `type` | Short slug. There is one condition per type and runtime. |
