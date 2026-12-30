@@ -18,9 +18,9 @@
  */
 
 import type { components } from "@app-vitals/agent-lib/admin-types";
-import type {
-  ChildEnvBrokerRouting,
-  ChildEnvNpmRoute,
+import {
+  type ChildEnvBrokerRouting,
+  servedNpmRoute,
 } from "@app-vitals/agent-lib/child-env";
 import {
   CREDENTIAL_ROUTES_NOT_CONFIGURED_MESSAGE,
@@ -445,24 +445,6 @@ function httpRoutes(routes: readonly MaskedEnabledRoute[]): EnabledHttpRoute[] {
 }
 
 /**
- * The npm route the broker serves (isServed): a literal or secret source and at
- * least one scope. Admin allows one enabled per agent.
- */
-function childEnvNpmRoute(
-  routes: readonly MaskedEnabledRoute[],
-): ChildEnvNpmRoute | null {
-  for (const r of routes) {
-    const { name, upstream, credentialSource, scopes } = r;
-    const served =
-      credentialSource === "literal" || credentialSource.startsWith("secret:");
-    if (r.kind === "npm" && served && scopes?.length) {
-      return { name, upstream, scopes, credentialSource };
-    }
-  }
-  return null;
-}
-
-/**
  * True when the agent has at least one enabled `http`, `git`, `gh` or `npm`
  * credential route; false otherwise, so the broker stays off.
  */
@@ -479,6 +461,10 @@ export async function hasEnabledCredentialRoutes(
   );
 }
 
+function brokerBaseUrl(port: number): string {
+  return `http://127.0.0.1:${port}`;
+}
+
 /**
  * Maps masked routes to child-env routing (token var from `platform:NAME`).
  * Skips not yet migrated `agent-env:` routes: the broker does not serve them,
@@ -493,7 +479,7 @@ export function toChildEnvRouting(
   );
   if (served.length === 0) return null;
   return {
-    baseUrl: `http://127.0.0.1:${port}`,
+    baseUrl: brokerBaseUrl(port),
     routes: served.map((r) => ({
       name: r.name,
       upstream: r.upstream,
@@ -527,11 +513,11 @@ export async function refreshChildEnvRouting(
   const routes = await fetchEnabledCredentialRoutes(options);
   if (routes === null) return false;
   const routing = toChildEnvRouting(httpRoutes(routes), options.port);
-  const npm = childEnvNpmRoute(routes);
+  const npm = servedNpmRoute(routes);
   options.apply(
     npm
       ? {
-          baseUrl: `http://127.0.0.1:${options.port}`,
+          baseUrl: brokerBaseUrl(options.port),
           routes: routing?.routes ?? [],
           npm,
         }

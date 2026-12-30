@@ -10,6 +10,7 @@ import {
   RUNTIME_ONLY_ENV_VARS,
   RUNTIME_SCOPED_ENV_VARS,
   routeEnvVarNameProblem,
+  servedNpmRoute,
 } from "@app-vitals/agent-lib/child-env";
 import { escapeHtml } from "@app-vitals/agent-lib/web/toolbar.ts";
 
@@ -142,27 +143,18 @@ export function connectionEnvVars(
       });
     }
   }
-  // As the runtime: one npm route, on a served source, with scopes.
-  const npm = enabled.find(
-    (r) =>
-      r.kind === "npm" &&
-      r.scopes?.length &&
-      (r.credentialSource === "literal" ||
-        r.credentialSource.startsWith("secret:")),
-  );
+  const npm = servedNpmRoute(enabled);
   if (npm) {
-    const { name, upstream = "", scopes = [], credentialSource } = npm;
-    const route = { name, upstream, scopes, credentialSource };
     for (const v of npmRouteEnvVars(
       "<broker address>",
-      route,
+      npm,
       input.suppliedNames,
     )) {
       if (claimed.has(v.name)) continue;
       out.push({
         name: v.name,
         placeholder: v.value,
-        source: `Route ${name}`,
+        source: `Route ${npm.name}`,
       });
     }
   }

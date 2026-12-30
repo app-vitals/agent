@@ -345,6 +345,35 @@ const SECRET_SOURCE_PREFIX = "secret:";
 /** The conventional npm token variable, in the reserved `NODE_` family. */
 const NPM_AUTH_TOKEN_VAR = "NODE_AUTH_TOKEN";
 
+/** An enabled route, as far as choosing the npm one needs. */
+export interface ChildEnvNpmRouteCandidate {
+  name: string;
+  kind: string;
+  upstream?: string;
+  scopes?: readonly string[];
+  credentialSource: string;
+}
+
+/**
+ * The first of the enabled `routes` that is an `npm` route the broker serves (a
+ * literal or secret source and at least one scope), or null. Admin allows one
+ * enabled per agent.
+ */
+export function servedNpmRoute(
+  routes: readonly ChildEnvNpmRouteCandidate[],
+): ChildEnvNpmRoute | null {
+  for (const r of routes) {
+    const { name, kind, upstream = "", scopes, credentialSource } = r;
+    const served =
+      credentialSource === "literal" ||
+      credentialSource.startsWith(SECRET_SOURCE_PREFIX);
+    if (kind === "npm" && served && scopes?.length) {
+      return { name, upstream, scopes, credentialSource };
+    }
+  }
+  return null;
+}
+
 /**
  * The variables an `npm` route sets, given the names the operator supplies (an
  * operator's variable wins, in whatever spelling npm reads as the same key):
