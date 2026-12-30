@@ -2,6 +2,8 @@ import { describe, expect, it } from "bun:test";
 import {
   allowlistsRow,
   buildConfiguredRows,
+  type ConfiguredConditionInput,
+  conditionRows,
   type ConfiguredCardInput,
   configuredHeading,
   countAttention,
@@ -320,5 +322,151 @@ describe("renderConfiguredCard", () => {
     expect(html).toContain("x &amp; y");
     expect(html).toContain('href="/p?a=1&amp;b=2"');
     expect(html).toContain('data-status="ok"');
+  });
+});
+
+describe("conditionRows", () => {
+  const now = new Date("2026-03-01T12:00:00.000Z");
+  const fresh = new Date("2026-03-01T11:58:00.000Z");
+  const rowsFor = (
+    conditions: ConfiguredConditionInput[],
+    over: { reportedAt?: Date; modelSignInAvailable?: boolean } = {},
+  ) =>
+    conditionRows(
+      {
+        conditions,
+        reportedAt: fresh,
+        now,
+        timezone: "UTC",
+        modelSignInAvailable: true,
+        ...over,
+      },
+      href,
+    );
+
+  it.each([
+    ["claude", "Claude login"],
+    ["codex", "Codex login"],
+  ] as const)(
+    "a rejected %s login is attention, fixed on Model sign-in",
+    (runtime, label) => {
+      expect(rowsFor([{ type: "model-login-rejected", runtime }])).toEqual([
+        {
+          label,
+          text: `The ${label} was rejected; scheduled runs are paused`,
+          status: "attention",
+          href: `${href("connections")}#model-sign-in`,
+        },
+      ]);
+    },
+  );
+
+  it("links a model login to the env vars when there is no sign-in card", () => {
+    const [row] = rowsFor(
+      [{ type: "model-login-rejected", runtime: "claude" }],
+      { modelSignInAvailable: false },
+    );
+    expect(row?.href).toBe(`${href("environment")}#env-vars`);
+  });
+
+  it.each([
+    ["github-login-rejected", "The GitHub login was rejected"],
+    ["github-login-missing", "No GitHub login is available to the agent"],
+  ])("%s is attention, fixed on the GitHub card", (type, text) => {
+    expect(rowsFor([{ type }])).toEqual([
+      {
+        label: "GitHub login",
+        text,
+        status: "attention",
+        href: `${href("connections")}#github-connection`,
+      },
+    ]);
+  });
+
+  it("a rate limit is informational, with the time it is paused until", () => {
+    const rows = rowsFor([
+      { type: "github-rate-limit", endsAt: "2026-03-01T12:30:00.000Z" },
+    ]);
+    expect(rows).toEqual([
+      {
+        label: "GitHub rate limit",
+        text: "Paused until Mar 1, 12:30 PM UTC",
+        status: "neutral",
+        href: `${href("connections")}#github-connection`,
+      },
+    ]);
+    expect(countAttention(rows)).toBe(0);
+  });
+
+  it("shows one rate limit row, with the latest end", () => {
+    const rows = rowsFor([
+      { type: "github-rate-limit", endsAt: "2026-03-01T12:10:00.000Z" },
+      { type: "github-rate-limit", endsAt: "2026-03-01T12:40:00.000Z" },
+    ]);
+    expect(rows.map((r) => r.text)).toEqual([
+      "Paused until Mar 1, 12:40 PM UTC",
+    ]);
+  });
+
+  it("leaves out a rate limit that has ended", () => {
+    expect(
+      rowsFor([
+        { type: "github-rate-limit", endsAt: "2026-03-01T11:59:00.000Z" },
+      ]),
+    ).toEqual([]);
+  });
+
+  it("says when stale information was last updated", () => {
+    const rows = rowsFor(
+      [
+        { type: "github-login-rejected" },
+        { type: "github-rate-limit", endsAt: "2026-03-01T13:00:00.000Z" },
+      ],
+      { reportedAt: new Date("2026-03-01T10:00:00.000Z") },
+    );
+    expect(rows.map((r) => r.text)).toEqual([
+      "Last updated 2 hours ago: the GitHub login was rejected",
+      "Last updated 2 hours ago: paused until Mar 1, 1:00 PM UTC",
+    ]);
+  });
+
+  it("treats a report 15 minutes old as current", () => {
+    const [row] = rowsFor([{ type: "github-login-rejected" }], {
+      reportedAt: new Date("2026-03-01T11:45:00.000Z"),
+    });
+    expect(row?.text).toBe("The GitHub login was rejected");
+  });
+
+  it("ignores a type it does not know", () => {
+    expect(rowsFor([{ type: "something-else" }])).toEqual([]);
+  });
+
+  it("adds the rows first and counts them in the card", () => {
+    const rows = buildConfiguredRows(
+      fullInput({
+        conditions: {
+          conditions: [{ type: "github-login-rejected" }],
+          reportedAt: fresh,
+          now,
+          timezone: "UTC",
+          modelSignInAvailable: true,
+        },
+      }),
+    );
+    expect(rows[0]?.label).toBe("GitHub login");
+    expect(countAttention(rows)).toBe(1);
+  });
+
+  it("leaves the card as it was with no conditions", () => {
+    const empty = {
+      conditions: [],
+      reportedAt: fresh,
+      now,
+      timezone: "UTC",
+      modelSignInAvailable: true,
+    };
+    expect(buildConfiguredRows(fullInput({ conditions: empty }))).toEqual(
+      buildConfiguredRows(fullInput()),
+    );
   });
 });

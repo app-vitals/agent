@@ -5,7 +5,8 @@
  * and each flagged row leads to the tab that fixes it. One agent has an OAuth
  * MCP server nobody has connected (seeded through the template) and no value
  * for the required env var; the other is the seeded in-cluster agent, whose
- * env row clears once the var is set.
+ * env row clears once the var is set. A third seeded agent has reported a
+ * rejected GitHub login.
  *
  * Row wording and status rules are covered by the unit and smoke tests; this
  * spec only walks the journey in a browser.
@@ -93,6 +94,19 @@ test.describe("overview: attention rows lead to the tab that fixes them", () => 
     );
     // A healthy row is not flagged.
     await expect(row(page, "Repos")).toHaveAttribute("data-status", "ok");
+  });
+
+  test("a reported rejected GitHub login leads to the GitHub card", async ({
+    page,
+    context,
+  }) => {
+    await harness.signIn(context, EMAILS.owner2);
+    const gammaUrl = `${harness.adminUrl}/admin/agents/${AGENTS.gamma.id}`;
+    await page.goto(gammaUrl);
+    await expect(row(page, "GitHub login")).toContainText("was rejected");
+    await row(page, "GitHub login").getByRole("link", { name: "Fix" }).click();
+    await expect(page).toHaveURL(`${gammaUrl}/connections#github-connection`);
+    await expect(page.locator("#github-connection")).toBeVisible();
   });
 
   test("the MCP servers row leads to the server's Connect action", async ({

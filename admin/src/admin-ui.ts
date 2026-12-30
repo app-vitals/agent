@@ -145,6 +145,7 @@ import {
   isAgentSection,
   type NewAgentTemplateItem,
   RETIRED_AGENT_SECTION_REDIRECTS,
+  type RenderAgentDetailPageOptionsConditions,
   renderAgentDetailPage,
   renderAgentSetupPage,
   renderAgentsPage,
@@ -3020,6 +3021,31 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     }
   };
 
+  // The body of GET /agents/:id/conditions; undefined when it is not readable.
+  const readConditions = async (
+    res: Response,
+  ): Promise<RenderAgentDetailPageOptionsConditions | undefined> => {
+    try {
+      const { snapshot } = (await res.json()) as {
+        snapshot?: { reportedAt?: string; conditions?: unknown };
+      };
+      const reportedAt = new Date(snapshot?.reportedAt ?? "");
+      if (!Array.isArray(snapshot?.conditions)) return undefined;
+      if (Number.isNaN(reportedAt.getTime())) return undefined;
+      return {
+        reportedAt,
+        conditions: snapshot.conditions.filter(
+          (
+            x,
+          ): x is RenderAgentDetailPageOptionsConditions["conditions"][number] =>
+            typeof x?.type === "string",
+        ),
+      };
+    } catch {
+      return undefined;
+    }
+  };
+
   // AENV-1.5: the agent image selector card; "" unless the caller can
   // configure the agent and the agents API seam is wired. Reads the agent's
   // own images route (no account routes). Best effort: an unreadable list
@@ -4146,6 +4172,18 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       }
     }
 
+    // The Configured card's condition rows. Best effort: never reported (404)
+    // or an unreadable answer leaves the card as it is without them.
+    let conditions: RenderAgentDetailPageOptionsConditions | undefined;
+    if (section === "general" && agentsApi) {
+      const res = await callApi(
+        c,
+        agentsApi,
+        `/agents/${encodeURIComponent(agentId)}/conditions`,
+      );
+      if (res?.ok) conditions = await readConditions(res);
+    }
+
     return html(
       renderAgentDetailPage(
         agentDetail,
@@ -4174,6 +4212,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
             : {}),
           ...(githubApps ? { githubApps } : {}),
           ...(githubInstallations ? { githubInstallations } : {}),
+          ...(conditions ? { conditions } : {}),
           section,
           canManage,
           canAdminister,

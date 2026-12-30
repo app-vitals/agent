@@ -3,7 +3,8 @@
 // functions from data the page already holds; the renderer only escapes and
 // lays them out.
 
-import type { AgentSection } from "./admin-ui-pages.ts";
+import { formatSyncTime } from "./admin-ui-installation-repos-pages.ts";
+import { type AgentSection, relativeTime } from "./admin-ui-pages.ts";
 
 export type ConfiguredRowStatus = "ok" | "attention" | "neutral";
 
@@ -37,6 +38,23 @@ export interface ConfiguredMcpServerInput {
   oauthStatus?: "pending" | "connected" | "reconnect_needed" | null;
 }
 
+/** One condition from the agent's last report. */
+export interface ConfiguredConditionInput {
+  /** An AgentConditionType; any other value shows nothing. */
+  type: string;
+  runtime?: "claude" | "codex";
+  endsAt?: string;
+}
+
+export interface ConfiguredConditionsInput {
+  conditions: readonly ConfiguredConditionInput[];
+  reportedAt: Date;
+  now: Date;
+  timezone: string;
+  /** The Connections tab shows the Model sign-in card. */
+  modelSignInAvailable: boolean;
+}
+
 export interface ConfiguredCardInput {
   href: ConfiguredSectionHref;
   /** Absent when templates are not available for this agent. */
@@ -58,6 +76,75 @@ export interface ConfiguredCardInput {
   membersCount: number;
   reviewAllowlistSet: boolean;
   patchAllowlistSet: boolean;
+  /** The agent's last report; absent when it has none. */
+  conditions?: ConfiguredConditionsInput;
+}
+
+/** A report older than three of the runtime's 5 minute heartbeats is stale. */
+export const CONDITIONS_STALE_MS: number = 15 * 60 * 1000;
+
+const MODEL_LOGIN_NAMES: Readonly<Record<string, string>> = {
+  claude: "Claude login",
+  codex: "Codex login",
+};
+
+/** Rows for what the agent reports is wrong or paused right now. */
+export function conditionRows(
+  input: ConfiguredConditionsInput,
+  href: ConfiguredSectionHref,
+): ConfiguredRow[] {
+  const { now, reportedAt, timezone } = input;
+  const stale = now.getTime() - reportedAt.getTime() > CONDITIONS_STALE_MS;
+  // Every sentence starts with an ordinary word, so lowering it is safe.
+  const dated = (text: string): string =>
+    stale
+      ? `Last updated ${relativeTime(reportedAt, now)}: ${text.charAt(0).toLowerCase()}${text.slice(1)}`
+      : text;
+  const github = `${href("connections")}#github-connection`;
+  const modelLogin = input.modelSignInAvailable
+    ? `${href("connections")}#model-sign-in`
+    : `${href("environment")}#env-vars`;
+
+  const rows: ConfiguredRow[] = [];
+  let pausedUntil: number | undefined;
+  for (const c of input.conditions) {
+    if (c.type === "model-login-rejected") {
+      const label = MODEL_LOGIN_NAMES[c.runtime ?? ""] ?? "Model login";
+      rows.push({
+        label,
+        text: dated(`The ${label} was rejected; scheduled runs are paused`),
+        status: "attention",
+        href: modelLogin,
+      });
+    } else if (
+      c.type === "github-login-rejected" ||
+      c.type === "github-login-missing"
+    ) {
+      rows.push({
+        label: "GitHub login",
+        text: dated(
+          c.type === "github-login-rejected"
+            ? "The GitHub login was rejected"
+            : "No GitHub login is available to the agent",
+        ),
+        status: "attention",
+        href: github,
+      });
+    } else if (c.type === "github-rate-limit") {
+      const end = Date.parse(c.endsAt ?? "");
+      if (end > now.getTime()) pausedUntil = Math.max(end, pausedUntil ?? end);
+    }
+  }
+  if (pausedUntil !== undefined) {
+    const until = formatSyncTime(new Date(pausedUntil).toISOString(), timezone);
+    rows.push({
+      label: "GitHub rate limit",
+      text: dated(`Paused until ${until}`),
+      status: "neutral",
+      href: github,
+    });
+  }
+  return rows;
 }
 
 function plural(n: number, one: string, many: string = `${one}s`): string {
@@ -239,6 +326,7 @@ export function buildConfiguredRows(
 ): ConfiguredRow[] {
   const { href } = input;
   return [
+    ...(input.conditions ? conditionRows(input.conditions, href) : []),
     ...(input.template ? [templateRow(input.template, href)] : []),
     ...input.setupSteps.map(setupStepRow),
     reposRow(input.reposCount, href),
