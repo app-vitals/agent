@@ -200,8 +200,9 @@ export interface DeleteAgentFullyDeps {
   /**
    * Decrypt a stored AgentEnv value. AgentEnv values are AES-256-GCM encrypted
    * at rest; only an old SLACK_APP_ID row not yet moved into the Slack app
-   * details is decrypted here (to pass to the Slack delete call). Injected so the orchestration stays free of concrete
-   * crypto and is trivially unit-testable.
+   * details is decrypted here (to pass to the Slack delete call). Injected so
+   * the orchestration stays free of concrete crypto and is trivially
+   * unit-testable.
    */
   decrypt(value: string): string;
   /**

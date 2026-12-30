@@ -145,8 +145,9 @@ export class AgentSlackAppService {
    */
   async read(agentId: string): Promise<SlackAppDetails> {
     const out: SlackAppDetails = {};
+    const row = await this.row(agentId);
     for (const f of FIELDS) {
-      const value = await this.readField(agentId, f);
+      const value = await this.readField(agentId, f, row);
       if (value) out[f.field] = value;
     }
     return out;
@@ -155,7 +156,7 @@ export class AgentSlackAppService {
   /** The signing secret alone, for the runtime. */
   async signingSecret(agentId: string): Promise<string | null> {
     const f = FIELDS.find((x) => x.field === "signingSecret");
-    return f ? this.readField(agentId, f) : null;
+    return f ? this.readField(agentId, f, await this.row(agentId)) : null;
   }
 
   /** The ids and which secrets are stored. Never a secret. */
@@ -291,13 +292,16 @@ export class AgentSlackAppService {
     return result;
   }
 
+  private row(agentId: string) {
+    return this.prisma.agentSlackApp.findUnique({ where: { agentId } });
+  }
+
+  /** One detail: from the stored row, else from an old env row. */
   private async readField(
     agentId: string,
     f: SlackAppField,
+    row: Partial<Record<SlackAppField["column"], string | null>> | null,
   ): Promise<string | null> {
-    const row = await this.prisma.agentSlackApp.findUnique({
-      where: { agentId },
-    });
     const stored = row?.[f.column];
     if (stored) return f.secret ? this.crypto.decrypt(stored) : stored;
     const old = await this.prisma.agentEnv.findUnique({

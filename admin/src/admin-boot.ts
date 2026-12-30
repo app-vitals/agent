@@ -345,6 +345,7 @@ export async function startAdmin(
     crypto,
     SystemClock(),
   );
+  const slackApps = new AgentSlackAppService(prisma, crypto);
   // Extension-supplied specialty defaults (crons/tools/plugins), consulted by
   // the cron reconcile and create-time seeding before the built-in type.
   const specialtyDefaults = collectSpecialtyDefaults(extensions);
@@ -1099,7 +1100,7 @@ export async function startAdmin(
     slack: slackClient,
     decrypt: crypto.decrypt,
     slackConfigTokens,
-    agentSlackAppService: new AgentSlackAppService(prisma, crypto),
+    agentSlackAppService: slackApps,
     sessionSecret,
     googleClientId,
     googleClientSecret,
@@ -1363,7 +1364,6 @@ export async function startAdmin(
   // Slack app details: moves old SLACK_APP_ID/CLIENT_ID/CLIENT_SECRET/
   // SIGNING_SECRET env rows into them, then looks up the app id of connected
   // agents that have none. Fire-and-forget: it never delays or fails startup.
-  const slackApps = new AgentSlackAppService(prisma, crypto);
   void slackApps
     .moveFromEnv(console)
     .catch((err) =>

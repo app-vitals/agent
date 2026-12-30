@@ -719,12 +719,6 @@ export interface NewAgentTemplateItem {
   scope: string;
 }
 
-/**
- * Shared Slack config-token copy (SWI-18.1). When a stored token resolves, the
- * pasted token is an optional override that can target a different Slack
- * workspace; otherwise it is required. One source so every surface (create
- * form, Sync Manifest, Connect later) cannot drift.
- */
 /** The stored Slack app details, and the form that enters missing ones. */
 function slackAppDetailsForm(
   agentId: string,
@@ -746,6 +740,12 @@ function slackAppDetailsForm(
             </details>`;
 }
 
+/**
+ * Shared Slack config-token copy (SWI-18.1). When a stored token resolves, the
+ * pasted token is an optional override that can target a different Slack
+ * workspace; otherwise it is required. One source so every surface (create
+ * form, Sync Manifest, Connect later) cannot drift.
+ */
 function slackTokenCopy(
   stored: boolean,
   workspaceMismatch = false,
