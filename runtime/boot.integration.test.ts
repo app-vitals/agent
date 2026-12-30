@@ -505,9 +505,12 @@ describe("startAgent — agent name and account on error reports", () => {
 
 describe("startAgent — agent name and account for the hardened children", () => {
   it(
-    "hands both children the identity and sends them a later change",
+    "hands both children the redacted identity and sends them a later change",
     async () => {
-      let identity = { agentName: "Boot Agent", accountId: "acct-boot" };
+      // The children don't hold the runtime's secrets, so only the runtime can
+      // redact one that shows up in the name.
+      const secret = "made-up-client-secret";
+      let identity = { agentName: `Boot ${secret}`, accountId: "acct-boot" };
       const admin = startFakeAdmin({
         [`GET /agents/${AGENT_ID}/config`]: () =>
           Response.json({ ...BUNDLE, ...identity }),
@@ -520,6 +523,7 @@ describe("startAgent — agent name and account for the hardened children", () =
         {
           ...adminEnv(admin),
           SHIPWRIGHT_CREDENTIAL_BROKER_PORT: String(freePort()),
+          GOOGLE_CLIENT_SECRET: secret,
         },
         { syncIntervalMs: 300, recordChildStdin: true },
       );
@@ -542,18 +546,23 @@ describe("startAgent — agent name and account for the hardened children", () =
       try {
         await waitForAll((lines) => lines.length > 0);
         for (const child of children) {
-          expect(JSON.parse(linesFor(child)[0] ?? "{}")).toMatchObject(
-            identity,
-          );
+          expect(JSON.parse(linesFor(child)[0] ?? "{}")).toMatchObject({
+            agentName: "Boot [Filtered]",
+            accountId: "acct-boot",
+          });
         }
 
         // Renamed only once both handoffs are out, so it can only arrive as an
         // identity line.
-        identity = { agentName: "Renamed Agent", accountId: "acct-moved" };
-        const renamed = encodeIdentityCommand(identity);
+        identity = { agentName: `Renamed ${secret}`, accountId: "acct-moved" };
+        const renamed = encodeIdentityCommand({
+          agentName: "Renamed [Filtered]",
+          accountId: "acct-moved",
+        });
         await waitForAll((lines) => lines.includes(renamed));
         for (const child of children) {
           expect(linesFor(child)).toContain(renamed);
+          expect(linesFor(child).join("\n")).not.toContain(secret);
         }
       } finally {
         b.proc.kill("SIGKILL");
