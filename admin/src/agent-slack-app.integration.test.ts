@@ -331,6 +331,22 @@ describeOrSkip("agent Slack app details", () => {
     });
   });
 
+  it("saves the details when connect is started from the admin UI", async () => {
+    const res = await post(
+      slackDouble().client,
+      `/admin/agents/${agentId}/connect-slack`,
+      { xoxpToken: XOXP },
+    );
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).toStartWith("https://slack.example/");
+    expect(await slackApps.read(agentId)).toEqual({
+      appId: APP_ID,
+      clientId: CLIENT_ID,
+      clientSecret: CLIENT_SECRET,
+      signingSecret: SIGNING_SECRET,
+    });
+  });
+
   it("keeps the installed app's details when a second connect is abandoned", async () => {
     await connect(slackDouble().client);
     await provisioning(otherAppClient()).startConnect(
@@ -362,6 +378,33 @@ describeOrSkip("agent Slack app details", () => {
     });
     expect(calls.updated).toEqual([APP_ID]);
     expect(res.headers.get("location")).toContain("success=manifest_synced");
+  });
+
+  it("keeps the other details when the form changes only the app id", async () => {
+    await slackApps.save(agentId, {
+      appId: APP_ID,
+      clientId: CLIENT_ID,
+      clientSecret: CLIENT_SECRET,
+      signingSecret: SIGNING_SECRET,
+    });
+    // A browser submits every input, the untouched ones as empty strings.
+    const res = await post(
+      slackDouble().client,
+      `/admin/agents/${agentId}/slack-app`,
+      {
+        appId: OTHER_APP.appId,
+        clientId: "",
+        clientSecret: "",
+        signingSecret: "",
+      },
+    );
+    expect(res.headers.get("location")).toContain("success=slack_app_saved");
+    expect(await slackApps.read(agentId)).toEqual({
+      appId: OTHER_APP.appId,
+      clientId: CLIENT_ID,
+      clientSecret: CLIENT_SECRET,
+      signingSecret: SIGNING_SECRET,
+    });
   });
 
   it("refuses the details from a signed-in user who cannot manage the agent", async () => {
