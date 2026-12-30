@@ -89,10 +89,8 @@ interface Entry {
   recorded: boolean;
 }
 
+/** Identifies a condition in the list, the logs and the skip reason. */
 const keyOf = (type: string, runtime?: RuntimeKind) =>
-  `${type}:${runtime ?? ""}`;
-
-const label = ({ type, runtime }: AgentCondition) =>
   runtime ? `${type}:${runtime}` : type;
 
 export function createConditionList(opts: ConditionListOptions): ConditionList {
@@ -117,7 +115,9 @@ export function createConditionList(opts: ConditionListOptions): ConditionList {
     const entry = entries.get(key);
     if (!entry) return;
     entries.delete(key);
-    console.log(`[conditions] ended ${label(entry.condition)}`);
+    console.log(
+      `[conditions] ended ${keyOf(entry.condition.type, entry.condition.runtime)}`,
+    );
     changed();
   }
 
@@ -153,7 +153,7 @@ export function createConditionList(opts: ConditionListOptions): ConditionList {
         nextTryAt: now.getTime() + TRY_INTERVAL_MS,
         recorded: false,
       });
-      console.warn(`[conditions] started ${label(condition)}`);
+      console.warn(`[conditions] started ${key}`);
       changed();
     },
 
@@ -269,7 +269,7 @@ export function createScheduledRunGate(
     paused: readonly AgentCondition[],
   ): Promise<void> {
     if (paused.length === 0) return;
-    const labels = paused.map(label).join(",");
+    const labels = paused.map((c) => keyOf(c.type, c.runtime)).join(",");
     console.warn(`[cron] job ${jobId} not started: paused by ${labels}`);
     try {
       for (const { type, runtime } of paused) {

@@ -315,36 +315,35 @@ export async function startAgent(
   const conditionsClock = options.clock ?? SystemClock();
   const conditions = createConditionList({ clock: conditionsClock });
   const modelLogin = createModelLoginWatch({ conditions });
+  const createWatchedRunners = (store: typeof sessions) => ({
+    claude: modelLogin.watch(
+      "claude",
+      createRunClaude(
+        Bun.spawn,
+        store,
+        undefined,
+        config.paths.workspace,
+        process.env.SENTRY_DSN ? Sentry : undefined,
+        undefined,
+        undefined,
+        undefined,
+        config.claude.timeoutMs,
+        config.claude.idleTimeoutMs,
+      ),
+    ),
+    codex: modelLogin.watch(
+      "codex",
+      createRunCodex({
+        sessions: store,
+        workspace: config.paths.workspace,
+        sentryClient: process.env.SENTRY_DSN ? Sentry : undefined,
+        timeoutMs: config.claude.timeoutMs,
+        idleTimeoutMs: config.claude.idleTimeoutMs,
+      }),
+    ),
+  });
   const runner = runGate.guard(
-    createDispatchingRunner({
-      runners: {
-        claude: modelLogin.watch(
-          "claude",
-          createRunClaude(
-            Bun.spawn,
-            sessions,
-            undefined,
-            config.paths.workspace,
-            process.env.SENTRY_DSN ? Sentry : undefined,
-            undefined,
-            undefined,
-            undefined,
-            config.claude.timeoutMs,
-            config.claude.idleTimeoutMs,
-          ),
-        ),
-        codex: modelLogin.watch(
-          "codex",
-          createRunCodex({
-            sessions,
-            workspace: config.paths.workspace,
-            sentryClient: process.env.SENTRY_DSN ? Sentry : undefined,
-            timeoutMs: config.claude.timeoutMs,
-            idleTimeoutMs: config.claude.idleTimeoutMs,
-          }),
-        ),
-      },
-    }),
+    createDispatchingRunner({ runners: createWatchedRunners(sessions) }),
   );
 
   const cronRunReporter =
@@ -1385,33 +1384,7 @@ export async function startAgent(
     const chatSessions = createFileSessionStore(config.paths.chatSessions);
     const chatRunner = runGate.guard(
       createDispatchingRunner({
-        runners: {
-          claude: modelLogin.watch(
-            "claude",
-            createRunClaude(
-              Bun.spawn,
-              chatSessions,
-              undefined,
-              config.paths.workspace,
-              process.env.SENTRY_DSN ? Sentry : undefined,
-              undefined,
-              undefined,
-              undefined,
-              config.claude.timeoutMs,
-              config.claude.idleTimeoutMs,
-            ),
-          ),
-          codex: modelLogin.watch(
-            "codex",
-            createRunCodex({
-              sessions: chatSessions,
-              workspace: config.paths.workspace,
-              sentryClient: process.env.SENTRY_DSN ? Sentry : undefined,
-              timeoutMs: config.claude.timeoutMs,
-              idleTimeoutMs: config.claude.idleTimeoutMs,
-            }),
-          ),
-        },
+        runners: createWatchedRunners(chatSessions),
       }),
     );
     const chatClient = new HttpChatServiceClient({
