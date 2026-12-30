@@ -53,6 +53,12 @@ const CLIENT_SECRET = "made-up-client-secret-5c1d";
 const SIGNING_SECRET = "made-up-signing-secret-9e2f";
 const BOT_TOKEN = "xoxb-made-up-bot";
 const XOXP = "xoxe.xoxp-1-made-up";
+const OTHER_APP = {
+  appId: "A0OTHER99",
+  clientId: "3333.4444",
+  clientSecret: "made-up-other-client",
+  signingSecret: "made-up-other-signing",
+};
 
 describeOrSkip("agent Slack app details", () => {
   const prisma: PrismaClient = createAdminPrismaClient(TEST_DB ?? "");
@@ -131,6 +137,17 @@ describeOrSkip("agent Slack app details", () => {
     return { client, calls };
   }
 
+  /** A Slack double whose manifest call creates OTHER_APP. */
+  function otherAppClient(): ReturnType<typeof slackDouble>["client"] {
+    return {
+      ...slackDouble().client,
+      createAppManifest: async () => ({
+        ...OTHER_APP,
+        oauthRedirectUrl: "https://slack.example/oauth",
+      }),
+    };
+  }
+
   function provisioning(client: ReturnType<typeof slackDouble>["client"]) {
     return new SlackProvisioningService({
       slackClient: client,
@@ -184,6 +201,7 @@ describeOrSkip("agent Slack app details", () => {
     client: ReturnType<typeof slackDouble>["client"],
     path: string,
     fields: Record<string, string>,
+    session?: string,
   ): Promise<Response> {
     const app = createAdminUIApp(
       makeMockDeps({
@@ -199,7 +217,7 @@ describeOrSkip("agent Slack app details", () => {
       body: new URLSearchParams(fields).toString(),
       headers: {
         "Content-Type": "application/x-www-form-urlencoded",
-        Cookie: `admin_session=${await makeSessionCookie()}`,
+        Cookie: `admin_session=${session ?? (await makeSessionCookie())}`,
       },
       redirect: "manual",
     });
@@ -240,6 +258,22 @@ describeOrSkip("agent Slack app details", () => {
     expect(JSON.stringify(await record.list(agentId))).not.toContain("SIGNING");
   });
 
+  it("still gives the runtime the bot token when the signing secret cannot be decrypted", async () => {
+    await connect(slackDouble().client);
+    await prisma.agentSlackApp.update({
+      where: { agentId },
+      data: { signingSecretEncrypted: "not-ciphertext" },
+    });
+    const errors = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const resolved = await record.resolve(agentId);
+      expect(resolved.SLACK_BOT_TOKEN).toBe(BOT_TOKEN);
+      expect(resolved).not.toHaveProperty("SLACK_SIGNING_SECRET");
+    } finally {
+      errors.mockRestore();
+    }
+  });
+
   it("syncs the manifest and starts a reinstall for a newly connected agent", async () => {
     const { client, calls } = slackDouble();
     await connect(client);
@@ -267,16 +301,18 @@ describeOrSkip("agent Slack app details", () => {
 
   it("keeps the installed app's details when a second connect is abandoned", async () => {
     await connect(slackDouble().client);
-    const other = slackDouble().client;
-    other.createAppManifest = async () => ({
-      appId: "A0OTHER99",
-      clientId: "3333.4444",
-      clientSecret: "made-up-other-client",
-      signingSecret: "made-up-other-signing",
-      oauthRedirectUrl: "https://slack.example/oauth",
-    });
-    await provisioning(other).startConnect(agentId, XOXP, `${BASE_URL}/cb`);
+    await provisioning(otherAppClient()).startConnect(
+      agentId,
+      XOXP,
+      `${BASE_URL}/cb`,
+    );
     expect((await slackApps.read(agentId)).appId).toBe(APP_ID);
+  });
+
+  it("replaces the details when a second connect to another app completes", async () => {
+    await connect(slackDouble().client);
+    await connect(otherAppClient());
+    expect(await slackApps.read(agentId)).toEqual(OTHER_APP);
   });
 
   it("lets an agent with no stored app id have it entered, then syncs", async () => {
@@ -290,6 +326,22 @@ describeOrSkip("agent Slack app details", () => {
     });
     expect(calls.updated).toEqual([APP_ID]);
     expect(res.headers.get("location")).toContain("success=manifest_synced");
+  });
+
+  it("refuses the details from a signed-in user who cannot manage the agent", async () => {
+    const res = await post(
+      slackDouble().client,
+      `/admin/agents/${agentId}/slack-app`,
+      { appId: APP_ID, clientSecret: CLIENT_SECRET },
+      await makeSessionCookie(
+        SESSION_SECRET,
+        "outsider-sub",
+        "outsider@example.com",
+        false,
+      ),
+    );
+    expect(res.status).toBe(403);
+    expect(await prisma.agentSlackApp.count()).toBe(0);
   });
 
   it("rejects a malformed app id and stores nothing", async () => {

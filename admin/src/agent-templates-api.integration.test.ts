@@ -357,6 +357,35 @@ describeOrSkip("/templates (integration)", () => {
       expect(JSON.stringify(await put2.json())).not.toContain("lin_secret_2");
     });
 
+    it("masks a stored Slack app secret that is not flagged as a secret", async () => {
+      // Written directly: an API write of this key is refused.
+      const { id } = await prisma.agentTemplate.create({
+        data: {
+          accountId: accountA,
+          specialty: "specialist",
+          items: {
+            create: {
+              kind: "env",
+              key: "SLACK_CLIENT_SECRET",
+              payload: {
+                value: crypto.encrypt("made-up-client-secret"),
+                secret: false,
+              },
+            },
+          },
+        },
+      });
+
+      const res = await call("GET", `/templates/${id}`, admin);
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as {
+        items: { key: string; payload: Record<string, unknown> }[];
+      };
+      expect(body.items).toHaveLength(1);
+      expect(body.items[0]?.key).toBe("SLACK_CLIENT_SECRET");
+      expect(body.items[0]?.payload.value).toBe("***");
+    });
+
     it("keeps the stored secret when the mask is sent back", async () => {
       const put = await call("PUT", "/templates", admin, {
         accountId: accountA,
