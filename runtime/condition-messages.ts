@@ -17,10 +17,11 @@ import type { AgentConfigFixLinks } from "@app-vitals/agent-admin";
 import type { AgentConditionType } from "@app-vitals/agent-lib/agent-condition-types";
 import { errorMessage } from "@app-vitals/agent-lib/error-message";
 import type { WebClient } from "@slack/web-api";
-import type {
-  AgentCondition,
-  AgentConditions,
-  ConditionPauses,
+import {
+  type AgentCondition,
+  type AgentConditions,
+  type ConditionPauses,
+  conditionKey,
 } from "./agent-conditions.ts";
 import type { RuntimeKind } from "./agent-run/types.ts";
 import type { Clock } from "./clock.ts";
@@ -92,9 +93,6 @@ const RUNTIME_NAMES: Record<RuntimeKind, string> = {
 const loginName = (runtime?: RuntimeKind): string =>
   runtime ? RUNTIME_NAMES[runtime] : "model";
 
-const keyOf = (type: string, runtime?: RuntimeKind): string =>
-  runtime ? `${type}:${runtime}` : type;
-
 interface Entry {
   type: string;
   runtime?: RuntimeKind;
@@ -148,7 +146,7 @@ export function createConditionMessages(
       for (const c of (await opts.restore?.()) ?? []) {
         const wording = wordingOf(c.type);
         if (!wording || passed(c.endsAt, now)) continue;
-        entries.set(keyOf(c.type, c.runtime), {
+        entries.set(conditionKey(c.type, c.runtime), {
           ...c,
           wording,
           announced: true,
@@ -262,7 +260,7 @@ export function createConditionMessages(
     for (const { type, runtime, startedAt, endsAt } of current) {
       const wording = wordingOf(type);
       if (!wording) continue;
-      const key = keyOf(type, runtime);
+      const key = conditionKey(type, runtime);
       const existing = entries.get(key);
       entries.set(
         key,
@@ -292,7 +290,7 @@ export function createConditionMessages(
     ended(type, runtime) {
       const now = clock.now();
       queue(() => {
-        const entry = entries.get(keyOf(type, runtime));
+        const entry = entries.get(conditionKey(type, runtime));
         if (!entry?.carried) return;
         entry.carried = false;
         settle(entry, false, now.getTime());
@@ -330,10 +328,10 @@ export function withCarriedConditions(
   return {
     async report(current) {
       await messages.settled();
-      const keys = new Set(current.map((c) => keyOf(c.type, c.runtime)));
+      const keys = new Set(current.map((c) => conditionKey(c.type, c.runtime)));
       const carried = messages
         .carried()
-        .filter((c) => !keys.has(keyOf(c.type, c.runtime)));
+        .filter((c) => !keys.has(conditionKey(c.type, c.runtime)));
       await reporter.report([...current, ...carried]);
     },
   };

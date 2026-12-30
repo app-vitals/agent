@@ -92,7 +92,7 @@ interface Entry {
 }
 
 /** Identifies a condition in the list, the logs and the skip reason. */
-const keyOf = (type: string, runtime?: RuntimeKind) =>
+export const conditionKey = (type: string, runtime?: RuntimeKind): string =>
   runtime ? `${type}:${runtime}` : type;
 
 export function createConditionList(opts: ConditionListOptions): ConditionList {
@@ -118,7 +118,7 @@ export function createConditionList(opts: ConditionListOptions): ConditionList {
     if (!entry) return;
     entries.delete(key);
     console.log(
-      `[conditions] ended ${keyOf(entry.condition.type, entry.condition.runtime)}`,
+      `[conditions] ended ${conditionKey(entry.condition.type, entry.condition.runtime)}`,
     );
     changed();
   }
@@ -135,7 +135,7 @@ export function createConditionList(opts: ConditionListOptions): ConditionList {
   return {
     start(input) {
       const now = expire();
-      const key = keyOf(input.type, input.runtime);
+      const key = conditionKey(input.type, input.runtime);
       const { endsAt, ...rest } = input;
       const existing = entries.get(key);
       const condition: AgentCondition = {
@@ -160,7 +160,7 @@ export function createConditionList(opts: ConditionListOptions): ConditionList {
     },
 
     end(type, runtime) {
-      remove(keyOf(type, runtime));
+      remove(conditionKey(type, runtime));
       try {
         opts.onEnd?.(type, runtime);
       } catch (err) {
@@ -278,7 +278,7 @@ export function createScheduledRunGate(
     paused: readonly AgentCondition[],
   ): Promise<void> {
     if (paused.length === 0) return;
-    const labels = paused.map((c) => keyOf(c.type, c.runtime)).join(",");
+    const labels = paused.map((c) => conditionKey(c.type, c.runtime)).join(",");
     console.warn(`[cron] job ${jobId} not started: paused by ${labels}`);
     try {
       for (const { type, runtime } of paused) {
