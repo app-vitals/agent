@@ -293,6 +293,8 @@ Overview shows it. `github-rate-limit` never sends.
   config bundle's `fixLinks`, sent when `SHIPWRIGHT_ADMIN_APP_BASE_URL` is set.
 - A login that fails again within 10 minutes of working is quiet; if it stays
   broken past that window, it is announced then.
+- When a config sync replaced the login, the end message says it was replaced,
+  not that it works. If the new login is rejected too, that is announced at once.
 - When the agent switches to another runtime, the end message says the login is
   no longer used, not that it works.
 - A Slack API failure is logged and not retried. Runs are never affected.

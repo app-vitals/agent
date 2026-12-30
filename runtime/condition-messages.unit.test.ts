@@ -93,6 +93,9 @@ const CLAUDE_REJECTED = `The Claude login was rejected. Scheduled runs are pause
 const CLAUDE_WORKS =
   "The Claude login works again. Scheduled runs have resumed.";
 
+const CLAUDE_REPLACED =
+  "The Claude login was replaced. Scheduled runs have resumed and will show whether it works.";
+
 let logged: string[] = [];
 const original = {
   log: console.log,
@@ -286,34 +289,108 @@ describe("repeats", () => {
   });
 });
 
+/** The messages behind the real login watch, wired as in boot.ts. */
+function setupSwitch() {
+  const t = setup();
+  const env: Record<string, string> = { ANTHROPIC_API_KEY: "bad" };
+  const watch = createModelLoginWatch({
+    conditions: t.list,
+    getEnv: () => env,
+    onLoginReplaced: t.messages.loginReplaced,
+  });
+  return {
+    ...t,
+    loginEnv: env,
+    reject: (runtime: "claude" | "codex") =>
+      watch
+        .watch(runtime, async () => {
+          throw new RunError("run failed", 401, "detail", undefined);
+        })("hello")
+        .catch(() => {}),
+    succeed: (runtime: "claude" | "codex") =>
+      watch.watch(runtime, async () => ({ result: "ok" }))("hello"),
+    /** What boot.ts does after a config sync. */
+    async sync(runtime: "claude" | "codex") {
+      t.messages.runtimeInUse(runtime);
+      watch.onConfigSync(runtime);
+      await t.tick();
+    },
+  };
+}
+
+describe("after the login was replaced", () => {
+  it("says it was replaced, and nothing more once a run succeeds", async () => {
+    const t = setupSwitch();
+    await t.reject("claude");
+    t.loginEnv.ANTHROPIC_API_KEY = "new";
+    await t.sync("claude");
+    await t.succeed("claude");
+    await t.sync("claude");
+    expect(t.texts()).toEqual([CLAUDE_REJECTED, CLAUDE_REPLACED]);
+  });
+
+  it("announces at once that the new login is rejected too", async () => {
+    const t = setupSwitch();
+    await t.reject("claude");
+    t.loginEnv.ANTHROPIC_API_KEY = "also bad";
+    await t.sync("claude");
+    t.advance(MINUTE);
+    await t.reject("claude");
+    await t.tick();
+    expect(t.texts()).toEqual([
+      CLAUDE_REJECTED,
+      CLAUDE_REPLACED,
+      CLAUDE_REJECTED,
+    ]);
+    await t.succeed("claude");
+    await t.tick();
+    expect(t.texts().at(-1)).toBe(CLAUDE_WORKS);
+  });
+
+  it("does the same when the message had to wait for Slack", async () => {
+    const t = setupSwitch();
+    await t.reject("claude");
+    await t.tick();
+    t.state.slackUp = false;
+    t.loginEnv.ANTHROPIC_API_KEY = "also bad";
+    await t.sync("claude");
+    t.state.slackUp = true;
+    await t.tick();
+    await t.reject("claude");
+    await t.tick();
+    expect(t.texts()).toEqual([
+      CLAUDE_REJECTED,
+      CLAUDE_REPLACED,
+      CLAUDE_REJECTED,
+    ]);
+  });
+
+  it("does not hold back a bad login that replaced a working one", async () => {
+    const t = setupSwitch();
+    await t.reject("claude");
+    await t.succeed("claude");
+    t.loginEnv.ANTHROPIC_API_KEY = "bad again";
+    await t.sync("claude");
+    await t.reject("claude");
+    await t.tick();
+    expect(t.texts()).toEqual([CLAUDE_REJECTED, CLAUDE_WORKS, CLAUDE_REJECTED]);
+  });
+
+  it("names what is still paused", async () => {
+    const t = setupSwitch();
+    await t.reject("claude");
+    t.list.start(github("github-login-rejected"));
+    t.loginEnv.ANTHROPIC_API_KEY = "new";
+    await t.sync("claude");
+    expect(t.texts().at(-1)).toBe(
+      "The Claude login was replaced. Still paused: the loop (the GitHub login was rejected).",
+    );
+  });
+});
+
 describe("after a live switch to another runtime", () => {
   const CLAUDE_UNUSED =
     "The agent no longer uses the Claude login. Scheduled runs have resumed.";
-
-  function setupSwitch() {
-    const t = setup();
-    const env: Record<string, string> = { ANTHROPIC_API_KEY: "bad" };
-    const watch = createModelLoginWatch({
-      conditions: t.list,
-      getEnv: () => env,
-    });
-    return {
-      ...t,
-      loginEnv: env,
-      reject: (runtime: "claude" | "codex") =>
-        watch
-          .watch(runtime, async () => {
-            throw new RunError("run failed", 401, "detail", undefined);
-          })("hello")
-          .catch(() => {}),
-      /** What boot.ts does after a config sync. */
-      async sync(runtime: "claude" | "codex") {
-        t.messages.runtimeInUse(runtime);
-        watch.onConfigSync(runtime);
-        await t.tick();
-      },
-    };
-  }
 
   it("says once that the rejected login is no longer used", async () => {
     const t = setupSwitch();
@@ -343,13 +420,13 @@ describe("after a live switch to another runtime", () => {
     ]);
   });
 
-  it("says the login works when the switch back also replaced it", async () => {
+  it("says the login was replaced when the switch back also changed it", async () => {
     const t = setupSwitch();
     await t.sync("codex");
     await t.reject("claude");
     t.loginEnv.ANTHROPIC_API_KEY = "good";
     await t.sync("claude");
-    expect(t.texts()).toEqual([CLAUDE_REJECTED, CLAUDE_WORKS]);
+    expect(t.texts()).toEqual([CLAUDE_REJECTED, CLAUDE_REPLACED]);
   });
 });
 

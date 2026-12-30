@@ -6,7 +6,8 @@
  * (`SLACK_OWNER_USER`) by DM. A rate limit never sends.
  *
  * One message per outage. A login that fails again within ten minutes of
- * working is quiet unless it stays broken past that window. After a restart the
+ * working is quiet unless it stays broken past that window; one that was only
+ * replaced has not worked yet, so its failure is sent at once. After a restart the
  * conditions last reported to the admin are "carried": already announced, and
  * ended only by an explicit `end()` or by a switch to another runtime, never by
  * the empty in-process list.
@@ -108,6 +109,8 @@ interface Entry {
   carried: boolean;
   /** Ended because the agent switched runtime, not because the login works. */
   unused: boolean;
+  /** Ended because the login was replaced; no run has tried the new one. */
+  replaced: boolean;
 }
 
 export interface ConditionMessagesOptions {
@@ -125,6 +128,8 @@ export interface ConditionMessages {
   sync(current: readonly AgentCondition[]): void;
   /** Call on every explicit `end()`, also one that changed nothing. */
   ended(type: string, runtime?: RuntimeKind): void;
+  /** Call when a login changed, before the `end()` that follows from it. */
+  loginReplaced(type: string, runtime?: RuntimeKind): void;
   /**
    * Call after each config sync, not before the first: until then the runtime
    * may be the default. Ends carried conditions of any other runtime, which no
@@ -168,6 +173,7 @@ export function createConditionMessages(
           current: false,
           carried: true,
           unused: false,
+          replaced: false,
         });
       }
     } catch (err) {
@@ -228,7 +234,9 @@ export function createConditionMessages(
     const name = loginName(entry.runtime);
     const ended = entry.unused
       ? `The agent no longer uses the ${name} login.`
-      : wording.works(name);
+      : entry.replaced
+        ? `The ${name} login was replaced.`
+        : wording.works(name);
     const others = [...entries.values()]
       .filter((e) => e !== entry && (e.current || e.carried))
       .map((e) => {
@@ -246,9 +254,10 @@ export function createConditionMessages(
     }
     const resumed =
       wording.pauses === "all"
-        ? "Scheduled runs have resumed."
-        : "The loop has resumed.";
-    return `${ended} ${resumed}`;
+        ? "Scheduled runs have resumed"
+        : "The loop has resumed";
+    const untried = entry.replaced ? " and will show whether it works" : "";
+    return `${ended} ${resumed}${untried}.`;
   }
 
   /** Sends whatever the entry's state now calls for. */
@@ -261,14 +270,16 @@ export function createConditionMessages(
       return;
     }
     if (entry.carried) return;
+    // A replaced login has not worked yet, so its failure is not a repeat.
+    const recoveredAt = entry.replaced ? undefined : now;
     if (wasCurrent) {
-      entry.recoveredAt = now;
+      entry.recoveredAt = recoveredAt;
       entry.unused = isUnused(entry);
     }
     // Stays announced, for a later tick, while there is nowhere to send.
     if (entry.announced && send(recoveryText(entry))) {
       entry.announced = false;
-      entry.recoveredAt = now;
+      entry.recoveredAt = recoveredAt;
     }
   }
 
@@ -295,6 +306,7 @@ export function createConditionMessages(
           current: true,
           carried: false,
           unused: false,
+          replaced: false,
         }),
       );
     }
@@ -317,6 +329,15 @@ export function createConditionMessages(
         if (!entry?.carried) return;
         entry.carried = false;
         settle(entry, false, now.getTime());
+      });
+    },
+
+    loginReplaced(type, runtime) {
+      queue(() => {
+        const entry = entries.get(conditionKey(type, runtime));
+        if (!entry) return;
+        entry.recoveredAt = undefined;
+        if (entry.current) entry.replaced = true;
       });
     },
 

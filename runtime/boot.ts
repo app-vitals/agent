@@ -347,7 +347,10 @@ export async function startAgent(
     clock: conditionsClock,
     onEnd: conditionMessages.ended,
   });
-  const modelLogin = createModelLoginWatch({ conditions });
+  const modelLogin = createModelLoginWatch({
+    conditions,
+    onLoginReplaced: conditionMessages.loginReplaced,
+  });
   const createWatchedRunners = (store: typeof sessions) => ({
     claude: modelLogin.watch(
       "claude",

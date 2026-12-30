@@ -558,6 +558,23 @@ describe("messages about a rejected login", () => {
     TEST_TIMEOUT_MS,
   );
 
+  it(
+    "says a rejected login was replaced, not that it works",
+    async () => {
+      const h = start({ FAKE_SLACK: "1", SLACK_ALERT_CHANNEL: "C-alerts" });
+      await h.pauseWith(["job-a"]);
+      await until("the first message", () => h.slackMessages().length === 1);
+
+      h.jobs = [];
+      h.env = { ...h.env, ANTHROPIC_API_KEY: "new-key" };
+      await until("the end message", () => h.slackMessages().length === 2);
+      expect(h.slackMessages()[1]?.text).toBe(
+        "The Claude login was replaced. Scheduled runs have resumed and will show whether it works.",
+      );
+    },
+    TEST_TIMEOUT_MS,
+  );
+
   it.each([
     ["carried into a boot on another runtime", true],
     ["after a live switch to another runtime", false],

@@ -33,6 +33,11 @@ export interface ModelLoginWatchOptions {
   conditions: AgentConditions;
   /** Reads the live env on each call. Defaults to `process.env`. */
   getEnv?: () => Record<string, string | undefined>;
+  /**
+   * Called before the condition of the runtime in use ends because its login
+   * changed: no run has shown yet that the new one works.
+   */
+  onLoginReplaced?: (type: string, runtime: RuntimeKind) => void;
 }
 
 export interface ModelLoginWatch {
@@ -88,6 +93,7 @@ export function createModelLoginWatch(
         // switch back, a login that is still broken starts it again.
         if (runtime === inUse && loginOf(runtime) === login) continue;
         rejected.delete(runtime);
+        if (runtime === inUse) opts.onLoginReplaced?.(CONDITION_TYPE, runtime);
         conditions.end(CONDITION_TYPE, runtime);
       }
     },
