@@ -381,6 +381,7 @@ describe("the editor uses the agent page's tabs and rows", () => {
     "Runtime",
     "Task Store Tokens",
     "Voice",
+    "Set by connections",
   ];
   /** The one template card with no agent card: its value has no page yet. */
   const TEMPLATE_ONLY = ["Phase methodology"];

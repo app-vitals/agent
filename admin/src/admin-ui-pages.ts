@@ -40,9 +40,11 @@ import {
   renderCredentialRoutesCard,
 } from "./admin-ui-credential-routes.ts";
 import {
-  renderEnvVisibilityNotice,
+  connectionEnvVars,
+  renderConnectionEnvCard,
+  renderEnvRowNote,
   unreadableEnvNames,
-} from "./admin-ui-env-notice.ts";
+} from "./admin-ui-env-notes.ts";
 import {
   type GithubAppCardApp,
   type GithubAppCardInstallation,
@@ -2152,13 +2154,31 @@ export function renderAgentDetailPage(
     </div>`
     : "";
 
+  // Names the agent is never given, whatever holds them.
+  const withheldNames = new Set([
+    ...unreadableEnvNames(envVars),
+    ...federationStripped,
+    ...(signInMethod ? undeliveredByModelSignIn(signInMethod.id) : []),
+  ]);
+  // An unfederated workload identity sign-in strips nothing from variables.
+  const withheldVars = new Set([
+    ...unreadableEnvNames(envVars),
+    ...federationStripped,
+    ...(signInMethod &&
+    (signInMethod.id !== "workload_identity" ||
+      opts?.anthropicFederationEnabled)
+      ? undeliveredByModelSignIn(signInMethod.id)
+      : []),
+    // A picked account secret replaces the variable.
+    ...(pickedEnv ? [pickedEnv] : []),
+  ]);
   const envRows =
     Object.keys(envVars).length === 0
       ? `<tr><td colspan="3" class="empty-state">No env vars set.</td></tr>`
       : Object.entries(envVars)
           .map(
             ([k]) => `<tr>
-      <td class="mono">${escapeHtml(k)}${secretKeySet.has(k) ? ' <span title="Secret">🔒</span>' : ""}${sourceBadge("env", k, envSources[k])}</td>
+      <td class="mono">${escapeHtml(k)}${secretKeySet.has(k) ? ' <span title="Secret">🔒</span>' : ""}${sourceBadge("env", k, envSources[k])}${renderEnvRowNote(k, withheldVars)}</td>
       <td class="mono" style="color:var(--vos-text-muted)">••••••••</td>
       <td>
         <form method="POST" action="/admin/agents/${escapeHtml(agent.id)}/envs/delete" style="display:inline">
@@ -2619,7 +2639,6 @@ export function renderAgentDetailPage(
       </div>`
           : ""
       }
-      ${renderEnvVisibilityNotice(envVars)}
       <form method="POST" action="/admin/agents/${escapeHtml(agent.id)}/envs" style="margin-bottom:16px">
         <div class="form-row" style="flex-wrap:wrap;gap:8px">
           <div class="form-group">
@@ -3513,11 +3532,7 @@ export function renderAgentDetailPage(
   // Connections: one row per connection, then the secrets tied to none.
   const secretsView: AgentSecretsView | undefined = opts?.agentSecrets && {
     ...opts.agentSecrets,
-    unreadableNames: new Set([
-      ...unreadableEnvNames(envVars),
-      ...federationStripped,
-      ...(signInMethod ? undeliveredByModelSignIn(signInMethod.id) : []),
-    ]),
+    unreadableNames: withheldNames,
   };
   const envKeys = new Set(Object.keys(envVars));
   const effectiveByName = new Map(
@@ -3637,6 +3652,29 @@ export function renderAgentDetailPage(
     key: "environment" | "integrations" | "access" | "policy",
   ): string => (opts?.sectionCardsHtml?.[key] ?? []).join("");
 
+  const connectionEnvCard = opts?.credentialRoutes
+    ? renderConnectionEnvCard(
+        connectionEnvVars({
+          routes: opts.credentialRoutes,
+          // An exposed secret reaches the agent like a variable does.
+          suppliedNames: new Set([
+            ...envKeys,
+            ...(secretsView?.effective ?? [])
+              .filter(
+                (s) =>
+                  s.delivery === "exposed" &&
+                  !RECORD_ONLY_CREDENTIAL_NAMES.includes(s.name),
+              )
+              .map((s) => s.name),
+          ]),
+          hasGithubApp,
+          hasGithubPat:
+            opts.runtimeCredentialNames?.includes("GH_TOKEN") ?? false,
+        }),
+        agentSectionPath(agent.id, "connections"),
+      )
+    : "";
+
   const rawSectionBodies: Record<AgentSection, string> = {
     general: `${headerInfoHtml}
     ${(opts?.extensionCardsHtml ?? []).join("\n    ")}
@@ -3669,7 +3707,7 @@ export function renderAgentDetailPage(
           )
         : ""
     }${secretsSection}${sectionCards("access")}`,
-    environment: `${envVarsSection}${opts?.servicesCard ? renderAgentServicesCard(agent.id, opts.servicesCard) : ""}${reposSection}${sectionCards("environment")}${(opts?.configurationCardsHtml ?? []).join("")}`,
+    environment: `${envVarsSection}${connectionEnvCard}${opts?.servicesCard ? renderAgentServicesCard(agent.id, opts.servicesCard) : ""}${reposSection}${sectionCards("environment")}${(opts?.configurationCardsHtml ?? []).join("")}`,
     tools: `${toolsSection}${pluginsSection}${marketplacesSection}${sectionCards("integrations")}`,
     policy: `${agentPolicySection}${authorAllowlistReviewSection}${authorAllowlistPatchSection}${sectionCards("policy")}`,
   };
