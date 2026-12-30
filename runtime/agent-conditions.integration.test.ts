@@ -147,6 +147,8 @@ class Harness {
   chatQueue: string[] = [];
   chatReplies = 0;
   rows: RunRow[] = [];
+  /** Bodies of the condition reports the admin received, in order. */
+  conditionReports: unknown[] = [];
   /** Raw error-tracking envelopes. */
   envelopes: string[] = [];
   private out = "";
@@ -223,6 +225,10 @@ class Harness {
           ...job,
         })),
       );
+    }
+    if (path === `${agent}/conditions` && req.method === "PUT") {
+      this.conditionReports.push(await req.json());
+      return Response.json({});
     }
     const run = /\/crons\/([^/]+)\/runs(\/|$)/.exec(path);
     if (run) {
@@ -326,6 +332,34 @@ describe("scheduled runs while a model login is rejected", () => {
         /^\{"type":"event"/m.test(e),
       );
       expect(errorEvents).toEqual([]);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    "reports the rejected login to the admin, then an empty list after recovery",
+    async () => {
+      const h = start();
+      await h.pauseWith(["job-a"]);
+      const rejected = {
+        conditions: [
+          {
+            type: "model-login-rejected",
+            runtime: "claude",
+            startedAt: expect.any(String),
+          },
+        ],
+      };
+      await until("the condition report", () => h.conditionReports.length > 0);
+      expect(h.conditionReports.at(-1)).toEqual(rejected);
+      const reported = h.conditionReports.length;
+
+      h.env = { ANTHROPIC_API_KEY: "good-key" };
+      await until(
+        "the report after recovery",
+        () => h.conditionReports.length > reported,
+      );
+      expect(h.conditionReports.slice(reported)).toEqual([{ conditions: [] }]);
     },
     TEST_TIMEOUT_MS,
   );

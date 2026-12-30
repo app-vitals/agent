@@ -38,14 +38,6 @@ export const AUDIT_ACTIONS_AGENT_LIFECYCLE: readonly AuditActionEntry[] = [
     agentParam: "id",
   },
   {
-    method: "PUT",
-    path: "/agents/:id/conditions",
-    action: "agent.conditions.set",
-    targetType: "agent-conditions",
-    targetParam: "id",
-    agentParam: "id",
-  },
-  {
     method: "PATCH",
     path: "/agents/:id",
     action: "agent.update",
