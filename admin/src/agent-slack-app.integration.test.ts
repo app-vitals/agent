@@ -197,6 +197,23 @@ describeOrSkip("agent Slack app details", () => {
     } as unknown as DeleteAgentFullyDeps;
   }
 
+  /** The agent's Overview page, as an admin sees it. */
+  async function overviewPage(): Promise<string> {
+    const app = createAdminUIApp(
+      makeMockDeps({
+        agentService: new AgentService(prisma),
+        agentEnvService: envs,
+        agentRuntimeCredentialService: record,
+        agentSlackAppService: slackApps,
+      }),
+    );
+    const res = await app.request(`/admin/agents/${agentId}`, {
+      headers: { Cookie: `admin_session=${await makeSessionCookie()}` },
+    });
+    expect(res.status).toBe(200);
+    return res.text();
+  }
+
   async function post(
     client: ReturnType<typeof slackDouble>["client"],
     path: string,
@@ -299,6 +316,21 @@ describeOrSkip("agent Slack app details", () => {
     expect(await prisma.agentSlackApp.count()).toBe(0);
   });
 
+  it("saves the details of a first connect that is never completed", async () => {
+    const started = await provisioning(slackDouble().client).startConnect(
+      agentId,
+      XOXP,
+      `${BASE_URL}/cb`,
+    );
+    expect(started.ok).toBe(true);
+    expect(await slackApps.read(agentId)).toEqual({
+      appId: APP_ID,
+      clientId: CLIENT_ID,
+      clientSecret: CLIENT_SECRET,
+      signingSecret: SIGNING_SECRET,
+    });
+  });
+
   it("keeps the installed app's details when a second connect is abandoned", async () => {
     await connect(slackDouble().client);
     await provisioning(otherAppClient()).startConnect(
@@ -317,6 +349,10 @@ describeOrSkip("agent Slack app details", () => {
 
   it("lets an agent with no stored app id have it entered, then syncs", async () => {
     const { client, calls } = slackDouble();
+    await record.set(agentId, { SLACK_BOT_TOKEN: BOT_TOKEN });
+    expect(await overviewPage()).toContain(
+      `action="/admin/agents/${agentId}/slack-app"`,
+    );
     const saved = await post(client, `/admin/agents/${agentId}/slack-app`, {
       appId: APP_ID,
     });

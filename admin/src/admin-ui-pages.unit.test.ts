@@ -40,6 +40,7 @@ import {
   type ToolItem,
 } from "./admin-ui-pages.ts";
 import { baseStyles, renderAdminToolbar } from "./admin-ui-styles.ts";
+import type { SlackAppDetailsView } from "./agent-slack-app.ts";
 import type { TemplateReconcilePreview } from "./agent-template-reconcile.ts";
 import type { ChatMessage, ChatThread } from "./http-chat-client.ts";
 
@@ -1288,6 +1289,76 @@ describe("renderAgentDetailPage — connect-later actions", () => {
     expect(sync(true)).not.toMatch(/required/);
     expect(sync(false)).toContain('placeholder="xoxe.xoxp-..."');
     expect(sync(false)).toMatch(/required/);
+  });
+
+  describe("Slack app details form without a slackId", () => {
+    const NOTHING_STORED: SlackAppDetailsView = {
+      appId: null,
+      clientId: null,
+      hasClientSecret: false,
+      hasSigningSecret: false,
+    };
+    const overview = (
+      slackApp: SlackAppDetailsView,
+      runtimeCredentialNames: string[],
+    ): string =>
+      renderAgentDetailPage(
+        { ...AGENT, slackId: null },
+        {},
+        [],
+        [],
+        [],
+        [],
+        [],
+        USER_NAME,
+        true,
+        {
+          timezone: "UTC",
+          section: "general",
+          slackApp,
+          runtimeCredentialNames,
+        },
+      );
+    const formInputs = (html: string): string[] => {
+      const form = html.match(
+        /<form method="POST" action="\/admin\/agents\/agent-123\/slack-app"[\s\S]*?<\/form>/,
+      )?.[0];
+      return [...(form ?? "").matchAll(/<input name="([^"]+)"/g)].map(
+        (m) => m[1] as string,
+      );
+    };
+    const storedText = (html: string): string =>
+      (html.match(/<p data-slack-app-details[\s\S]*?<\/p>/)?.[0] ?? "").replace(
+        /<[^>]+>/g,
+        " ",
+      );
+    const ALL_INPUTS = ["appId", "clientId", "clientSecret", "signingSecret"];
+
+    test("shows with only a bot token record, every detail not stored", () => {
+      const html = overview(NOTHING_STORED, ["SLACK_BOT_TOKEN"]);
+      expect(formInputs(html)).toEqual(ALL_INPUTS);
+      const text = storedText(html);
+      expect(text).toMatch(/App ID:\s+not stored/);
+      expect(text).toMatch(/Client ID:\s+not stored/);
+      expect(text).toContain("Client secret: not stored.");
+      expect(text).toContain("Signing secret: not stored.");
+    });
+
+    test("shows with only a stored app id", () => {
+      const html = overview({ ...NOTHING_STORED, appId: "A0MADEUP1" }, []);
+      expect(formInputs(html)).toEqual(ALL_INPUTS);
+      const text = storedText(html);
+      expect(text).toMatch(/App ID:\s+A0MADEUP1/);
+      expect(text).toMatch(/Client ID:\s+not stored/);
+      expect(text).toContain("Client secret: not stored.");
+      expect(text).toContain("Signing secret: not stored.");
+    });
+
+    test("is hidden with neither", () => {
+      const html = overview(NOTHING_STORED, []);
+      expect(html).not.toContain("/slack-app");
+      expect(html).not.toContain("Sync Manifest");
+    });
   });
 
   test("Connect-later copy differs for stored vs not stored", () => {
