@@ -14,17 +14,29 @@ import {
 import { createAdminUIApp } from "./admin-ui.ts";
 import { resolveDefaultSpecialtyName } from "./specialty-types.ts";
 
-function build(stored: Record<string, string> = {}) {
+function build(
+  stored: Record<string, string> = {},
+  storedSecretKeys: string[] = [],
+) {
   const recordWrites: string[] = [];
   const envPatches: Array<Record<string, string>> = [];
+  const envSecretKeys: string[][] = [];
   const envDeletes: string[] = [];
   const deps = makeMockDeps({
     agentEnvService: {
-      getByAgentId: async () => ({ env: {}, secretKeys: [] }),
+      getByAgentId: async () => ({
+        env: {},
+        secretKeys: storedSecretKeys,
+      }),
       getValue: async (_agentId: string, key: string) => stored[key] ?? null,
       upsert: async () => {},
-      patch: async (_agentId: string, env: Record<string, string>) => {
+      patch: async (
+        _agentId: string,
+        env: Record<string, string>,
+        secretKeys?: Set<string>,
+      ) => {
         envPatches.push(env);
+        envSecretKeys.push([...(secretKeys ?? [])]);
       },
       deleteKey: async (_agentId: string, key: string) => {
         envDeletes.push(key);
@@ -47,6 +59,7 @@ function build(stored: Record<string, string> = {}) {
     app: createAdminUIApp(deps),
     recordWrites,
     envPatches,
+    envSecretKeys,
     envDeletes,
   };
 }
@@ -104,6 +117,29 @@ describe("console: names managed elsewhere", () => {
     expect(errorOf(res)).toBe("");
     expect(b.envPatches).toEqual([{ GH_TOKEN: "leftover-value" }]);
     expect(b.recordWrites).toEqual([]);
+  });
+
+  it.each(["***", "leftover-value"])(
+    "a secret leftover sent as %s with the box unticked stays secret",
+    async (value) => {
+      const b = build({ GH_TOKEN: "leftover-value" }, ["GH_TOKEN"]);
+      const res = await post(b, `/admin/agents/${AGENT_ID}/envs`, {
+        key: "GH_TOKEN",
+        value,
+      });
+      expect(errorOf(res)).toBe("");
+      expect(b.envPatches).toEqual([{ GH_TOKEN: "leftover-value" }]);
+      expect(b.envSecretKeys).toEqual([["GH_TOKEN"]]);
+    },
+  );
+
+  it("an unticked box still makes an ordinary variable readable", async () => {
+    const b = build({ WIDGET_KEY: "v" }, ["WIDGET_KEY"]);
+    await post(b, `/admin/agents/${AGENT_ID}/envs`, {
+      key: "WIDGET_KEY",
+      value: "v2",
+    });
+    expect(b.envSecretKeys).toEqual([[]]);
   });
 
   it.each(["GH_TOKEN", "SLACK_APP_TOKEN", "GROQ_API_KEY"])(

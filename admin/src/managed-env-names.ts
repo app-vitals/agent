@@ -11,8 +11,9 @@
  * sign-in fields) go through it directly.
  *
  * A leftover variable stays deletable, and may be re-submitted unchanged so a
- * bulk replace or a re-saved set is still possible. Messages carry names only,
- * never a value.
+ * bulk replace or a re-saved set is still possible. It keeps its secret flag:
+ * re-submitting one never makes a write-only value readable. Messages carry
+ * names only, never a value.
  */
 
 import {
@@ -85,7 +86,7 @@ export function whereToSetManagedName(name: string): string | null {
 }
 
 /** How the env write routes describe the refusal in the OpenAPI spec. */
-export const MANAGED_ENV_NAMES_DESCRIPTION: string = `Names managed elsewhere (${MANAGED_ENV_NAMES.map((n) => `\`${n}\``).join(", ")}) are refused with 422, saying where to set them, and nothing is written. A leftover variable of such a name may be re-submitted unchanged (a secret one as \`***\`); deleting it, including by omitting it from a bulk replace, removes only the variable.`;
+export const MANAGED_ENV_NAMES_DESCRIPTION: string = `Names managed elsewhere (${MANAGED_ENV_NAMES.map((n) => `\`${n}\``).join(", ")}) are refused with 422, saying where to set them, and nothing is written. A leftover variable of such a name may be re-submitted unchanged (a secret one as \`***\`, and it stays secret); deleting it, including by omitting it from a bulk replace, removes only the variable.`;
 
 /** The refusal of `names`, grouped by where they are set. */
 export function managedEnvNamesMessage(names: readonly string[]): string {
@@ -120,6 +121,8 @@ export interface ManagedEnvWriteOptions {
   agentId: string;
   /** The variables the caller is writing. */
   env: Readonly<Record<string, string>>;
+  /** The names the caller marks secret, when it gives a set. */
+  secretKeys?: ReadonlySet<string>;
   /**
    * AgentEnvService. Without `getValue` no leftover can be matched, so every
    * one is refused.
@@ -132,36 +135,58 @@ export interface ManagedEnvWriteOptions {
   isFederated?: () => Promise<boolean>;
 }
 
-/** The stored value when `value` is it (or its mask), else null. */
-async function unchangedValue(
+/** What to pass to AgentEnvService. */
+export interface ManagedEnvWrite {
+  env: Record<string, string>;
+  /** Undefined when the caller gave no set: stored flags are then kept. */
+  secretKeys: Set<string> | undefined;
+}
+
+/** A leftover re-submitted unchanged. */
+interface UnchangedLeftover {
+  value: string;
+  secret: boolean;
+}
+
+/** The stored variable when `value` is its value (or its mask), else null. */
+async function unchangedLeftover(
   opts: ManagedEnvWriteOptions,
   key: string,
   value: string,
-): Promise<string | null> {
+): Promise<UnchangedLeftover | null> {
   const stored = (await opts.store.getValue?.(opts.agentId, key)) ?? null;
   if (stored === null) return null;
-  if (secretsEqual(value, stored)) return stored;
-  if (value !== MASKED_VALUE) return null;
+  const same = secretsEqual(value, stored);
+  if (!same && value !== MASKED_VALUE) return null;
   const read = await opts.store.getByAgentId?.(opts.agentId);
-  return read?.secretKeys.includes(key) ? stored : null;
+  const secret = read?.secretKeys.includes(key) ?? false;
+  return same || secret ? { value: stored, secret } : null;
 }
 
 /**
  * The variables to write for a caller's `env`: `env` itself, with a masked
- * leftover replaced by its stored value. 422 (ManagedEnvNameError), naming
+ * leftover replaced by its stored value, and the caller's `secretKeys` plus
+ * every leftover that is stored as secret. 422 (ManagedEnvNameError), naming
  * every refused name, when a managed name is new or changed: nothing should
  * then be written.
  */
 export async function assertManagedEnvWrite(
   opts: ManagedEnvWriteOptions,
-): Promise<Record<string, string>> {
-  const out: Record<string, string> = { ...opts.env };
+): Promise<ManagedEnvWrite> {
+  const env: Record<string, string> = { ...opts.env };
+  const secretKeys = opts.secretKeys && new Set(opts.secretKeys);
+  const out: ManagedEnvWrite = { env, secretKeys };
   const refused: string[] = [];
   for (const [key, value] of Object.entries(opts.env)) {
     if (whereToSetManagedName(key) === null) continue;
-    const stored = await unchangedValue(opts, key, value);
-    if (stored !== null) out[key] = stored;
-    else refused.push(key);
+    const leftover = await unchangedLeftover(opts, key, value);
+    if (leftover === null) {
+      refused.push(key);
+      continue;
+    }
+    env[key] = leftover.value;
+    // Clearing the flag would show a write-only value on the next read.
+    if (leftover.secret) secretKeys?.add(key);
   }
   if (refused.length === 0) return out;
   const federated = refused.some((k) => ANTHROPIC_CREDENTIAL_KEYS.includes(k))

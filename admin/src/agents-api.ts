@@ -3971,10 +3971,15 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
   // ─── Env vars ──────────────────────────────────────────────────────────────
 
   /** The variables to write for a caller's env (managed-env-names.ts). */
-  const managedEnvWrite = (agentId: string, env: Record<string, string>) =>
+  const managedEnvWrite = (
+    agentId: string,
+    env: Record<string, string>,
+    secretKeys?: ReadonlySet<string>,
+  ) =>
     assertManagedEnvWrite({
       agentId,
       env,
+      secretKeys,
       store: agentEnvService,
       isFederated: async () =>
         deps.anthropicFederationEnabled === true &&
@@ -3987,7 +3992,7 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
     const body = c.req.valid("json");
     // Refuses names managed elsewhere. A replace that omits a leftover one
     // deletes only the variable.
-    const env = await managedEnvWrite(agentId, body);
+    const { env } = await managedEnvWrite(agentId, body);
     const before = await snapshotEnv(agentEnvService, agentId);
     await agentEnvService.upsert(agentId, env);
     auditDetail(
@@ -4020,16 +4025,18 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
   app.openapi(patchEnvsRoute, async (c) => {
     const { id: agentId } = c.req.valid("param");
     const body = c.req.valid("json");
-    const { secretKeys } = body;
-    const env = await managedEnvWrite(agentId, body.env);
-    const secretSet = secretKeys ? new Set(secretKeys) : undefined;
+    const { env, secretKeys } = await managedEnvWrite(
+      agentId,
+      body.env,
+      body.secretKeys && new Set(body.secretKeys),
+    );
     const before = await snapshotEnv(agentEnvService, agentId);
-    await agentEnvService.patch(agentId, env, secretSet);
+    await agentEnvService.patch(agentId, env, secretKeys);
     auditDetail(
       c,
       describeEnvWrite(before, {
         keys: Object.keys(env),
-        secretKeys: secretSet,
+        secretKeys,
       }),
     );
     return c.json({ ok: true } as const, 200);

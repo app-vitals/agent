@@ -1111,6 +1111,38 @@ describeOrSkip("moving old credential copies into secrets", () => {
       expect(JSON.stringify(stored)).not.toContain("credentialValue");
     });
 
+    it("moves a CODEX_API_KEY item stored before templates refused it", async () => {
+      const item = await prisma.agentTemplateItem.findFirstOrThrow({
+        where: { templateId, key: "GADGET_TOKEN" },
+      });
+      await prisma.agentTemplateItem.update({
+        where: { id: item.id },
+        data: { key: "CODEX_API_KEY" },
+      });
+      // The copy an older release applied.
+      await prisma.agentEnv.create({
+        data: {
+          agentId: agentA,
+          key: "CODEX_API_KEY",
+          value: crypto.encrypt(VALUE),
+          secret: true,
+          source: "template",
+        },
+      });
+      expect(await bundleEnv(agentB)).not.toHaveProperty("CODEX_API_KEY");
+
+      await moveItem({ kind: "env", key: "CODEX_API_KEY" });
+
+      const fresh = (
+        await prisma.agent.create({
+          data: { accountId: acct, name: "Doo E", specialty: "specialist" },
+        })
+      ).id;
+      for (const id of [agentA, agentB, fresh]) {
+        expect((await bundleEnv(id)).CODEX_API_KEY).toBe(VALUE);
+      }
+    });
+
     it("moves one header of an MCP item and keeps the others", async () => {
       const credentials = {
         Authorization: `Bearer ${VALUE}`,

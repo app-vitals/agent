@@ -208,6 +208,25 @@ describeOrSkip("managed names are not variables (integration)", () => {
       expect(await record.resolve(agentId)).toEqual({ GH_TOKEN: STORED });
     });
 
+    it.each(["***", LEFTOVER])(
+      "a secret leftover sent as %s with secretKeys [] stays masked",
+      async (value) => {
+        await envs.patch(agentId, { GH_TOKEN: LEFTOVER });
+        const res = await call("PATCH", envPath(), {
+          env: { GH_TOKEN: value, WIDGET_MODE: "on" },
+          secretKeys: [],
+        });
+        expect(res.status).toBe(200);
+
+        const read = await (await call("GET", envPath())).json();
+        expect(read).toMatchObject({
+          env: { GH_TOKEN: "***", WIDGET_MODE: "on" },
+          secretKeys: ["GH_TOKEN"],
+        });
+        expect((await variables()).GH_TOKEN).toBe(LEFTOVER);
+      },
+    );
+
     it("refuses a changed leftover", async () => {
       await envs.patch(agentId, { GH_TOKEN: LEFTOVER });
       const res = await call("PATCH", envPath(), {

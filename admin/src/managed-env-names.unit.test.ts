@@ -78,7 +78,7 @@ describe("managed env names", () => {
         env: { GH_TOKEN: "***" },
         store: store({ GH_TOKEN: "v" }, ["GH_TOKEN"]),
       }),
-    ).resolves.toEqual({ GH_TOKEN: "v" });
+    ).resolves.toEqual({ env: { GH_TOKEN: "v" }, secretKeys: undefined });
     await expect(
       assertManagedEnvWrite({
         agentId: "a",
@@ -86,6 +86,34 @@ describe("managed env names", () => {
         store: store({ GH_TOKEN: "v" }),
       }),
     ).rejects.toThrow(ManagedEnvNameError);
+  });
+
+  it.each(["***", "v"])(
+    "a secret leftover sent as %s stays secret whatever the caller marks",
+    async (value) => {
+      const { env, secretKeys } = await assertManagedEnvWrite({
+        agentId: "a",
+        env: { GH_TOKEN: value, WIDGET_MODE: "on" },
+        secretKeys: new Set(),
+        store: store({ GH_TOKEN: "v" }, ["GH_TOKEN"]),
+      });
+      expect(env).toEqual({ GH_TOKEN: "v", WIDGET_MODE: "on" });
+      expect([...(secretKeys ?? [])]).toEqual(["GH_TOKEN"]);
+    },
+  );
+
+  it("a readable leftover takes the flag the caller gives", async () => {
+    const write = (secretKeys: Set<string>) =>
+      assertManagedEnvWrite({
+        agentId: "a",
+        env: { GH_TOKEN: "v" },
+        secretKeys,
+        store: store({ GH_TOKEN: "v" }),
+      });
+    expect((await write(new Set())).secretKeys).toEqual(new Set());
+    expect((await write(new Set(["GH_TOKEN"]))).secretKeys).toEqual(
+      new Set(["GH_TOKEN"]),
+    );
   });
 
   it("leaves a federated agent's Anthropic names to the env service", async () => {
@@ -96,7 +124,7 @@ describe("managed env names", () => {
     };
     await expect(
       assertManagedEnvWrite({ ...opts, env: { ANTHROPIC_API_KEY: "v" } }),
-    ).resolves.toEqual({ ANTHROPIC_API_KEY: "v" });
+    ).resolves.toMatchObject({ env: { ANTHROPIC_API_KEY: "v" } });
     await expect(
       assertManagedEnvWrite({
         ...opts,

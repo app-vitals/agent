@@ -4482,23 +4482,20 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     }
     if (key && value !== undefined) {
       const isSecret = secretStr === "true";
-      const secretSet = isSecret ? new Set([key]) : new Set<string>();
       const before = await snapshotEnv(agentEnvService, agentId);
       try {
         // Refuses names managed elsewhere (managed-env-names.ts).
-        const env = await assertManagedEnvWrite({
+        const { env, secretKeys } = await assertManagedEnvWrite({
           agentId,
           env: { [key]: value },
+          secretKeys: new Set(isSecret ? [key] : []),
           store: agentEnvService,
           isFederated: async () =>
             deps.anthropicFederationEnabled === true &&
             (await agentService.getDetail(agentId))?.selfHosted === false,
         });
-        await agentEnvService.patch(agentId, env, secretSet);
-        auditDetail(
-          c,
-          describeEnvWrite(before, { keys: [key], secretKeys: secretSet }),
-        );
+        await agentEnvService.patch(agentId, env, secretKeys);
+        auditDetail(c, describeEnvWrite(before, { keys: [key], secretKeys }));
       } catch (err) {
         // WIF-2.1: surface the typed rejection (key names only, never the
         // value) on the agent page instead of a 500.

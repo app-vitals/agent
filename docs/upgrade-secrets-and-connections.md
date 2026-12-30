@@ -22,14 +22,25 @@ What callers must change:
 
 - **`POST` and `PATCH /agents/{id}/envs`:** stop sending these names. To rotate or remove a stored token, use `PUT /agents/{id}/runtime-credentials` or `DELETE /agents/{id}/runtime-credentials/{name}`. `DELETE /agents/{id}/envs/{key}` and a bulk replace that omits a name remove only the variable.
 - **`POST /agents`:** remove these names from `env`. Use `claudeCodeOauthToken`, `anthropicApiKey` or `codexApiKey` for sign-in, and set tokens on the agent after it is created. The same applies to the variable lines of the new-agent form.
-- **Templates:** a new or changed env item under one of these names is a 422.
+- **Templates:** a new or changed env item under one of these names is a 422. If a template holds `CODEX_API_KEY`, [move it](#templates-that-hold-codex_api_key).
 - **Self-hosted or older runtimes that read `GH_TOKEN` from the environment:** replace the token with **Replace** on the GitHub card, which updates the stored token and the variable. `PUT /agents/{id}/runtime-credentials` updates the stored token only and leaves an existing variable stale.
 
 Leftover variables are not removed by the upgrade and do not block other edits:
 
-- A bulk replace or a re-saved form may send a leftover back unchanged (a secret one as `***`). Changing its value is refused.
+- A bulk replace or a re-saved form may send a leftover back unchanged (a secret one as `***`). Changing its value is refused. A secret leftover stays secret, even when it is sent with the secret flag off.
 - A stored template that already holds such an item can still be saved unchanged. Applying it skips the item.
 - You can always delete a leftover. The stored token is not touched.
+
+### Templates that hold `CODEX_API_KEY`
+
+Before this release a template could give its agents a `CODEX_API_KEY` env item. Such an item is now skipped: agents that already have the key keep it, but **a new agent starts without one**. After upgrading, move each such item into an account secret, as an admin or the account owner:
+
+```bash
+api "$ADMIN_URL/templates" | jq '.templates[] | select(any(.items[]; .kind == "env" and .key == "CODEX_API_KEY")) | {id, accountId, specialty}'
+api -X POST "$ADMIN_URL/templates/$TEMPLATE/secret-moves" -d '{"kind":"env","key":"CODEX_API_KEY"}'
+```
+
+New and following agents then get the key from the secret. An agent with its own `CODEX_API_KEY` variable keeps using that. Change the key under **Settings > Secrets**, not in the template. The move needs `SHIPWRIGHT_ENCRYPTION_KEY`, cannot be rolled back and can be refused: see [Templates](#templates).
 
 ## Before you start
 
