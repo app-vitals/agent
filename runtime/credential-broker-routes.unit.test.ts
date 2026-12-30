@@ -643,3 +643,70 @@ describe("toBrokerRoutes runtime env fallback", () => {
     expect(reg.secrets()).toEqual(["runtime-ts-token"]);
   });
 });
+
+describe("refreshChildEnvRouting npm route", () => {
+  const NPM = {
+    name: "npm",
+    kind: "npm",
+    enabled: true,
+    upstream: "https://registry.private.example/repo/",
+    credentialSource: "secret:EXAMPLE_REGISTRY_TOKEN",
+    scopes: ["@example-scope"],
+  };
+  const EXPECTED = {
+    name: "npm",
+    upstream: NPM.upstream,
+    scopes: NPM.scopes,
+    credentialSource: NPM.credentialSource,
+  };
+
+  async function routingFor(routes: unknown[], port: number | null = 3462) {
+    const f = fakeFetch(() => Response.json({ routes }));
+    const applied: Array<ChildEnvBrokerRouting | null> = [];
+    await refreshChildEnvRouting({
+      apiUrl: "http://admin.test",
+      agentId: "a1",
+      apiKey: KEY,
+      fetch: f.fn,
+      port,
+      apply: (r) => applied.push(r),
+    });
+    return applied[0];
+  }
+
+  it("routes npm for an agent with no http route", async () => {
+    expect(await routingFor([NPM])).toEqual({
+      baseUrl: "http://127.0.0.1:3462",
+      routes: [],
+      npm: EXPECTED,
+    });
+  });
+
+  it("carries npm beside the http routes", async () => {
+    const routing = await routingFor([
+      {
+        name: "t",
+        kind: "http",
+        enabled: true,
+        upstream: "https://upstream.test",
+        credentialSource: "literal",
+      },
+      { ...NPM, credentialSource: "literal" },
+    ]);
+    expect(routing?.routes.map((r) => r.name)).toEqual(["t"]);
+    expect(routing?.npm).toEqual({ ...EXPECTED, credentialSource: "literal" });
+  });
+
+  it.each([
+    ["disabled", { enabled: false }],
+    ["without scopes", { scopes: [] }],
+    ["with malformed scopes", { scopes: [7] }],
+    ["on an unserved source", { credentialSource: "agent-env:X" }],
+  ])("sets no routing for an npm route %s", async (_, change) => {
+    expect(await routingFor([{ ...NPM, ...change }])).toBeNull();
+  });
+
+  it("sets no routing while the broker is not serving", async () => {
+    expect(await routingFor([NPM], null)).toBeNull();
+  });
+});

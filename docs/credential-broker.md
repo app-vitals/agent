@@ -30,7 +30,38 @@ An `npm` route takes a private registry (`upstream`, https), one or more lower-c
 - An agent has at most one enabled `npm` route, with any number of scopes, because `npm` can redirect only one private registry host. A second one is a `409`; a template holds at most one, and a hand-added route on the agent wins over the template's (`npm_route_exists` in the reconcile result).
 - A runtime older than this kind does not serve the route at all.
 
-The runtime does not yet configure `npm` to use the route. Add, edit and remove one on the agent's Connections tab, in the template editor or through the [API](./admin-service-api.md). The forms have no method or path fields for it: a new route allows GET and HEAD on `/**`, and an edit keeps the stored policy.
+Add, edit and remove one on the agent's Connections tab, in the template editor or through the [API](./admin-service-api.md). The forms have no method or path fields for it: a new route allows GET and HEAD on `/**`, and an edit keeps the stored policy.
+
+#### How npm is configured
+
+While the route is enabled and the broker is running, every child env the runtime filters gets these variables. No repo file or `~/.npmrc` is written.
+
+| Variable | Value |
+|---|---|
+| `npm_config_registry` | The route's broker address |
+| `npm_config_@scope:registry` | The same, one per scope |
+| `npm_config_replace_registry_host` | The private registry's host name, without a port (npm compares it without one), so locked private tarball URLs go to the broker |
+| `npm_config_allow_remote` | `all`. See below |
+| the secret's name, for a `secret:NAME` source | `broker-managed`, so a repo `.npmrc` that references `${NAME}` resolves |
+
+- A variable set for the agent wins, in any spelling npm reads as the same key (`NPM_CONFIG_REGISTRY` and `npm_config_registry` are one). A value the container only inherited is replaced. While the agent's own default registry is kept, `replace-registry-host` and `allow-remote` are not set.
+- The token variable is skipped for a [reserved name](#a-routes-own-variables), except `NODE_AUTH_TOKEN`. A `literal` source names no variable. npm 11 and 12 leave an unset `${NAME}` in `.npmrc` as it is and do not fail.
+- Public tarball URLs in a lockfile (`registry.npmjs.org`) are not replaced: npm fetches them directly, without the broker and without a credential. npm 12 refuses a tarball on a host other than the registry's unless `allow-remote` is `all`. **This drops npm 12's default protection against URL dependencies** (npm 11 allows them by default); set `npm_config_allow_remote` for the agent to keep it, which then fails installs of public packages from a lockfile on npm 12.
+- `replace-registry-host=always` is not used: it also rewrites `git` and `file:` dependencies, which then fail.
+
+#### Limits
+
+- **Package scripts and other `sh` processes.** `npm_config_@scope:registry` is not a shell identifier, so `sh` (dash on Debian and Ubuntu) drops it, and npm does not export scope keys to scripts itself. Under `npm run`, a lifecycle script or an `sh` cron preCheck:
+  - `npm ci` and installs from a lockfile work.
+  - Packages of a scope that no `.npmrc` names work, through the default registry.
+  - Looking up or adding a package of a scope that a repo's `.npmrc` points at the private registry fails: npm goes there directly with the placeholder and gets `401`. Run that command outside a script, or from `bash`.
+- A scope with `_` in it gets no variable in any shell, because npm reads `_` in an env key as `-`. It behaves like the `sh` case above.
+- `npm pack` of a package fetched through the route's private registry fails (`404 unknown credential route`, or `401`), because npm rewrites that tarball URL without the broker's route path. `npm install`, `ci` and `exec` are not affected.
+- **pnpm** (checked with the image's 10.18.0) reads the same variables but not `replace-registry-host`, and the broker does not rewrite tarball URLs in package metadata:
+  - `pnpm install` works from a lockfile whose entries have no `tarball:` line, private packages included.
+  - Adding or updating a public package works, but writes a `tarball:` line with its registry URL for each newly resolved package into `pnpm-lock.yaml`. `pnpm add --registry=https://registry.npmjs.org <package>` avoids it; the scopes still use the broker.
+  - Adding or updating a private package fails with `401`: pnpm fetches its tarball directly from the private registry with the placeholder. So does installing from a lockfile that has a `tarball:` line for one.
+- The route is read-only and is the default registry, so `npm publish`, `login` and `audit` are refused (the audit step of an install is skipped).
 
 Signed pushes (`scripts/signed-push.ts`) run inside the broker, so the commit-signing path never needs a token in the model's process.
 
