@@ -469,12 +469,13 @@ describeOrSkip("agent Slack app details", () => {
     expect(await envKeys(agentId)).toEqual([]);
   });
 
-  it("clears a detail on an env delete or an empty write", async () => {
+  it("keeps a detail on an env delete; an empty service write clears it", async () => {
     await envs.patch(agentId, ALL);
     await envs.deleteKey(agentId, "SLACK_CLIENT_SECRET");
     await envs.patch(agentId, { SLACK_CLIENT_ID: "" });
     expect(await slackApps.read(agentId)).toEqual({
       appId: APP_ID,
+      clientSecret: CLIENT_SECRET,
       signingSecret: SIGNING_SECRET,
     });
   });

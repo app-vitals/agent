@@ -15,7 +15,7 @@
  *
  * Names in the runtime credential record have no secret form: `move` copies an
  * env-only value into the record and `discard` removes a duplicate env copy,
- * neither touching the record entry (unlike the env delete routes).
+ * leaving the record entry.
  *
  * Who may do what: env vars, anyone who configures the agent (the agent is
  * already given the value). Route literals and MCP headers, which the agent is

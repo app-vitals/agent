@@ -211,10 +211,7 @@ import {
 } from "./agent-members.ts";
 import type { AgentPluginService } from "./agent-plugins.ts";
 import type { AgentProvisioner } from "./agent-provisioner.ts";
-import {
-  type AgentRuntimeCredentialService,
-  mirrorEnvWriteToRuntimeCredentials,
-} from "./agent-runtime-credentials.ts";
+import type { AgentRuntimeCredentialService } from "./agent-runtime-credentials.ts";
 import {
   type AgentSlackAppService,
   SLACK_APP_ID_RE,
@@ -301,6 +298,10 @@ import {
   toPolledMessage,
 } from "./http-chat-client.ts";
 import { parseByteRange } from "./http-range.ts";
+import {
+  assertManagedEnvWrite,
+  ManagedEnvNameError,
+} from "./managed-env-names.ts";
 import { SLACK_BUILTIN_NAME } from "./mcp-builtin-slack.ts";
 import { CIMD_CALLBACK_PATH, parseCimdState } from "./mcp-oauth-cimd.ts";
 import type { McpOAuthConnectService } from "./mcp-oauth-connect.ts";
@@ -637,8 +638,7 @@ export interface AdminUIDeps {
   /**
    * Runtime-only credential record (Slack tokens). Optional (additive); when
    * present Slack connect writes the tokens there and the connect signals
-   * also read its names, and env editor writes of those names are mirrored
-   * into it. Absent keeps the env bundle writes.
+   * also read its names. Absent keeps the env bundle writes.
    */
   agentRuntimeCredentialService?: Pick<
     AgentRuntimeCredentialService,
@@ -4482,24 +4482,27 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     }
     if (key && value !== undefined) {
       const isSecret = secretStr === "true";
-      const secretSet = isSecret ? new Set([key]) : new Set<string>();
       const before = await snapshotEnv(agentEnvService, agentId);
       try {
-        await agentEnvService.patch(agentId, { [key]: value }, secretSet);
-        // Record names are read from the record only: keep it in step.
-        await mirrorEnvWriteToRuntimeCredentials(
-          agentRuntimeCredentialService,
+        // Refuses names managed elsewhere (managed-env-names.ts).
+        const { env, secretKeys } = await assertManagedEnvWrite({
           agentId,
-          { set: { [key]: value } },
-        );
-        auditDetail(
-          c,
-          describeEnvWrite(before, { keys: [key], secretKeys: secretSet }),
-        );
+          env: { [key]: value },
+          secretKeys: new Set(isSecret ? [key] : []),
+          store: agentEnvService,
+          isFederated: async () =>
+            deps.anthropicFederationEnabled === true &&
+            (await agentService.getDetail(agentId))?.selfHosted === false,
+        });
+        await agentEnvService.patch(agentId, env, secretKeys);
+        auditDetail(c, describeEnvWrite(before, { keys: [key], secretKeys }));
       } catch (err) {
         // WIF-2.1: surface the typed rejection (key names only, never the
         // value) on the agent page instead of a 500.
-        if (err instanceof AnthropicCredentialsBlockedError) {
+        if (
+          err instanceof AnthropicCredentialsBlockedError ||
+          err instanceof ManagedEnvNameError
+        ) {
           return c.redirect(
             agentSectionPath(agentId, "environment", { error: err.message }),
             302,
@@ -4528,11 +4531,6 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     if (key) {
       const before = await snapshotEnv(agentEnvService, agentId);
       await agentEnvService.deleteKey(agentId, key);
-      await mirrorEnvWriteToRuntimeCredentials(
-        agentRuntimeCredentialService,
-        agentId,
-        { removed: [key] },
-      );
       auditDetail(c, describeEnvDelete(before, key));
     }
     return c.redirect(agentSectionPath(agentId, "environment"), 302);

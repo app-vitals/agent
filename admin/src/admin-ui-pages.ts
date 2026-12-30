@@ -140,6 +140,7 @@ import type {
   MessageTokens,
   ThreadStats,
 } from "./http-chat-client.ts";
+import { managedEnvNamesMessage } from "./managed-env-names.ts";
 import {
   isModelSignInEnv,
   MODEL_SIGN_IN_METHODS,
@@ -2598,6 +2599,13 @@ export function renderAgentDetailPage(
       </div>`
     : "";
 
+  // A missing name managed elsewhere cannot be added in the form below.
+  // An any-of group arrives as one "A or B" entry.
+  const managedHint = managedEnvNamesMessage(
+    missingRequiredEnv.flatMap((entry) => entry.split(" or ")),
+  );
+  const missingManagedHint = managedHint ? ` ${escapeHtml(managedHint)}` : "";
+
   const envVarsSection = !agent.selfHosted
     ? `<div class="card" id="env-vars">
       <div class="card-title">Env Vars</div>
@@ -2607,7 +2615,7 @@ export function renderAgentDetailPage(
           ? `<div class="alert alert-warning">
         Missing required env var${missingRequiredEnv.length === 1 ? "" : "s"}:
         ${missingRequiredEnv.map((key) => `<span class="badge badge-warning">${escapeHtml(key)}</span>`).join(" ")}
-        — ${missingEnvLinks}.
+        — ${missingEnvLinks}.${missingManagedHint}
       </div>`
           : ""
       }

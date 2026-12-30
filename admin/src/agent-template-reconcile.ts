@@ -117,6 +117,7 @@ import {
   type TemplateProvisioningSettingKey,
   type TemplateSettingKey,
 } from "./agent-template-items.ts";
+import { whereToSetManagedName } from "./managed-env-names.ts";
 import {
   type McpServerRowFields,
   type McpServerRowState,
@@ -1901,6 +1902,14 @@ export class AgentTemplateReconcileService {
         if (isRuntimeCredentialName(row.key)) continue;
         // Old Slack app rows are moved, never dropped (agent-slack-app.ts).
         if (isSlackAppEnvName(row.key)) continue;
+        // Nor is a copy of a name the template still carries but no longer
+        // applies (CODEX_API_KEY): skipping the item must not remove it.
+        if (
+          merged.env.has(row.key) &&
+          whereToSetManagedName(row.key) !== null
+        ) {
+          continue;
+        }
         await tx.agentEnv.delete({ where: { id: row.id } });
         counts.deleted++;
       }

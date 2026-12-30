@@ -8,6 +8,10 @@
  * The Slack app names (SLACK_APP_ENV_NAMES) are not variables: a write of one
  * goes to the agent's Slack app details (agent-slack-app.ts) and no read here
  * returns one.
+ *
+ * Callers are not refused here: the operator-facing entry points refuse names
+ * managed elsewhere (managed-env-names.ts), while platform flows that need a
+ * variable copy write through this service.
  */
 
 import type { PrismaClient } from "../prisma/client/client.ts";
@@ -16,7 +20,6 @@ import {
   AgentSlackAppService,
   isSlackAppEnvName,
   SLACK_APP_ENV_NAMES,
-  slackAppFieldForEnvName,
   splitSlackAppEnv,
 } from "./agent-slack-app.ts";
 import {
@@ -374,14 +377,10 @@ export class AgentEnvService {
    * Delete a single env var key for the given agent.
    * No-ops if the key does not exist. A template-sourced row becomes a
    * disabled custom tombstone (ATP-1.2) so a later reconcile does not re-add
-   * it; a custom row is removed.
+   * it; a custom row is removed. Only the variable is touched: a stored token
+   * or Slack app detail of the same name is left as it is.
    */
   async deleteKey(agentId: string, key: string): Promise<void> {
-    const slackAppField = slackAppFieldForEnvName(key);
-    if (slackAppField) {
-      await this.slackApps.save(agentId, { [slackAppField]: "" });
-      return;
-    }
     await this.prisma.$transaction([
       this.prisma.agentEnv.updateMany({
         where: { agentId, key, source: "template" },

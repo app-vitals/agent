@@ -273,10 +273,19 @@ const PAYLOAD_SCHEMAS = {
     .strict(),
 } satisfies Record<AgentTemplateItemKind, z.ZodType>;
 
+export interface NormalizeTemplateItemOptions {
+  /**
+   * Skip the refused-env-key check. Only for a caller that then accepts such
+   * a key solely when the item is stored already and sent unchanged.
+   */
+  allowDeniedEnvKey?: boolean;
+}
+
 /** Validates one item and returns its normalized (still plaintext) payload. */
 export function normalizeTemplateItem(
   item: TemplateItemInput,
   phaseMethodology?: Pick<AgentPhaseMethodologyServiceLike, "validate">,
+  options: NormalizeTemplateItemOptions = {},
 ): TemplateItemInput & { payload: Record<string, unknown> } {
   if (!AGENT_TEMPLATE_ITEM_KINDS.includes(item.kind)) {
     throw new UnprocessableEntityError(`unknown item kind ${item.kind}`);
@@ -296,7 +305,7 @@ export function normalizeTemplateItem(
         `env key ${key} must be a valid environment variable name`,
       );
     }
-    assertTemplateEnvKeyAllowed(key);
+    if (!options.allowDeniedEnvKey) assertTemplateEnvKeyAllowed(key);
   }
   if (
     item.kind === "setting" &&
@@ -662,6 +671,34 @@ export class AgentTemplateService {
   }
 
   /**
+   * 422 for an env item under a refused key, unless it is the stored item sent
+   * unchanged (a secret one possibly as the mask): a template that held such a
+   * key before it was refused must still be savable.
+   */
+  private assertEnvItemAllowed(
+    item: TemplateItemInput & { payload: Record<string, unknown> },
+    prior: unknown,
+  ): void {
+    if (item.kind !== "env") return;
+    if (prior !== undefined) {
+      const stored = openTemplateItemPayload(
+        "env",
+        prior as TemplateItemPayload,
+        this.crypto,
+      ) as { value?: unknown; secret?: unknown };
+      const secret = stored.secret === true;
+      if (
+        (item.payload.secret === true) === secret &&
+        (item.payload.value === stored.value ||
+          (secret && item.payload.value === SECRET_MASK))
+      ) {
+        return;
+      }
+    }
+    assertTemplateEnvKeyAllowed(item.key);
+  }
+
+  /**
    * The payload to store for `item`. A secret env item sent as the mask keeps
    * `prior` (the stored payload of the same key); with nothing to keep it is a
    * 422.
@@ -826,7 +863,9 @@ export class AgentTemplateService {
 
     const seen = new Set<string>();
     const items = itemsInput.map((raw) => {
-      const item = normalizeTemplateItem(raw, this.phaseMethodology);
+      const item = normalizeTemplateItem(raw, this.phaseMethodology, {
+        allowDeniedEnvKey: true,
+      });
       const id = `${item.kind}:${item.key}`;
       if (seen.has(id)) {
         throw new UnprocessableEntityError(
@@ -861,6 +900,7 @@ export class AgentTemplateService {
         // keeps its badge and is overwritten again on the next admin boot.
         const data = items.map((item) => {
           const prior = stored.get(`${item.kind}:${item.key}`);
+          this.assertEnvItemAllowed(item, prior?.payload);
           return {
             kind: item.kind,
             key: item.key,
@@ -1206,7 +1246,13 @@ export class AgentTemplateService {
     input: TemplateItemInput,
   ): Promise<TemplateView> {
     const existing = await this.load(actor, templateId);
-    const item = normalizeTemplateItem(input, this.phaseMethodology);
+    const item = normalizeTemplateItem(input, this.phaseMethodology, {
+      allowDeniedEnvKey: true,
+    });
+    const prior = existing.items.find(
+      (it) => it.kind === item.kind && it.key === item.key,
+    );
+    this.assertEnvItemAllowed(item, prior?.payload);
     await assertTemplateImagesInAccount(
       [item],
       existing.accountId,
@@ -1216,9 +1262,6 @@ export class AgentTemplateService {
       [item],
       existing.accountId,
       this.servicesPreparer,
-    );
-    const prior = existing.items.find(
-      (it) => it.kind === item.kind && it.key === item.key,
     );
     const rotated: string[] = [];
     const payload = this.seal(item, prior?.payload, rotated);

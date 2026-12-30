@@ -8630,6 +8630,7 @@ describe("admin UI — Anthropic federation credential guards (WIF-2.1)", () => 
 
   it("env editor shows the blocked-credentials error instead of a 500", async () => {
     const deps = makeMockDeps({
+      anthropicFederationEnabled: true,
       agentEnvService: {
         getByAgentId: async () => null,
         upsert: async () => {},

@@ -18,14 +18,16 @@ import {
   validateMarketplaceRef,
   validateMarketplaceSource,
 } from "./agent-marketplaces.ts";
-import { RUNTIME_CREDENTIAL_NAMES } from "./agent-runtime-credentials.ts";
 import { getTemplateField, TEMPLATE_FIELDS } from "./agent-template-fields.ts";
 import {
   openMcpCredentials,
   sealMcpCredentials,
 } from "./agent-template-mcp-servers.ts";
-import { ANTHROPIC_CREDENTIAL_KEYS } from "./anthropic-credential-guard.ts";
 import { UnprocessableEntityError } from "./errors.ts";
+import {
+  MANAGED_ENV_NAMES,
+  whereToSetManagedName,
+} from "./managed-env-names.ts";
 import type { TokenCrypto } from "./token-crypto.ts";
 
 // biome-ignore lint/plugin: literal type kept on purpose: other types and callers derive from it (typeof/keyof).
@@ -217,33 +219,27 @@ export function assertMarketplaceTemplateItem(
 }
 
 /**
- * Env keys a template may never carry (ATP-1.3): per-agent credentials that
- * are minted for, or provisioned onto, one specific agent. Copying them from a
- * template would hand every agent the same identity. Every runtime credential
- * name is included: the runtime reads it from the record only, so a
- * template-written env copy would be ignored.
+ * Env keys a template may never carry (ATP-1.3): every name managed elsewhere
+ * (managed-env-names.ts) and the per-agent task-store values. Copying one
+ * from a template would hand every agent the same identity, or write a copy
+ * nothing reads. A template that stored one before it was refused keeps
+ * saving unchanged; applying it skips the item.
  */
 export const TEMPLATE_ENV_DENYLIST: ReadonlySet<string> = new Set([
-  "SLACK_BOT_TOKEN",
-  "SLACK_APP_TOKEN",
-  "SLACK_APP_ID",
-  "SLACK_CLIENT_ID",
-  "SLACK_CLIENT_SECRET",
-  "SLACK_SIGNING_SECRET",
-  "GH_TOKEN",
-  "SHIPWRIGHT_AGENT_API_KEY",
-  "SHIPWRIGHT_AGENT_TOOLS_API_KEY",
+  ...MANAGED_ENV_NAMES,
   "SHIPWRIGHT_TASK_STORE_URL",
   "SHIPWRIGHT_TASK_STORE_TOKEN",
-  ...ANTHROPIC_CREDENTIAL_KEYS,
-  ...RUNTIME_CREDENTIAL_NAMES,
 ]);
 
 /** Throws UnprocessableEntityError (422) for a denylisted env key (case-insensitive). */
 export function assertTemplateEnvKeyAllowed(key: string): void {
   if (TEMPLATE_ENV_DENYLIST.has(key.toUpperCase())) {
+    // The task-store names are not managed elsewhere: they are set per agent.
+    const where =
+      whereToSetManagedName(key.toUpperCase()) ??
+      "Set it as a variable on the agent.";
     throw new UnprocessableEntityError(
-      `env key ${key} is a per-agent credential and cannot be set in a template`,
+      `env key ${key} is a per-agent credential and cannot be set in a template. ${where}`,
     );
   }
 }
