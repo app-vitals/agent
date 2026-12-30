@@ -142,6 +142,7 @@ import { parseChatApiConfig } from "./chat-api.ts";
 import { parseChatCredentialConfig } from "./chat-credential-config.ts";
 import { HttpChatServiceProvisioningClient } from "./chat-service-provisioning-client.ts";
 import { SystemClock } from "./clock.ts";
+import { createExposedSecretKeyLister } from "./config-env.ts";
 import {
   consoleOriginCheck,
   parseConsoleOriginMode,
@@ -826,6 +827,13 @@ export async function startAdmin(
       },
       adminApi: {
         modelSignInService,
+        listExposedSecretKeys: createExposedSecretKeyLister({
+          agentService,
+          agentEnvService,
+          agentSecretService: secretStore,
+          modelSignInSecretStore: secretStore,
+          anthropicFederationEnabled,
+        }),
         accountImageService,
         accountImageListService: accountImageService,
         ...(accountRegistryService ? { accountRegistryService } : {}),

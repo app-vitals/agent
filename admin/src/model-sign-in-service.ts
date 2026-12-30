@@ -298,6 +298,8 @@ export interface ComposeModelSignInOptions {
   anthropicFederationEnabled?: boolean;
   /** Absent: a chosen account secret is not delivered. */
   store?: Pick<ReferencedSecretStore, "resolveReferencedSecrets">;
+  /** Do not log a withheld account secret. */
+  quiet?: boolean;
 }
 
 /**
@@ -316,7 +318,7 @@ export async function composeModelSignInEnv(
     const redirected =
       agent.modelSignIn === "gateway" &&
       env[GATEWAY_BASE_URL_ENV] !== agent.modelSignInApprovedUrl;
-    if (redirected && opts.store) {
+    if (redirected && opts.store && !opts.quiet) {
       console.warn(
         `[model-sign-in] account secret ${name} withheld from agent ${opts.agentId}: the gateway address is not the one saved with it`,
       );

@@ -1658,6 +1658,7 @@ export const AGENT_PHASES: readonly string[] = [
 /**
  * GET /agents/:id/envs response. Values are decrypted at the service layer.
  * Secret keys are masked as "***" in env and listed in secretKeys.
+ * exposedSecretKeys is only reported to a caller scoped to the agent.
  */
 export const AgentEnvResponseSchema = z
   .object({
@@ -1665,6 +1666,14 @@ export const AgentEnvResponseSchema = z
       .record(z.string(), z.string())
       .openapi({ example: { MY_VAR: "value" } }),
     secretKeys: z.array(z.string()).openapi({ example: ["MY_SECRET"] }),
+    exposedSecretKeys: z
+      .array(z.string())
+      .optional()
+      .openapi({
+        description:
+          "Names of the exposed secrets in the agent's config bundle env, never values. Present only for a key scoped to this agent.",
+        example: ["MY_EXPOSED_SECRET"],
+      }),
   })
   .openapi("AgentEnvResponse");
 
