@@ -5,3 +5,10 @@ suppressions:
     reason: Publishes releases; nothing is deployed from this repo.
     addedBy: dmcaulay
     date: 2026-12-28
+  - rule: environment
+    match: { check: preview-environment }
+    status: met
+    reason: CI starts the real admin app and chat service on Postgres and runs browser tests against them
+    proof: { workflow: .github/workflows/ci.yml, job: admin-e2e }
+    addedBy: dmcaulay
+    date: 2026-12-29
