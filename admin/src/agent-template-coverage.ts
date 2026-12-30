@@ -161,6 +161,13 @@ export const AGENT_TEMPLATE_COVERAGE: readonly TemplateCoverageEntry[] = [
       "Per-agent credential; Anthropic credential keys are denied in templates",
   },
   {
+    name: "slackApp",
+    kind: "relation",
+    status: "excluded",
+    tab: "environment",
+    reason: "The agent's own Slack app: one app per agent",
+  },
+  {
     name: "runtimeCredentials",
     kind: "relation",
     status: "excluded",

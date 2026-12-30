@@ -628,22 +628,14 @@ describeOrSkip(
       await prisma.$disconnect();
     });
 
-    async function createAgentWithSlackEnv(
+    async function createAgentWithSlackApp(
       name = "Journey Agent",
     ): Promise<string> {
       const agent = await prisma.agent.create({
         data: { accountId: await defaultAccountId(prisma), name },
       });
-      // Plaintext SLACK_APP_ID — identity `decrypt` below treats env values as
-      // unencrypted in this test, matching agent-deletion.unit.test.ts's FakePrisma
-      // convention, so the Slack deletion branch is exercised end-to-end.
-      await prisma.agentEnv.create({
-        data: {
-          agentId: agent.id,
-          key: "SLACK_APP_ID",
-          value: "A-JOURNEY-APP",
-          secret: true,
-        },
+      await prisma.agentSlackApp.create({
+        data: { agentId: agent.id, appId: "A-JOURNEY-APP" },
       });
       return agent.id;
     }
@@ -782,6 +774,7 @@ describeOrSkip(
               return prisma.agent.delete({ where: args.where });
             },
           },
+          agentSlackApp: prisma.agentSlackApp,
           agentEnv: {
             findMany: async (args) =>
               prisma.agentEnv.findMany({
@@ -799,7 +792,7 @@ describeOrSkip(
         serviceIntegrations: [overrides.taskStore ?? orderedTaskStore(order)],
         chatService: overrides.chatService ?? orderedChatService(order),
         slack: overrides.slack ?? orderedSlack(order),
-        // Identity decrypt — SLACK_APP_ID is stored plaintext in this test.
+        // Identity decrypt: env values are stored plaintext in this test.
         decrypt: (value) => value,
       };
     }
@@ -809,7 +802,7 @@ describeOrSkip(
         "in documented order (token→Secret→Deployment, then DB row deleted LAST)",
       async () => {
         const order: string[] = [];
-        const agentId = await createAgentWithSlackEnv();
+        const agentId = await createAgentWithSlackApp();
         const recorded = emptyClient();
         const k8s = orderedK8s(order, recorded);
 
@@ -881,7 +874,7 @@ describeOrSkip(
         "failure, then deleted on a healthy re-run",
       async () => {
         const order: string[] = [];
-        const agentId = await createAgentWithSlackEnv("Retry Journey Agent");
+        const agentId = await createAgentWithSlackApp("Retry Journey Agent");
         const recorded = emptyClient();
         const k8s = orderedK8s(order, recorded);
         const provisioner = new KubernetesAgentProvisioner(k8s, tokens, {

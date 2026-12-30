@@ -19,6 +19,7 @@ import {
   MOCK_CRON,
   MOCK_TOOL,
   makeFakeRuntimeCredentials,
+  makeFakeSlackApps,
   makeGoogleClient,
   makeMockDeps,
   makeOktaClient,
@@ -4634,21 +4635,11 @@ describe("admin UI — manifest sync route", () => {
     adminCookie = await makeSessionCookie();
   });
 
-  it("happy path: valid token + SLACK_APP_ID set → redirects to ?success=manifest_synced", async () => {
+  it("happy path: valid token + a stored app ID → redirects to ?success=manifest_synced", async () => {
     let updateCalled = false;
     const app = createAdminUIApp(
       makeMockDeps({
-        agentEnvService: {
-          getByAgentId: async () => ({ env: {}, secretKeys: [] }),
-          upsert: async () => {},
-          patch: async () => {},
-          deleteKey: async () => {},
-          getConfigBundle: async () => ({
-            env: { SLACK_APP_ID: "A123456" },
-            agentId: AGENT_ID,
-            allowedTools: [],
-          }),
-        },
+        agentSlackAppService: makeFakeSlackApps({ appId: "A123456" }),
         slackClient: {
           updateAppManifest: async () => {
             updateCalled = true;
@@ -4701,22 +4692,16 @@ describe("admin UI — manifest sync route", () => {
         Cookie: `admin_session=${adminCookie}`,
       },
     });
-    // Token passes validation; redirect (if any) is for a different reason (e.g. missing SLACK_APP_ID)
+    // Token passes validation; redirect (if any) is for a different reason (e.g. missing app ID)
     expect(decodeURIComponent(res.headers.get("location") ?? "")).not.toContain(
       "Slack app configuration token must start with",
     );
   });
 
-  it("missing SLACK_APP_ID env var → redirects with error", async () => {
+  it("no stored app ID → redirects with error", async () => {
     const app = createAdminUIApp(
       makeMockDeps({
-        agentEnvService: {
-          getByAgentId: async () => ({ env: {}, secretKeys: [] }),
-          upsert: async () => {},
-          patch: async () => {},
-          deleteKey: async () => {},
-          getConfigBundle: async () => null,
-        },
+        agentSlackAppService: makeFakeSlackApps({}),
       }),
     );
     const body = new URLSearchParams({ xoxpToken: "xoxe.xoxp-valid-token" });
@@ -4730,24 +4715,14 @@ describe("admin UI — manifest sync route", () => {
     });
     expect(res.status).toBe(302);
     expect(decodeURIComponent(res.headers.get("location") ?? "")).toContain(
-      "SLACK_APP_ID is not set",
+      "No Slack app ID is stored",
     );
   });
 
   it("Slack client throws → redirects with the error message", async () => {
     const app = createAdminUIApp(
       makeMockDeps({
-        agentEnvService: {
-          getByAgentId: async () => ({ env: {}, secretKeys: [] }),
-          upsert: async () => {},
-          patch: async () => {},
-          deleteKey: async () => {},
-          getConfigBundle: async () => ({
-            env: { SLACK_APP_ID: "A123456" },
-            agentId: AGENT_ID,
-            allowedTools: [],
-          }),
-        },
+        agentSlackAppService: makeFakeSlackApps({ appId: "A123456" }),
         slackClient: {
           updateAppManifest: async () => {
             throw new Error("slack_api_error");
@@ -4790,25 +4765,15 @@ describe("admin UI — manifest sync route", () => {
     expect(res.status).toBe(403);
   });
 
-  it("sync-manifest with SLACK_CLIENT_ID/SECRET/SIGNING_SECRET in env → 302 to slack.com/oauth/v2/authorize with provision state cookie set", async () => {
+  it("sync-manifest with stored OAuth details → 302 to slack.com/oauth/v2/authorize with provision state cookie set", async () => {
     const app = createAdminUIApp(
       makeMockDeps({
-        agentEnvService: {
-          getByAgentId: async () => ({ env: {}, secretKeys: [] }),
-          upsert: async () => {},
-          patch: async () => {},
-          deleteKey: async () => {},
-          getConfigBundle: async () => ({
-            env: {
-              SLACK_APP_ID: "A123456",
-              SLACK_CLIENT_ID: "my-client-id",
-              SLACK_CLIENT_SECRET: "my-client-secret",
-              SLACK_SIGNING_SECRET: "my-signing-secret",
-            },
-            agentId: AGENT_ID,
-            allowedTools: [],
-          }),
-        },
+        agentSlackAppService: makeFakeSlackApps({
+          appId: "A123456",
+          clientId: "my-client-id",
+          clientSecret: "my-client-secret",
+          signingSecret: "my-signing-secret",
+        }),
         slackClient: {
           updateAppManifest: async () => {},
         },
@@ -4846,23 +4811,10 @@ describe("admin UI — manifest sync route", () => {
     expect(jwtPayload.clientId).toBe("my-client-id");
   });
 
-  it("sync-manifest with no SLACK_CLIENT_ID in env (legacy agent) → 302 to ?success=manifest_synced", async () => {
+  it("sync-manifest with no stored client ID → 302 to ?success=manifest_synced", async () => {
     const app = createAdminUIApp(
       makeMockDeps({
-        agentEnvService: {
-          getByAgentId: async () => ({ env: {}, secretKeys: [] }),
-          upsert: async () => {},
-          patch: async () => {},
-          deleteKey: async () => {},
-          getConfigBundle: async () => ({
-            env: {
-              SLACK_APP_ID: "A123456",
-              // No SLACK_CLIENT_ID — legacy agent
-            },
-            agentId: AGENT_ID,
-            allowedTools: [],
-          }),
-        },
+        agentSlackAppService: makeFakeSlackApps({ appId: "A123456" }),
         slackClient: {
           updateAppManifest: async () => {},
         },

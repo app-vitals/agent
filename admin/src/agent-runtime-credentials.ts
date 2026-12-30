@@ -20,6 +20,7 @@
 
 import { withoutRecordOnlyCredentials } from "@app-vitals/agent-lib/credential-source";
 import type { PrismaClient } from "../prisma/client/client.ts";
+import { AgentSlackAppService } from "./agent-slack-app.ts";
 import { type Clock, SystemClock } from "./clock.ts";
 import { ApiError, UnprocessableEntityError } from "./errors.ts";
 import {
@@ -283,7 +284,10 @@ export class AgentRuntimeCredentialService {
   }
 
   /**
-   * The decrypted values by name, for the runtime-only resolved endpoint.
+   * The decrypted values by name, for the runtime-only resolved endpoint,
+   * plus the Slack signing secret from the agent's Slack app details (the
+   * runtime reads it as SLACK_SIGNING_SECRET; it is not a record name, so it
+   * is not listed or writable here).
    * Throws a generic 500 (no ciphertext, no values) when a row cannot be
    * decrypted.
    */
@@ -309,6 +313,24 @@ export class AgentRuntimeCredentialService {
       }
       throw new ApiError(500, "failed to decrypt runtime credentials");
     }
+    const signingSecret = await this.slackSigningSecret(agentId);
+    if (signingSecret) out.SLACK_SIGNING_SECRET = signingSecret;
     return out;
+  }
+
+  /** Socket Mode works without it, so a failure never fails the other values. */
+  private async slackSigningSecret(agentId: string): Promise<string | null> {
+    try {
+      return await new AgentSlackAppService(
+        this.prisma,
+        this.crypto,
+        this.clock,
+      ).signingSecret(agentId);
+    } catch {
+      console.error(
+        `[shipwright admin] could not read the Slack signing secret of agent ${agentId}`,
+      );
+      return null;
+    }
   }
 }

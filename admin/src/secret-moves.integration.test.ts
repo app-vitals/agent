@@ -561,15 +561,10 @@ describeOrSkip("moving old credential copies into secrets", () => {
 
     it("leaves platform names as variables", async () => {
       await envs.patch(agentA, {
-        SLACK_SIGNING_SECRET: VALUE,
         SHIPWRIGHT_TASK_STORE_TOKEN: VALUE,
         lower_token: VALUE,
       });
-      for (const key of [
-        "SLACK_SIGNING_SECRET",
-        "SHIPWRIGHT_TASK_STORE_TOKEN",
-        "lower_token",
-      ]) {
+      for (const key of ["SHIPWRIGHT_TASK_STORE_TOKEN", "lower_token"]) {
         expect(await stateOf(agentA, key)).toBe("stays");
         await move("owner", agentA, { kind: "env", key }, 422);
       }

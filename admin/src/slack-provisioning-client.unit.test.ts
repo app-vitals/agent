@@ -1,10 +1,14 @@
 /**
  * admin/src/slack-provisioning-client.unit.test.ts
- * Unit tests for buildAgentManifest. No I/O, no network — shape assertions only.
+ * Unit tests for buildAgentManifest and the app id lookup (fake fetch). No I/O,
+ * no network.
  */
 
 import { describe, expect, it } from "bun:test";
-import { buildAgentManifest } from "./slack-provisioning-client.ts";
+import {
+  buildAgentManifest,
+  HttpSlackProvisioningClient,
+} from "./slack-provisioning-client.ts";
 
 const NAME = "test-agent";
 const REDIRECT = "https://shipwright.example.com/admin/provision/complete";
@@ -76,5 +80,44 @@ describe("buildAgentManifest", () => {
     it("still includes agent_view", () => {
       expect(manifest.features?.agent_view).toBeDefined();
     });
+  });
+});
+
+describe("HttpSlackProvisioningClient — app id lookup", () => {
+  const reply =
+    (body: unknown, urls: string[] = []) =>
+    async (url: string | URL | Request) => {
+      urls.push(String(url));
+      return new Response(JSON.stringify(body));
+    };
+  const client = (fetchFn: ReturnType<typeof reply>) =>
+    new HttpSlackProvisioningClient({
+      apiBase: "https://slack.example/api",
+      fetchFn: fetchFn as unknown as typeof fetch,
+    });
+
+  it("auth.test returns the bot id", async () => {
+    const result = await client(
+      reply({ ok: true, user_id: "U1", bot_id: "B1" }),
+    ).authTest("xoxb-made-up");
+    expect(result).toEqual({ userId: "U1", botId: "B1" });
+  });
+
+  it("bots.info returns the app id", async () => {
+    const urls: string[] = [];
+    const appId = await client(
+      reply({ ok: true, bot: { app_id: "A1B2" } }, urls),
+    ).getBotAppId("xoxb-made-up", "B1");
+    expect(appId).toBe("A1B2");
+    expect(urls).toEqual(["https://slack.example/api/bots.info?bot=B1"]);
+  });
+
+  it("bots.info failures name the Slack error, never the token", async () => {
+    const lookup = client(
+      reply({ ok: false, error: "missing_scope" }),
+    ).getBotAppId("xoxb-made-up", "B1");
+    await expect(lookup).rejects.toThrow(
+      "Slack bots.info failed: missing_scope",
+    );
   });
 });

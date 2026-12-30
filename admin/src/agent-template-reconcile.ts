@@ -93,6 +93,7 @@ import { isRuntimeCredentialName } from "./agent-runtime-credentials.ts";
 import { RUNTIME_ENV_KEY } from "./agent-runtime-fields.ts";
 import type { AgentServicesApplier } from "./agent-services-assignment.ts";
 import { loadAllowlistEntries } from "./agent-services-preparer.ts";
+import { isSlackAppEnvName } from "./agent-slack-app.ts";
 import {
   type CredentialRouteRowFields,
   type CredentialRouteRowState,
@@ -1898,6 +1899,8 @@ export class AgentTemplateReconcileService {
     for (const row of rows) {
       if (row.source === "template" && !applied.has(row.key)) {
         if (isRuntimeCredentialName(row.key)) continue;
+        // Old Slack app rows are moved, never dropped (agent-slack-app.ts).
+        if (isSlackAppEnvName(row.key)) continue;
         await tx.agentEnv.delete({ where: { id: row.id } });
         counts.deleted++;
       }

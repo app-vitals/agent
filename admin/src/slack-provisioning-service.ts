@@ -21,6 +21,7 @@ import type { AdminUISlackClient } from "./admin-ui.ts";
 import type { AgentCronJobService } from "./agent-cron-jobs.ts";
 import type { AgentEnvService } from "./agent-envs.ts";
 import type { AgentRuntimeCredentialService } from "./agent-runtime-credentials.ts";
+import type { AgentSlackAppService } from "./agent-slack-app.ts";
 import type { AgentService } from "./agents.ts";
 import {
   hasStoredSlackConfigToken,
@@ -155,6 +156,11 @@ interface SlackProvisioningServiceDeps {
    * Required at connect time: without it a connect fails.
    */
   runtimeCredentials?: Pick<AgentRuntimeCredentialService, "set" | "names">;
+  /**
+   * Where the app's ids and secrets are kept for manifest sync, reinstall,
+   * deletion and the runtime. Without it they only travel in the state cookie.
+   */
+  slackApps?: Pick<AgentSlackAppService, "save">;
 }
 
 /**
@@ -316,6 +322,20 @@ export class SlackProvisioningService {
     const { appId, oauthRedirectUrl, clientId, clientSecret, signingSecret } =
       slackResult;
 
+    // Saved as soon as the app exists. A connected agent keeps the installed
+    // app's details until this one is authorized (completeConnect()).
+    const connected = (
+      (await this.deps.runtimeCredentials?.names(agentId)) ?? []
+    ).includes("SLACK_BOT_TOKEN");
+    if (!connected) {
+      await this.deps.slackApps?.save(agentId, {
+        appId,
+        clientId,
+        clientSecret,
+        signingSecret,
+      });
+    }
+
     const provisionStateToken = await this.signProvisionState(
       agentId,
       {
@@ -475,6 +495,12 @@ export class SlackProvisioningService {
     );
     await this.storeSlackToken(provisionState.agentId, {
       SLACK_BOT_TOKEN: botToken,
+    });
+    await this.deps.slackApps?.save(provisionState.agentId, {
+      appId: provisionState.appId,
+      clientId: provisionState.clientId,
+      clientSecret: provisionState.clientSecret,
+      signingSecret: provisionState.signingSecret,
     });
 
     // Persist unconditionally on every successful completion (both

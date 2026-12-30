@@ -2352,11 +2352,8 @@ describe("admin API — delete agent", () => {
       ...base,
       prisma: {
         ...base.prisma,
-        agentEnv: {
-          findMany: async () => [
-            { key: "SLACK_APP_ID", value: "A123", secret: true },
-          ],
-        },
+        agentEnv: { findMany: async () => [] },
+        agentSlackApp: { findUnique: async () => ({ appId: "A123" }) },
       } as unknown as AdminDeps["prisma"],
       slack: {
         deleteApp: async (token: string, appId: string) => {
@@ -2423,11 +2420,8 @@ describe("admin API — delete agent", () => {
                 opts.accountId === undefined ? "acct-1" : opts.accountId,
             }),
           },
-          agentEnv: {
-            findMany: async () => [
-              { key: "SLACK_APP_ID", value: "A123", secret: true },
-            ],
-          },
+          agentEnv: { findMany: async () => [] },
+          agentSlackApp: { findUnique: async () => ({ appId: "A123" }) },
         } as unknown as AdminDeps["prisma"],
         slack: {
           deleteApp: async (token: string, appId: string) => {

@@ -113,6 +113,10 @@ import { AgentPluginService } from "./agent-plugins.ts";
 import { AgentRuntimeCredentialService } from "./agent-runtime-credentials.ts";
 import { agentServicesApplier } from "./agent-services-assignment.ts";
 import { AgentServicesPreparer } from "./agent-services-preparer.ts";
+import {
+  AgentSlackAppService,
+  backfillSlackAppIds,
+} from "./agent-slack-app.ts";
 import { convertAllTypesTemplates } from "./agent-template-all-types.ts";
 import { AgentTemplateReconcileService } from "./agent-template-reconcile.ts";
 import { AgentTemplateService } from "./agent-templates.ts";
@@ -1095,6 +1099,7 @@ export async function startAdmin(
     slack: slackClient,
     decrypt: crypto.decrypt,
     slackConfigTokens,
+    agentSlackAppService: new AgentSlackAppService(prisma, crypto),
     sessionSecret,
     googleClientId,
     googleClientSecret,
@@ -1355,6 +1360,30 @@ export async function startAdmin(
   // above. Fire-and-forget: neither throws (an account that cannot be
   // converted keeps its template; an invalid seed logs one error and writes
   // nothing) and they must not delay serving.
+  // Slack app details: moves old SLACK_APP_ID/CLIENT_ID/CLIENT_SECRET/
+  // SIGNING_SECRET env rows into them, then looks up the app id of connected
+  // agents that have none. Fire-and-forget: it never delays or fails startup.
+  const slackApps = new AgentSlackAppService(prisma, crypto);
+  void slackApps
+    .moveFromEnv(console)
+    .catch((err) =>
+      console.error("[admin] slack app env move failed:", errorMessage(err)),
+    )
+    .then(() =>
+      backfillSlackAppIds({
+        prisma,
+        slackApps,
+        runtimeCredentials: agentRuntimeCredentialService,
+        agentEnvs: agentEnvService,
+        slack: slackClient,
+        logger: console,
+        ...(sentryClient ? { reporter: sentryClient } : {}),
+      }),
+    )
+    .catch((err) =>
+      console.error("[admin] slack app id backfill failed:", errorMessage(err)),
+    );
+
   void convertAllTypesTemplates({
     prisma,
     registry: specialtyRegistry,

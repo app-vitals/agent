@@ -305,7 +305,7 @@ export class HttpSlackProvisioningClient
 
   async authTest(
     botToken: string,
-  ): Promise<{ userId: string; teamId?: string }> {
+  ): Promise<{ userId: string; teamId?: string; botId?: string }> {
     const url = `${this.apiBase}/auth.test`;
     const resp = await this.fetchFn(url, {
       method: "POST",
@@ -325,6 +325,7 @@ export class HttpSlackProvisioningClient
       error?: string;
       user_id?: string;
       team_id?: string;
+      bot_id?: string;
     };
 
     if (!data.ok) {
@@ -339,7 +340,38 @@ export class HttpSlackProvisioningClient
     return {
       userId: data.user_id,
       ...(data.team_id ? { teamId: data.team_id } : {}),
+      ...(data.bot_id ? { botId: data.bot_id } : {}),
     };
+  }
+
+  /** bots.info for the bot's own app id (needs the users:read scope). */
+  async getBotAppId(botToken: string, botId: string): Promise<string> {
+    const url = `${this.apiBase}/bots.info?bot=${encodeURIComponent(botId)}`;
+    const resp = await this.fetchFn(url, {
+      headers: { Authorization: `Bearer ${botToken}` },
+    });
+
+    if (!resp.ok) {
+      throw new Error(
+        `Slack bots.info HTTP error: ${resp.status} ${resp.statusText}`,
+      );
+    }
+
+    const data = (await resp.json()) as {
+      ok: boolean;
+      error?: string;
+      bot?: { app_id?: string };
+    };
+
+    if (!data.ok) {
+      throw new Error(`Slack bots.info failed: ${data.error}`);
+    }
+
+    if (!data.bot?.app_id) {
+      throw new Error("Slack bots.info response missing app_id");
+    }
+
+    return data.bot.app_id;
   }
 
   async updateAppManifest(
