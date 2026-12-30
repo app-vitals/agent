@@ -8,7 +8,8 @@
  * One message per outage. A login that fails again within ten minutes of
  * working is quiet unless it stays broken past that window. After a restart the
  * conditions last reported to the admin are "carried": already announced, and
- * ended only by an explicit `end()`, never by the empty in-process list.
+ * ended only by an explicit `end()` or by a switch to another runtime, never by
+ * the empty in-process list.
  *
  * The wording is fixed. A condition's `reason` is never sent.
  */
@@ -105,6 +106,8 @@ interface Entry {
   recoveredAt?: number;
   /** Reported before a restart and not seen to start or end since. */
   carried: boolean;
+  /** Ended because the agent switched runtime, not because the login works. */
+  unused: boolean;
 }
 
 export interface ConditionMessagesOptions {
@@ -122,6 +125,12 @@ export interface ConditionMessages {
   sync(current: readonly AgentCondition[]): void;
   /** Call on every explicit `end()`, also one that changed nothing. */
   ended(type: string, runtime?: RuntimeKind): void;
+  /**
+   * Call after each config sync, not before the first: until then the runtime
+   * may be the default. Ends carried conditions of any other runtime, which no
+   * run would end.
+   */
+  runtimeInUse(runtime: RuntimeKind): void;
   /** Resolves once the restore and the calls made so far are handled. */
   settled(): Promise<void>;
   /** Resolves once their messages are sent or given up on. */
@@ -152,6 +161,7 @@ export function createConditionMessages(
           announced: true,
           current: false,
           carried: true,
+          unused: false,
         });
       }
     } catch (err) {
@@ -209,7 +219,10 @@ export function createConditionMessages(
 
   function recoveryText(entry: Entry): string {
     const { wording } = entry;
-    const works = wording.works(loginName(entry.runtime));
+    const name = loginName(entry.runtime);
+    const ended = entry.unused
+      ? `The agent no longer uses the ${name} login.`
+      : wording.works(name);
     const others = [...entries.values()]
       .filter((e) => e !== entry && (e.current || e.carried))
       .map((e) => {
@@ -223,13 +236,13 @@ export function createConditionMessages(
         return `${what} (${e.wording.stillBroken(login)})`;
       });
     if (others.length > 0) {
-      return `${works} Still paused: ${others.join("; ")}.`;
+      return `${ended} Still paused: ${others.join("; ")}.`;
     }
     const resumed =
       wording.pauses === "all"
         ? "Scheduled runs have resumed."
         : "The loop has resumed.";
-    return `${works} ${resumed}`;
+    return `${ended} ${resumed}`;
   }
 
   /** Sends whatever the entry's state now calls for. */
@@ -272,6 +285,7 @@ export function createConditionMessages(
           endsAt,
           current: true,
           carried: false,
+          unused: false,
         }),
       );
     }
@@ -294,6 +308,20 @@ export function createConditionMessages(
         if (!entry?.carried) return;
         entry.carried = false;
         settle(entry, false, now.getTime());
+      });
+    },
+
+    runtimeInUse(runtime) {
+      const now = clock.now();
+      queue(() => {
+        for (const entry of entries.values()) {
+          if (!entry.carried || !entry.runtime || entry.runtime === runtime) {
+            continue;
+          }
+          entry.carried = false;
+          entry.unused = true;
+          settle(entry, false, now.getTime());
+        }
       });
     },
 

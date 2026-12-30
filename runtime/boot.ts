@@ -854,6 +854,7 @@ export async function startAgent(
           applyBundleEnv(effectiveEnv),
         );
         modelLogin.onConfigSync();
+        conditionMessages.runtimeInUse(resolveRuntime());
         if (changed.length > 0) {
           console.log(`[config-sync] updated: ${changed.join(", ")}`);
         }

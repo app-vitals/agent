@@ -294,9 +294,11 @@ Overview shows it. `github-rate-limit` never sends.
 - A Slack API failure is logged and not retried. Runs are never affected.
 - At startup the runtime reads its last reported conditions from the admin and
   treats them as announced, and keeps reporting them. Each ends only when
-  `end()` is called for it (a successful run does that for a model login). If
-  they cannot be read, one message may repeat. So an extension must call `end()`
-  whenever its login works, also when it has not started a condition since boot.
+  `end()` is called for it (a successful run does that for a model login), or
+  when a config sync shows the agent now uses another runtime; that message says
+  the login is no longer used. If they cannot be read, one message may repeat. So
+  an extension must call `end()` whenever its login works, also when it has not
+  started a condition since boot.
 
 ## GitHub auth and repos
 

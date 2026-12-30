@@ -325,6 +325,62 @@ describe("after a restart", () => {
     expect(t.messages.carried()).toEqual([]);
   });
 
+  it("keeps a recovery that happens before Slack is up, and sends it once", async () => {
+    const t = setup({ restore });
+    t.state.slackUp = false;
+    t.work();
+    await t.tick();
+    expect(t.sent).toEqual([]);
+    t.state.slackUp = true;
+    await t.tick();
+    await t.tick();
+    expect(t.texts()).toEqual([CLAUDE_WORKS]);
+  });
+
+  it("ends a carried condition once the agent uses another runtime", async () => {
+    const t = setup({ restore });
+    t.state.slackUp = false;
+    t.messages.runtimeInUse("codex");
+    await t.tick();
+    expect(t.messages.carried()).toEqual([]);
+    t.state.slackUp = true;
+    await t.tick();
+    t.messages.runtimeInUse("codex");
+    await t.tick();
+    expect(t.texts()).toEqual([
+      "The agent no longer uses the Claude login. Scheduled runs have resumed.",
+    ]);
+  });
+
+  it("keeps a carried condition of the runtime in use, or of none", async () => {
+    const t = setup({
+      restore: async () => [
+        restored,
+        { type: "github-login-missing", startedAt: restored.startedAt },
+      ],
+    });
+    t.messages.runtimeInUse("claude");
+    await t.tick();
+    expect(t.sent).toEqual([]);
+    expect(t.messages.carried()).toHaveLength(2);
+    t.messages.runtimeInUse("codex");
+    await t.messages.idle();
+    expect(t.texts()).toEqual([
+      "The agent no longer uses the Claude login. Still paused: the loop (no GitHub login is available).",
+    ]);
+  });
+
+  it("says a login works again after it was unused and failed anew", async () => {
+    const t = setup({ restore });
+    t.messages.runtimeInUse("codex");
+    await t.messages.idle();
+    t.advance(10 * MINUTE);
+    t.fail();
+    t.work();
+    await t.messages.idle();
+    expect(t.texts().slice(1)).toEqual([CLAUDE_REJECTED, CLAUDE_WORKS]);
+  });
+
   it("handles events that arrive before the restore finishes, in order", async () => {
     const pending = Promise.withResolvers<RestoredCondition[]>();
     const t = setup({ restore: () => pending.promise });

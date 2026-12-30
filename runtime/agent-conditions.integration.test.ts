@@ -557,4 +557,27 @@ describe("messages about a rejected login", () => {
     },
     TEST_TIMEOUT_MS,
   );
+
+  it(
+    "ends a rejected login carried into a boot on another runtime",
+    async () => {
+      const h = start({ FAKE_SLACK: "1", SLACK_ALERT_CHANNEL: "C-alerts" });
+      await h.pauseWith(["job-a"]);
+      await until("the first message", () => h.slackMessages().length === 1);
+      await until("the report", () => h.conditionReports.length > 0);
+
+      h.jobs = [];
+      h.env = { ...h.env, SHIPWRIGHT_AGENT_RUNTIME: "codex" };
+      await h.restart();
+      await until("the end message", () => h.slackMessages().length === 2);
+      await until(
+        "the empty report",
+        () => JSON.stringify(h.conditionReports.at(-1)) === '{"conditions":[]}',
+      );
+      expect(h.slackMessages()[1]?.text).toBe(
+        "The agent no longer uses the Claude login. Scheduled runs have resumed.",
+      );
+    },
+    TEST_TIMEOUT_MS,
+  );
 });
