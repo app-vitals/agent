@@ -10,6 +10,7 @@
  */
 
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
+import { setChildEnvGhRouting } from "@app-vitals/agent-lib/child-env";
 import {
   chmodSync,
   existsSync,
@@ -27,6 +28,7 @@ import {
   serveGhSocket,
 } from "./credential-broker-gh-socket.ts";
 import { CREDENTIAL_REDACTED } from "./credential-broker-redact.ts";
+import { GhNoTokenError, ghGraphql, ghJson, ghRun } from "./gh-helpers.ts";
 
 const TOKEN = "it-fake-gh-socket-token-0c7e";
 const PLACEHOLDER = "broker-managed";
@@ -252,6 +254,91 @@ describe.skipIf(process.platform !== "linux" || realGh === null)(
       expect(st.uid).toBe(process.getuid?.() as number);
       const dir = statSync(join(root, "run"));
       expect(dir.mode & 0o777).toBe(0o700);
+    });
+  },
+);
+
+describe.skipIf(process.platform !== "linux" || realGh === null)(
+  "the gh helpers against a broker that cannot serve",
+  () => {
+    let root: string;
+    let configDir: string;
+    let socket: GhSocketServer;
+    let api: ReturnType<typeof Bun.serve>;
+    let token: string | null;
+    const audit: Array<Record<string, unknown>> = [];
+
+    beforeAll(() => {
+      root = mkdtempSync(join(tmpdir(), "gh-socket-no-token-"));
+      const path = join(root, "run", "gh.sock");
+      configDir = join(root, "gh-config");
+      mkdirSync(configDir);
+      writeFileSync(
+        join(configDir, "config.yml"),
+        `http_unix_socket: ${path}\n`,
+      );
+      api = Bun.serve({
+        port: 0,
+        hostname: "127.0.0.1",
+        fetch: () =>
+          Response.json({ message: "Service Unavailable" }, { status: 503 }),
+      });
+      socket = serveGhSocket({
+        path,
+        credentials: {
+          tokenFor: () => token,
+          secrets: () => (token === null ? [] : [token]),
+        },
+        resolveUpstream: () => `http://127.0.0.1:${api.port}`,
+        write: (line) => audit.push(JSON.parse(line)),
+      });
+      setChildEnvGhRouting({ configDir });
+    });
+
+    afterAll(async () => {
+      setChildEnvGhRouting(null);
+      await socket.stop();
+      api.stop(true);
+      rmSync(root, { recursive: true, force: true });
+    });
+
+    // `gh api` and a higher-level command print the broker's answer differently.
+    const calls = {
+      "ghJson, gh api": () => ghJson<unknown>(["api", "user"], "acme"),
+      "ghJson, gh pr view": () =>
+        ghJson<unknown>(
+          ["pr", "view", "1", "-R", "acme/app", "--json", "number"],
+          "acme",
+        ),
+      "ghRun, gh pr merge": () =>
+        ghRun(["pr", "merge", "1", "-R", "acme/app", "--squash"], "acme"),
+      ghGraphql: () =>
+        ghGraphql("query { viewer { login } }", "acme", { baseDelayMs: 1 }),
+    };
+
+    for (const [name, call] of Object.entries(calls)) {
+      it(`${name}: no token held is GhNoTokenError on the first try`, async () => {
+        token = null;
+        audit.length = 0;
+        const err = await call().catch((e: unknown) => e);
+        expect(err).toBeInstanceOf(GhNoTokenError);
+        // One gh run may send several requests; ghGraphql, the helper that
+        // retries, sends one per run.
+        expect(audit.length).toBeGreaterThan(0);
+        for (const line of audit) {
+          expect(line).toMatchObject({ decision: "unavailable" });
+        }
+        if (name === "ghGraphql") expect(audit).toHaveLength(1);
+      });
+    }
+
+    it("a 503 from GitHub is retried and is not GhNoTokenError", async () => {
+      token = TOKEN;
+      audit.length = 0;
+      const err = await calls.ghGraphql().catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(Error);
+      expect(err).not.toBeInstanceOf(GhNoTokenError);
+      expect(audit).toHaveLength(3);
     });
   },
 );

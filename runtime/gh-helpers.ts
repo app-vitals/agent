@@ -59,8 +59,27 @@ export class GhAuthError extends Error {
   }
 }
 
-/** Build the failure error: GhAuthError on 401, plain Error otherwise. */
+/**
+ * The code the broker's gh socket ends its 503 message with when it holds no
+ * GitHub token at all. `gh` prints that message to stderr.
+ */
+export const GH_NO_TOKEN_MARKER: string = "[no-github-token]";
+
+/**
+ * Thrown by the gh helpers when the broker holds no GitHub token, so no call
+ * can succeed until one is set up. Never retried. Message format matches the
+ * plain Error thrown for other failures.
+ */
+export class GhNoTokenError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "GhNoTokenError";
+  }
+}
+
+/** Build the failure error: typed on no token or 401, plain Error otherwise. */
 function ghFailure(message: string, stderr: string): Error {
+  if (stderr.includes(GH_NO_TOKEN_MARKER)) return new GhNoTokenError(message);
   return GH_AUTH_STDERR.test(stderr)
     ? new GhAuthError(message)
     : new Error(message);
@@ -125,8 +144,9 @@ export interface GhGraphqlOptions {
  *
  * Retries (exponential backoff) when gh fails with a transient gateway error
  * (HTTP 502/503/504 or a timeout). Any other failure — query errors —
- * throws immediately; auth failures (401) throw GhAuthError. After exhausting retries the last error is thrown in
- * the same format as a non-retried failure.
+ * throws immediately; auth failures (401) throw GhAuthError, and the broker's
+ * "no token held" 503 throws GhNoTokenError. After exhausting retries the last
+ * error is thrown in the same format as a non-retried failure.
  *
  * `owner` is required: it names the org in the placeholder token that routes
  * the call to the right broker token.
@@ -154,7 +174,8 @@ export async function ghGraphql<T>(
     }
     if (
       attempt >= GH_GRAPHQL_MAX_ATTEMPTS ||
-      !GH_TRANSIENT_STDERR.test(stderr)
+      !GH_TRANSIENT_STDERR.test(stderr) ||
+      stderr.includes(GH_NO_TOKEN_MARKER)
     ) {
       throw ghFailure(
         `gh api graphql failed (exit ${status}): ${stderr}`,

@@ -11,6 +11,7 @@ import {
   parseGhSocketHost,
 } from "./credential-broker-gh-socket.ts";
 import { CREDENTIAL_REDACTED } from "./credential-broker-redact.ts";
+import { GH_NO_TOKEN_MARKER } from "./gh-helpers.ts";
 
 const TOKEN = "unit-fake-gh-socket-token-91ab";
 
@@ -206,6 +207,7 @@ describe("gh socket handler: credential", () => {
     const { message } = (await res.json()) as { message: string };
     expect(message).toContain("no GitHub App token is held");
     expect(message).toContain("Access card");
+    expect(message.endsWith(` ${GH_NO_TOKEN_MARKER}`)).toBe(true);
     expect(h.seen).toEqual([]);
     expect(h.audit[0]).toMatchObject({ decision: "unavailable", status: 503 });
   });
@@ -222,6 +224,7 @@ describe("gh socket handler: credential", () => {
     const { message } = (await res.json()) as { message: string };
     expect(message).toContain("no credential available for this request");
     expect(message).not.toContain("no GitHub App token is held");
+    expect(message).not.toContain(GH_NO_TOKEN_MARKER);
     expect(h.seen).toEqual([]);
     expect(h.audit[0]).toMatchObject({ decision: "unavailable", status: 503 });
   });
