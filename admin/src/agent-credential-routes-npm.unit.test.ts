@@ -124,6 +124,24 @@ describe("npm route templates", () => {
     );
   });
 
+  it("keeps the npm fields of an item that names a secret", () => {
+    const { name: _name, credentialValue: _value, ...payload } = input();
+    const normalized = normalizeTemplateCredentialRoute("packages", {
+      ...payload,
+      credentialSource: "secret:NPM_TOKEN",
+      secretScope: "shared",
+      publicUpstream: "https://mirror.example.com/",
+    });
+    expect(normalized).toMatchObject({
+      kind: "npm",
+      credentialSource: "secret:NPM_TOKEN",
+      secretScope: "shared",
+      scopes: ["@example-scope"],
+      publicUpstream: "https://mirror.example.com/",
+    });
+    expect("credentialValue" in normalized).toBe(false);
+  });
+
   it("holds one enabled npm route", () => {
     const item = (key: string, enabled = true) => ({
       kind: "credentialRoute",
