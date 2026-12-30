@@ -692,6 +692,7 @@ describe("generic brokered service form", () => {
     const res = await t.post("member", `/credential-routes/${id}/update`, {
       ...routeForm({ upstream: "https://elsewhere.example.com" }),
       secretMode: "",
+      secretName: "",
       credentialValue: "",
     });
     expect(res.status).toBe(403);
@@ -1812,10 +1813,154 @@ describe("npm route form", () => {
     const keep = {
       ...npmForm({ scopes: "@third-scope", credentialValue: "" }),
       secretMode: "keep",
+      secretName: "",
     };
     expect((await t.post("member", path, keep)).status).toBe(403);
     expect((await t.post("outsider", path, keep)).status).toBe(403);
     expect(t.route.rows[0]?.scopes).toEqual(["@example-scope", "@other-scope"]);
+  });
+
+  it("the owner approves only the npm methods and paths the page showed", async () => {
+    const t = setup();
+    await t.post("member", "/credential-routes", npmForm());
+    const id = t.route.rows[0]?.id ?? "";
+    // An own secret of the same name lifts the shared-secret check while the
+    // policy is changed; without it the route waits on the shared one.
+    const waitOnShared = () =>
+      t.store.deleteAgentSecret(AGENT_ID, "PACKAGES_TOKEN");
+    await waitOnShared();
+    await t.shared("PACKAGES_TOKEN");
+    const ownerRow = async () =>
+      slice(await t.get("owner"), 'data-credential-route="packages"');
+    const shown = await ownerRow();
+    expect(shown).toContain('data-credential="missing"');
+
+    await t.store.setAgentSecret(AGENT_ID, "PACKAGES_TOKEN", { value: VALUE });
+    const policy = { methods: ["GET"], paths: ["/a/**"] };
+    await t.routes.update(AGENT_ID, id, { policy });
+    await waitOnShared();
+    const approve = (approveSecret: string) =>
+      t.post("owner", routePath(id, "update"), {
+        ...npmForm({ credentialValue: "" }),
+        secretMode: "keep",
+        approveSecret,
+      });
+    expect(location(await approve(approvalValue(shown)))).toContain(
+      "approve again",
+    );
+    expect(t.route.rows[0]?.secretApproval).toBeNull();
+
+    const fresh = await approve(approvalValue(await ownerRow()));
+    expect(location(fresh)).not.toContain("routeError");
+    expect(await ownerRow()).toContain('data-credential="available"');
+    expect(t.route.rows[0]?.policy).toEqual(policy);
+  });
+
+  it("an http route changed to npm gets the npm policy, not the posted one", async () => {
+    const t = setup();
+    await t.post(
+      "member",
+      "/credential-routes",
+      routeForm({ methods: "POST", paths: "/v1/**" }),
+    );
+    const res = await t.post(
+      "member",
+      routePath(t.route.rows[0]?.id ?? "", "update"),
+      { ...npmForm({ secretName: "", credentialValue: "" }), secretMode: "" },
+    );
+    expect(location(res)).not.toContain("routeError");
+    expect(t.route.rows[0]).toMatchObject({
+      kind: "npm",
+      policy: { methods: ["GET", "HEAD"], paths: ["/**"] },
+      scopes: ["@example-scope", "@other-scope"],
+      sourceRef: "WIDGETS_TOKEN",
+    });
+  });
+
+  it("an npm route changed to http gets the posted policy and no scopes", async () => {
+    const t = setup();
+    await t.post("member", "/credential-routes", npmForm());
+    const res = await t.post(
+      "member",
+      routePath(t.route.rows[0]?.id ?? "", "update"),
+      { ...npmForm({ kind: "http", credentialValue: "" }), secretMode: "keep" },
+    );
+    expect(location(res)).not.toContain("routeError");
+    expect(t.route.rows[0]).toMatchObject({
+      kind: "http",
+      policy: { methods: ["POST"], paths: ["/v1/**"] },
+      scopes: [],
+      publicUpstream: null,
+      sourceRef: "PACKAGES_TOKEN",
+    });
+  });
+
+  const dropped: Array<[string, Record<string, string>, string]> = [
+    [
+      "a value typed while keeping the credential",
+      { secretMode: "keep" },
+      "the typed value was not saved",
+    ],
+    [
+      "a secret chosen while keeping the credential",
+      {
+        secretMode: "keep",
+        credentialValue: "",
+        existingSecret: "OLD_TOKEN",
+      },
+      "the route keeps its current credential",
+    ],
+    [
+      "a value typed for an existing secret",
+      { secretMode: "existing", existingSecret: "OLD_TOKEN" },
+      "an existing secret keeps its own name and value",
+    ],
+    [
+      "an existing secret chosen beside a new one",
+      { secretName: "NEW_TOKEN", existingSecret: "OLD_TOKEN" },
+      "clear the existing secret choice",
+    ],
+    [
+      "a new secret on a change to http",
+      { kind: "http", secretName: "NEW_TOKEN" },
+      "only an npm route can move to another secret",
+    ],
+  ];
+  for (const [what, over, message] of dropped) {
+    it(`edit refuses ${what}, and changes nothing`, async () => {
+      const t = setup();
+      await t.post("member", "/credential-routes", npmForm());
+      await t.store.setAgentSecret(AGENT_ID, "OLD_TOKEN", { value: VALUE });
+      const before = { ...t.route.rows[0] };
+      const secrets = t.agentSecret.rows.map((r) => ({ ...r }));
+      const res = await t.post(
+        "member",
+        routePath(before.id ?? "", "update"),
+        npmForm({ scopes: "@third-scope", ...over }),
+      );
+      expect(location(res)).toContain(message);
+      expect(t.route.rows[0]).toEqual(before as Row);
+      expect(t.agentSecret.rows).toEqual(secrets);
+    });
+  }
+
+  it("a value typed on a route that stores its own is saved", async () => {
+    const t = setup();
+    const { id } = await t.routes.create(AGENT_ID, {
+      name: "packages",
+      kind: "npm",
+      upstream: "https://registry.example.com",
+      policy: { methods: ["GET", "HEAD"], paths: ["/**"] },
+      scopes: ["@example-scope"],
+      credentialSource: "literal",
+      credentialValue: "before",
+    });
+    const res = await t.post("member", routePath(id, "update"), {
+      ...npmForm({ secretName: "" }),
+      secretMode: "keep",
+    });
+    expect(location(res)).not.toContain("routeError");
+    expect(t.route.rows[0]?.literalEncrypted).toBe(`enc:${VALUE}`);
   });
 
   const invalid: Array<[string, Record<string, string>, string]> = [

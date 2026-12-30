@@ -521,3 +521,42 @@ export function readCredentialRouteForm(
       : {}),
   };
 }
+
+/**
+ * Why an edit cannot be saved as posted: it carries a value or secret choice
+ * the save would drop. Null when everything posted is used. `movesSecret`: the
+ * save points the route at the posted secret. The name of the secret the route
+ * already uses is not a change. The message never repeats posted text.
+ */
+export function ignoredCredentialInput(
+  form: FormData,
+  credentialSource: string,
+  movesSecret: boolean,
+): string | null {
+  const text = (k: string) => form.get(k)?.toString() ?? "";
+  const current = credentialSource.startsWith(SECRET_SOURCE_PREFIX)
+    ? credentialSource.slice(SECRET_SOURCE_PREFIX.length)
+    : "";
+  const names = (k: string) => !["", current].includes(text(k).trim());
+  const mode = text("secretMode");
+  const typed = text("credentialValue") !== "";
+  if (movesSecret) {
+    if (mode === "existing" && (typed || names("secretName"))) {
+      return "an existing secret keeps its own name and value: clear the new secret fields, or choose new secret";
+    }
+    if (mode === "new" && names("existingSecret")) {
+      return "clear the existing secret choice, or choose existing secret";
+    }
+    return null;
+  }
+  if (mode === "new" || mode === "existing") {
+    return "only an npm route can move to another secret here: keep the current credential";
+  }
+  if (typed && credentialSource !== "literal") {
+    return "the typed value was not saved: this route keeps its current credential, so replace the secret's value instead, or choose new secret on an npm route";
+  }
+  if (names("secretName") || names("existingSecret")) {
+    return "the route keeps its current credential: clear the secret fields, or choose new or existing secret";
+  }
+  return null;
+}

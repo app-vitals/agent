@@ -1103,6 +1103,60 @@ describe("renderTemplatesPage credential route editor (CFGUX-10.6)", () => {
     expect(row).toContain('name="keepCredential"');
   });
 
+  const npmSecrets: Array<
+    [string, Record<string, unknown>, string, string, string]
+  > = [
+    [
+      "a shared secret",
+      { credentialSource: "secret:TEAM_TOKEN", secretScope: "shared" },
+      "existing",
+      "TEAM_TOKEN",
+      "",
+    ],
+    [
+      "an agent secret",
+      { credentialSource: "secret:OWN_TOKEN", secretScope: "agent" },
+      "agent",
+      "",
+      "OWN_TOKEN",
+    ],
+    ["a stored value", { credentialValue: "***" }, "literal", "", ""],
+  ];
+  for (const [what, source, mode, existing, name] of npmSecrets) {
+    it(`an npm row with ${what} opens on that choice`, () => {
+      const page = renderAllTabs({
+        ...base,
+        templateExists: true,
+        accountSecretNames: ["OTHER_TOKEN", "TEAM_TOKEN"],
+        items: [
+          {
+            kind: "credentialRoute",
+            key: "packages",
+            payload: {
+              kind: "npm",
+              upstream: "https://registry.example.com/",
+              scopes: ["@example-scope"],
+              publicUpstream: "https://registry.npmjs.org/",
+              ...source,
+            },
+          },
+        ],
+      });
+      const row = rowOf(page, "credentialRoute", "packages");
+      const selected = (select: string) => {
+        const at = row.indexOf(`<select name="${select}"`);
+        expect(at).toBeGreaterThan(-1);
+        const html = row.slice(at, row.indexOf("</select>", at));
+        return [...html.matchAll(/<option value="([^"]*)" selected>/g)].map(
+          (m) => m[1],
+        );
+      };
+      expect(selected("secretMode")).toEqual([mode]);
+      expect(selected("existingSecret")).toEqual([existing]);
+      expect(row).toMatch(new RegExp(`name="secretName"[^>]* value="${name}"`));
+    });
+  }
+
   it("the add form has no keep flag and takes a new literal", () => {
     const empty = renderAllTabs(base);
     expect(empty).toContain('id="template-credentialRoute"');

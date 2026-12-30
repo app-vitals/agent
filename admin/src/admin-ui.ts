@@ -81,6 +81,7 @@ import {
 import type { AgentSecretsView } from "./admin-ui-connections-pages.ts";
 import {
   defaultNpmPolicy,
+  ignoredCredentialInput,
   readCredentialRouteForm,
   routeApprovalToken,
   toCredentialRouteItem,
@@ -5967,6 +5968,12 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
           (f.secretMode === "new" || f.secretMode === "existing")
             ? (f.secretName ?? "")
             : null;
+        const ignored = ignoredCredentialInput(
+          form,
+          existing.credentialSource,
+          secretName !== null,
+        );
+        if (ignored) throw new UnprocessableEntityError(ignored);
         const input = {
           name: f.name,
           kind: f.kind as CredentialRouteKind,
