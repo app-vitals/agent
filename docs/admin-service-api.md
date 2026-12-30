@@ -22,7 +22,7 @@ All paths are under `admin/src/`.
 | `caller-scope.ts` | Resolves which agents a caller may see (`all` vs `scoped`), per request from the caller's email. `ViewerRole` is `admin`, `owner` or `member`. Account agents join the scope only for account owners (with the self-serve setting on or off); members get the AgentMember-only scope. `scopeCanAdministerAgent` (platform admins and the owner of the agent's account) gates deleting an agent and other owner-level actions; `scopeCanConfigureAgent` adds members of that agent (configure: settings, crons, tools, credentials, tokens, MCP servers, members and `imageId`). Fields only a platform admin may change on `PATCH /agents/:id` (`accountId`, `selfHosted`, `githubUsername`, `specialty`, `podServiceAccountName`) answer 403 to everyone else, as do GitHub Sync and installation-repos routes. |
 | `dev-auth-guard.ts` | `isDevAuthAllowed`: `/admin/dev-login` needs `ADMIN_DEV_AUTH=true` and is always off when `NODE_ENV=production`. |
 | `openapi-schemas.ts`, `admin-spec.ts` | Zod/OpenAPI schemas and the in-process spec builder (stubs only, no DB). |
-| `agent-chat-tokens.ts`, `agent-cron-run-stats.ts`, `agent-cron-runs.ts`, `agent-github-installations.ts` | Usage rollups (atomic upsert per agent/model/day), cron run history and stats, latest GitHub App installation snapshot per agent. |
+| `agent-chat-tokens.ts`, `agent-cron-run-stats.ts`, `agent-cron-runs.ts`, `agent-github-installations.ts`, `agent-conditions.ts` | Usage rollups (atomic upsert per agent/model/day), cron run history and stats, latest GitHub App installation snapshot per agent, latest reported conditions per agent. |
 
 ## Secret store
 
@@ -91,6 +91,7 @@ A `tools` token (`AdminScope.tokenKind === "tools"`) is the per-agent token the 
 | Ask and usage | `GET /agents/chat-tokens/daily/stats` (all agents) | Denied (admin only) |
 | GitHub and baked marketplaces | `PUT`/`GET /agents/{id}/github-installations`, `PUT /agents/{id}/baked-marketplaces` | Allowed |
 | GitHub | `GET .../github-installation/repos`, `GET .../github-sync/preview`, `POST .../github-sync/apply` | Denied (admin only) |
+| Conditions | `PUT`/`GET /agents/{id}/conditions` | Allowed (`PUT` only for the agent's own key) |
 | Template | `POST /agents/{id}/template/reconcile` | Allowed |
 | Template | `POST .../template/detach`, `reattach`, `reset` | Denied (admin only) |
 | Chat credentials | `POST`/`GET /agents/{id}/chat-credentials`, `DELETE .../{tokenId}` | Denied (admin only) |

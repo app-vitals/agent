@@ -1,5 +1,6 @@
 // Curated public surface: services. Add exports here only on purpose; see entrypoints.surface.unit.test.ts.
 
+export { AgentConditionsService } from "../agent-conditions.ts";
 export { AgentCronJobService } from "../agent-cron-jobs.ts";
 export { AgentCronRunService } from "../agent-cron-runs.ts";
 export { AgentEnvService } from "../agent-envs.ts";

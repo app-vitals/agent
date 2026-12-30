@@ -261,6 +261,17 @@ Returns `200` with the latest snapshot in the same `{ snapshot: { ... } }` forma
 
 ---
 
+## Agent conditions
+
+One row per agent, holding the conditions (for example a rejected model login) the runtime last reported. Replace-all, and deleted with the agent.
+
+- `PUT /agents/:id/conditions` — only the agent's own key; admins, members and other agents get `403`. Body: `{ conditions: [{ type, runtime?: "claude" | "codex", startedAt, endsAt? }] }`, at most 100 entries. `type` is one of `lib/agent-condition-types.ts`; unknown types and fields are `400`. The server sets `reportedAt`.
+- `GET /agents/:id/conditions` — same access as the GitHub installations snapshot: admin, a member session or the agent's own token (not a runtime-kind token). `404` until the first report.
+
+Both return `{ snapshot: { id, agentId, reportedAt, conditions, createdAt } }`.
+
+---
+
 ## Tokens, chat credentials and chat-token usage
 
 Three similarly named resources, three different things:

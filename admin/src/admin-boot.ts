@@ -104,6 +104,7 @@ import {
   backfillAgentGitHubAppsFromEnv,
   dropCoveredLegacyGitHubAppEnv,
 } from "./agent-github-apps.ts";
+import { AgentConditionsService } from "./agent-conditions.ts";
 import { AgentGitHubInstallationsService } from "./agent-github-installations.ts";
 import { agentImageApplier } from "./agent-image-assignment.ts";
 import { AgentMarketplaceService } from "./agent-marketplaces.ts";
@@ -388,6 +389,7 @@ export async function startAdmin(
   );
   const agentChatTokenService = new AgentChatTokenService(prisma);
   const agentCronRunStatsService = new AgentCronRunStatsService(prisma);
+  const agentConditionsService = new AgentConditionsService(prisma);
   const agentGitHubInstallationsService = new AgentGitHubInstallationsService(
     prisma,
   );
@@ -849,6 +851,7 @@ export async function startAdmin(
         specialtyRegistry,
         specialtyDefaults,
         agentChatTokenService,
+        agentConditionsService,
         agentGitHubInstallationsService,
         prisma,
         agentServices: new AgentServicesPreparer({ prisma }),

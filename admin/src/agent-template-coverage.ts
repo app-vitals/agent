@@ -453,6 +453,13 @@ export const AGENT_TEMPLATE_COVERAGE: readonly TemplateCoverageEntry[] = [
     reason: "Runtime state reported by the agent",
   },
   {
+    name: "conditionsSnapshot",
+    kind: "relation",
+    status: "excluded",
+    tab: "none",
+    reason: "Runtime state reported by the agent",
+  },
+  {
     name: "githubInstallationsSnapshot",
     kind: "relation",
     status: "excluded",
