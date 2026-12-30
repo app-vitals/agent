@@ -241,11 +241,11 @@ describe("credential routes card with an npm route", () => {
     { agentId: "agent1", canManage: true },
   );
 
-  it("shows its settings and offers delete but no edit form", () => {
+  it("shows its settings and offers edit and delete forms", () => {
     expect(html).toContain("@example-scope");
     expect(html).toContain("https://registry.npmjs.org");
     expect(html).toContain("/credential-routes/r1/delete");
-    expect(html).not.toContain("/credential-routes/r1/update");
-    expect(html).not.toContain('<option value="npm"');
+    expect(html).toContain("/credential-routes/r1/update");
+    expect(html).toContain('<option value="npm" selected');
   });
 });

@@ -3,6 +3,7 @@ import {
   type CredentialRouteItem,
   readCredentialRouteForm,
   renderCredentialRoutesCard,
+  routeApprovalToken,
   toCredentialRouteItem,
 } from "./admin-ui-credential-routes.ts";
 import type { AgentCredentialRouteView } from "./agent-credential-routes.ts";
@@ -513,5 +514,19 @@ describe("renderCredentialRoutesCard: source labels (CFGUX-10.6)", () => {
     expect(
       toCredentialRouteItem({ ...v, source: undefined }, input).source,
     ).toBe("custom");
+  });
+});
+
+describe("routeApprovalToken for npm routes", () => {
+  it("covers the methods and paths, which the npm form cannot change", () => {
+    const token = (paths: string[]) =>
+      routeApprovalToken("secret:TEAM_TOKEN", undefined, {
+        methods: ["GET"],
+        paths,
+      });
+    expect(token(["/**"])).not.toBe(token(["/a/**"]));
+    expect(token(["/**"])).not.toBe(
+      routeApprovalToken("secret:TEAM_TOKEN", undefined),
+    );
   });
 });

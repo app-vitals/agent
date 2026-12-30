@@ -17,6 +17,7 @@
 import {
   CUSTOM_PLATFORM_SOURCE_NAMES,
   credentialSourceTokenVar,
+  NPM_PUBLIC_REGISTRY_URL,
   PLATFORM_SOURCE_PREFIX,
   platformCredentialSource,
   platformRecordName,
@@ -154,27 +155,43 @@ export interface CredentialRoutesCardOptions {
 
 const BTN = 'style="font-size:11px;padding:3px 8px"';
 
-/** Shown where an npm route would be edited. */
-export const NPM_EDIT_NOTE: string =
-  "npm routes are edited through the credential routes API.";
+/** Said on every form that can save an npm route. */
+export const NPM_BROKER_NOTE: string =
+  "All of the agent's npm packages will download through the broker, not only the listed scopes. The broker uses the credential for the listed scopes only, and npm routes are read-only (GET and HEAD).";
+
+/**
+ * Shows a route form's npm fields only while its kind is npm, and hides the
+ * fields npm ignores. The kind select carries `data-route-kind`.
+ */
+export const NPM_FORM_STYLE: string = `<style>
+      form:has(select[data-route-kind] option[value="npm"]:checked) [data-not-npm] { display: none !important; }
+      form:not(:has(select[data-route-kind] option[value="npm"]:checked)) [data-npm-only] { display: none !important; }
+    </style>`;
+
+/** The policy of an npm route made by a form: it has no method or path fields. */
+export function defaultNpmPolicy(): CredentialRoutePolicy {
+  return { methods: ["GET", "HEAD"], paths: ["/**"] };
+}
 
 function routeKindOptions(selected?: string): string {
-  // The forms have no fields for npm routes, so they neither add nor edit one.
-  return CREDENTIAL_ROUTE_KINDS.filter((k) => k !== "npm")
-    .map(
-      (k) =>
-        `<option value="${k}"${k === selected ? " selected" : ""}>${k}</option>`,
-    )
-    .join("");
+  return CREDENTIAL_ROUTE_KINDS.map(
+    (k) =>
+      `<option value="${k}"${k === selected ? " selected" : ""}>${k}</option>`,
+  ).join("");
 }
 
 /** Shared fields of the add and edit forms. Never renders a secret value. */
 function routeFields(r?: CredentialRouteItem): string {
   return `<input name="name" type="text" class="form-input mono" placeholder="name (e.g. widgets)" value="${escapeHtml(r?.name ?? "")}" required />
-        <select name="kind" class="form-input">${routeKindOptions(r?.kind)}</select>
-        <input name="upstream" type="text" class="form-input mono" placeholder="https://api.example.com" value="${escapeHtml(r?.upstream ?? "")}" required />
-        <input name="methods" type="text" class="form-input mono" placeholder="methods, comma separated (e.g. GET,POST or *)" value="${escapeHtml((r?.methods ?? ["GET"]).join(","))}" required />
-        <textarea name="paths" class="form-input mono" rows="2" placeholder="paths, one per line (e.g. /v1/**)" required>${escapeHtml((r?.paths ?? ["/**"]).join("\n"))}</textarea>`;
+        <select name="kind" class="form-input" data-route-kind>${routeKindOptions(r?.kind)}</select>
+        <input name="upstream" type="text" class="form-input mono" title="Upstream URL (npm routes: the private registry, https)" placeholder="https://api.example.com" value="${escapeHtml(r?.upstream ?? "")}" required />
+        <div data-npm-only style="display:flex;flex-direction:column;gap:6px;max-width:420px">
+          <input name="scopes" type="text" class="form-input mono" title="Package scopes of the private registry" placeholder="scopes, comma separated (e.g. @example-scope)" value="${escapeHtml((r?.scopes ?? []).join(", "))}" />
+          <input name="publicUpstream" type="text" class="form-input mono" title="Public registry, for every other package" placeholder="${NPM_PUBLIC_REGISTRY_URL}" value="${escapeHtml(r?.publicUpstream ?? NPM_PUBLIC_REGISTRY_URL)}" />
+          <div style="font-size:12px;color:var(--vos-text-muted)">${escapeHtml(NPM_BROKER_NOTE)}</div>
+        </div>
+        <input name="methods" data-not-npm type="text" class="form-input mono" placeholder="methods, comma separated (e.g. GET,POST or *)" value="${escapeHtml((r?.methods ?? ["GET"]).join(","))}" required />
+        <textarea name="paths" data-not-npm class="form-input mono" rows="2" placeholder="paths, one per line (e.g. /v1/**)" required>${escapeHtml((r?.paths ?? ["/**"]).join("\n"))}</textarea>`;
 }
 
 const literalValueField = (placeholder: string): string =>
@@ -182,8 +199,8 @@ const literalValueField = (placeholder: string): string =>
 
 /** The URL and token variable names of an http route. */
 function envVarFields(r?: CredentialRouteItem): string {
-  return `<input name="urlEnvVar" type="text" class="form-input mono" title="URL variable: set to the route's broker address (http routes)" placeholder="URL variable (e.g. WIDGETS_URL)" value="${escapeHtml(r?.urlEnvVar ?? "")}" />
-        <input name="tokenEnvVar" type="text" class="form-input mono" title="Token variable: set to a placeholder (optional)" placeholder="token variable (e.g. WIDGETS_TOKEN)" value="${escapeHtml(r?.tokenEnvVar ?? "")}" />`;
+  return `<input name="urlEnvVar" data-not-npm type="text" class="form-input mono" title="URL variable: set to the route's broker address (http routes)" placeholder="URL variable (e.g. WIDGETS_URL)" value="${escapeHtml(r?.urlEnvVar ?? "")}" />
+        <input name="tokenEnvVar" data-not-npm type="text" class="form-input mono" title="Token variable: set to a placeholder (optional)" placeholder="token variable (e.g. WIDGETS_TOKEN)" value="${escapeHtml(r?.tokenEnvVar ?? "")}" />`;
 }
 
 /** CFGUX-10.6: Template or Agent label of a row; generated rows are Default. */
@@ -241,10 +258,13 @@ function routeDetails(r: CredentialRouteItem): string {
 export function routeApprovalToken(
   credentialSource: string,
   rules: readonly CredentialRouteRule[] | undefined,
+  /** npm routes: the forms cannot change the methods and paths either. */
+  npmPolicy?: CredentialRoutePolicy,
 ): string {
   return secretDestinationFingerprint([
     credentialSource,
     (rules ?? []).map((r) => [r.method, r.path]),
+    ...(npmPolicy ? [npmPolicy.methods, npmPolicy.paths] : []),
   ]);
 }
 
@@ -259,7 +279,11 @@ function approveField(
   const extra = r.rules?.length
     ? `, including these calls beyond the methods and paths above: <span class="mono">${escapeHtml(rulesText(r.rules))}</span>`
     : "";
-  return `<label style="font-size:12px"><input type="checkbox" name="approveSecret" value="${routeApprovalToken(r.credentialSource, r.rules)}" /> Approve sending the shared secret ${escapeHtml(shared.name)} to this destination${extra}</label>`;
+  const npmPolicy =
+    r.kind === "npm"
+      ? { methods: r.methods ?? [], paths: r.paths ?? [] }
+      : undefined;
+  return `<label style="font-size:12px"><input type="checkbox" name="approveSecret" value="${routeApprovalToken(r.credentialSource, r.rules, npmPolicy)}" /> Approve sending the shared secret ${escapeHtml(shared.name)} to this destination${extra}</label>`;
 }
 
 function renderRow(
@@ -272,21 +296,22 @@ function renderRow(
   let actions = "";
   if (manage && r.id) {
     const base = `/admin/agents/${escapeHtml(opts.agentId)}/credential-routes/${escapeHtml(r.id)}`;
+    const literal = r.credentialSource === "literal";
+    const credential =
+      r.kind === "npm" && opts.secrets
+        ? editSecretFields(opts.secrets)
+        : literal
+          ? literalValueField("secret (blank keeps the stored one)")
+          : "";
     const extra = [
-      r.credentialSource === "literal"
-        ? literalValueField("secret (blank keeps the stored one)")
-        : "",
+      credential,
       opts.secrets && r.kind === "http" ? envVarFields(r) : "",
       approveField(r, access, opts),
     ].join("");
     actions = `
         <form method="POST" action="${base}/delete" style="display:inline">
           <button type="submit" class="btn btn-danger" ${BTN}>Delete</button>
-        </form>`;
-    actions +=
-      r.kind === "npm"
-        ? `<div style="font-size:12px;color:var(--vos-text-muted)">${escapeHtml(NPM_EDIT_NOTE)}</div>`
-        : `
+        </form>
         <details style="margin-top:6px">
           <summary class="btn btn-secondary" style="cursor:pointer;font-size:11px;padding:3px 8px;list-style:none;display:inline-block">Edit</summary>
           <form method="POST" action="${base}/update" class="edit-credential-route-form" style="display:flex;flex-direction:column;gap:6px;margin-top:6px;min-width:280px">
@@ -333,9 +358,26 @@ const ADD_SECRET_HELP =
   "One step: the secret and the route are saved together, and the agent gets the broker address and a placeholder in the variables named here. Do not set those variables yourself.";
 
 function platformSelect(noneLabel: string): string {
-  return `<select name="platformCredential" class="form-input" title="Credential source">
+  return `<select name="platformCredential" data-not-npm class="form-input" title="Credential source">
           <option value="">${noneLabel}</option>${CUSTOM_PLATFORM_SOURCE_NAMES.map((n) => `<option value="${escapeHtml(n)}">platform:${escapeHtml(n)}</option>`).join("")}
         </select>`;
+}
+
+/** The name, value and existing-secret inputs of a route's credential. */
+function secretInputs(secrets: AgentSecretsView): string {
+  return `<input name="secretName" type="text" class="form-input mono" placeholder="secret name (new secret)" />
+        ${literalValueField("value (new secret, write-only)")}
+        <select name="existingSecret" class="form-input" title="Existing secret">${existingSecretOptions(secrets)}</select>`;
+}
+
+/** The npm edit form can also move the route to another secret. */
+function editSecretFields(secrets: AgentSecretsView): string {
+  return `<select name="secretMode" class="form-input" title="Credential">
+          <option value="keep">keep the current credential</option>
+          <option value="new">new secret</option>
+          <option value="existing">existing secret</option>
+        </select>
+        ${secretInputs(secrets)}`;
 }
 
 /** Secret fields of the add form: a new value, or an existing secret. */
@@ -343,11 +385,9 @@ function addSecretFields(secrets: AgentSecretsView): string {
   return `<select name="secretMode" class="form-input" title="Credential">
           <option value="new">new secret</option>
           <option value="existing">existing secret</option>
-          <option value="platform">platform-held credential</option>
+          <option value="platform" data-not-npm>platform-held credential</option>
         </select>
-        <input name="secretName" type="text" class="form-input mono" placeholder="secret name (new secret)" />
-        ${literalValueField("value (new secret, write-only)")}
-        <select name="existingSecret" class="form-input" title="Existing secret">${existingSecretOptions(secrets)}</select>
+        ${secretInputs(secrets)}
         ${platformSelect("platform credential (none)")}
         ${envVarFields()}`;
 }
@@ -358,7 +398,7 @@ function renderAddForm(opts: CredentialRoutesCardOptions): string {
     ? addSecretFields(opts.secrets)
     : `${literalValueField("secret (write-only)")}
         ${platformSelect("stored secret (literal)")}`;
-  return `
+  return `${NPM_FORM_STYLE}
       <form method="POST" action="${action}" id="add-credential-route-form"${opts.secrets ? " data-suggest-names" : ""} style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;align-items:flex-start">
         ${routeFields()}
         ${credential}
@@ -434,6 +474,9 @@ export interface CredentialRouteFormFields {
   tokenEnvVar?: string;
   /** An owner ticked the shared-secret approval (see routeApprovalToken). */
   approveSecret?: string;
+  /** npm fields, present only when the form carried them. */
+  scopes?: string[];
+  publicUpstream?: string;
 }
 
 /** Reads the add/edit form. Validation is left to the service (422). */
@@ -469,8 +512,51 @@ export function readCredentialRouteForm(
     ...(form.has("tokenEnvVar")
       ? { tokenEnvVar: text("tokenEnvVar").trim() }
       : {}),
+    ...(form.has("scopes") ? { scopes: list(text("scopes"), /[,\s]+/) } : {}),
+    ...(form.has("publicUpstream")
+      ? { publicUpstream: text("publicUpstream").trim() }
+      : {}),
     ...(form.has("approveSecret")
       ? { approveSecret: text("approveSecret") }
       : {}),
   };
+}
+
+/**
+ * Why an edit cannot be saved as posted: it carries a value or secret choice
+ * the save would drop. Null when everything posted is used. `movesSecret`: the
+ * save points the route at the posted secret. The name of the secret the route
+ * already uses is not a change. The message never repeats posted text.
+ */
+export function ignoredCredentialInput(
+  form: FormData,
+  credentialSource: string,
+  movesSecret: boolean,
+): string | null {
+  const text = (k: string) => form.get(k)?.toString() ?? "";
+  const current = credentialSource.startsWith(SECRET_SOURCE_PREFIX)
+    ? credentialSource.slice(SECRET_SOURCE_PREFIX.length)
+    : "";
+  const names = (k: string) => !["", current].includes(text(k).trim());
+  const mode = text("secretMode");
+  const typed = text("credentialValue") !== "";
+  if (movesSecret) {
+    if (mode === "existing" && (typed || names("secretName"))) {
+      return "an existing secret keeps its own name and value: clear the new secret fields, or choose new secret";
+    }
+    if (mode === "new" && names("existingSecret")) {
+      return "clear the existing secret choice, or choose existing secret";
+    }
+    return null;
+  }
+  if (mode === "new" || mode === "existing") {
+    return "only an npm route can move to another secret here: keep the current credential";
+  }
+  if (typed && credentialSource !== "literal") {
+    return "the typed value was not saved: this route keeps its current credential, so replace the secret's value instead, or choose new secret on an npm route";
+  }
+  if (names("secretName") || names("existingSecret")) {
+    return "the route keeps its current credential: clear the secret fields, or choose new or existing secret";
+  }
+  return null;
 }

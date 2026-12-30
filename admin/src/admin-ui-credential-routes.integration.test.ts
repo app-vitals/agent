@@ -197,7 +197,7 @@ describeOrSkip("Credential routes card (real DB)", () => {
     expect(after?.policy.rules).toEqual(rules);
   });
 
-  it("refuses the edit form on an npm route and leaves it unchanged", async () => {
+  it("edits an npm route from the form, keeping its token", async () => {
     const created = await service.create(agentId, {
       name: "packages",
       kind: "npm",
@@ -209,17 +209,25 @@ describeOrSkip("Credential routes card (real DB)", () => {
     });
     const res = await post(
       `${base()}/${created.id}/update`,
-      fields({ name: "packages", upstream: "https://other.example.com" }),
+      fields({
+        name: "packages",
+        kind: "npm",
+        upstream: "https://other.example.com",
+        scopes: "@example-scope @other-scope",
+        publicUpstream: "",
+        credentialValue: "",
+      }),
     );
-    expect(res.headers.get("location")).toContain("routeError=");
+    expect(res.headers.get("location")).not.toContain("routeError=");
     const after = await prisma.agentCredentialRoute.findUniqueOrThrow({
       where: { id: created.id },
     });
     expect([after.kind, after.upstream, after.scopes]).toEqual([
       "npm",
-      "https://registry.example.com/",
-      ["@example-scope"],
+      "https://other.example.com/",
+      ["@example-scope", "@other-scope"],
     ]);
+    expect(after.literalEncrypted).not.toBeNull();
   });
 
   it("rotates the secret when a value is sent", async () => {

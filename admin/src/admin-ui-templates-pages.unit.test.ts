@@ -1071,7 +1071,7 @@ describe("renderTemplatesPage credential route editor (CFGUX-10.6)", () => {
     expect(html).toContain("never sees it");
   });
 
-  it("shows an npm route's scopes and offers no form that would change its kind", () => {
+  it("shows an npm route's scopes and edits it with the npm fields", () => {
     const page = renderAllTabs({
       ...base,
       templateExists: true,
@@ -1097,9 +1097,65 @@ describe("renderTemplatesPage credential route editor (CFGUX-10.6)", () => {
     expect(row).toContain(
       "Scopes @example-scope, @other; everything else from https://registry.npmjs.org/",
     );
-    expect(row).not.toContain('name="routeKind"');
-    expect(row).not.toContain('name="keepCredential"');
+    expect(row).toContain('<option value="npm" selected');
+    expect(row).toContain('name="scopes"');
+    expect(row).toContain('value="@example-scope, @other"');
+    expect(row).toContain('name="keepCredential"');
   });
+
+  const npmSecrets: Array<
+    [string, Record<string, unknown>, string, string, string]
+  > = [
+    [
+      "a shared secret",
+      { credentialSource: "secret:TEAM_TOKEN", secretScope: "shared" },
+      "existing",
+      "TEAM_TOKEN",
+      "",
+    ],
+    [
+      "an agent secret",
+      { credentialSource: "secret:OWN_TOKEN", secretScope: "agent" },
+      "agent",
+      "",
+      "OWN_TOKEN",
+    ],
+    ["a stored value", { credentialValue: "***" }, "literal", "", ""],
+  ];
+  for (const [what, source, mode, existing, name] of npmSecrets) {
+    it(`an npm row with ${what} opens on that choice`, () => {
+      const page = renderAllTabs({
+        ...base,
+        templateExists: true,
+        accountSecretNames: ["OTHER_TOKEN", "TEAM_TOKEN"],
+        items: [
+          {
+            kind: "credentialRoute",
+            key: "packages",
+            payload: {
+              kind: "npm",
+              upstream: "https://registry.example.com/",
+              scopes: ["@example-scope"],
+              publicUpstream: "https://registry.npmjs.org/",
+              ...source,
+            },
+          },
+        ],
+      });
+      const row = rowOf(page, "credentialRoute", "packages");
+      const selected = (select: string) => {
+        const at = row.indexOf(`<select name="${select}"`);
+        expect(at).toBeGreaterThan(-1);
+        const html = row.slice(at, row.indexOf("</select>", at));
+        return [...html.matchAll(/<option value="([^"]*)" selected>/g)].map(
+          (m) => m[1],
+        );
+      };
+      expect(selected("secretMode")).toEqual([mode]);
+      expect(selected("existingSecret")).toEqual([existing]);
+      expect(row).toMatch(new RegExp(`name="secretName"[^>]* value="${name}"`));
+    });
+  }
 
   it("the add form has no keep flag and takes a new literal", () => {
     const empty = renderAllTabs(base);
@@ -1195,5 +1251,30 @@ describe("renderTemplatesPage secret items", () => {
       expect(row).not.toContain(">Save<");
       expect(row).not.toContain(">Edit<");
     }
+  });
+
+  it("keeps an http route's secret read-only when the account secrets are listed", () => {
+    const html = renderAllTabs({
+      ...base,
+      accountSecretNames: ["WIDGET_TOKEN"],
+      items: [
+        {
+          kind: "credentialRoute",
+          key: "widgets",
+          payload: {
+            kind: "http",
+            upstream: "https://api.example.com",
+            credentialSource: "secret:WIDGET_TOKEN",
+            secretScope: "shared",
+          },
+        },
+      ],
+    });
+    const row = rowOf(html, "credentialRoute", "widgets");
+    expect(row).toContain("<code>WIDGET_TOKEN</code> (shared account secret)");
+    expect(row).toContain("Remove");
+    expect(row).not.toContain(">Save<");
+    expect(row).not.toContain(">Edit<");
+    expect(row).not.toContain('name="routeKind"');
   });
 });

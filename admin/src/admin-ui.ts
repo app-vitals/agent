@@ -80,7 +80,8 @@ import {
 } from "./admin-ui-connections.ts";
 import type { AgentSecretsView } from "./admin-ui-connections-pages.ts";
 import {
-  NPM_EDIT_NOTE,
+  defaultNpmPolicy,
+  ignoredCredentialInput,
   readCredentialRouteForm,
   routeApprovalToken,
   toCredentialRouteItem,
@@ -1711,6 +1712,12 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     }
     return c.redirect(routesBack(agentId), 302);
   }
+
+  /** The npm fields a route form posted; blank means the public registry. */
+  const npmRouteInput = (f: ReturnType<typeof readCredentialRouteForm>) => ({
+    scopes: f.scopes ?? [],
+    publicUpstream: f.publicUpstream ?? null,
+  });
 
   // The Credential routes card's data: routes with availability (never a
   // value).
@@ -5835,12 +5842,15 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
               ...(f.tokenEnvVar ? { tokenEnvVar: f.tokenEnvVar } : {}),
             }
           : {};
+      const npm = kind === "npm";
       const base = {
         name: f.name,
         kind,
         upstream: f.upstream,
-        policy: f.policy,
+        // The form has no method or path fields for npm routes.
+        policy: npm ? defaultNpmPolicy() : f.policy,
         ...envVars,
+        ...(npm ? npmRouteInput(f) : {}),
       };
       // "platform" (and older posts with no mode) names a platform credential
       // or stores a literal on the route.
@@ -5927,55 +5937,99 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         ) {
           throw new NotFoundError("credential route not found");
         }
-        // The form has no npm fields: saving it would turn the route into
-        // another kind and send its token for every path.
-        if (existing.kind === "npm") {
-          throw new UnprocessableEntityError(NPM_EDIT_NOTE);
-        }
         const f = readCredentialRouteForm(form);
+        const wasNpm = existing.kind === "npm";
         if (
           f.approveSecret !== undefined &&
           f.approveSecret !==
-            routeApprovalToken(existing.credentialSource, existing.policy.rules)
+            routeApprovalToken(
+              existing.credentialSource,
+              existing.policy.rules,
+              wasNpm ? existing.policy : undefined,
+            )
         ) {
           throw new ConflictError(APPROVAL_STALE);
         }
-        // Keep the stored additive rules: the form edits methods and paths only.
-        const policy = existing.policy.rules
+        const npm = f.kind === "npm";
+        // Keep the stored additive rules: the form edits methods and paths
+        // only, and neither of them on an npm route.
+        const formPolicy = existing.policy.rules
           ? { ...f.policy, rules: existing.policy.rules }
           : f.policy;
-        await service.update?.(
-          agentId,
-          routeId,
-          {
-            name: f.name,
-            kind: f.kind as CredentialRouteKind,
-            upstream: f.upstream,
-            policy,
-            // Only a literal route takes a value; blank was dropped by the reader.
-            ...(f.credentialValue !== undefined &&
-            existing.credentialSource === "literal"
-              ? { credentialValue: f.credentialValue }
-              : {}),
-            // Absent from the form keeps them; a non-http route has none.
-            ...(f.kind !== "http"
-              ? { urlEnvVar: null, tokenEnvVar: null }
-              : {
-                  ...(f.urlEnvVar !== undefined
-                    ? { urlEnvVar: f.urlEnvVar }
-                    : {}),
-                  ...(f.tokenEnvVar !== undefined
-                    ? { tokenEnvVar: f.tokenEnvVar }
-                    : {}),
-                }),
-            // Setting the source again is an owner's approval of it.
-            ...(f.approveSecret !== undefined
+        const policy = !npm
+          ? formPolicy
+          : wasNpm
+            ? existing.policy
+            : defaultNpmPolicy();
+        // Only the npm form moves a route to another secret.
+        const secretName =
+          npm &&
+          agentSecretStore &&
+          (f.secretMode === "new" || f.secretMode === "existing")
+            ? (f.secretName ?? "")
+            : null;
+        const ignored = ignoredCredentialInput(
+          form,
+          existing.credentialSource,
+          secretName !== null,
+        );
+        if (ignored) throw new UnprocessableEntityError(ignored);
+        const input = {
+          name: f.name,
+          kind: f.kind as CredentialRouteKind,
+          upstream: f.upstream,
+          policy,
+          ...(npm ? npmRouteInput(f) : {}),
+          // Only a literal route takes a value; blank was dropped by the reader.
+          ...(secretName === null &&
+          f.credentialValue !== undefined &&
+          existing.credentialSource === "literal"
+            ? { credentialValue: f.credentialValue }
+            : {}),
+          // Absent from the form keeps them; a non-http route has none.
+          ...(f.kind !== "http"
+            ? { urlEnvVar: null, tokenEnvVar: null }
+            : {
+                ...(f.urlEnvVar !== undefined
+                  ? { urlEnvVar: f.urlEnvVar }
+                  : {}),
+                ...(f.tokenEnvVar !== undefined
+                  ? { tokenEnvVar: f.tokenEnvVar }
+                  : {}),
+              }),
+          // Setting the source again is an owner's approval of it.
+          ...(secretName !== null
+            ? { credentialSource: `secret:${secretName}` }
+            : f.approveSecret !== undefined
               ? { credentialSource: existing.credentialSource }
               : {}),
-          },
-          await secretScope(c, agentId),
-        );
-        stageConfigAudit(c, { label: existing.name, keys: presentKeys(f) });
+        };
+        const scope = await secretScope(c, agentId);
+        const update = async () => {
+          await service.update?.(agentId, routeId, input, scope);
+        };
+        if (secretName !== null && agentSecretStore) {
+          // Refused input must not leave a secret behind.
+          validateCredentialRouteInput(input);
+          await withSecret({
+            store: agentSecretStore,
+            agentId,
+            choice: {
+              mode: f.secretMode as "new" | "existing",
+              name: secretName,
+              value: f.credentialValue ?? "",
+            },
+            ...scope,
+            run: update,
+          });
+        } else {
+          await update();
+        }
+        stageConfigAudit(c, {
+          label: existing.name,
+          keys: presentKeys(f),
+          ...(secretName ? { ids: [secretName] } : {}),
+        });
       }),
   );
 
@@ -7215,6 +7269,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       specialtyRegistry,
       specialtyDefaults,
       ...(accountImageService ? { accountImages: accountImageService } : {}),
+      ...(deps.secretStore ? { secretStore: deps.secretStore } : {}),
       html,
     });
   }
