@@ -15,6 +15,7 @@ import { PROGRESS_LABELS } from "@app-vitals/agent-lib/progress-phases";
 import { getOwnerAgentSpecialty } from "./account-agent-create.ts";
 import {
   buildConfiguredRows,
+  type ConfiguredConditionInput,
   renderConfiguredCard,
 } from "./admin-ui-agent-configured.ts";
 import type { AgentSettingLinks } from "./admin-ui-agent-setting-links.ts";
@@ -1757,7 +1758,15 @@ export interface RenderAgentDetailPageOptionsTemplate {
   layerOf?: TemplateLayerLookup;
 }
 
+/** The agent's last reported conditions, as the Overview shows them. */
+export interface RenderAgentDetailPageOptionsConditions {
+  reportedAt: Date;
+  conditions: readonly ConfiguredConditionInput[];
+}
+
 export interface RenderAgentDetailPageOptions {
+  /** Absent when the agent never reported or the report could not be read. */
+  conditions?: RenderAgentDetailPageOptionsConditions;
   /** Anthropic federation is enabled: the Runtime card hides the Claude credential fields. */
   /** Show the model sign-in card (its route is wired). */
   modelSignInForm?: boolean;
@@ -3402,6 +3411,16 @@ export function renderAgentDetailPage(
       membersCount,
       reviewAllowlistSet: agent.authorAllowlist.length > 0,
       patchAllowlistSet: (agent.patchAuthorAllowlist ?? []).length > 0,
+      ...(opts?.conditions
+        ? {
+            conditions: {
+              ...opts.conditions,
+              now,
+              timezone,
+              modelSignInAvailable: !!opts.modelSignInForm,
+            },
+          }
+        : {}),
     }),
     escapeHtml,
   );

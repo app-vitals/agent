@@ -111,6 +111,7 @@ export const EXPECTED_SURFACE: Record<string, readonly string[]> = {
     "toolsTokenDecision",
   ],
   services: [
+    "AgentConditionsService",
     "AgentCronJobService",
     "AgentCronRunService",
     "AgentEnvService",

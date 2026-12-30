@@ -563,6 +563,13 @@ export const TOOLS_TOKEN_POLICY: readonly ToolsTokenPolicyRule[] = [
   },
   {
     method: "PUT",
+    path: "/agents/{id}/conditions",
+    decision: A,
+    note: "runtime report; handler requires the agent's own key",
+  },
+  { method: "GET", path: "/agents/{id}/conditions", decision: A, note: "read" },
+  {
+    method: "PUT",
     path: "/agents/{id}/baked-marketplaces",
     decision: A,
     note: "runtime report; handler requires the agent's own key",
@@ -619,8 +626,8 @@ const RD = (
  * Routes a runtime-kind token may not call. Deny-only: every other route,
  * including extension routes, stays allowed (the runtime uses config, crons
  * list, crons/template reconcile, cron run POST/PATCH/GET, github-installations,
- * baked-marketplaces, chat-tokens/daily and POST /work-queue). Exact matching
- * (no `subpaths` on the cron rules) keeps `/crons/reconcile`,
+ * conditions, baked-marketplaces, chat-tokens/daily and POST /work-queue).
+ * Exact matching (no `subpaths` on the cron rules) keeps `/crons/reconcile`,
  * `/crons/{id}/runs` and `/crons/{id}/runs/{runId}` allowed.
  */
 export const RUNTIME_TOKEN_DENYLIST: readonly ToolsTokenPolicyRule[] = [
@@ -714,6 +721,7 @@ export const RUNTIME_TOKEN_POLICY: readonly RoutePolicyRule[] = [
   { method: "POST", path: "/agents/{id}/chat-tokens/daily" },
   { method: "PUT", path: "/agents/{id}/github-installations" },
   { method: "PUT", path: "/agents/{id}/baked-marketplaces" },
+  { method: "PUT", path: "/agents/{id}/conditions" },
   { method: "GET", path: "/agents/{id}/mcp-servers/resolved" },
   { method: "PUT", path: "/agents/{id}/mcp-servers/status" },
   { method: "GET", path: "/agents/{id}/credential-routes" },

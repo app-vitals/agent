@@ -6,6 +6,7 @@
  * Import z from "@hono/zod-openapi" so .openapi() metadata is available.
  */
 
+import { AGENT_CONDITION_TYPES } from "@app-vitals/agent-lib/agent-condition-types";
 import { isGithubLogin } from "@app-vitals/agent-lib/github-login";
 import { isOrgRepo } from "@app-vitals/agent-lib/org-repo";
 import { z } from "@hono/zod-openapi";
@@ -1805,6 +1806,53 @@ export const AgentGitHubInstallationsSnapshotSchema = z
       .openapi({ example: "2026-01-01T00:00:00.000Z" }),
   })
   .openapi("AgentGitHubInstallationsSnapshot");
+
+// ─── AgentConditionsSnapshot ────────────────────────────────────────────────
+
+/** One condition as reported by the runtime. CLOSED (.strict()). */
+const AgentConditionEntrySchema = z
+  .object({
+    type: z
+      .enum(AGENT_CONDITION_TYPES as [string, ...string[]])
+      .openapi({ example: "github-rate-limit" }),
+    runtime: z
+      .enum(["claude", "codex"])
+      .optional()
+      .openapi({ description: "Model runtime the condition applies to." }),
+    startedAt: z
+      .string()
+      .datetime()
+      .openapi({ example: "2026-01-01T00:00:00.000Z" }),
+    endsAt: z
+      .string()
+      .datetime()
+      .optional()
+      .openapi({ example: "2026-01-01T01:00:00.000Z" }),
+  })
+  .strict()
+  .openapi("AgentConditionEntry");
+
+/** PUT /agents/:id/conditions body. Replace-all. */
+export const PutAgentConditionsBodySchema = z
+  .object({ conditions: z.array(AgentConditionEntrySchema).max(100) })
+  .strict()
+  .openapi("PutAgentConditionsBody");
+
+export const AgentConditionsSnapshotSchema = z
+  .object({
+    id: z.string().openapi({ example: "clx1234567890" }),
+    agentId: z.string().openapi({ example: "clx1234567890" }),
+    reportedAt: z
+      .string()
+      .datetime()
+      .openapi({ example: "2026-01-01T00:00:00.000Z" }),
+    conditions: z.array(AgentConditionEntrySchema),
+    createdAt: z
+      .string()
+      .datetime()
+      .openapi({ example: "2026-01-01T00:00:00.000Z" }),
+  })
+  .openapi("AgentConditionsSnapshot");
 
 // ─── Path param schemas ───────────────────────────────────────────────────────
 

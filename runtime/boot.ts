@@ -81,6 +81,10 @@ import { cleanupAfterDaysRef } from "./cleanup-after-days-ref.ts";
 import { detectRuntimeCliVersions } from "./cli-version.ts";
 import { type Clock, SystemClock } from "./clock.ts";
 import { createRunCodex } from "./codex-runner.ts";
+import {
+  HttpConditionsReporter,
+  startConditionsReporting,
+} from "./conditions-reporter.ts";
 import { createConfig } from "./config.ts";
 import { createContextStampReader } from "./context-stamp.ts";
 import {
@@ -650,12 +654,28 @@ export async function startAgent(
   /** The config-sync, cron-sync and periodic-pass intervals. */
   const syncTimers: ReturnType<typeof setInterval>[] = [];
 
+  // Report the pause conditions to the admin, for the agent overview.
+  const stopConditionsReporting =
+    config.shipwright.apiUrl &&
+    config.shipwright.apiKey &&
+    config.shipwright.agentId
+      ? startConditionsReporting(
+          new HttpConditionsReporter({
+            apiUrl: config.shipwright.apiUrl,
+            agentId: config.shipwright.agentId,
+            apiKey: config.shipwright.apiKey,
+          }),
+          conditions,
+        )
+      : undefined;
+
   async function shutdown(signal: string) {
     if (runGate.isClosed()) return;
     runGate.close();
     console.log(`[agent] received ${signal}, beginning graceful shutdown`);
     markSlackDisconnected(slackClock);
     for (const timer of syncTimers) clearInterval(timer);
+    stopConditionsReporting?.();
 
     // Intake first, so no new work arrives during the drain.
     const stopIntake: ShutdownStep[] = [...cronTasks].map(([id, { task }]) => ({

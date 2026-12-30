@@ -77,6 +77,7 @@ import {
   type AgentGitHubAppService,
   serializeAgentGitHubApp,
 } from "./agent-github-apps.ts";
+import type { AgentConditionsService } from "./agent-conditions.ts";
 import type { AgentGitHubInstallationsService } from "./agent-github-installations.ts";
 import { IMAGE_UPDATED_REASON } from "./agent-image-assignment.ts";
 import { AgentMarketplaceService } from "./agent-marketplaces.ts";
@@ -183,6 +184,7 @@ import {
   AgentEnvResponseSchema,
   AgentGitHubAppIdParamSchema,
   AgentGitHubAppSchema,
+  AgentConditionsSnapshotSchema,
   AgentGitHubInstallationsSnapshotSchema,
   AgentIdParamSchema,
   AgentMarketplaceSchema,
@@ -239,6 +241,7 @@ import {
   PatchAgentToolBodySchema,
   PluginNameQuerySchema,
   PutBakedMarketplacesBodySchema,
+  PutAgentConditionsBodySchema,
   PutGitHubInstallationsBodySchema,
   PutMcpServerStatusBodySchema,
   ServicesRejectionSchema,
@@ -434,6 +437,11 @@ export interface AdminDeps {
     AgentGitHubInstallationsService,
     "push" | "get"
   >;
+  /**
+   * Backs PUT/GET /agents/:id/conditions. Optional (additive); absent means
+   * the routes answer 503.
+   */
+  agentConditionsService?: Pick<AgentConditionsService, "push" | "get">;
   /**
    * IRM-1.7: optional host-supplied open-work port. When an agent's own repos
    * lose a repo (DELETE /agents/{id}/repos/{owner}/{name} or a PATCH that
@@ -783,6 +791,12 @@ const jsonError = {
 const GitHubInstallationsSnapshotWrapperSchema = z
   .object({ snapshot: AgentGitHubInstallationsSnapshotSchema })
   .openapi("GitHubInstallationsSnapshotWrapper");
+
+const AgentConditionsSnapshotWrapperSchema = z
+  .object({ snapshot: AgentConditionsSnapshotSchema })
+  .openapi("AgentConditionsSnapshotWrapper");
+
+const CONDITIONS_UNCONFIGURED = "Agent conditions are not configured";
 
 const GITHUB_APPS_UNCONFIGURED = "GitHub Apps are not configured";
 
@@ -2611,6 +2625,61 @@ const putGitHubInstallationsRoute = createRoute({
       description: "Forbidden — token does not own this agent",
       ...jsonError,
     },
+  },
+});
+
+const putAgentConditionsRoute = createRoute({
+  method: "put",
+  path: "/agents/{id}/conditions",
+  summary: "Replace the agent's reported conditions",
+  description:
+    "Runtime-only report, authenticated with the agent's own key. Replaces the stored list of current conditions wholesale; `reportedAt` is set by the server. Unknown types and fields are rejected with 400. Other callers, including another agent's key, get 403.",
+  request: {
+    params: AgentIdParamSchema,
+    body: {
+      content: {
+        "application/json": { schema: PutAgentConditionsBodySchema },
+      },
+    },
+  },
+  responses: {
+    200: {
+      description: "Conditions replaced",
+      content: {
+        "application/json": { schema: AgentConditionsSnapshotWrapperSchema },
+      },
+    },
+    400: { description: "Bad request", ...jsonError },
+    401: { description: "Unauthorized", ...jsonError },
+    403: {
+      description: "Forbidden — only the agent's own key may report",
+      ...jsonError,
+    },
+    503: { description: "Agent conditions are not configured", ...jsonError },
+  },
+});
+
+const getAgentConditionsRoute = createRoute({
+  method: "get",
+  path: "/agents/{id}/conditions",
+  summary: "Get the agent's latest reported conditions",
+  description:
+    "Returns the most recently reported conditions, or 404 if the agent has never reported any.",
+  request: { params: AgentIdParamSchema },
+  responses: {
+    200: {
+      description: "Latest conditions",
+      content: {
+        "application/json": { schema: AgentConditionsSnapshotWrapperSchema },
+      },
+    },
+    401: { description: "Unauthorized", ...jsonError },
+    403: {
+      description: "Forbidden — token does not own this agent",
+      ...jsonError,
+    },
+    404: { description: "No conditions reported yet", ...jsonError },
+    503: { description: "Agent conditions are not configured", ...jsonError },
   },
 });
 
@@ -5096,6 +5165,28 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
     );
   });
 
+  // PUT /agents/:id/conditions — replace-all, the agent's own key only.
+  app.openapi(putAgentConditionsRoute, async (c) => {
+    const { id: agentId } = c.req.valid("param");
+    const scope = c.get("scope") as AdminScope | undefined;
+    if (scope?.kind !== "agent" || scope.agentId !== agentId) {
+      throw new ForbiddenError(
+        "Only the agent's own key may report conditions",
+      );
+    }
+    if (!deps.agentConditionsService) {
+      return c.json({ error: CONDITIONS_UNCONFIGURED }, 503);
+    }
+    const snapshot = await deps.agentConditionsService.push(agentId, {
+      reportedAt: new Date(),
+      conditions: c.req.valid("json").conditions,
+    });
+    return c.json(
+      { snapshot: serializeAgentConditionsSnapshot(snapshot) },
+      200,
+    );
+  });
+
   // PUT /agents/:id/baked-marketplaces — runtime report (PMK-1.4), overwrite.
   // Restricted to the agent's own key: admins, members and other agents' keys
   // never write this value.
@@ -5276,6 +5367,22 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
     }
     return c.json(
       { snapshot: serializeGitHubInstallationsSnapshot(snapshot) },
+      200,
+    );
+  });
+
+  // GET /agents/:id/conditions — latest snapshot, 404 if none yet
+  app.openapi(getAgentConditionsRoute, async (c) => {
+    const { id: agentId } = c.req.valid("param");
+    if (!deps.agentConditionsService) {
+      return c.json({ error: CONDITIONS_UNCONFIGURED }, 503);
+    }
+    const snapshot = await deps.agentConditionsService.get(agentId);
+    if (!snapshot) {
+      throw new NotFoundError(`no conditions reported for agent ${agentId}`);
+    }
+    return c.json(
+      { snapshot: serializeAgentConditionsSnapshot(snapshot) },
       200,
     );
   });
@@ -5611,6 +5718,24 @@ function serializeGitHubInstallationsSnapshot(snapshot: {
     repoAccess: (snapshot.repoAccess ?? null) as z.infer<
       typeof AgentGitHubInstallationsSnapshotSchema
     >["repoAccess"],
+    createdAt: snapshot.createdAt.toISOString(),
+  };
+}
+
+function serializeAgentConditionsSnapshot(snapshot: {
+  id: string;
+  agentId: string;
+  reportedAt: Date;
+  conditions: unknown;
+  createdAt: Date;
+}): z.infer<typeof AgentConditionsSnapshotSchema> {
+  return {
+    id: snapshot.id,
+    agentId: snapshot.agentId,
+    reportedAt: snapshot.reportedAt.toISOString(),
+    conditions: snapshot.conditions as z.infer<
+      typeof AgentConditionsSnapshotSchema
+    >["conditions"],
     createdAt: snapshot.createdAt.toISOString(),
   };
 }

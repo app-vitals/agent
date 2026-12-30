@@ -68,13 +68,18 @@ interface State {
   slack?: boolean;
   github?: boolean;
   allowlists?: boolean;
+  /** Answer of the conditions read; 404 when unset. */
+  conditions?: () => Response;
 }
 
 function build(state: State = {}, viewer: Viewer = "admin") {
   const b = makeMockDeps();
   const env: Record<string, string> = { ...(state.env ?? {}) };
   const deps = makeMockDeps({
-    agentsApi: (async () => Response.json({ ok: true })) as never,
+    agentsApi: (async (path: string) => {
+      if (!path.endsWith("/conditions")) return Response.json({ ok: true });
+      return state.conditions?.() ?? new Response(null, { status: 404 });
+    }) as never,
     // Slack and GitHub are connected when the runtime credential record holds
     // the app token and the PAT.
     agentRuntimeCredentialService: makeFakeRuntimeCredentials([
@@ -361,5 +366,42 @@ describe("Configured card on the agent Overview", () => {
     expect(
       heading(await overview({ slack: false, missingRequiredEnv: ["K"] })),
     ).toBe("Configured: 2 areas need attention");
+  });
+});
+
+describe("Configured card with reported conditions", () => {
+  const report =
+    (conditions: unknown, reportedAt = new Date()) =>
+    () =>
+      Response.json({
+        snapshot: { reportedAt: reportedAt.toISOString(), conditions },
+      });
+
+  it("a rejected login adds an attention row linking to its fix", async () => {
+    const html = await overview({
+      conditions: report([
+        { type: "model-login-rejected", runtime: "claude" },
+        { type: "github-login-missing" },
+      ]),
+    });
+    expect(heading(html)).toBe("Configured: 2 areas need attention");
+    expect(rows(html)["Claude login"]?.status).toBe("attention");
+    expect(rows(html)["GitHub login"]).toMatchObject({
+      status: "attention",
+      href: `${base}/connections#github-connection`,
+    });
+  });
+
+  it.each([
+    ["never reported", undefined],
+    ["a failed read", () => new Response(null, { status: 503 })],
+    ["an unreadable body", () => new Response("nope")],
+    ["no snapshot in the body", () => Response.json({})],
+    ["no conditions", report([])],
+    ["a malformed list", report([null, "x", {}])],
+  ])("%s: the card is unchanged", async (_name, conditions) => {
+    const html = await overview(conditions ? { conditions } : {});
+    expect(rows(html)).toEqual(rows(await overview()));
+    expect(heading(html)).toBe("Configured: nothing needs attention");
   });
 });
