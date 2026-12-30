@@ -49,7 +49,9 @@ broker serves it. Below it, the read-only "Set by connections" card lists the
 variables connections set (an http route's URL and token variables, and
 `GH_TOKEN`), with the placeholder and the connection that sets each.
 `admin-ui-env-notes.ts` derives both from the lists and rules of the runtime's
-child env filter (`lib/child-env.ts`). The built-in platform routes are not
+child env filter (`lib/child-env.ts`); the page adds the names the runtime reads
+only from the runtime credential record (`RECORD_ONLY_CREDENTIAL_NAMES`), whose
+variable copy it ignores. The built-in platform routes are not
 listed: they redirect variables the platform already provides.
 
 **Configured card (Overview).** The Configured card follows the Needs setup card (when that shows) and reads "Configured: nothing needs attention" or "Configured: N areas need attention". It has one row per area, each marked ✅ (set up), ⚠️ (needs attention) or • (informational), with a **Fix** link on a ⚠️ row and a **View** link otherwise, pointing at the tab that edits the area. Rows come from `buildConfiguredRows()` in `admin-ui-agent-configured.ts`, pure functions over data the page already holds (no extra queries); only the renderer escapes and lays them out.

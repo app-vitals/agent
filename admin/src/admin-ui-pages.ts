@@ -2166,9 +2166,11 @@ export function renderAgentDetailPage(
     ...federationStripped,
     ...(signInMethod ? undeliveredByModelSignIn(signInMethod.id) : []),
   ]);
-  // A picked account secret replaces the variable of its name.
+  // The runtime drops a variable under a record-only name, and a picked account
+  // secret replaces the variable of its name.
   const withheldVars = new Set([
     ...withheldNames,
+    ...RECORD_ONLY_CREDENTIAL_NAMES,
     ...(pickedEnv ? [pickedEnv] : []),
   ]);
   const envRows =

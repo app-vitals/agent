@@ -5,6 +5,7 @@
  */
 
 import { describe, expect, it } from "bun:test";
+import { RECORD_ONLY_CREDENTIAL_NAMES } from "@app-vitals/agent-lib/credential-source";
 import {
   AGENT_ID,
   makeFakeRuntimeCredentials,
@@ -41,6 +42,8 @@ interface PageSetup {
   anthropicFederationEnabled?: boolean;
   exposedSecrets?: string[];
   runtimeCredentialNames?: string[];
+  /** The agent has a primary GitHub App. */
+  githubApp?: boolean;
 }
 
 async function environmentPage(setup: PageSetup = {}): Promise<string> {
@@ -66,6 +69,18 @@ async function environmentPage(setup: PageSetup = {}): Promise<string> {
       agentRuntimeCredentialService: makeFakeRuntimeCredentials(
         setup.runtimeCredentialNames,
       ),
+      ...(setup.githubApp
+        ? {
+            agentGitHubAppService: {
+              getPrimary: async () => ({
+                appId: "1",
+                slug: null,
+                clientId: null,
+                installationId: null,
+              }),
+            } as never,
+          }
+        : {}),
       agentSecretStore: {
         listEffectiveSecrets: async () =>
           (setup.exposedSecrets ?? []).map((name) => ({
@@ -92,6 +107,10 @@ function namesIn(html: string, attribute: string): string[] {
     .sort();
 }
 
+function noteText(html: string, name: string): string | undefined {
+  return html.match(new RegExp(`data-env-note="${name}"[^>]*>([^<]*)<`))?.[1];
+}
+
 function connectionCard(html: string): string {
   const start = html.indexOf('id="connection-env-vars"');
   expect(start).toBeGreaterThan(-1);
@@ -104,6 +123,21 @@ describe("environment tab variable notes", () => {
     expect(html).toContain('data-env-note="SENTRY_DSN"');
     expect(html).not.toContain('data-env-note="OPERATOR_DEFINED_VAR"');
     expect(html).not.toContain('id="env-visibility-notice"');
+  });
+
+  it("says a leftover record-only variable is not passed on", async () => {
+    const env = Object.fromEntries(
+      [...RECORD_ONLY_CREDENTIAL_NAMES, "SHIPWRIGHT_TASK_STORE_TOKEN"].map(
+        (n) => [n, REAL_VALUE],
+      ),
+    );
+    const html = await environmentPage({ env });
+    for (const name of RECORD_ONLY_CREDENTIAL_NAMES) {
+      expect(noteText(html, name)).toBe("Not passed to the agent.");
+    }
+    expect(noteText(html, "SHIPWRIGHT_TASK_STORE_TOKEN")).toContain(
+      "placeholder",
+    );
   });
 
   it("says when no connection sets a variable", async () => {
@@ -143,25 +177,37 @@ describe("environment tab variable notes", () => {
     expect(namesIn(card, "data-connection-env")).toEqual(["WIDGETS_URL"]);
   });
 
+  const githubTokenRows = async (kind: string, setup: PageSetup) =>
+    namesIn(
+      connectionCard(
+        await environmentPage({
+          ...setup,
+          routes: [
+            {
+              ...ROUTE,
+              name: kind,
+              kind,
+              urlEnvVar: undefined,
+              tokenEnvVar: undefined,
+            },
+          ],
+        }),
+      ),
+      "data-connection-env",
+    );
+
   it("lists GH_TOKEN for a git route only with a stored token", async () => {
-    const routes = [
-      {
-        ...ROUTE,
-        name: "git",
-        kind: "git",
-        urlEnvVar: undefined,
-        tokenEnvVar: undefined,
-      },
-    ];
-    const listed = async (runtimeCredentialNames: string[]) =>
-      namesIn(
-        connectionCard(
-          await environmentPage({ routes, runtimeCredentialNames }),
-        ),
-        "data-connection-env",
-      );
-    expect(await listed(["GH_TOKEN"])).toEqual(["GH_TOKEN"]);
-    expect(await listed([])).toEqual([]);
+    expect(
+      await githubTokenRows("git", { runtimeCredentialNames: ["GH_TOKEN"] }),
+    ).toEqual(["GH_TOKEN"]);
+    expect(await githubTokenRows("git", {})).toEqual([]);
+  });
+
+  it("lists GH_TOKEN for a GitHub App only with a gh route", async () => {
+    expect(await githubTokenRows("gh", { githubApp: true })).toEqual([
+      "GH_TOKEN",
+    ]);
+    expect(await githubTokenRows("git", { githubApp: true })).toEqual([]);
   });
 });
 
@@ -236,4 +282,34 @@ describe("environment tab notes for model sign-in variables", () => {
     const undelivered = Object.keys(CLAUDE_ENV).filter((n) => !(n in env));
     expect(undelivered.sort()).toEqual(noted);
   });
+
+  const CODEX_ENV = {
+    ...CLAUDE_ENV,
+    CODEX_API_KEY: REAL_VALUE,
+    SHIPWRIGHT_AGENT_RUNTIME: "codex",
+  };
+  // The child env filter drops these for a Codex agent, whatever the method.
+  const CLAUDE_ONLY = ALL_CLAUDE.filter((n) => n !== "ANTHROPIC_BASE_URL");
+
+  const codexCases: Array<[string, Omit<PageSetup, "env">, string[]]> = [
+    ["no method", {}, CLAUDE_ONLY],
+    [
+      "a pasted Codex key",
+      { agent: { modelSignIn: "codex_api_key" } },
+      ALL_CLAUDE,
+    ],
+    [
+      "a picked account secret",
+      { agent: { modelSignIn: "codex_api_key", modelSignInSecret: "TEAM" } },
+      [...ALL_CLAUDE, "CODEX_API_KEY"],
+    ],
+  ];
+
+  it.each(codexCases)(
+    "follows the Codex runtime: %s",
+    async (_, setup, noted) => {
+      const html = await environmentPage({ ...setup, env: CODEX_ENV });
+      expect(namesIn(html, "data-env-note")).toEqual(noted);
+    },
+  );
 });

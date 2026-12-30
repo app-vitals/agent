@@ -61,7 +61,9 @@ describe("renderEnvRowNote", () => {
   });
 
   test("notes a brokered token", () => {
-    expect(renderEnvRowNote("GH_TOKEN", new Set())).toContain("placeholder");
+    expect(
+      renderEnvRowNote("SHIPWRIGHT_TASK_STORE_TOKEN", new Set()),
+    ).toContain("placeholder");
   });
 
   test("says nothing for a value the agent receives", () => {
