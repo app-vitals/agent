@@ -23,7 +23,6 @@ import {
   openMcpCredentials,
   sealMcpCredentials,
 } from "./agent-template-mcp-servers.ts";
-import { ANTHROPIC_CREDENTIAL_KEYS } from "./anthropic-credential-guard.ts";
 import { UnprocessableEntityError } from "./errors.ts";
 import {
   MANAGED_ENV_NAMES,
@@ -230,7 +229,6 @@ export const TEMPLATE_ENV_DENYLIST: ReadonlySet<string> = new Set([
   ...MANAGED_ENV_NAMES,
   "SHIPWRIGHT_TASK_STORE_URL",
   "SHIPWRIGHT_TASK_STORE_TOKEN",
-  ...ANTHROPIC_CREDENTIAL_KEYS,
 ]);
 
 /** Throws UnprocessableEntityError (422) for a denylisted env key (case-insensitive). */

@@ -671,11 +671,6 @@ export class AgentTemplateService {
   }
 
   /**
-   * The payload to store for `item`. A secret env item sent as the mask keeps
-   * `prior` (the stored payload of the same key); with nothing to keep it is a
-   * 422.
-   */
-  /**
    * 422 for an env item under a refused key, unless it is the stored item sent
    * unchanged (a secret one possibly as the mask): a template that held such a
    * key before it was refused must still be savable.
@@ -703,6 +698,11 @@ export class AgentTemplateService {
     assertTemplateEnvKeyAllowed(item.key);
   }
 
+  /**
+   * The payload to store for `item`. A secret env item sent as the mask keeps
+   * `prior` (the stored payload of the same key); with nothing to keep it is a
+   * 422.
+   */
   private seal(
     item: TemplateItemInput & { payload: Record<string, unknown> },
     prior: unknown,
