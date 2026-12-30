@@ -39,12 +39,12 @@ USER root
 RUN apt-get update \
     && apt-get install -y --no-install-recommends golang-go default-jdk-headless \
     && rm -rf /var/lib/apt/lists/*
+# Anything installed outside apt (a pinned release, a toolchain) goes here too.
 # Python 3.13.7 with uv (in the base image). The install dir is outside the
 # persistent volume and no ENV is set, so runtime installs are unaffected.
 RUN UV_PYTHON_INSTALL_DIR=/opt/python UV_PYTHON_BIN_DIR=/usr/local/bin UV_CACHE_DIR=/tmp/uv-cache uv python install 3.13.7 \
     && rm -rf /tmp/uv-cache \
     && test "$(python3.13 --version)" = "Python 3.13.7"
-# Anything installed outside apt (a pinned release, a toolchain) goes here too.
 USER 1000
 ```
 
