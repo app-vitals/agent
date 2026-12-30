@@ -482,6 +482,27 @@ describeOrSkip("secret delivery", () => {
       expect((await routeNamed("widgets-2")).credential.value).toBe(SHARED);
     });
 
+    it("serves an npm route's secret and lets only the owner change its scopes", async () => {
+      await accountSecret("WIDGET_TOKEN");
+      const { status, id } = await createRoute(
+        "owner",
+        routeBody("WIDGET_TOKEN", {
+          kind: "npm",
+          scopes: ["@example-scope"],
+          policy: { methods: ["GET", "HEAD"], paths: ["/**"] },
+        }),
+      );
+      expect(status).toBe(201);
+      expect((await routeNamed("widgets-api")).credential.value).toBe(SHARED);
+      const change = { scopes: ["@example-scope", "@other-scope"] };
+      expect(await patchRoute("member", id, change)).toBe(403);
+      expect((await routeNamed("widgets-api")).credential.value).toBe(SHARED);
+      expect(await patchRoute("owner", id, change)).toBe(200);
+      const moved = await routeNamed("widgets-api");
+      expect(moved).toMatchObject(change);
+      expect(moved.credential.value).toBe(SHARED);
+    });
+
     it("does not start sending an account secret attached after a member wrote the route", async () => {
       const { id } = await createRoute("member", routeBody("WIDGET_LATER"));
       await accountSecret("WIDGET_LATER");

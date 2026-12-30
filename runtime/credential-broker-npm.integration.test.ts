@@ -20,7 +20,26 @@ interface Seen {
 
 const TARBALL = new Uint8Array(256 * 1024).map((_, i) => i % 251);
 
-function registry(seen: Seen[]) {
+/** Sends `TARBALL`, then holds the response open until `release` settles. */
+function heldTarball(release: Promise<void>): Response {
+  let sent = false;
+  return new Response(
+    new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        if (!sent) {
+          sent = true;
+          controller.enqueue(TARBALL);
+          return;
+        }
+        await release;
+        controller.enqueue(TARBALL);
+        controller.close();
+      },
+    }),
+  );
+}
+
+function registry(seen: Seen[], release: Promise<void>) {
   return Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -30,6 +49,7 @@ function registry(seen: Seen[]) {
         path: pathname,
         authorization: req.headers.get("authorization"),
       });
+      if (pathname.endsWith("held.tgz")) return heldTarball(release);
       if (pathname.endsWith(".tgz")) return new Response(TARBALL);
       if (pathname.endsWith("redirected")) {
         return new Response(null, {
@@ -49,12 +69,15 @@ describe("credential broker npm route (integration)", () => {
   let pub: ReturnType<typeof registry>;
   let broker: ReturnType<typeof serveCredentialBroker>;
   let base: string;
+  let release: () => void;
 
   beforeEach(() => {
     privateSeen.length = 0;
     publicSeen.length = 0;
-    priv = registry(privateSeen);
-    pub = registry(publicSeen);
+    const held = Promise.withResolvers<void>();
+    release = held.resolve;
+    priv = registry(privateSeen, held.promise);
+    pub = registry(publicSeen, held.promise);
     const route: BrokerRoute = {
       name: "npm",
       kind: "npm",
@@ -75,6 +98,7 @@ describe("credential broker npm route (integration)", () => {
   });
 
   afterEach(async () => {
+    release();
     await broker.stop();
     await priv.stop(true);
     await pub.stop(true);
@@ -115,6 +139,23 @@ describe("credential broker npm route (integration)", () => {
       { path: "/widgets/-/widgets-1.0.0.tgz", authorization: null },
     ]);
     expect(privateSeen).toHaveLength(3);
+  });
+
+  it("streams a tarball before the registry has finished sending it", async () => {
+    const res = await fetch(`${base}/@example-scope/widgets/-/held.tgz`, {
+      signal: AbortSignal.timeout(3000),
+    });
+    const reader = (res.body as ReadableStream<Uint8Array>).getReader();
+    // The registry is still held here, so a broker that buffers times out.
+    let received = (await reader.read()).value?.length ?? 0;
+    expect(received).toBeGreaterThan(0);
+    release();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      received += value.length;
+    }
+    expect(received).toBe(2 * TARBALL.length);
   });
 
   it("hands a redirect back instead of following it", async () => {
