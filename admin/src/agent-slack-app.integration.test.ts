@@ -412,11 +412,8 @@ describeOrSkip("agent Slack app details", () => {
     return {
       asked,
       client: {
-        authTest: async (token: string) => {
-          asked.push(token);
-          return { userId: "U0BOT", botId: `B-${token}` };
-        },
         getBotAppId: async (token: string) => {
+          asked.push(token);
           const appId = appIds[token];
           if (!appId) throw new Error("Slack bots.info failed: bot_not_found");
           return appId;

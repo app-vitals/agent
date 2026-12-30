@@ -314,10 +314,9 @@ export class AgentSlackAppService {
 
 // ─── App id backfill ──────────────────────────────────────────────────────────
 
-/** The Slack calls that turn a bot token into its app id. */
+/** The Slack call that turns a bot token into its app id. */
 export interface SlackAppIdLookupClient {
-  authTest(botToken: string): Promise<{ userId: string; botId?: string }>;
-  getBotAppId(botToken: string, botId: string): Promise<string>;
+  getBotAppId(botToken: string): Promise<string>;
 }
 
 export interface BackfillSlackAppIdsDeps {
@@ -339,7 +338,7 @@ export interface BackfillSlackAppIdsResult {
 
 /**
  * Stores the app id of every agent that has a bot token (runtime record, else
- * an old env row) but no app id: auth.test gives the bot id, bots.info its app id. A failure is
+ * an old env row) but no app id. A failure is
  * logged and reported per agent and retried at the next startup. Never throws.
  */
 export async function backfillSlackAppIds(
@@ -375,9 +374,7 @@ export async function backfillSlackAppIds(
         (await deps.runtimeCredentials.resolve(agentId)).SLACK_BOT_TOKEN ||
         (await deps.agentEnvs.getValue(agentId, "SLACK_BOT_TOKEN"));
       if (!token) continue;
-      const { botId } = await deps.slack.authTest(token);
-      if (!botId) throw new Error("auth.test returned no bot_id");
-      const appId = await deps.slack.getBotAppId(token, botId);
+      const appId = await deps.slack.getBotAppId(token);
       if (!SLACK_APP_ID_RE.test(appId)) {
         throw new Error("bots.info returned no usable app_id");
       }

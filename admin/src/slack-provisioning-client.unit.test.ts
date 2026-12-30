@@ -84,38 +84,57 @@ describe("buildAgentManifest", () => {
 });
 
 describe("HttpSlackProvisioningClient — app id lookup", () => {
-  const reply =
-    (body: unknown, urls: string[] = []) =>
-    async (url: string | URL | Request) => {
-      urls.push(String(url));
-      return new Response(JSON.stringify(body));
-    };
-  const client = (fetchFn: ReturnType<typeof reply>) =>
+  /** Answers each Slack method with its own body, recording the URLs asked. */
+  const client = (bodies: Record<string, unknown>, urls: string[] = []) =>
     new HttpSlackProvisioningClient({
       apiBase: "https://slack.example/api",
-      fetchFn: fetchFn as unknown as typeof fetch,
+      fetchFn: (async (url: string | URL | Request) => {
+        urls.push(String(url));
+        const method = new URL(String(url)).pathname.split("/").pop() ?? "";
+        return new Response(JSON.stringify(bodies[method]));
+      }) as unknown as typeof fetch,
     });
+  const authOk = { ok: true, user_id: "U1", bot_id: "B1" };
 
-  it("auth.test returns the bot id", async () => {
-    const result = await client(
-      reply({ ok: true, user_id: "U1", bot_id: "B1" }),
-    ).authTest("xoxb-made-up");
-    expect(result).toEqual({ userId: "U1", botId: "B1" });
-  });
-
-  it("bots.info returns the app id", async () => {
+  it("looks up the bot id, then its app id", async () => {
     const urls: string[] = [];
     const appId = await client(
-      reply({ ok: true, bot: { app_id: "A1B2" } }, urls),
-    ).getBotAppId("xoxb-made-up", "B1");
+      {
+        "auth.test": authOk,
+        "bots.info": { ok: true, bot: { app_id: "A1B2" } },
+      },
+      urls,
+    ).getBotAppId("xoxb-made-up");
     expect(appId).toBe("A1B2");
-    expect(urls).toEqual(["https://slack.example/api/bots.info?bot=B1"]);
+    expect(urls).toEqual([
+      "https://slack.example/api/auth.test",
+      "https://slack.example/api/bots.info?bot=B1",
+    ]);
+  });
+
+  it("fails when auth.test returns no bot id", async () => {
+    const lookup = client({
+      "auth.test": { ok: true, user_id: "U1" },
+    }).getBotAppId("xoxb-made-up");
+    await expect(lookup).rejects.toThrow(
+      "Slack auth.test response missing bot_id",
+    );
+  });
+
+  it("fails with the Slack error when auth.test is refused", async () => {
+    const lookup = client({
+      "auth.test": { ok: false, error: "invalid_auth" },
+    }).getBotAppId("xoxb-made-up");
+    await expect(lookup).rejects.toThrow(
+      "Slack auth.test failed: invalid_auth",
+    );
   });
 
   it("bots.info failures name the Slack error, never the token", async () => {
-    const lookup = client(
-      reply({ ok: false, error: "missing_scope" }),
-    ).getBotAppId("xoxb-made-up", "B1");
+    const lookup = client({
+      "auth.test": authOk,
+      "bots.info": { ok: false, error: "missing_scope" },
+    }).getBotAppId("xoxb-made-up");
     await expect(lookup).rejects.toThrow(
       "Slack bots.info failed: missing_scope",
     );
