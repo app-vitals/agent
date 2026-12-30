@@ -60,7 +60,6 @@ import {
   registerAgentAskRoutes,
 } from "./agent-ask.ts";
 import type { AgentChatTokenService } from "./agent-chat-tokens.ts";
-import type { AgentConditionsService } from "./agent-conditions.ts";
 import {
   type AgentCredentialRouteService,
   serializeAgentCredentialRoute,
@@ -78,6 +77,7 @@ import {
   type AgentGitHubAppService,
   serializeAgentGitHubApp,
 } from "./agent-github-apps.ts";
+import type { AgentConditionsService } from "./agent-conditions.ts";
 import type { AgentGitHubInstallationsService } from "./agent-github-installations.ts";
 import { IMAGE_UPDATED_REASON } from "./agent-image-assignment.ts";
 import { AgentMarketplaceService } from "./agent-marketplaces.ts";
@@ -175,7 +175,6 @@ import type { ModelSignInService } from "./model-sign-in-service.ts";
 import {
   AddAgentReposBodySchema,
   AgentChatTokenUsageDailySchema,
-  AgentConditionsSnapshotSchema,
   AgentCredentialRouteIdParamSchema,
   AgentCredentialRouteResolvedSchema,
   AgentCredentialRouteSchema,
@@ -186,6 +185,7 @@ import {
   AgentEnvResponseSchema,
   AgentGitHubAppIdParamSchema,
   AgentGitHubAppSchema,
+  AgentConditionsSnapshotSchema,
   AgentGitHubInstallationsSnapshotSchema,
   AgentIdParamSchema,
   AgentMarketplaceSchema,
@@ -241,8 +241,8 @@ import {
   PatchAgentPluginBodySchema,
   PatchAgentToolBodySchema,
   PluginNameQuerySchema,
-  PutAgentConditionsBodySchema,
   PutBakedMarketplacesBodySchema,
+  PutAgentConditionsBodySchema,
   PutGitHubInstallationsBodySchema,
   PutMcpServerStatusBodySchema,
   ServicesRejectionSchema,
