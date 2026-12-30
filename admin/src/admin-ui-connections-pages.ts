@@ -2,8 +2,7 @@
  * admin/src/admin-ui-connections-pages.ts
  * Markup of the Connections tab's shared parts: what a row says about its
  * credential, the stored token forms, the secret forms on a row, the secrets
- * tied to no connection,
- * the secret fields of the generic forms and the Overview's needs-setup list.
+ * tied to no connection, the secret fields of the generic forms and the Overview's needs-setup list.
  * Takes names and flags only; no value is ever rendered.
  */
 

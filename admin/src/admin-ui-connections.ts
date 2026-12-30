@@ -22,7 +22,10 @@
 
 import type { Context, Hono, MiddlewareHandler } from "hono";
 import type { AdminUIEnv } from "./admin-ui.ts";
-import { CONNECTION_TOKEN_NAMES } from "./admin-ui-connections-pages.ts";
+import {
+  CONNECTION_TOKEN_NAMES,
+  SOURCE_CONTROL_CONNECTION_TOKEN,
+} from "./admin-ui-connections-pages.ts";
 import { agentSectionPath } from "./admin-ui-pages.ts";
 import type { AgentEnvService } from "./agent-envs.ts";
 import type { AgentRuntimeCredentialService } from "./agent-runtime-credentials.ts";
@@ -390,7 +393,7 @@ export function registerConnectionTokenRoutes(
         throw new UnprocessableEntityError(`${name} must start with ${prefix}`);
       }
       let result: { ok: true } | { ok: false; error: string };
-      if (name === "GH_TOKEN") {
+      if (name === SOURCE_CONTROL_CONNECTION_TOKEN.name) {
         result = await deps.github.startPatConnect(agentId, value);
       } else if (name === "SLACK_APP_TOKEN") {
         result = await deps.slack.saveAppToken(agentId, value);
