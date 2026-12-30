@@ -86,6 +86,19 @@ describe("admin-boot.ts boot sequence", () => {
     expect(source).not.toContain("await backfillAgentGitHubAppsFromEnv(");
   });
 
+  it("moves old Slack app env rows, then backfills missing app ids, non-fatal and without blocking serving", () => {
+    assertOrdered([
+      "await runMigrations();",
+      "const server = Bun.serve(",
+      "void slackApps\n    .moveFromEnv(console)",
+      "[admin] slack app env move failed:",
+      "backfillSlackAppIds({",
+      "[admin] slack app id backfill failed:",
+    ]);
+    expect(source).not.toMatch(/await\s+slackApps\s*\.moveFromEnv\(/);
+    expect(source).not.toContain("await backfillSlackAppIds(");
+  });
+
   it("registers the GitHub repo refresher on its own interval, with env-driven config (GLC-1.4)", () => {
     assertOrdered([
       "resolveRefreshConfig(process.env)",

@@ -1,10 +1,14 @@
 /**
  * admin/src/slack-provisioning-client.unit.test.ts
- * Unit tests for buildAgentManifest. No I/O, no network — shape assertions only.
+ * Unit tests for buildAgentManifest and the app id lookup (fake fetch). No I/O,
+ * no network.
  */
 
 import { describe, expect, it } from "bun:test";
-import { buildAgentManifest } from "./slack-provisioning-client.ts";
+import {
+  buildAgentManifest,
+  HttpSlackProvisioningClient,
+} from "./slack-provisioning-client.ts";
 
 const NAME = "test-agent";
 const REDIRECT = "https://shipwright.example.com/admin/provision/complete";
@@ -76,5 +80,63 @@ describe("buildAgentManifest", () => {
     it("still includes agent_view", () => {
       expect(manifest.features?.agent_view).toBeDefined();
     });
+  });
+});
+
+describe("HttpSlackProvisioningClient — app id lookup", () => {
+  /** Answers each Slack method with its own body, recording the URLs asked. */
+  const client = (bodies: Record<string, unknown>, urls: string[] = []) =>
+    new HttpSlackProvisioningClient({
+      apiBase: "https://slack.example/api",
+      fetchFn: (async (url: string | URL | Request) => {
+        urls.push(String(url));
+        const method = new URL(String(url)).pathname.split("/").pop() ?? "";
+        return new Response(JSON.stringify(bodies[method]));
+      }) as unknown as typeof fetch,
+    });
+  const authOk = { ok: true, user_id: "U1", bot_id: "B1" };
+
+  it("looks up the bot id, then its app id", async () => {
+    const urls: string[] = [];
+    const appId = await client(
+      {
+        "auth.test": authOk,
+        "bots.info": { ok: true, bot: { app_id: "A1B2" } },
+      },
+      urls,
+    ).getBotAppId("xoxb-made-up");
+    expect(appId).toBe("A1B2");
+    expect(urls).toEqual([
+      "https://slack.example/api/auth.test",
+      "https://slack.example/api/bots.info?bot=B1",
+    ]);
+  });
+
+  it("fails when auth.test returns no bot id", async () => {
+    const lookup = client({
+      "auth.test": { ok: true, user_id: "U1" },
+    }).getBotAppId("xoxb-made-up");
+    await expect(lookup).rejects.toThrow(
+      "Slack auth.test response missing bot_id",
+    );
+  });
+
+  it("fails with the Slack error when auth.test is refused", async () => {
+    const lookup = client({
+      "auth.test": { ok: false, error: "invalid_auth" },
+    }).getBotAppId("xoxb-made-up");
+    await expect(lookup).rejects.toThrow(
+      "Slack auth.test failed: invalid_auth",
+    );
+  });
+
+  it("bots.info failures name the Slack error, never the token", async () => {
+    const lookup = client({
+      "auth.test": authOk,
+      "bots.info": { ok: false, error: "missing_scope" },
+    }).getBotAppId("xoxb-made-up");
+    await expect(lookup).rejects.toThrow(
+      "Slack bots.info failed: missing_scope",
+    );
   });
 });

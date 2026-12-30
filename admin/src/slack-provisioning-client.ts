@@ -306,6 +306,63 @@ export class HttpSlackProvisioningClient
   async authTest(
     botToken: string,
   ): Promise<{ userId: string; teamId?: string }> {
+    const data = await this.fetchAuthTest(botToken);
+
+    if (!data.user_id) {
+      throw new Error("Slack auth.test response missing user_id");
+    }
+
+    // team_id is best-effort: absent => undefined, never a failure.
+    return {
+      userId: data.user_id,
+      ...(data.team_id ? { teamId: data.team_id } : {}),
+    };
+  }
+
+  /**
+   * The app id behind a bot token: auth.test gives the bot id, bots.info (needs
+   * the users:read scope) its app id.
+   */
+  async getBotAppId(botToken: string): Promise<string> {
+    const botId = await this.ownBotId(botToken);
+    const url = `${this.apiBase}/bots.info?bot=${encodeURIComponent(botId)}`;
+    const resp = await this.fetchFn(url, {
+      headers: { Authorization: `Bearer ${botToken}` },
+    });
+
+    if (!resp.ok) {
+      throw new Error(
+        `Slack bots.info HTTP error: ${resp.status} ${resp.statusText}`,
+      );
+    }
+
+    const data = (await resp.json()) as {
+      ok: boolean;
+      error?: string;
+      bot?: { app_id?: string };
+    };
+
+    if (!data.ok) {
+      throw new Error(`Slack bots.info failed: ${data.error}`);
+    }
+
+    if (!data.bot?.app_id) {
+      throw new Error("Slack bots.info response missing app_id");
+    }
+
+    return data.bot.app_id;
+  }
+
+  private async ownBotId(botToken: string): Promise<string> {
+    const data = await this.fetchAuthTest(botToken);
+    if (!data.bot_id) {
+      throw new Error("Slack auth.test response missing bot_id");
+    }
+    return data.bot_id;
+  }
+
+  /** The auth.test reply for a bot token; throws on an HTTP or Slack error. */
+  private async fetchAuthTest(botToken: string) {
     const url = `${this.apiBase}/auth.test`;
     const resp = await this.fetchFn(url, {
       method: "POST",
@@ -325,21 +382,14 @@ export class HttpSlackProvisioningClient
       error?: string;
       user_id?: string;
       team_id?: string;
+      bot_id?: string;
     };
 
     if (!data.ok) {
       throw new Error(`Slack auth.test failed: ${data.error}`);
     }
 
-    if (!data.user_id) {
-      throw new Error("Slack auth.test response missing user_id");
-    }
-
-    // team_id is best-effort: absent => undefined, never a failure.
-    return {
-      userId: data.user_id,
-      ...(data.team_id ? { teamId: data.team_id } : {}),
-    };
+    return data;
   }
 
   async updateAppManifest(

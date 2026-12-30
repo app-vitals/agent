@@ -92,6 +92,7 @@ import {
   runtimeFields,
   runtimeFieldViews,
 } from "./agent-runtime-fields.ts";
+import type { SlackAppDetailsView } from "./agent-slack-app.ts";
 import {
   SOURCE_LABEL_BUILT_IN,
   SOURCE_LABEL_CUSTOM,
@@ -726,6 +727,27 @@ export interface NewAgentTemplateItem {
   value?: string;
   /** Human label of the template scope. */
   scope: string;
+}
+
+/** The stored Slack app details, and the form that enters missing ones. */
+function slackAppDetailsForm(
+  agentId: string,
+  app: SlackAppDetailsView,
+): string {
+  const stored = (has: boolean) => (has ? "stored" : "not stored");
+  const input = (name: string, type: string, placeholder: string) =>
+    `<input name="${name}" type="${type}" class="form-input mono" placeholder="${placeholder}" autocomplete="off" style="font-size:12px" />`;
+  return `<details${app.appId ? "" : " open"} style="margin-top:10px">
+              <summary style="cursor:pointer;font-size:12px">Slack app details</summary>
+              <p data-slack-app-details style="font-size:12px;color:var(--vos-text-muted);margin:8px 0">App ID: <span class="mono">${app.appId ? escapeHtml(app.appId) : "not stored"}</span><br>Client ID: <span class="mono">${app.clientId ? escapeHtml(app.clientId) : "not stored"}</span><br>Client secret: ${stored(app.hasClientSecret)}. Signing secret: ${stored(app.hasSigningSecret)}.<br>Copy them from the app's Basic Information page on api.slack.com. Sync and deletion need the App ID; automatic reinstall needs all four. Blank fields are left as they are.</p>
+              <form method="POST" action="/admin/agents/${escapeHtml(agentId)}/slack-app" style="display:flex;flex-direction:column;gap:8px">
+                ${input("appId", "text", "App ID (A0123ABCD)")}
+                ${input("clientId", "text", "Client ID")}
+                ${input("clientSecret", "password", "Client secret")}
+                ${input("signingSecret", "password", "Signing secret")}
+                <button type="submit" class="btn btn-secondary" style="font-size:12px;align-self:flex-start">Save details</button>
+              </form>
+            </details>`;
 }
 
 /**
@@ -1723,6 +1745,7 @@ export const AGENT_POST_SECTIONS: Readonly<Record<string, AgentSection>> = {
   "/tokens": "general",
   "/tokens/:tokenId/revoke": "general",
   "/sync-manifest": "general",
+  "/slack-app": "general",
   "/connect-slack": "connections",
   "/connect-slack/app-token": "connections",
   "/connect-github": "connections",
@@ -1904,6 +1927,8 @@ export interface RenderAgentDetailPageOptions {
    * an env bundle key.
    */
   runtimeCredentialNames?: readonly string[];
+  /** The agent's Slack app ids and which secrets are stored. No secret. */
+  slackApp?: SlackAppDetailsView;
   /**
    * IRM-1.4: every repo (owner/repo) on the agent App's installation, when it
    * could be listed. Absent means unknown: no coverage warning is shown.
@@ -3573,7 +3598,9 @@ export function renderAgentDetailPage(
         </div>
       </div>
       ${
-        agent.slackId
+        agent.slackId ||
+        opts?.slackApp?.appId ||
+        opts?.runtimeCredentialNames?.includes("SLACK_BOT_TOKEN")
           ? `<div>
         <details>
           <summary class="btn btn-secondary" style="cursor:pointer;font-size:12px;list-style:none">Sync Manifest</summary>
@@ -3590,6 +3617,7 @@ export function renderAgentDetailPage(
               />
               <button type="submit" class="btn btn-primary" style="font-size:12px;align-self:flex-start">Confirm Sync</button>
             </form>
+            ${opts?.slackApp ? slackAppDetailsForm(agent.id, opts.slackApp) : ""}
           </div>
         </details>
       </div>`

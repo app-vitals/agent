@@ -45,6 +45,8 @@ describe("SECRET_STORE_INVENTORY", () => {
         "AccountRegistry.credentialEncrypted",
         "AccountSecret.valueEncrypted",
         "AgentSecret.valueEncrypted",
+        "AgentSlackApp.clientSecretEncrypted",
+        "AgentSlackApp.signingSecretEncrypted",
       ].sort(),
     );
   });

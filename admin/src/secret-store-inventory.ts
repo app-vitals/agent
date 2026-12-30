@@ -122,6 +122,24 @@ export const SECRET_STORE_INVENTORY: readonly SecretStoreEntry[] = [
       "AgentRuntimeCredentialService (agent-runtime-credentials.ts) crypto.encrypt",
   },
   {
+    model: "AgentSlackApp",
+    column: "clientSecretEncrypted",
+    storage: { kind: "string-column" },
+    plaintext: "string",
+    reader:
+      "AgentSlackAppService (agent-slack-app.ts) crypto.decrypt, admin Slack calls",
+    writer: "AgentSlackAppService (agent-slack-app.ts) crypto.encrypt",
+  },
+  {
+    model: "AgentSlackApp",
+    column: "signingSecretEncrypted",
+    storage: { kind: "string-column" },
+    plaintext: "string",
+    reader:
+      "AgentSlackAppService (agent-slack-app.ts) crypto.decrypt, admin Slack calls and the runtime resolve",
+    writer: "AgentSlackAppService (agent-slack-app.ts) crypto.encrypt",
+  },
+  {
     model: "McpOAuthConnection",
     column: "clientSecretEncrypted",
     storage: { kind: "string-column" },

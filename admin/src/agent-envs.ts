@@ -4,10 +4,21 @@
  *
  * Keys are env var names (e.g. SLACK_BOT_TOKEN). Values are encrypted at rest
  * using SHIPWRIGHT_ENCRYPTION_KEY (AES-256-GCM).
+ *
+ * The Slack app names (SLACK_APP_ENV_NAMES) are not variables: a write of one
+ * goes to the agent's Slack app details (agent-slack-app.ts) and no read here
+ * returns one.
  */
 
 import type { PrismaClient } from "../prisma/client/client.ts";
 import { assertValidRuntimeSelector } from "./agent-runtime-fields.ts";
+import {
+  AgentSlackAppService,
+  isSlackAppEnvName,
+  SLACK_APP_ENV_NAMES,
+  slackAppFieldForEnvName,
+  splitSlackAppEnv,
+} from "./agent-slack-app.ts";
 import {
   AnthropicCredentialsBlockedError,
   anthropicCredentialKeysIn,
@@ -58,13 +69,17 @@ export function isCredentialLikeKey(key: string): boolean {
 // ─── Service ──────────────────────────────────────────────────────────────────
 
 export class AgentEnvService {
+  private readonly slackApps: AgentSlackAppService;
+
   constructor(
     private prisma: PrismaClient,
     private crypto: TokenCrypto,
     private clock: Clock = SystemClock(),
     /** WIF-2.1: block Anthropic credential keys for non-self-hosted agents. */
     private anthropicFederationEnabled = false,
-  ) {}
+  ) {
+    this.slackApps = new AgentSlackAppService(prisma, crypto, clock);
+  }
 
   /**
    * Reject Anthropic credential keys for a federated (non-self-hosted) agent.
@@ -103,7 +118,9 @@ export class AgentEnvService {
     assertValidRuntimeSelector(env);
 
     const now = this.clock.now();
-    const keys = Object.keys(env);
+    // Omitting a Slack app name from a replace keeps the stored detail.
+    const { rest, slackApp } = splitSlackAppEnv(env);
+    const keys = Object.keys(rest);
 
     // With no explicit set, keep the flag of keys that already exist so a
     // plain replace can never unmask a secret; new keys default by name.
@@ -126,14 +143,19 @@ export class AgentEnvService {
           agentId,
           source: "template",
           enabled: true,
-          key: { notIn: keys },
+          key: { notIn: [...keys, ...SLACK_APP_ENV_NAMES] },
         },
         data: { enabled: false, source: "custom", updatedAt: now },
       }),
       this.prisma.agentEnv.deleteMany({
-        where: { agentId, OR: [{ enabled: true }, { key: { in: keys } }] },
+        where: {
+          agentId,
+          // Old Slack app rows are moved, not replaced (moveFromEnv).
+          key: { notIn: [...SLACK_APP_ENV_NAMES] },
+          OR: [{ enabled: true }, { key: { in: keys } }],
+        },
       }),
-      ...Object.entries(env).map(([key, value]) =>
+      ...Object.entries(rest).map(([key, value]) =>
         this.prisma.agentEnv.create({
           data: {
             agentId,
@@ -148,6 +170,7 @@ export class AgentEnvService {
         }),
       ),
     ]);
+    await this.slackApps.save(agentId, slackApp);
   }
 
   /**
@@ -173,8 +196,9 @@ export class AgentEnvService {
     assertValidRuntimeSelector(env);
 
     const now = this.clock.now();
+    const { rest, slackApp } = splitSlackAppEnv(env);
     await this.prisma.$transaction(
-      Object.entries(env).map(([key, value]) =>
+      Object.entries(rest).map(([key, value]) =>
         this.prisma.agentEnv.upsert({
           where: { agentId_key: { agentId, key } },
           create: {
@@ -197,6 +221,7 @@ export class AgentEnvService {
         }),
       ),
     );
+    await this.slackApps.save(agentId, slackApp);
   }
 
   /**
@@ -230,7 +255,7 @@ export class AgentEnvService {
     const now = this.clock.now();
     await this.prisma.$transaction(
       Object.entries(env)
-        .filter(([key]) => !customKeys.has(key))
+        .filter(([key]) => !customKeys.has(key) && !isSlackAppEnvName(key))
         .map(([key, value]) => {
           const data = {
             value: this.crypto.encrypt(value),
@@ -253,9 +278,7 @@ export class AgentEnvService {
    * Returns null if the agent has no env vars set.
    */
   async getByAgentId(agentId: string): Promise<AgentEnvResult | null> {
-    const rows = await this.prisma.agentEnv.findMany({
-      where: { agentId, enabled: true },
-    });
+    const rows = await this.variableRows(agentId);
     if (rows.length === 0) return null;
 
     const env: Record<string, string> = {};
@@ -315,9 +338,7 @@ export class AgentEnvService {
    * Throws 500 if decryption fails.
    */
   async getConfigBundle(agentId: string): Promise<AgentEnvBundle | null> {
-    const rows = await this.prisma.agentEnv.findMany({
-      where: { agentId, enabled: true },
-    });
+    const rows = await this.variableRows(agentId);
     const tools = await this.prisma.agentTool.findMany({
       where: { agentId, enabled: true },
     });
@@ -356,6 +377,11 @@ export class AgentEnvService {
    * it; a custom row is removed.
    */
   async deleteKey(agentId: string, key: string): Promise<void> {
+    const slackAppField = slackAppFieldForEnvName(key);
+    if (slackAppField) {
+      await this.slackApps.save(agentId, { [slackAppField]: "" });
+      return;
+    }
     await this.prisma.$transaction([
       this.prisma.agentEnv.updateMany({
         where: { agentId, key, source: "template" },
@@ -377,7 +403,7 @@ export class AgentEnvService {
 
     // Group by agentId
     const byAgent = new Map<string, typeof rows>();
-    for (const row of rows) {
+    for (const row of rows.filter((r) => !isSlackAppEnvName(r.key))) {
       const existing = byAgent.get(row.agentId) ?? [];
       existing.push(row);
       byAgent.set(row.agentId, existing);
@@ -387,6 +413,14 @@ export class AgentEnvService {
       agentId,
       env: this.decryptRows(agentRows),
     }));
+  }
+
+  /** The agent's enabled rows that are variables. */
+  private async variableRows(agentId: string) {
+    const rows = await this.prisma.agentEnv.findMany({
+      where: { agentId, enabled: true },
+    });
+    return rows.filter((r) => !isSlackAppEnvName(r.key));
   }
 
   private decryptRows(

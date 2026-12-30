@@ -126,6 +126,7 @@ model Agent {
   mcpServers       AgentMcpServer[]
   credentialRoutes AgentCredentialRoute[]
   runtimeCredentials AgentRuntimeCredential[]
+  slackApp         AgentSlackApp?
   secrets          AgentSecret[]
   secretAttachments AccountSecretAttachment[]
   cronJobs         AgentCronJob[]
@@ -292,6 +293,21 @@ model AgentCredentialRoute {
 // one row per name. `valueEncrypted` is AES-256-GCM with the same TokenCrypto
 // as AgentEnv. Write-only for operators: reads return names only; the
 // decrypted values are served only by the runtime-only resolved endpoint.
+
+// The agent's own Slack app (admin/src/agent-slack-app.ts). The ids are not
+// secret; the client and signing secrets are write-only (no read API returns
+// them). Secrets are AES-256-GCM encrypted at the service layer.
+model AgentSlackApp {
+  id                     String   @id @default(cuid())
+  agentId                String   @unique
+  agent                  Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  appId                  String?
+  clientId               String?
+  clientSecretEncrypted  String?
+  signingSecretEncrypted String?
+  createdAt              DateTime @default(now())
+  updatedAt              DateTime @updatedAt
+}
 
 model AgentRuntimeCredential {
   id             String   @id @default(cuid())

@@ -33,6 +33,7 @@ import { CREDENTIAL_ROUTE_KINDS } from "./agent-credential-routes.ts";
 import { isCredentialLikeKey } from "./agent-envs.ts";
 import { MCP_TRANSPORTS } from "./agent-mcp-server-contract.ts";
 import type { AgentServicesPreparer } from "./agent-services-preparer.ts";
+import { SLACK_APP_SECRET_ENV_NAMES } from "./agent-slack-app.ts";
 import {
   keepCredentialRouteEnvVars,
   maskCredentialRoutePayload,
@@ -568,7 +569,13 @@ export class AgentTemplateService {
         const kind = it.kind as AgentTemplateItemKind;
         const stored = (it.payload ?? {}) as TemplateItemPayload;
         let payload: Record<string, unknown>;
-        if (kind === "env" && stored.secret === true) {
+        // A Slack app secret stored by an older release is masked whatever
+        // its flag says.
+        if (
+          kind === "env" &&
+          (stored.secret === true ||
+            SLACK_APP_SECRET_ENV_NAMES.includes(it.key))
+        ) {
           payload = { ...stored, value: SECRET_MASK };
         } else if (kind === "mcpServer") {
           // CFGUX-10.3: credential values are never decrypted for a read.

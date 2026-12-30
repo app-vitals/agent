@@ -68,6 +68,7 @@ Per-agent identity credentials are never templated: the Anthropic API key, runti
 | `createdAt` | general | Derived or read-only state |
 | `updatedAt` | general | Derived or read-only state |
 | `anthropicApiKey` | environment | Per-agent credential; Anthropic credential keys are denied in templates |
+| `slackApp` | environment | The agent's own Slack app: one app per agent |
 | `runtimeCredentials` | environment | Per-agent secrets only the agent's runtime reads |
 | `secrets` | environment | The agent's own write-only secrets; a template never holds or copies a secret value |
 | `modelSignInSecret` | connections | The account secret chosen on this agent; a template carries the method only |
