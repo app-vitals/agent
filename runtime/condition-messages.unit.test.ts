@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import type { WebClient } from "@slack/web-api";
 import { createConditionList } from "./agent-conditions.ts";
+import { RunError } from "./agent-run/types.ts";
 import {
   type ConditionMessagesOptions,
   createConditionMessages,
@@ -8,6 +9,7 @@ import {
   startConditionMessages,
   withCarriedConditions,
 } from "./condition-messages.ts";
+import { createModelLoginWatch } from "./model-login.ts";
 
 const MINUTE = 60_000;
 const LINKS = {
@@ -284,6 +286,73 @@ describe("repeats", () => {
   });
 });
 
+describe("after a live switch to another runtime", () => {
+  const CLAUDE_UNUSED =
+    "The agent no longer uses the Claude login. Scheduled runs have resumed.";
+
+  function setupSwitch() {
+    const t = setup();
+    const env: Record<string, string> = { ANTHROPIC_API_KEY: "bad" };
+    const watch = createModelLoginWatch({
+      conditions: t.list,
+      getEnv: () => env,
+    });
+    return {
+      ...t,
+      loginEnv: env,
+      reject: (runtime: "claude" | "codex") =>
+        watch
+          .watch(runtime, async () => {
+            throw new RunError("run failed", 401, "detail", undefined);
+          })("hello")
+          .catch(() => {}),
+      /** What boot.ts does after a config sync. */
+      async sync(runtime: "claude" | "codex") {
+        t.messages.runtimeInUse(runtime);
+        watch.onConfigSync(runtime);
+        await t.tick();
+      },
+    };
+  }
+
+  it("says once that the rejected login is no longer used", async () => {
+    const t = setupSwitch();
+    await t.sync("claude");
+    await t.reject("claude");
+    await t.sync("claude");
+    expect(t.texts()).toEqual([CLAUDE_REJECTED]);
+    await t.sync("codex");
+    await t.sync("codex");
+    expect(t.texts()).toEqual([CLAUDE_REJECTED, CLAUDE_UNUSED]);
+    expect(t.list.list()).toEqual([]);
+  });
+
+  it("announces the login again when it still fails after a switch back", async () => {
+    const t = setupSwitch();
+    await t.reject("claude");
+    await t.sync("codex");
+    t.advance(10 * MINUTE);
+    await t.sync("claude");
+    expect(t.sent).toHaveLength(2);
+    await t.reject("claude");
+    await t.sync("claude");
+    expect(t.texts()).toEqual([
+      CLAUDE_REJECTED,
+      CLAUDE_UNUSED,
+      CLAUDE_REJECTED,
+    ]);
+  });
+
+  it("says the login works when the switch back also replaced it", async () => {
+    const t = setupSwitch();
+    await t.sync("codex");
+    await t.reject("claude");
+    t.loginEnv.ANTHROPIC_API_KEY = "good";
+    await t.sync("claude");
+    expect(t.texts()).toEqual([CLAUDE_REJECTED, CLAUDE_WORKS]);
+  });
+});
+
 describe("after a restart", () => {
   const restored: RestoredCondition = {
     type: "model-login-rejected",
@@ -375,6 +444,7 @@ describe("after a restart", () => {
     t.messages.runtimeInUse("codex");
     await t.messages.idle();
     t.advance(10 * MINUTE);
+    t.messages.runtimeInUse("claude");
     t.fail();
     t.work();
     await t.messages.idle();

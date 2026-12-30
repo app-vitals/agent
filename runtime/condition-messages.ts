@@ -128,7 +128,8 @@ export interface ConditionMessages {
   /**
    * Call after each config sync, not before the first: until then the runtime
    * may be the default. Ends carried conditions of any other runtime, which no
-   * run would end.
+   * run would end. Call it before ending current ones (`ModelLoginWatch`), so
+   * their message says the login is unused, not that it works.
    */
   runtimeInUse(runtime: RuntimeKind): void;
   /** Resolves once the restore and the calls made so far are handled. */
@@ -145,6 +146,11 @@ export function createConditionMessages(
   const { clock, getSlack, getEnv = () => process.env } = opts;
   const entries = new Map<string, Entry>();
   let sends: Promise<void> = Promise.resolve();
+  /** Unknown until the first config sync. */
+  let inUse: RuntimeKind | undefined;
+
+  const isUnused = ({ runtime }: Entry): boolean =>
+    inUse !== undefined && runtime !== undefined && runtime !== inUse;
 
   const passed = (endsAt: Date | undefined, now: Date): boolean =>
     endsAt !== undefined && endsAt <= now;
@@ -255,7 +261,10 @@ export function createConditionMessages(
       return;
     }
     if (entry.carried) return;
-    if (wasCurrent) entry.recoveredAt = now;
+    if (wasCurrent) {
+      entry.recoveredAt = now;
+      entry.unused = isUnused(entry);
+    }
     // Stays announced, for a later tick, while there is nowhere to send.
     if (entry.announced && send(recoveryText(entry))) {
       entry.announced = false;
@@ -314,10 +323,9 @@ export function createConditionMessages(
     runtimeInUse(runtime) {
       const now = clock.now();
       queue(() => {
+        inUse = runtime;
         for (const entry of entries.values()) {
-          if (!entry.carried || !entry.runtime || entry.runtime === runtime) {
-            continue;
-          }
+          if (!entry.carried || !isUnused(entry)) continue;
           entry.carried = false;
           entry.unused = true;
           settle(entry, false, now.getTime());

@@ -4,7 +4,7 @@
  * Watches every model run (scheduled, direct message, chat, run-now) for a
  * rejected login. A 401 starts the `model-login-rejected` condition for the
  * runtime that ran; a successful run on that runtime, or a config sync that
- * changed its login, ends it.
+ * changed its login or switched the agent to another runtime, ends it.
  *
  * Logins are compared in memory only: never logged, never in a condition.
  */
@@ -38,8 +38,8 @@ export interface ModelLoginWatchOptions {
 export interface ModelLoginWatch {
   /** Wraps one runtime's runner; results and errors pass through unchanged. */
   watch(runtime: RuntimeKind, runner: DispatchableRunner): DispatchableRunner;
-  /** Call after a config sync applied its env. */
-  onConfigSync(): void;
+  /** Call after a config sync applied its env, with the runtime now in use. */
+  onConfigSync(inUse: RuntimeKind): void;
   /** Runs started through the wrapped runners so far. */
   runsStarted(): number;
 }
@@ -82,9 +82,11 @@ export function createModelLoginWatch(
         }
       }) as DispatchableRunner,
 
-    onConfigSync() {
+    onConfigSync(inUse) {
       for (const [runtime, login] of [...rejected]) {
-        if (loginOf(runtime) === login) continue;
+        // No run would end the condition of a runtime no longer in use. After a
+        // switch back, a login that is still broken starts it again.
+        if (runtime === inUse && loginOf(runtime) === login) continue;
         rejected.delete(runtime);
         conditions.end(CONDITION_TYPE, runtime);
       }

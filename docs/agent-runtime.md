@@ -274,6 +274,8 @@ condition ends when:
 - a config sync changes that runtime's login (`CLAUDE_CODE_OAUTH_TOKEN`,
   `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` or `ANTHROPIC_BASE_URL` for
   Claude; `CODEX_API_KEY` or `CODEX_HOME` for Codex);
+- a config sync switches the agent to another runtime. After a switch back, a
+  login that is still broken fails one run and starts the condition again;
 - any run on that runtime succeeds: a direct message, chat, "Run now" or the
   hourly try.
 
@@ -291,12 +293,13 @@ Overview shows it. `github-rate-limit` never sends.
   config bundle's `fixLinks`, sent when `SHIPWRIGHT_ADMIN_APP_BASE_URL` is set.
 - A login that fails again within 10 minutes of working is quiet; if it stays
   broken past that window, it is announced then.
+- When the agent switches to another runtime, the end message says the login is
+  no longer used, not that it works.
 - A Slack API failure is logged and not retried. Runs are never affected.
 - At startup the runtime reads its last reported conditions from the admin and
   treats them as announced, and keeps reporting them. Each ends only when
   `end()` is called for it (a successful run does that for a model login), or
-  when a config sync shows the agent now uses another runtime; that message says
-  the login is no longer used. If they cannot be read, one message may repeat. So
+  when a config sync shows the agent now uses another runtime. If they cannot be read, one message may repeat. So
   an extension must call `end()` whenever its login works, also when it has not
   started a condition since boot.
 

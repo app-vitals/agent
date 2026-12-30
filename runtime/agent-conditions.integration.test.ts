@@ -558,9 +558,12 @@ describe("messages about a rejected login", () => {
     TEST_TIMEOUT_MS,
   );
 
-  it(
-    "ends a rejected login carried into a boot on another runtime",
-    async () => {
+  it.each([
+    ["carried into a boot on another runtime", true],
+    ["after a live switch to another runtime", false],
+  ])(
+    "ends a rejected login %s",
+    async (_name, restart) => {
       const h = start({ FAKE_SLACK: "1", SLACK_ALERT_CHANNEL: "C-alerts" });
       await h.pauseWith(["job-a"]);
       await until("the first message", () => h.slackMessages().length === 1);
@@ -568,7 +571,7 @@ describe("messages about a rejected login", () => {
 
       h.jobs = [];
       h.env = { ...h.env, SHIPWRIGHT_AGENT_RUNTIME: "codex" };
-      await h.restart();
+      if (restart) await h.restart();
       await until("the end message", () => h.slackMessages().length === 2);
       await until(
         "the empty report",

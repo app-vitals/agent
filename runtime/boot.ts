@@ -853,8 +853,10 @@ export async function startAgent(
         const changed = githubPat.applyEnv(runtimeCredentials, () =>
           applyBundleEnv(effectiveEnv),
         );
-        modelLogin.onConfigSync();
-        conditionMessages.runtimeInUse(resolveRuntime());
+        // Messages first: they word an ended condition by the runtime in use.
+        const runtimeInUse = resolveRuntime();
+        conditionMessages.runtimeInUse(runtimeInUse);
+        modelLogin.onConfigSync(runtimeInUse);
         if (changed.length > 0) {
           console.log(`[config-sync] updated: ${changed.join(", ")}`);
         }
