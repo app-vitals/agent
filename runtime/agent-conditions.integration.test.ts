@@ -19,6 +19,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
+import { topLevelPermanent as codexLoginRejected } from "./fixtures/codex-json/errors.ts";
 
 const AGENT_ID = "conditions-test-agent";
 const TEST_TIMEOUT_MS = 90_000;
@@ -87,6 +88,10 @@ exit 1`,
 if [ "$1" != "exec" ]; then echo '{}'; exit 0; fi
 head -n 1 >> ${file("codex.log")}
 echo '${JSON.stringify({ type: "thread.started", thread_id: "t-1" })}'
+if [ -f ${file("reject-codex")} ]; then
+  echo '${codexLoginRejected}'
+  exit 1
+fi
 echo '${JSON.stringify({ type: "item.completed", item: { id: "i", type: "agent_message", text: "done" } })}'
 echo '${JSON.stringify({ type: "turn.completed", usage: { input_tokens: 1, output_tokens: 1 } })}'`,
   };
@@ -148,7 +153,9 @@ class Harness {
   private readonly server: ReturnType<typeof Bun.serve>;
   private readonly proc: ReturnType<typeof Bun.spawn>;
 
-  constructor() {
+  /** `env` is set both in the process and in the config the admin serves. */
+  constructor(env: Record<string, string> = {}) {
+    this.env = { ...this.env, ...env };
     writeStubs();
     writeDriver();
     this.advance(0);
@@ -169,6 +176,7 @@ class Harness {
         SHIPWRIGHT_CHAT_POLL_INTERVAL_MS: "200",
         SENTRY_DSN: `${url.replace("://", "://public@")}/1`,
         CODEX_MODEL: "stub-model",
+        ...env,
       },
       stdout: "pipe",
       stderr: "pipe",
@@ -269,8 +277,8 @@ class Harness {
   }
 }
 
-const start = () => {
-  harness = new Harness();
+const start = (env?: Record<string, string>) => {
+  harness = new Harness(env);
   return harness;
 };
 
@@ -385,6 +393,32 @@ describe("scheduled runs while a model login is rejected", () => {
 
       rmSync(file("loop-condition"));
       await until("the loop again", () => lines("loop.log").length > loops);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    "a rejected Codex login pauses Codex and does not pause Claude",
+    async () => {
+      writeFileSync(file("reject-codex"), "");
+      writeFileSync(file("accept"), "");
+      const h = start({ SHIPWRIGHT_AGENT_RUNTIME: "codex" });
+      await h.pauseWith(["job-a", "job-b"]);
+      await Bun.sleep(QUIET_MS);
+      expect(lines("codex.log")).toHaveLength(1);
+      expect(lines("claude.log")).toEqual([]);
+      expect(h.failed()).toHaveLength(1);
+      expect(h.skipped()).toHaveLength(1);
+      expect(h.skipped()[0]?.body.skipReason).toBe(
+        "condition:paused:model-login-rejected:codex",
+      );
+
+      h.env = { ...h.env, SHIPWRIGHT_AGENT_RUNTIME: "claude" };
+      await until("claude runs", () =>
+        ["job-a", "job-b"].every((id) => h.completed(id).length > 0),
+      );
+      expect(lines("codex.log")).toHaveLength(1);
+      expect(h.skipped()).toHaveLength(1);
     },
     TEST_TIMEOUT_MS,
   );
