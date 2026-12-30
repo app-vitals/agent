@@ -11292,9 +11292,9 @@ export interface components {
             credentialValue: string | null;
             policy: components["schemas"]["CredentialRoutePolicy"];
             enabled: boolean;
-            /** @description http routes only. An env variable the runtime sets to the route's broker address in the agent's env while the route is enabled. Reserved names (platform, runtime, shell, loader, git and proxy variables) are rejected, and a name another enabled route of the agent sets is a 409. A variable set by hand wins. Null or "" sets none. */
+            /** @description http routes only. An env variable the runtime sets to the route's broker address in the agent's env while the route is enabled. Reserved names (platform, runtime, shell, loader, git and proxy variables) are rejected, and a name another enabled route of the agent sets is a 409. An agent env var or exposed secret of the same name wins; a value inherited from the container is replaced. Null or "" sets none. */
             urlEnvVar?: string;
-            /** @description Needs `urlEnvVar`. An env variable set to the placeholder token (never a real value), with the same name rules. Not set while `urlEnvVar` is set by hand. */
+            /** @description Needs `urlEnvVar`. An env variable set to the placeholder token (never a real value), with the same name rules. Not set while an agent env var or exposed secret holds the `urlEnvVar` name. */
             tokenEnvVar?: string;
             /**
              * @description Stored routes only. `template`: written and tracked by the agent's template. `custom` (every other stored route, and a disabled tombstone of a deleted template route): never changed by the template. Editing a template route makes it custom. Absent on generated platform routes.
@@ -11355,9 +11355,9 @@ export interface components {
             credentialValue?: string;
             policy: components["schemas"]["CredentialRoutePolicy"];
             enabled?: boolean;
-            /** @description http routes only. An env variable the runtime sets to the route's broker address in the agent's env while the route is enabled. Reserved names (platform, runtime, shell, loader, git and proxy variables) are rejected, and a name another enabled route of the agent sets is a 409. A variable set by hand wins. Null or "" sets none. */
+            /** @description http routes only. An env variable the runtime sets to the route's broker address in the agent's env while the route is enabled. Reserved names (platform, runtime, shell, loader, git and proxy variables) are rejected, and a name another enabled route of the agent sets is a 409. An agent env var or exposed secret of the same name wins; a value inherited from the container is replaced. Null or "" sets none. */
             urlEnvVar?: string | null;
-            /** @description Needs `urlEnvVar`. An env variable set to the placeholder token (never a real value), with the same name rules. Not set while `urlEnvVar` is set by hand. */
+            /** @description Needs `urlEnvVar`. An env variable set to the placeholder token (never a real value), with the same name rules. Not set while an agent env var or exposed secret holds the `urlEnvVar` name. */
             tokenEnvVar?: string | null;
         } & {
             [key: string]: unknown;
@@ -11397,9 +11397,9 @@ export interface components {
             credentialValue?: string;
             policy?: components["schemas"]["CredentialRoutePolicy"];
             enabled?: boolean;
-            /** @description Omitted keeps the stored name. http routes only. An env variable the runtime sets to the route's broker address in the agent's env while the route is enabled. Reserved names (platform, runtime, shell, loader, git and proxy variables) are rejected, and a name another enabled route of the agent sets is a 409. A variable set by hand wins. Null or "" sets none. */
+            /** @description Omitted keeps the stored name. http routes only. An env variable the runtime sets to the route's broker address in the agent's env while the route is enabled. Reserved names (platform, runtime, shell, loader, git and proxy variables) are rejected, and a name another enabled route of the agent sets is a 409. An agent env var or exposed secret of the same name wins; a value inherited from the container is replaced. Null or "" sets none. */
             urlEnvVar?: string | null;
-            /** @description Omitted keeps the stored name. Needs `urlEnvVar`. An env variable set to the placeholder token (never a real value), with the same name rules. Not set while `urlEnvVar` is set by hand. */
+            /** @description Omitted keeps the stored name. Needs `urlEnvVar`. An env variable set to the placeholder token (never a real value), with the same name rules. Not set while an agent env var or exposed secret holds the `urlEnvVar` name. */
             tokenEnvVar?: string | null;
         } & {
             [key: string]: unknown;
