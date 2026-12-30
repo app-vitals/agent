@@ -253,7 +253,7 @@ let syncs = 0;
   writeFileSync(
     driver,
     `${sentryImport}import { appendFileSync } from "node:fs";
-import { buildChildEnv } from ${JSON.stringify(childEnvPath)};
+import { buildChildEnv, setChildEnvBrokerRouting } from ${JSON.stringify(childEnvPath)};
 import { startAgent } from ${JSON.stringify(bootPath)};
 import { liveClaudeConfig } from ${JSON.stringify(claudePath)};
 ${intervalPatch}${spawnPatch}${fakeMgrPatch}await startAgent([
@@ -273,6 +273,21 @@ ${intervalPatch}${spawnPatch}${fakeMgrPatch}await startAgent([
       appendFileSync(${JSON.stringify(join(tmpRoot, "voice-env.log"))}, "GROQ_API_KEY=" + (process.env.GROQ_API_KEY ?? "") + "\\n");
       appendFileSync(${JSON.stringify(join(tmpRoot, "admin-token-env.log"))}, "TOKEN=" + (process.env.SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN ?? "") + "\\n");
       appendFileSync(${JSON.stringify(join(tmpRoot, "tools-token-env.log"))}, "CHILD_AGENT_KEY=" + (buildChildEnv({ ...process.env }).SHIPWRIGHT_AGENT_API_KEY ?? "") + "\\n");
+      // A child env with two made-up credential routes installed (the fake
+      // admin has none, so boot's own broker sync leaves routing empty).
+      setChildEnvBrokerRouting({
+        baseUrl: "http://broker.test",
+        routes: ["widget", "gadget"].map((name) => ({
+          name,
+          upstream: "https://api.example.com",
+          tokenVar: null,
+          urlEnvVar: name.toUpperCase() + "_URL",
+          tokenEnvVar: name.toUpperCase() + "_TOKEN",
+        })),
+      });
+      const routedEnv = buildChildEnv({ ...process.env });
+      setChildEnvBrokerRouting(null);
+      appendFileSync(${JSON.stringify(join(tmpRoot, "route-env.log"))}, JSON.stringify(Object.fromEntries(["WIDGET_URL", "WIDGET_TOKEN", "GADGET_URL", "GADGET_TOKEN"].map((k) => [k, routedEnv[k] ?? null]))) + "\\n");
       appendFileSync(${JSON.stringify(join(tmpRoot, "gh-env.log"))}, "ENV=" + (process.env.GH_TOKEN ?? "") + " CHILD=" + (buildChildEnv({ ...process.env }).GH_TOKEN ?? "") + "\\n");
       appendFileSync(${JSON.stringify(join(tmpRoot, "bundle-env.log"))}, JSON.stringify(Object.fromEntries(${JSON.stringify(WATCHED_VARS)}.map((k) => [k, process.env[k] ?? null]).concat([["liveModel", liveClaudeConfig.model]]))) + "\\n");
     },
@@ -1480,6 +1495,59 @@ exit 1
         expect(at(out, "[agent] cron sync started")).toBeLessThan(
           at(out, "[agent] chat poll loop started"),
         );
+      } finally {
+        b.proc.kill("SIGKILL");
+        await b.exited;
+        admin.stop();
+      }
+    },
+    BOOT_TIMEOUT_MS,
+  );
+});
+
+describe("startAgent — credential route variables", () => {
+  it(
+    "keeps the bundle's variables and replaces inherited ones, also after the bundle drops a name",
+    async () => {
+      let fetches = 0;
+      const operator = { WIDGET_URL: "https://operator.example.com" };
+      const admin = startFakeAdmin({
+        [`GET /agents/${AGENT_ID}/config`]: () =>
+          Response.json({ ...BUNDLE, env: fetches++ === 0 ? operator : {} }),
+      });
+      const pod = {
+        WIDGET_URL: "https://image.example.com",
+        WIDGET_TOKEN: "made-up-image-value",
+        GADGET_URL: "https://image.example.com",
+        GADGET_TOKEN: "made-up-image-value",
+      };
+      const b = bootAgent(
+        { ...adminEnv(admin), ...entrypointEnv(pod, operator) },
+        { syncIntervalMs: 200 },
+      );
+      try {
+        const logPath = join(tmpRoot, "route-env.log");
+        const read = () =>
+          existsSync(logPath)
+            ? readFileSync(logPath, "utf8").split("\n").filter(Boolean)
+            : [];
+        const deadline = Date.now() + 15_000;
+        while (read().length < 2 && Date.now() < deadline) await Bun.sleep(50);
+        const [first, second] = read().map((line) => JSON.parse(line));
+        const gadget = {
+          GADGET_URL: "http://broker.test/gadget",
+          GADGET_TOKEN: "broker-managed",
+        };
+        expect(first).toEqual({
+          ...gadget,
+          WIDGET_URL: operator.WIDGET_URL,
+          WIDGET_TOKEN: pod.WIDGET_TOKEN,
+        });
+        expect(second).toEqual({
+          ...gadget,
+          WIDGET_URL: "http://broker.test/widget",
+          WIDGET_TOKEN: "broker-managed",
+        });
       } finally {
         b.proc.kill("SIGKILL");
         await b.exited;

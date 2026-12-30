@@ -1494,10 +1494,10 @@ export const CredentialRoutePolicySchema = z
   .openapi("CredentialRoutePolicy");
 
 const urlEnvVarDescription =
-  "http routes only. An env variable the runtime sets to the route's broker address in the agent's env while the route is enabled. Reserved names (platform, runtime, shell, loader, git and proxy variables) are rejected, and a name another enabled route of the agent sets is a 409. A variable set by hand wins. Null or \"\" sets none.";
+  "http routes only. An env variable the runtime sets to the route's broker address in the agent's env while the route is enabled. Reserved names (platform, runtime, shell, loader, git and proxy variables) are rejected, and a name another enabled route of the agent sets is a 409. An agent env var or exposed secret of the same name wins; a value inherited from the container is replaced. Null or \"\" sets none.";
 
 const tokenEnvVarDescription =
-  "Needs `urlEnvVar`. An env variable set to the placeholder token (never a real value), with the same name rules. Not set while `urlEnvVar` is set by hand.";
+  "Needs `urlEnvVar`. An env variable set to the placeholder token (never a real value), with the same name rules. Not set while an agent env var or exposed secret holds the `urlEnvVar` name.";
 
 const credentialSourceDescription =
   "`platform:slack-bot`, `platform:groq` or `platform:elevenlabs` (a platform-held runtime credential), `github-app` (git and gh routes only), `secret:NAME` (one of the agent's secrets; http and git routes only; the resolved endpoint serves it as a `literal`, with no value when it cannot be resolved; only the account owner or an admin can point a route at a shared account secret) or `literal` (the value is sent in `credentialValue`).";

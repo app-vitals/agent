@@ -253,12 +253,27 @@ export function routeEnvVarNameProblem(
     : null;
 }
 
+let operatorVars: (() => ReadonlySet<string>) | null = null;
+
+/**
+ * Set by the runtime to read the names of the variables the operator set for
+ * the agent (those the config bundle supplies). Read on every spawn, so it
+ * follows config syncs. With it set, a route's own variables replace a value
+ * the env only inherited (from the container image or cluster). Null (the
+ * default) treats any value already there as the operator's.
+ */
+export function setChildEnvOperatorVars(
+  source: (() => ReadonlySet<string>) | null,
+): void {
+  operatorVars = source;
+}
+
 /**
  * Sets each route's own variables: the URL to the route's broker address, the
- * token to the placeholder. A variable the child already has (set by hand)
- * wins, and without the URL variable set here no placeholder is added, so it
- * is never sent to some other address. A name belongs to the first route that
- * asks for it; a later route asking for it sets nothing.
+ * token to the placeholder. A variable the operator set for the agent wins
+ * (setChildEnvOperatorVars), and while the operator's URL is kept no
+ * placeholder is added, so it is never sent to that address. A name belongs to
+ * the first route that asks for it; a later route asking for it sets nothing.
  */
 function applyRouteEnvVars(
   child: Record<string, string | undefined>,
@@ -266,8 +281,11 @@ function applyRouteEnvVars(
 ): void {
   const base = normalizeUrl(routing.baseUrl);
   const claimed = new Set<string>();
+  const operator = operatorVars?.();
   const handSet = (name: string) =>
-    Object.hasOwn(child, name) && child[name] !== undefined;
+    Object.hasOwn(child, name) &&
+    child[name] !== undefined &&
+    (operator?.has(name) ?? true);
   for (const { name, urlEnvVar, tokenEnvVar } of routing.routes) {
     if (!urlEnvVar) continue;
     const names = tokenEnvVar ? [urlEnvVar, tokenEnvVar] : [urlEnvVar];
