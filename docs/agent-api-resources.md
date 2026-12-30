@@ -1,6 +1,6 @@
 # Agent Admin API — Agent Resources
 
-Per-agent resource endpoints for the [Agent Admin API](./agent-api.md): the allowed-tools list, API tokens, plugins, remote plugin marketplaces, chat token usage, repos, chat credentials, agent ask, the platform OpenAPI document, and the GitHub installations snapshot. See [`docs/agent-api.md`](./agent-api.md) for core agent CRUD, authentication, environment variables, and runtime config, and [`docs/agent-api-ops.md`](./agent-api-ops.md) for cron jobs and cron runs.
+Per-agent resource endpoints for the [Agent Admin API](./agent-api.md): the allowed-tools list, API tokens, plugins, remote plugin marketplaces, chat token usage, repos, chat credentials, agent ask, the platform OpenAPI document, the GitHub installations snapshot, and the agent conditions. See [`docs/agent-api.md`](./agent-api.md) for core agent CRUD, authentication, environment variables, and runtime config, and [`docs/agent-api-ops.md`](./agent-api-ops.md) for cron jobs and cron runs.
 
 Base path: `/agents` (same resource as the core API — these are additional routes under it).
 
