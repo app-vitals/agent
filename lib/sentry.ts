@@ -64,6 +64,47 @@ export interface ErrorCapturingClient {
   ) => Promise<T>;
 }
 
+/** Whose agent an error came from, tagged next to `agent_id` once known. */
+export interface AgentIdentity {
+  agentName?: string;
+  accountId?: string;
+}
+
+/** The one Sentry method the identity tags need, so tests can inject a fake. */
+export interface AgentIdentityTagClient {
+  getGlobalScope: () => {
+    setTag: (key: string, value: string | undefined) => unknown;
+  };
+}
+
+/** Takes only the non-empty name and account strings from `source`. */
+export function readAgentIdentity(source: object): AgentIdentity {
+  const { agentName, accountId } = source as Record<string, unknown>;
+  return {
+    ...(typeof agentName === "string" && agentName ? { agentName } : {}),
+    ...(typeof accountId === "string" && accountId ? { accountId } : {}),
+  };
+}
+
+/** The identity with live secret values removed, for handing to a child. */
+export function redactAgentIdentity(identity: AgentIdentity): AgentIdentity {
+  return redactSecrets(identity, liveSecretValues(), new WeakSet(), 0);
+}
+
+/**
+ * Sets the `agent_name` and `account_id` tags, removing one with no value.
+ * They go on the global scope: it is merged into every event, whereas
+ * `Sentry.setTag` writes to the isolation scope of the calling async context.
+ */
+export function setAgentIdentityTags(
+  identity: AgentIdentity,
+  client: AgentIdentityTagClient = Sentry,
+): void {
+  const scope = client.getGlobalScope();
+  scope.setTag("agent_name", identity.agentName);
+  scope.setTag("account_id", identity.accountId);
+}
+
 /** Max depth walked when scrubbing, so a pathological/deeply-nested object can't hang scrubbing. */
 const MAX_SCRUB_DEPTH = 20;
 

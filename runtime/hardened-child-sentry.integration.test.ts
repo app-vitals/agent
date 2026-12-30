@@ -4,6 +4,7 @@
  */
 import { afterEach, describe, expect, it } from "bun:test";
 import { join } from "node:path";
+import { encodeIdentityCommand, readLines } from "./mcp-proxy-protocol.ts";
 
 let stop: (() => void) | undefined;
 afterEach(() => {
@@ -11,10 +12,8 @@ afterEach(() => {
   stop = undefined;
 });
 
-async function runChild(
-  main: string,
-  handoff: string | ((ingestPort: number) => string),
-) {
+/** Starts a fake Sentry ingest server and the env that points a child at it. */
+function startIngest() {
   const bodies: string[] = [];
   const srv = Bun.serve({
     port: 0,
@@ -25,22 +24,70 @@ async function runChild(
     },
   });
   stop = () => void srv.stop(true);
+  const env = {
+    PATH: process.env.PATH ?? "",
+    SENTRY_DSN: `http://pubkey@127.0.0.1:${srv.port}/1`,
+    SENTRY_ENVIRONMENT: "integration",
+  };
+  return { bodies, env, port: srv.port as number };
+}
+
+async function runChild(
+  main: string,
+  handoff: string | ((ingestPort: number) => string),
+) {
+  const { bodies, env, port } = startIngest();
   const proc = Bun.spawn([process.execPath, join(import.meta.dir, main)], {
-    env: {
-      PATH: process.env.PATH ?? "",
-      SENTRY_DSN: `http://pubkey@127.0.0.1:${srv.port}/1`,
-      SENTRY_ENVIRONMENT: "integration",
-    },
+    env,
     stdin: "pipe",
     stdout: "pipe",
     stderr: "ignore",
   });
-  proc.stdin.write(
-    typeof handoff === "string" ? handoff : handoff(srv.port as number),
-  );
+  proc.stdin.write(typeof handoff === "string" ? handoff : handoff(port));
   await proc.stdin.end();
   const code = await proc.exited;
   return { code, body: bodies.join("\n") };
+}
+
+/**
+ * Runs the real child main with a handoff that has no name or account, sends
+ * `identity`, and once the child has processed it makes an uncaught error
+ * happen there (thrown from a signal handler added around the main).
+ */
+async function failAfterIdentity(
+  main: string,
+  identity: { agentName: string; accountId: string },
+) {
+  const { bodies, env } = startIngest();
+  const script = `process.on("SIGUSR2", () => { throw new Error("int-late-failure"); });
+await import(${JSON.stringify(join(import.meta.dir, main))});`;
+  const proc = Bun.spawn([process.execPath, "-e", script], {
+    env,
+    stdin: "pipe",
+    stdout: "pipe",
+    stderr: "ignore",
+  });
+  try {
+    const handoff = {
+      apiUrl: "http://127.0.0.1:1",
+      agentId: "agent-int-3",
+      apiKey: "int-secret-key-77",
+      port: 0,
+    };
+    proc.stdin.write(
+      `${JSON.stringify(handoff)}\n${encodeIdentityCommand(identity)}\nrefresh\n`,
+    );
+    void proc.stdin.flush();
+    // Lines are handled in order: the ack means the identity was applied.
+    for await (const line of readLines(proc.stdout)) {
+      if (JSON.parse(line).type === "refreshed") break;
+    }
+    proc.kill("SIGUSR2");
+    const code = await proc.exited;
+    return { code, body: bodies.join("\n") };
+  } finally {
+    proc.kill("SIGKILL");
+  }
 }
 
 describe("child Sentry reporting", () => {
@@ -61,6 +108,27 @@ describe("child Sentry reporting", () => {
       expect(body).not.toContain("int-secret-key-77");
       expect(body).not.toContain("PATH");
     });
+
+    it(`${service}: an error after an identity update carries the new name and account`, async () => {
+      const { code, body } = await failAfterIdentity(main, {
+        agentName: "Renamed Agent",
+        accountId: "acct-int-3",
+      });
+      expect(code).toBe(1);
+      const events = body
+        .split("\n")
+        .filter((line) => line.includes('"exception"'))
+        .map((line) => JSON.parse(line));
+      expect(events).toHaveLength(1);
+      expect(events[0].exception.values[0].value).toBe("int-late-failure");
+      expect(events[0].tags).toMatchObject({
+        service,
+        agent_id: "agent-int-3",
+        agent_name: "Renamed Agent",
+        account_id: "acct-int-3",
+      });
+      expect(body).not.toContain("int-secret-key-77");
+    });
   }
 
   it("credential-broker: a start failure after a valid handoff is tagged with the agent id, not the key", async () => {
@@ -73,6 +141,8 @@ describe("child Sentry reporting", () => {
         `${JSON.stringify({
           apiUrl: "http://127.0.0.1:1",
           agentId: "agent-int-1",
+          agentName: "Int Agent One",
+          accountId: "acct-int-1",
           apiKey: "int-secret-key-77",
           port: ingestPort,
         })}\n`,
@@ -80,6 +150,8 @@ describe("child Sentry reporting", () => {
     expect(code).toBe(1);
     expect(body).toContain("credential-broker");
     expect(body).toContain("agent-int-1");
+    expect(body).toContain('"agent_name":"Int Agent One"');
+    expect(body).toContain('"account_id":"acct-int-1"');
     expect(body).not.toContain("int-secret-key-77");
   });
 
@@ -95,12 +167,16 @@ describe("child Sentry reporting", () => {
         `${JSON.stringify({
           apiUrl: "http://127.0.0.1:1",
           agentId: "agent-int-2\uD800",
+          agentName: "Int Agent Two",
+          accountId: "acct-int-2",
           apiKey: "int-secret-key-77",
         })}\n`,
     );
     expect(code).toBe(1);
     expect(body).toContain("mcp-proxy");
     expect(body).toContain("agent-int-2");
+    expect(body).toContain('"agent_name":"Int Agent Two"');
+    expect(body).toContain('"account_id":"acct-int-2"');
     expect(body).not.toContain("int-secret-key-77");
   });
 });

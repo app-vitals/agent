@@ -2165,6 +2165,12 @@ export const AgentConfigResponseSchema = z
      */
     specialty: z.string().openapi({ example: "specialist" }),
     /**
+     * The agent's name and owning account id, tagged on the runtime's error
+     * reports. Optional (additive).
+     */
+    agentName: z.string().optional().openapi({ example: "Example Agent" }),
+    accountId: z.string().optional().openapi({ example: "acct_123" }),
+    /**
      * DEPRECATED back-compat alias of `specialty` (always equal to it). Kept
      * only for pre-AGR-6.3 runtime images, whose entrypoint reads
      * `config.typeName` to set SHIPWRIGHT_AGENT_TYPE. Remove in a follow-up

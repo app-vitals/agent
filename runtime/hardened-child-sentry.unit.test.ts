@@ -6,6 +6,7 @@ import {
   installChildFatalHandlers,
   stripChildEvent,
   tagChildAgent,
+  tagChildIdentity,
 } from "./hardened-child-sentry.ts";
 import { buildHardenedChildEnv } from "./hardened-child-supervisor.ts";
 
@@ -134,6 +135,66 @@ describe("tag and capture", () => {
         throw new Error("x");
       },
     });
+  });
+});
+
+describe("agent name and account tags", () => {
+  function identityClient() {
+    const tags: Record<string, string | undefined> = {};
+    return {
+      tags,
+      client: {
+        getGlobalScope: () => ({
+          setTag: (k: string, v: string | undefined) => {
+            tags[k] = v;
+          },
+        }),
+      },
+    };
+  }
+
+  it("tags them from the handoff next to the agent id", () => {
+    const { calls, client } = fakeClient();
+    const identity = identityClient();
+    tagChildAgent(
+      {
+        agentId: "agent-1",
+        agentName: "Test Agent",
+        accountId: "acct-1",
+        apiKey: "unit-secret-key",
+      } as { agentId: string },
+      client,
+      identity.client,
+    );
+    expect(calls.tags).toEqual([["agent_id", "agent-1"]]);
+    expect(identity.tags).toEqual({
+      agent_name: "Test Agent",
+      account_id: "acct-1",
+    });
+  });
+
+  it("updates and removes them later", () => {
+    const identity = identityClient();
+    tagChildIdentity({ agentName: "A", accountId: "1" }, identity.client);
+    tagChildIdentity({ agentName: "B" }, identity.client);
+    expect(identity.tags).toEqual({ agent_name: "B", account_id: undefined });
+  });
+
+  it("beforeSend redacts live secret values in the tags", () => {
+    process.env.SENTRY_DSN = "https://k@o.example/1";
+    const savedToken = process.env.GH_TOKEN;
+    process.env.GH_TOKEN = "unit-gh-token-value";
+    try {
+      const { calls, client } = fakeClient();
+      initChildSentry("mcp-proxy", client);
+      const before = calls.init[0].beforeSend as (e: object) => unknown;
+      expect(before({ tags: { agent_name: "x unit-gh-token-value" } })).toEqual(
+        { tags: { agent_name: "x [Filtered]" } },
+      );
+    } finally {
+      if (savedToken === undefined) delete process.env.GH_TOKEN;
+      else process.env.GH_TOKEN = savedToken;
+    }
   });
 });
 

@@ -3,13 +3,21 @@
  *
  * Sentry for the hardened children (credential broker, MCP proxy). The DSN and
  * environment name arrive through the child env allowlist (an ingest-only key,
- * not a credential). Events are minimal: the service and agent id tags, an
- * error, and nothing else: no request data, no env, no breadcrumbs. The agent
- * id is only known after the handoff, so it is tagged then.
+ * not a credential). Events are minimal: the service, agent id, agent name and
+ * account id tags, an error, and nothing else: no request data, no env, no
+ * breadcrumbs. The agent tags are only known after the handoff, so they are
+ * set then; the runtime sends the name and account again before each refresh.
  */
 
-import { buildSentryInitOptions } from "@app-vitals/agent-lib/sentry";
-import type { BunOptions } from "@sentry/bun";
+import {
+  type AgentIdentity,
+  type AgentIdentityTagClient,
+  buildSentryInitOptions,
+  readAgentIdentity,
+  scrubEvent,
+  setAgentIdentityTags,
+} from "@app-vitals/agent-lib/sentry";
+import type { BunOptions, ErrorEvent } from "@sentry/bun";
 import * as Sentry from "@sentry/bun";
 
 export interface ChildSentryClient {
@@ -77,25 +85,37 @@ export function initChildSentry(
     traceLifecycle: "static",
     dataCollection: CHILD_DATA_COLLECTION,
     maxBreadcrumbs: 0,
-    beforeSend: (event: Record<string, unknown>) => stripChildEvent(event),
+    beforeSend: (event: Record<string, unknown>) =>
+      scrubEvent(stripChildEvent(event) as unknown as ErrorEvent, {}),
   });
   return true;
 }
 
-/** The handoff field tagChildAgent reads; the other fields are secrets. */
-interface ChildAgentHandoff {
+/** The handoff fields tagChildAgent reads; the other fields are secrets. */
+interface ChildAgentHandoff extends AgentIdentity {
   agentId: string;
 }
 
+/** Sets or removes the agent name and account tags on later events. */
+export function tagChildIdentity(
+  identity: AgentIdentity,
+  client?: AgentIdentityTagClient,
+): void {
+  setAgentIdentityTags(identity, client);
+}
+
 /**
- * Tags later events with the agent id, once the handoff has delivered it.
- * Takes the whole handoff so the field read is fixed here, not by each main.
+ * Tags later events with the agent id, name and account, once the handoff has
+ * delivered them. Takes the whole handoff so the fields read are fixed here,
+ * not by each main.
  */
 export function tagChildAgent(
   handoff: ChildAgentHandoff,
   client: ChildSentryClient = Sentry as unknown as ChildSentryClient,
+  identityClient?: AgentIdentityTagClient,
 ): void {
   client.setTag("agent_id", handoff.agentId);
+  tagChildIdentity(readAgentIdentity(handoff), identityClient);
 }
 
 /** Captures a fatal error and waits briefly for it to be sent. */

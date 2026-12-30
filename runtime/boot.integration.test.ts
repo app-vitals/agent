@@ -25,6 +25,7 @@ import {
   BUNDLE_ENV_HANDOFF_VAR,
   encodeBundleEnvHandoff,
 } from "./bundle-env.ts";
+import { encodeIdentityCommand } from "./mcp-proxy-protocol.ts";
 
 // ─── Fixtures ──────────────────────────────────────────────────────────────────
 
@@ -133,6 +134,13 @@ interface BootOptions {
   fakePluginManagers?: boolean;
   /** Asks the main runner for a new run shortly after SIGTERM arrives. */
   runOnSigterm?: boolean;
+  /**
+   * Captures an error before the first config sync and one on every sync, from
+   * a forked isolation scope (as a request handler would).
+   */
+  captureErrors?: boolean;
+  /** Logs each line written to a hardened child to child-stdin.log. */
+  recordChildStdin?: boolean;
 }
 
 /** Vars the bundle-env removal tests record on every config-sync tick. */
@@ -185,6 +193,25 @@ function bootAgent(
 globalThis.setInterval = ((fn: () => void, ms?: number, ...rest: unknown[]) =>
   realSetInterval(fn, ms === 60_000 ? ${options.syncIntervalMs} : ms, ...rest)) as typeof setInterval;
 `;
+  // The real children still run; only the writes to their stdin are copied.
+  const spawnPatch = options.recordChildStdin
+    ? `const realSpawn = Bun.spawn;
+Bun.spawn = ((cmd: string[], ...rest: unknown[]) => {
+  const proc = (realSpawn as Function)(cmd, ...rest);
+  const child = /(credential-broker|mcp-proxy)-main\\.ts$/.exec(cmd?.[1] ?? "")?.[1];
+  if (!child) return proc;
+  const { pid, stdin, stdout, stderr, exited } = proc;
+  const write = (data: string) => {
+    appendFileSync(${JSON.stringify(join(tmpRoot, "child-stdin.log"))}, child + " " + data);
+    return stdin.write(data);
+  };
+  return {
+    pid, stdout, stderr, exited, kill: () => proc.kill(),
+    stdin: { write, flush: () => stdin.flush(), end: () => stdin.end() },
+  };
+}) as unknown as typeof Bun.spawn;
+`
+    : "";
   const fakeMgrPatch = options.fakePluginManagers
     ? `const pluginManagerFactory = (runtime: string) => {
   appendFileSync(${JSON.stringify(join(tmpRoot, "plugin-mgr.log"))}, "MGR=" + runtime + "\\n");
@@ -209,17 +236,31 @@ globalThis.setInterval = ((fn: () => void, ms?: number, ...rest: unknown[]) =>
     }, 200));
     `
     : "";
+  const sentryImport = options.captureErrors
+    ? `import * as Sentry from ${JSON.stringify(Bun.resolveSync("@sentry/bun", import.meta.dir))};
+let syncs = 0;
+`
+    : "";
+  const captureBefore = options.captureErrors
+    ? `Sentry.captureException(new Error("boot-test before config"));
+    `
+    : "";
+  const captureAfter = options.captureErrors
+    ? `syncs += 1;
+      Sentry.withIsolationScope(() => Sentry.captureException(new Error("boot-test after sync " + syncs)));
+      `
+    : "";
   writeFileSync(
     driver,
-    `import { appendFileSync } from "node:fs";
+    `${sentryImport}import { appendFileSync } from "node:fs";
 import { buildChildEnv } from ${JSON.stringify(childEnvPath)};
 import { startAgent } from ${JSON.stringify(bootPath)};
 import { liveClaudeConfig } from ${JSON.stringify(claudePath)};
-${intervalPatch}${fakeMgrPatch}await startAgent([
+${intervalPatch}${spawnPatch}${fakeMgrPatch}await startAgent([
   (ctx) => {
-    ${lateRunPatch}return {
+    ${lateRunPatch}${captureBefore}return {
     onConfigSync: (bundle: { specialty: string }) => {
-      appendFileSync(${JSON.stringify(join(tmpRoot, "ext.log"))}, "onConfigSync:" + bundle.specialty + "\\n");
+      ${captureAfter}appendFileSync(${JSON.stringify(join(tmpRoot, "ext.log"))}, "onConfigSync:" + bundle.specialty + "\\n");
       appendFileSync(${JSON.stringify(join(tmpRoot, "runtime-env.log"))}, "RUNTIME=" + (process.env.SHIPWRIGHT_AGENT_RUNTIME ?? "") + "\\n");
       // Probe the main runner only when codex is selected (claude would spawn).
       if (process.env.SHIPWRIGHT_AGENT_RUNTIME === "codex") {
@@ -385,6 +426,153 @@ ${lines}
 }
 
 // ─── Tests ─────────────────────────────────────────────────────────────────────
+
+describe("startAgent — agent name and account on error reports", () => {
+  it(
+    "tags errors after config loads, follows a change and a removal",
+    async () => {
+      const events: Array<{ message: string; tags: Record<string, string> }> =
+        [];
+      const ingest = Bun.serve({
+        port: 0,
+        hostname: "127.0.0.1",
+        async fetch(req) {
+          for (const line of (await req.text()).split("\n")) {
+            if (!line.includes('"exception"')) continue;
+            const event = JSON.parse(line);
+            events.push({
+              message: event.exception.values[0].value,
+              tags: event.tags,
+            });
+          }
+          return Response.json({ id: "x" });
+        },
+      });
+      let fetches = 0;
+      const identities = [
+        { agentName: "Boot Agent", accountId: "acct-boot" },
+        { agentName: "Renamed Agent", accountId: "acct-boot" },
+        {},
+      ];
+      const admin = startFakeAdmin({
+        [`GET /agents/${AGENT_ID}/config`]: () =>
+          Response.json({
+            ...BUNDLE,
+            ...identities[Math.min(fetches++, identities.length - 1)],
+          }),
+      });
+      const b = bootAgent(
+        {
+          ...adminEnv(admin),
+          NODE_ENV: "production",
+          SENTRY_DSN: `http://pubkey@127.0.0.1:${ingest.port}/1`,
+        },
+        { syncIntervalMs: 300, captureErrors: true },
+      );
+      const find = (message: string) =>
+        events.find((e) => e.message === message);
+      try {
+        const deadline = Date.now() + BOOT_TIMEOUT_MS - 5_000;
+        while (!find("boot-test after sync 3") && Date.now() < deadline) {
+          await Bun.sleep(50);
+        }
+        const before = find("boot-test before config")?.tags;
+        expect(before?.agent_id).toBe(AGENT_ID);
+        expect(before).not.toHaveProperty("agent_name");
+        expect(before).not.toHaveProperty("account_id");
+        expect(find("boot-test after sync 1")?.tags).toMatchObject({
+          agent_id: AGENT_ID,
+          agent_name: "Boot Agent",
+          account_id: "acct-boot",
+        });
+        expect(find("boot-test after sync 2")?.tags.agent_name).toBe(
+          "Renamed Agent",
+        );
+        const removed = find("boot-test after sync 3")?.tags;
+        expect(removed?.agent_id).toBe(AGENT_ID);
+        expect(removed).not.toHaveProperty("agent_name");
+        expect(removed).not.toHaveProperty("account_id");
+      } finally {
+        b.proc.kill("SIGKILL");
+        await b.exited;
+        admin.stop();
+        void ingest.stop(true);
+      }
+    },
+    BOOT_TIMEOUT_MS,
+  );
+});
+
+describe("startAgent — agent name and account for the hardened children", () => {
+  it(
+    "hands both children the redacted identity and sends them a later change",
+    async () => {
+      // The children don't hold the runtime's secrets, so only the runtime can
+      // redact one that shows up in the name.
+      const secret = "made-up-client-secret";
+      let identity = { agentName: `Boot ${secret}`, accountId: "acct-boot" };
+      const admin = startFakeAdmin({
+        [`GET /agents/${AGENT_ID}/config`]: () =>
+          Response.json({ ...BUNDLE, ...identity }),
+        [`GET /agents/${AGENT_ID}/credential-routes`]: () =>
+          Response.json({
+            routes: [{ name: "http", kind: "http", enabled: true }],
+          }),
+      });
+      const b = bootAgent(
+        {
+          ...adminEnv(admin),
+          SHIPWRIGHT_CREDENTIAL_BROKER_PORT: String(freePort()),
+          GOOGLE_CLIENT_SECRET: secret,
+        },
+        { syncIntervalMs: 300, recordChildStdin: true },
+      );
+      const children = ["credential-broker", "mcp-proxy"];
+      const logPath = join(tmpRoot, "child-stdin.log");
+      const linesFor = (child: string) =>
+        (existsSync(logPath) ? readFileSync(logPath, "utf8") : "")
+          .split("\n")
+          .filter((l) => l.startsWith(`${child} `))
+          .map((l) => l.slice(child.length + 1));
+      const deadline = Date.now() + BOOT_TIMEOUT_MS - 5_000;
+      const waitForAll = async (done: (lines: string[]) => boolean) => {
+        while (
+          !children.every((c) => done(linesFor(c))) &&
+          Date.now() < deadline
+        ) {
+          await Bun.sleep(50);
+        }
+      };
+      try {
+        await waitForAll((lines) => lines.length > 0);
+        for (const child of children) {
+          expect(JSON.parse(linesFor(child)[0] ?? "{}")).toMatchObject({
+            agentName: "Boot [Filtered]",
+            accountId: "acct-boot",
+          });
+        }
+
+        // Renamed only once both handoffs are out, so it can only arrive as an
+        // identity line.
+        identity = { agentName: `Renamed ${secret}`, accountId: "acct-moved" };
+        const renamed = encodeIdentityCommand({
+          agentName: "Renamed [Filtered]",
+          accountId: "acct-moved",
+        });
+        await waitForAll((lines) => lines.includes(renamed));
+        for (const child of children) {
+          expect(linesFor(child)).toContain(renamed);
+          expect(linesFor(child).join("\n")).not.toContain(secret);
+        }
+      } finally {
+        b.proc.kill("SIGKILL");
+        await b.exited;
+        admin.stop();
+      }
+    },
+    BOOT_TIMEOUT_MS,
+  );
+});
 
 describe("startAgent — startup sequencing (admin wired)", () => {
   it(

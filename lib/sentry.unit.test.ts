@@ -1,11 +1,15 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { SECRET_ENV_VARS } from "./secret-env-vars.ts";
 import {
+  type AgentIdentityTagClient,
   initSentry,
-  SENTRY_DATA_COLLECTION,
   liveSecretValues,
+  readAgentIdentity,
+  redactAgentIdentity,
+  SENTRY_DATA_COLLECTION,
   scrubEvent,
   scrubLog,
+  setAgentIdentityTags,
 } from "./sentry.ts";
 
 function createFakeSentryClient() {
@@ -333,5 +337,77 @@ describe("liveSecretValues — additional secret env vars", () => {
     expect(
       liveSecretValues({ CODEX_API_KEY: "sk-codex-live-secret" }),
     ).toContain("sk-codex-live-secret");
+  });
+});
+
+function fakeTagClient() {
+  const tags: Record<string, string | undefined> = {};
+  const client: AgentIdentityTagClient = {
+    getGlobalScope: () => ({
+      setTag: (key, value) => {
+        tags[key] = value;
+      },
+    }),
+  };
+  return { tags, client };
+}
+
+describe("agent identity tags", () => {
+  test("reads only the non-empty name and account strings", () => {
+    const bundle = {
+      agentName: "Test Agent",
+      accountId: "acct-1",
+      memberEmails: ["dev@example.com"],
+    };
+    expect(readAgentIdentity(bundle)).toEqual({
+      agentName: "Test Agent",
+      accountId: "acct-1",
+    });
+    expect(readAgentIdentity({})).toEqual({});
+    expect(readAgentIdentity({ agentName: "", accountId: null })).toEqual({});
+    expect(readAgentIdentity({ agentName: 7, accountId: "a" })).toEqual({
+      accountId: "a",
+    });
+  });
+
+  test("sets the tags on the global scope and removes a value that went away", () => {
+    const { tags, client } = fakeTagClient();
+    setAgentIdentityTags(
+      { agentName: "Test Agent", accountId: "acct-1" },
+      client,
+    );
+    expect(tags).toEqual({ agent_name: "Test Agent", account_id: "acct-1" });
+    setAgentIdentityTags({ accountId: "acct-2" }, client);
+    expect(tags).toEqual({ agent_name: undefined, account_id: "acct-2" });
+  });
+
+  test("tags only the agent id at init, then name and account once known", () => {
+    process.env.SENTRY_DSN = "https://example@o0.ingest.sentry.io/0";
+    const sentry = createFakeSentryClient();
+    const { tags, client } = fakeTagClient();
+
+    initSentry({ service: "agent", agentId: "agent-1" }, sentry);
+    expect(sentry.calls[0]).toMatchObject({
+      initialScope: { tags: { service: "agent", agent_id: "agent-1" } },
+    });
+    expect(JSON.stringify(sentry.calls[0])).not.toContain("agent_name");
+    expect(tags).toEqual({});
+
+    setAgentIdentityTags(
+      { agentName: "Test Agent", accountId: "acct-1" },
+      client,
+    );
+    expect(tags).toEqual({ agent_name: "Test Agent", account_id: "acct-1" });
+  });
+
+  test("redacts live secret values", () => {
+    process.env[SECRET_ENV_VARS[0]] = "secret-value-123";
+    expect(
+      redactAgentIdentity({
+        agentName: "bot secret-value-123",
+        accountId: "acct-1",
+      }),
+    ).toEqual({ agentName: "bot [Filtered]", accountId: "acct-1" });
+    expect(redactAgentIdentity({})).toEqual({});
   });
 });

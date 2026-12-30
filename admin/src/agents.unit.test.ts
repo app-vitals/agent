@@ -806,6 +806,7 @@ describe("AgentService.getById", () => {
 
     expect(await service.getById("a1")).toEqual({
       id: "a1",
+      name: "Existing Agent",
       repos: ["org/repo1", "org/repo2"],
       reviewAuthorAllowlist: [],
       patchAuthorAllowlist: [],
@@ -837,6 +838,7 @@ describe("AgentService.getById", () => {
   it("includes reviewAuthorAllowlist for the runtime config lookup", async () => {
     const row = seedRow({
       id: "a1",
+      name: "Existing Agent",
       repos: ["org/repo1"],
       reviewAuthorAllowlist: ["octocat", "hubot"],
     });
@@ -845,6 +847,7 @@ describe("AgentService.getById", () => {
 
     expect(await service.getById("a1")).toEqual({
       id: "a1",
+      name: "Existing Agent",
       repos: ["org/repo1"],
       reviewAuthorAllowlist: ["octocat", "hubot"],
       patchAuthorAllowlist: [],

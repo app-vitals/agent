@@ -14,8 +14,13 @@
  *   (the runtime is gone) makes the child exit.
  */
 
+import {
+  type AgentIdentity,
+  readAgentIdentity,
+} from "@app-vitals/agent-lib/sentry";
+
 /** What the proxy child needs to fetch its registry. `apiKey` is a secret. */
-export interface ProxyHandoff {
+export interface ProxyHandoff extends AgentIdentity {
   apiUrl: string;
   agentId: string;
   apiKey: string;
@@ -31,12 +36,34 @@ export type ChildEvent =
 /** The stdin line asking the child to re-fetch its registry. */
 export const REFRESH_COMMAND: string = "refresh";
 
+const IDENTITY_COMMAND_PREFIX = "identity ";
+
+/** The stdin line giving a running child the current agent name and account. */
+export function encodeIdentityCommand(identity: AgentIdentity): string {
+  return `${IDENTITY_COMMAND_PREFIX}${JSON.stringify(readAgentIdentity(identity))}`;
+}
+
+/** The identity on an `identity` line; null for any other or malformed line. */
+export function parseIdentityCommand(line: string): AgentIdentity | null {
+  if (!line.startsWith(IDENTITY_COMMAND_PREFIX)) return null;
+  try {
+    const value: unknown = JSON.parse(
+      line.slice(IDENTITY_COMMAND_PREFIX.length),
+    );
+    if (typeof value !== "object" || value === null) return null;
+    return readAgentIdentity(value);
+  } catch {
+    return null;
+  }
+}
+
 export function encodeHandoff(handoff: ProxyHandoff): string {
   return `${JSON.stringify({
     apiUrl: handoff.apiUrl,
     agentId: handoff.agentId,
     apiKey: handoff.apiKey,
     ...(handoff.slackBotToken ? { slackBotToken: handoff.slackBotToken } : {}),
+    ...readAgentIdentity(handoff),
   })}\n`;
 }
 
@@ -70,6 +97,7 @@ export function parseHandoff(line: string): ProxyHandoff {
     agentId: v.agentId as string,
     apiKey: v.apiKey as string,
     ...(v.slackBotToken ? { slackBotToken: v.slackBotToken as string } : {}),
+    ...readAgentIdentity(v),
   };
 }
 
