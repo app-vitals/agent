@@ -144,11 +144,12 @@ import type {
 } from "./http-chat-client.ts";
 import { managedEnvNamesMessage } from "./managed-env-names.ts";
 import {
+  deliveredModelSignIn,
   isModelSignInEnv,
   MODEL_SIGN_IN_METHODS,
-  modelSignInDefinition,
   undeliveredByModelSignIn,
 } from "./model-sign-in.ts";
+import { isFederatedSignIn } from "./model-sign-in-service.ts";
 import { type PageHelp, renderPageHelpTip } from "./page-help.ts";
 import { renderPushToggle } from "./push-toggle.ts";
 import { SECRET_SOURCE_PREFIX } from "./secret-references.ts";
@@ -2040,7 +2041,12 @@ export function renderAgentDetailPage(
       ? ANTHROPIC_CREDENTIAL_KEYS
       : [],
   );
-  const signInMethod = modelSignInDefinition(agent.modelSignIn);
+  const federated = isFederatedSignIn(agent, opts?.anthropicFederationEnabled);
+  // Only a method the config bundle acts on withholds or replaces anything.
+  const signInMethod = deliveredModelSignIn(agent.modelSignIn, {
+    runtime: envVars.SHIPWRIGHT_AGENT_RUNTIME || "claude",
+    federated,
+  });
   // While an account secret is chosen, no secret stands in for it.
   const pickedEnv = agent.modelSignInSecret
     ? signInMethod?.credentialEnv
@@ -2155,22 +2161,14 @@ export function renderAgentDetailPage(
     : "";
 
   // Names the agent is never given, whatever holds them.
-  const alwaysWithheld = [
+  const withheldNames = new Set([
     ...unreadableEnvNames(envVars),
     ...federationStripped,
-  ];
-  const signInWithheld = signInMethod
-    ? undeliveredByModelSignIn(signInMethod.id)
-    : [];
-  const withheldNames = new Set([...alwaysWithheld, ...signInWithheld]);
-  // An unfederated workload identity sign-in strips nothing from variables,
-  // and a picked account secret replaces the variable of its name.
-  const stripsVariables =
-    signInMethod?.id !== "workload_identity" ||
-    opts?.anthropicFederationEnabled;
+    ...(signInMethod ? undeliveredByModelSignIn(signInMethod.id) : []),
+  ]);
+  // A picked account secret replaces the variable of its name.
   const withheldVars = new Set([
-    ...alwaysWithheld,
-    ...(stripsVariables ? signInWithheld : []),
+    ...withheldNames,
     ...(pickedEnv ? [pickedEnv] : []),
   ]);
   const envRows =
@@ -3519,9 +3517,7 @@ export function renderAgentDetailPage(
         secretName: agent.modelSignInSecret ?? null,
         approvedUrl: agent.modelSignInApprovedUrl ?? null,
         selfHosted: agent.selfHosted,
-        federated:
-          Boolean(agent.anthropicFederationRuleId) ||
-          (Boolean(opts.anthropicFederationEnabled) && !agent.selfHosted),
+        federated,
         env: envVars,
         secrets: opts.agentSecrets?.effective ?? [],
         accountSecrets: opts.agentSecrets?.allAccountSecrets ?? [],

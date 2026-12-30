@@ -7,10 +7,13 @@
 import { describe, expect, it } from "bun:test";
 import {
   AGENT_ID,
+  makeFakeRuntimeCredentials,
   makeMockDeps,
   makeSessionCookie,
 } from "./admin-ui.fixtures.ts";
 import { createAdminUIApp } from "./admin-ui.ts";
+import { ANTHROPIC_CREDENTIAL_KEYS } from "./anthropic-credential-guard.ts";
+import { composeConfigEnv } from "./config-env.ts";
 
 const REAL_VALUE = "real-value-never-shown";
 
@@ -30,16 +33,50 @@ const ROUTE = {
   updatedAt: new Date("2024-01-01"),
 };
 
-async function environmentPage(routes: unknown[]): Promise<string> {
-  const env = { SENTRY_DSN: REAL_VALUE, OPERATOR_DEFINED_VAR: REAL_VALUE };
+interface PageSetup {
+  routes?: unknown[];
+  env?: Record<string, string>;
+  /** Fields of the agent row. */
+  agent?: Record<string, unknown>;
+  anthropicFederationEnabled?: boolean;
+  exposedSecrets?: string[];
+  runtimeCredentialNames?: string[];
+}
+
+async function environmentPage(setup: PageSetup = {}): Promise<string> {
+  const env = setup.env ?? {
+    SENTRY_DSN: REAL_VALUE,
+    OPERATOR_DEFINED_VAR: REAL_VALUE,
+  };
   const base = makeMockDeps();
+  const row = await base.agentService.getDetail(AGENT_ID);
   const app = createAdminUIApp(
     makeMockDeps({
+      agentService: {
+        ...base.agentService,
+        getDetail: async () => ({ ...row, ...setup.agent }),
+      } as never,
       agentEnvService: {
         ...base.agentEnvService,
         getByAgentId: async () => ({ env, secretKeys: [] }),
       } as never,
-      agentCredentialRouteService: { list: async () => routes } as never,
+      agentCredentialRouteService: {
+        list: async () => setup.routes ?? [],
+      } as never,
+      agentRuntimeCredentialService: makeFakeRuntimeCredentials(
+        setup.runtimeCredentialNames,
+      ),
+      agentSecretStore: {
+        listEffectiveSecrets: async () =>
+          (setup.exposedSecrets ?? []).map((name) => ({
+            name,
+            source: "agent",
+            via: "agent",
+            delivery: "exposed",
+          })),
+        listAccountSecrets: async () => [],
+      } as never,
+      anthropicFederationEnabled: setup.anthropicFederationEnabled,
     }),
   );
   const res = await app.request(`/admin/agents/${AGENT_ID}/environment`, {
@@ -47,6 +84,12 @@ async function environmentPage(routes: unknown[]): Promise<string> {
   });
   expect(res.status).toBe(200);
   return res.text();
+}
+
+function namesIn(html: string, attribute: string): string[] {
+  return [...html.matchAll(new RegExp(`${attribute}="([^"]+)"`, "g"))]
+    .map((m) => m[1] as string)
+    .sort();
 }
 
 function connectionCard(html: string): string {
@@ -57,19 +100,19 @@ function connectionCard(html: string): string {
 
 describe("environment tab variable notes", () => {
   it("notes the row the agent does not receive, with no warning block", async () => {
-    const html = await environmentPage([]);
+    const html = await environmentPage();
     expect(html).toContain('data-env-note="SENTRY_DSN"');
     expect(html).not.toContain('data-env-note="OPERATOR_DEFINED_VAR"');
     expect(html).not.toContain('id="env-visibility-notice"');
   });
 
   it("says when no connection sets a variable", async () => {
-    const card = connectionCard(await environmentPage([]));
+    const card = connectionCard(await environmentPage());
     expect(card).toContain("No connection sets a variable.");
   });
 
   it("lists a route's variables with placeholder and source", async () => {
-    const html = await environmentPage([ROUTE]);
+    const html = await environmentPage({ routes: [ROUTE] });
     const card = connectionCard(html);
     expect(card).toContain('data-connection-env="WIDGETS_URL"');
     expect(card).toContain("&lt;broker address&gt;/widgets");
@@ -78,5 +121,119 @@ describe("environment tab variable notes", () => {
     expect(card).toContain("Route widgets");
     expect(card).not.toContain("<form");
     expect(html).not.toContain(REAL_VALUE);
+  });
+
+  it.each([
+    ["variable", { env: { WIDGETS_URL: REAL_VALUE } }],
+    ["exposed secret", { exposedSecrets: ["WIDGETS_URL"] }],
+  ])("leaves out a route whose URL is supplied as: %s", async (_, setup) => {
+    const card = connectionCard(
+      await environmentPage({ ...setup, routes: [ROUTE] }),
+    );
+    expect(namesIn(card, "data-connection-env")).toEqual([]);
+  });
+
+  it.each([
+    ["variable", { env: { WIDGETS_TOKEN: REAL_VALUE } }],
+    ["exposed secret", { exposedSecrets: ["WIDGETS_TOKEN"] }],
+  ])("leaves out only a token supplied as: %s", async (_, setup) => {
+    const card = connectionCard(
+      await environmentPage({ ...setup, routes: [ROUTE] }),
+    );
+    expect(namesIn(card, "data-connection-env")).toEqual(["WIDGETS_URL"]);
+  });
+
+  it("lists GH_TOKEN for a git route only with a stored token", async () => {
+    const routes = [
+      {
+        ...ROUTE,
+        name: "git",
+        kind: "git",
+        urlEnvVar: undefined,
+        tokenEnvVar: undefined,
+      },
+    ];
+    const listed = async (runtimeCredentialNames: string[]) =>
+      namesIn(
+        connectionCard(
+          await environmentPage({ routes, runtimeCredentialNames }),
+        ),
+        "data-connection-env",
+      );
+    expect(await listed(["GH_TOKEN"])).toEqual(["GH_TOKEN"]);
+    expect(await listed([])).toEqual([]);
+  });
+});
+
+describe("environment tab notes for model sign-in variables", () => {
+  const CLAUDE_ENV = {
+    ANTHROPIC_API_KEY: REAL_VALUE,
+    ANTHROPIC_AUTH_TOKEN: REAL_VALUE,
+    ANTHROPIC_BASE_URL: REAL_VALUE,
+    CLAUDE_CODE_OAUTH_TOKEN: REAL_VALUE,
+    OPERATOR_DEFINED_VAR: REAL_VALUE,
+  };
+  const ALL_CLAUDE = [
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "ANTHROPIC_BASE_URL",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+  ];
+  const NOT_API_KEY = ALL_CLAUDE.filter((n) => n !== "ANTHROPIC_API_KEY");
+  const RULE = { anthropicFederationRuleId: "rule-made-up" };
+
+  const cases: Array<[string, Omit<PageSetup, "env">, string[]]> = [
+    ["no method", {}, []],
+    [
+      "a method with a pasted value",
+      { agent: { modelSignIn: "claude_api_key" } },
+      NOT_API_KEY,
+    ],
+    [
+      "a picked account secret",
+      { agent: { modelSignIn: "claude_api_key", modelSignInSecret: "TEAM" } },
+      ALL_CLAUDE,
+    ],
+    [
+      "a method for another runtime",
+      { agent: { modelSignIn: "codex_api_key", modelSignInSecret: "TEAM" } },
+      [],
+    ],
+    [
+      "workload identity with federation off",
+      { agent: { modelSignIn: "workload_identity" } },
+      [],
+    ],
+    [
+      "workload identity with the agent's own rule and federation off",
+      { agent: { modelSignIn: "workload_identity", ...RULE } },
+      ALL_CLAUDE,
+    ],
+    [
+      "a Claude method with the agent's own rule and federation off",
+      { agent: { modelSignIn: "claude_api_key", ...RULE } },
+      NOT_API_KEY,
+    ],
+    [
+      "a federated agent with no method",
+      { anthropicFederationEnabled: true },
+      [...ANTHROPIC_CREDENTIAL_KEYS].filter((n) => n in CLAUDE_ENV).sort(),
+    ],
+  ];
+
+  it.each(cases)("notes what delivery strips: %s", async (_, setup, noted) => {
+    const html = await environmentPage({ ...setup, env: CLAUDE_ENV });
+    expect(namesIn(html, "data-env-note")).toEqual(noted);
+
+    // The same names the config bundle leaves out or replaces.
+    const { env } = await composeConfigEnv({
+      agentId: AGENT_ID,
+      env: CLAUDE_ENV,
+      agent: { selfHosted: false, ...setup.agent },
+      anthropicFederationEnabled: setup.anthropicFederationEnabled,
+      quiet: true,
+    });
+    const undelivered = Object.keys(CLAUDE_ENV).filter((n) => !(n in env));
+    expect(undelivered.sort()).toEqual(noted);
   });
 });
