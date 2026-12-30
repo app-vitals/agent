@@ -1409,7 +1409,7 @@ describe("admin UI — authenticated pages", () => {
       expect(access).not.toContain("Add GitHub PAT");
       expect(access).toContain('id="github-pat-record"');
       expect(access).toContain(
-        `action="/admin/agents/${AGENT_ID}/envs/delete"`,
+        `action="/admin/agents/${AGENT_ID}/connection-tokens/GH_TOKEN/delete"`,
       );
       expect(access).toContain("Remove GitHub PAT");
 

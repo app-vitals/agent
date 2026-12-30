@@ -9,7 +9,11 @@
  *   POST /admin/agents/:id/secret-attachments           attach a shared secret
  *   POST /admin/agents/:id/secret-attachments/:attachmentId/delivery
  *   POST /admin/agents/:id/secret-attachments/:attachmentId/delete
+ *   POST /admin/agents/:id/connection-tokens/:name          set or replace
+ *   POST /admin/agents/:id/connection-tokens/:name/delete
  *
+ * Stored chat, source-control and voice tokens: whoever may configure the
+ * agent. They are written to the runtime credential record.
  * Own secrets: whoever may configure the agent. Attachments: a platform admin
  * or the owner of the agent's account. The rules themselves are SecretStore's;
  * a value is read from the form, passed to it and dropped: it is never
@@ -18,7 +22,10 @@
 
 import type { Context, Hono, MiddlewareHandler } from "hono";
 import type { AdminUIEnv } from "./admin-ui.ts";
+import { CONNECTION_TOKEN_NAMES } from "./admin-ui-connections-pages.ts";
 import { agentSectionPath } from "./admin-ui-pages.ts";
+import type { AgentEnvService } from "./agent-envs.ts";
+import type { AgentRuntimeCredentialService } from "./agent-runtime-credentials.ts";
 import { stageConfigAudit } from "./audit-config-detail.ts";
 import { auditTarget } from "./audit-middleware.ts";
 import {
@@ -28,12 +35,14 @@ import {
   NotFoundError,
   UnprocessableEntityError,
 } from "./errors.ts";
+import type { GithubProvisioningService } from "./github-provisioning-service.ts";
 import {
   type SecretStoreService,
   validateSecretDelivery,
   validateSecretName,
   validateSecretValue,
 } from "./secret-store.ts";
+import type { SlackProvisioningService } from "./slack-provisioning-service.ts";
 
 /** The slice of SecretStoreService the agent page uses. */
 export interface AgentSecretsUiStore {
@@ -313,5 +322,92 @@ export function registerAgentSecretRoutes(
           { targetId: hit.secretId },
         );
       }),
+  );
+}
+
+export interface ConnectionTokenRouteDeps {
+  requireAuth: MiddlewareHandler<AdminUIEnv>;
+  /** Absent: the routes answer 404. */
+  record: Pick<AgentRuntimeCredentialService, "set" | "delete"> | undefined;
+  env: Pick<AgentEnvService, "deleteKey">;
+  /** Saves the Slack app token, as the connect flow does. */
+  slack: Pick<SlackProvisioningService, "saveAppToken">;
+  /** Saves the source-control token, with the variable copy it may need. */
+  github: Pick<GithubProvisioningService, "startPatConnect">;
+  /** The caller may configure the agent. */
+  canManageAgent: (c: Context<AdminUIEnv>, agentId: string) => Promise<boolean>;
+}
+
+/** What a token of this name must start with. */
+const TOKEN_PREFIXES: Readonly<Record<string, string>> = {
+  SLACK_BOT_TOKEN: "xoxb-",
+};
+
+export function registerConnectionTokenRoutes(
+  app: Hono<AdminUIEnv>,
+  deps: ConnectionTokenRouteDeps,
+): void {
+  const base = "/admin/agents/:id/connection-tokens/:name";
+
+  /** Access and name checks and error display around one write. */
+  async function write(
+    c: Context<AdminUIEnv>,
+    run: (
+      record: NonNullable<ConnectionTokenRouteDeps["record"]>,
+      agentId: string,
+      name: string,
+    ) => Promise<void>,
+  ): Promise<Response> {
+    const agentId = c.req.param("id") ?? "";
+    if (!(await deps.canManageAgent(c, agentId))) {
+      return new Response("Forbidden", { status: 403 });
+    }
+    const name = c.req.param("name") ?? "";
+    if (!deps.record || !CONNECTION_TOKEN_NAMES.includes(name)) {
+      return new Response("Not found", { status: 404 });
+    }
+    try {
+      await run(deps.record, agentId, name);
+    } catch (err) {
+      if (!(err instanceof ApiError) || err.statusCode === 500) throw err;
+      return c.redirect(
+        agentSectionPath(agentId, "connections", { error: err.message }),
+        302,
+      );
+    }
+    stageConfigAudit(c, { label: name });
+    return c.redirect(agentSectionPath(agentId, "connections"), 302);
+  }
+
+  app.post(base, deps.requireAuth, (c) =>
+    write(c, async (record, agentId, name) => {
+      const form = await c.req.formData().catch(() => new FormData());
+      // A pasted token never carries meaningful surrounding whitespace.
+      const value = field(form, "value").trim();
+      if (!value) throw new UnprocessableEntityError(`${name} is required`);
+      const prefix = TOKEN_PREFIXES[name];
+      if (prefix && !value.startsWith(prefix)) {
+        throw new UnprocessableEntityError(`${name} must start with ${prefix}`);
+      }
+      let result: { ok: true } | { ok: false; error: string };
+      if (name === "GH_TOKEN") {
+        result = await deps.github.startPatConnect(agentId, value);
+      } else if (name === "SLACK_APP_TOKEN") {
+        result = await deps.slack.saveAppToken(agentId, value);
+      } else {
+        await record.set(agentId, { [name]: value });
+        return;
+      }
+      if (!result.ok) throw new UnprocessableEntityError(result.error);
+    }),
+  );
+
+  app.post(`${base}/delete`, deps.requireAuth, (c) =>
+    write(c, async (record, agentId, name) => {
+      // The variable copy first: a failure leaves the token stored, so the
+      // row still offers Remove.
+      await deps.env.deleteKey(agentId, name);
+      await record.delete(agentId, [name]);
+    }),
   );
 }

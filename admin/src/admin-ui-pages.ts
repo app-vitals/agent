@@ -25,9 +25,14 @@ import {
 } from "./admin-ui-allowed-services-pages.ts";
 import {
   type AgentSecretsView,
+  CHAT_CONNECTION_TOKENS,
+  type ConnectionToken,
   renderAccess,
+  renderConnectionToken,
   renderNeedsSetupCard,
   renderStandaloneSecretsCard,
+  SOURCE_CONTROL_CONNECTION_TOKEN,
+  VOICE_CONNECTION_TOKENS,
 } from "./admin-ui-connections-pages.ts";
 import {
   type CredentialRouteItem,
@@ -2845,12 +2850,25 @@ export function renderAgentDetailPage(
   const slackStatus = slackAccess({
     connected: "SLACK_APP_TOKEN" in connectEnv,
   });
+  // Stored chat and voice tokens are set, replaced and removed on their cards.
+  const storedTokens = new Set(opts?.runtimeCredentialNames);
+  const storedTokenRows = (tokens: readonly ConnectionToken[]): string =>
+    tokens
+      .map((token) =>
+        renderConnectionToken({
+          agentId: agent.id,
+          token,
+          stored: storedTokens.has(token.name),
+        }),
+      )
+      .join("\n      ");
   const slackSection = canManage
     ? `<div class="card">
       <div class="card-title">Slack</div>
       ${renderAccess(slackStatus, ' id="slack-connection" data-connection="slack"')}
       ${renderSettingLinks("slack", opts?.settingLinks?.slack)}
       ${slackConnectActionsHtml}
+      ${storedTokenRows(CHAT_CONNECTION_TOKENS)}
       <form method="POST" action="/admin/agents/${escapeHtml(agent.id)}/settings">
         <div class="form-group" style="display:flex;align-items:center;gap:6px">
           <input
@@ -2873,6 +2891,14 @@ export function renderAgentDetailPage(
         ${renderInlineHelp("restrict-slack-to-members", "font-size:12px;color:var(--vos-text-muted);margin:4px 0 12px")}
         <button type="submit" class="btn btn-primary">Save</button>
       </form>
+    </div>`
+    : "";
+
+  const voiceSection = canManage
+    ? `<div class="card" id="voice-connection">
+      <div class="card-title">Voice</div>
+      <p style="font-size:12px;color:var(--vos-text-muted);margin:0 0 8px">API keys for voice messages. A stored key is never shown.</p>
+      ${storedTokenRows(VOICE_CONNECTION_TOKENS)}
     </div>`
     : "";
 
@@ -3192,17 +3218,18 @@ export function renderAgentDetailPage(
   // with its reason when the App is missing), the Apps list and add forms, and
   // a link to the repo list on the Environment & repos tab.
   const reposLinkHtml = `<div style="margin-top:16px"><a id="github-repos-link" href="${escapeHtml(agentSectionPath(agent.id, "environment"))}#agent-repos">Manage this agent's repos on the Environment &amp; repos tab</a></div>`;
-  // The PAT in the runtime credential record is named and removed here, also
-  // when the env still holds a copy (which the runtime ignores). The env delete
-  // route removes the record value too.
-  const recordPatHtml =
-    (opts?.runtimeCredentialNames?.includes("GH_TOKEN") ?? false)
-      ? `<form id="github-pat-record" method="POST" action="/admin/agents/${escapeHtml(agent.id)}/envs/delete" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:16px">
-        <input type="hidden" name="key" value="GH_TOKEN" />
-        <span style="font-size:13px">A GitHub personal access token is stored for this agent.</span>
-        <button type="submit" class="btn btn-danger" style="font-size:12px">Remove GitHub PAT</button>
-      </form>`
-      : "";
+  // The PAT in the runtime credential record is replaced and removed here; a
+  // first one is added by the Add GitHub PAT action.
+  const recordPatHtml = storedTokens.has(SOURCE_CONTROL_CONNECTION_TOKEN.name)
+    ? `<div id="github-pat-record" style="margin-bottom:16px">${renderConnectionToken(
+        {
+          agentId: agent.id,
+          token: SOURCE_CONTROL_CONNECTION_TOKEN,
+          stored: true,
+          removeLabel: "Remove GitHub PAT",
+        },
+      )}</div>`
+    : "";
   const githubCardBody = isAdmin
     ? `${recordPatHtml}${githubConnectActionsHtml}${renderGithubSyncCard(agent.id, { hasAppId: hasGithubApp, githubUsername: agent.githubUsername, ...(appsState === "both" ? {} : { appsState }) })}${renderGithubAppsCard(agent.id, opts?.githubApps ?? [], opts?.githubInstallations ?? [], appsState)}${reposLinkHtml}`
     : `${recordPatHtml}${githubConnectActionsHtml}`;
@@ -3577,7 +3604,7 @@ export function renderAgentDetailPage(
 
     ${dangerZoneSection}`,
     automation: cronJobsSection,
-    connections: `${signInCard}${githubSection}${slackSection}${
+    connections: `${signInCard}${githubSection}${slackSection}${voiceSection}${
       opts?.mcpServers
         ? renderMcpServersCard(agent.id, opts.mcpServers, canManage, {
             ...opts.mcpCard,
