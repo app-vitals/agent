@@ -53,7 +53,7 @@ describe("GET /admin/agents/:id/setup", () => {
 
   it("shows the all-done state when fully connected", async () => {
     const res = await get(
-      setup({}, true, ["SLACK_APP_TOKEN"]),
+      setup({}, true, ["SLACK_BOT_TOKEN", "SLACK_APP_TOKEN"]),
       await makeSessionCookie(SESSION_SECRET),
     );
     const body = await res.text();

@@ -12081,6 +12081,7 @@ export interface components {
             confirmRemovals?: boolean;
         };
         AgentConfigResponse: {
+            fixLinks?: components["schemas"]["AgentConfigFixLinks"];
             /**
              * @example {
              *       "SLACK_BOT_TOKEN": "xoxb-..."
@@ -12174,6 +12175,12 @@ export interface components {
                 [key: string]: string | null;
             };
             features?: components["schemas"]["AgentConfigFeatures"];
+        };
+        AgentConfigFixLinks: {
+            /** @example https://admin.example.com/admin/agents/abc/connections#model-sign-in */
+            modelLogin: string;
+            /** @example https://admin.example.com/admin/agents/abc/connections#github-connection */
+            githubLogin: string;
         };
         AgentConfigPlugin: {
             /** @example shipwright */

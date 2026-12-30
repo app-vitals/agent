@@ -821,6 +821,9 @@ export async function startAdmin(
         agentTokenService,
         anthropicFederationEnabled,
         repoAccessCheckEnabled: repoAccessConfig.enabled,
+        // Not appBaseUrl: its localhost default makes no usable link.
+        adminAppBaseUrl: process.env.SHIPWRIGHT_ADMIN_APP_BASE_URL,
+        modelSignInAvailable: true,
       },
       adminApi: {
         modelSignInService,

@@ -188,7 +188,7 @@ Converted items are moved like any other [template item](#templates).
 
 ## What stays where it is
 
-- **Runtime credential record.** Already write-only. There is no secret-store form for these names: the runtime reads them from the record only, and a secret of the same name is not delivered in its place. Change them with the Slack and GitHub connect actions or `PUT /agents/{id}/runtime-credentials`. A `platform:slack-bot`, `platform:groq` or `platform:elevenlabs` route keeps reading the record. **Keep the record when removing old copies.**
+- **Runtime credential record.** Already write-only. There is no secret-store form for these names: the runtime reads them from the record only, and a secret of the same name is not delivered in its place. Change them with the Slack and GitHub connect actions, the stored-token forms on the Connections tab (Slack, GitHub PAT and Voice cards: set, replace and remove), or `PUT /agents/{id}/runtime-credentials`. A `platform:slack-bot`, `platform:groq` or `platform:elevenlabs` route keeps reading the record. **Keep the record when removing old copies.**
 - **Platform-only env names** and `SHIPWRIGHT_*` settings stay env vars.
 - **`stdio` MCP server env** is stored write-only on the server; it cannot reference a secret.
 - **GitHub Apps**, **OAuth** connections, Slack app configuration tokens, image registry credentials and agent tokens are platform-managed.

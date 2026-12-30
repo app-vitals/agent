@@ -43,6 +43,7 @@ export { AgentToolService } from "./agent-tools.ts";
 export type { AdminDeps } from "./agents-api.ts";
 export { createAdminApp } from "./agents-api.ts";
 export type {
+  AgentConfigFixLinks,
   AgentConfigResponse,
   AgentPlugin,
   AgentRuntimeDeps,
