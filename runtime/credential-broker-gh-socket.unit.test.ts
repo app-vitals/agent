@@ -205,9 +205,10 @@ describe("gh socket handler: credential", () => {
     });
     expect(res.status).toBe(503);
     const { message } = (await res.json()) as { message: string };
-    expect(message).toContain("no GitHub App token is held");
-    expect(message).toContain("Access card");
-    expect(message.endsWith(` ${GH_NO_TOKEN_MARKER}`)).toBe(true);
+    expect(message).toBe(
+      "credential broker: no GitHub App token is held (GitHub App auth is not active, or every installation is broken); check the Access card in the admin UI",
+    );
+    expect(message).toContain(GH_NO_TOKEN_MARKER);
     expect(h.seen).toEqual([]);
     expect(h.audit[0]).toMatchObject({ decision: "unavailable", status: 503 });
   });

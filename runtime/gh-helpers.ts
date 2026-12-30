@@ -60,10 +60,11 @@ export class GhAuthError extends Error {
 }
 
 /**
- * The code the broker's gh socket ends its 503 message with when it holds no
- * GitHub token at all. `gh` prints that message to stderr.
+ * The phrase that marks the broker gh socket's 503 when it holds no GitHub
+ * token at all. `gh` prints that message to stderr. The broker builds its
+ * sentence from this constant, so the rest of the sentence can be reworded.
  */
-export const GH_NO_TOKEN_MARKER: string = "[no-github-token]";
+export const GH_NO_TOKEN_MARKER: string = "no GitHub App token is held";
 
 /**
  * Thrown by the gh helpers when the broker holds no GitHub token, so no call

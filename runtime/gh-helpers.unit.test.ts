@@ -192,7 +192,7 @@ describe("the broker's two 503 answers", () => {
     return () => readFileSync(counter, "utf8").split("\n").length - 1;
   }
 
-  const NO_TOKEN = `gh: credential broker: no GitHub App token is held ${GH_NO_TOKEN_MARKER} (HTTP 503)`;
+  const NO_TOKEN = `gh: credential broker: ${GH_NO_TOKEN_MARKER} (HTTP 503)`;
   const NO_CREDENTIAL =
     "gh: credential broker: no credential available for this request (HTTP 503)";
 
