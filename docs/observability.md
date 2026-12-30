@@ -32,7 +32,7 @@ When `SENTRY_DSN` is set, a service reports to Sentry. The table summarizes what
 
 Secret redaction compares against the live process values of the names in `SECRET_ENV_VARS` (`lib/secret-env-vars.ts`, the same list the admin service uses to mark env keys as `secret`). It is an exact string match on this process's own secrets, applied to events (`scrubEvent`) and structured logs (`scrubLog`).
 
-**Tags** are set once at init through the static `initialScope` in `buildSentryInitOptions()`. `ErrorCapturingClient.withScope` (also in `lib/sentry.ts`) lets a caller fork a Sentry scope so extra tags stay local to one operation instead of mutating global state; the admin pool-timeout capture below uses it.
+**Tags** are set once at init through the static `initialScope` in `buildSentryInitOptions()`. The agent runtime's `agent_name` and `account_id` tags are the exception: they come from the agent's configuration bundle, so they are set on the global scope (`setAgentIdentityTags` in `lib/sentry.ts`) each time a bundle loads, and removed when the bundle has no value. `ErrorCapturingClient.withScope` (also in `lib/sentry.ts`) lets a caller fork a Sentry scope so extra tags stay local to one operation instead of mutating global state; the admin pool-timeout capture below uses it.
 
 ### Service metrics
 
