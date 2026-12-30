@@ -21,11 +21,20 @@
 
 import { errorMessage } from "@app-vitals/agent-lib/error-message";
 import type { ErrorCapturingClient } from "@app-vitals/agent-lib/sentry";
+import type { AgentConditions } from "./agent-conditions.ts";
 import type { createRunClaude } from "./claude.ts";
 import type { createConfig } from "./config.ts";
 import type { createContextStampReader } from "./context-stamp.ts";
 import type { CronRunReporter } from "./cron-run-reporter.ts";
 import type { createFileSessionStore } from "./sessions.ts";
+
+export type {
+  AgentCondition,
+  AgentConditions,
+  ConditionPauses,
+  ConditionsListener,
+  StartConditionInput,
+} from "./agent-conditions.ts";
 
 /** Minimal structural view of a cron job, as the seam needs it. */
 export interface ExtensionCronJob {
@@ -59,6 +68,12 @@ export interface AgentExtensionContext {
   cronRunReporter: CronRunReporter | undefined;
   contextStamp: ReturnType<typeof createContextStampReader>;
   sentryClient: ErrorCapturingClient | undefined;
+  /**
+   * The agent's current conditions. Start one to pause scheduled runs (or only
+   * the loop) and end it when the problem is gone. Absent on runtimes that
+   * predate it, so call it as `ctx.conditions?.start(...)`.
+   */
+  conditions?: AgentConditions;
 }
 
 export interface AgentExtension<TBundle = unknown> {

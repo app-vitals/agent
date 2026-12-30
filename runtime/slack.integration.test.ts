@@ -851,6 +851,19 @@ describe("message handler — DM routing", () => {
     expect((capturedErrors[0] as Error).message).toBe("boom");
   });
 
+  test("a rejected login (401) replies as before and sends no error event", async () => {
+    mockRunClaude.mockRejectedValueOnce(
+      new ClaudeRunError("auth", 401, "invalid api key", undefined),
+    );
+    const { say } = await invokeDM({ channel: "D1", ts: "1.1" });
+    expect(capturedErrors.length).toBe(0);
+    expect(capturedMessages.length).toBe(0);
+    const [reply] = say.mock.calls.at(-1) as unknown as [{ text: string }];
+    expect(reply.text).toBe(
+      ":warning: Auth failure with Anthropic (401). The agent's API key or OAuth token may need to be refreshed.\n\n_Detail:_ invalid api key",
+    );
+  });
+
   test("SENTRY-46: a ceiling-reason ClaudeTimeoutError reports via captureMessage, not captureException", async () => {
     mockRunClaude.mockRejectedValueOnce(
       new ClaudeTimeoutError(3_600_000, "ceiling"),

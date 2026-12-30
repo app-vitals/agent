@@ -36,6 +36,7 @@ import {
 import { sessionActivity } from "../session-activity.ts";
 import {
   type EarlySessionIdCallback,
+  isLoginRejectedError,
   type ModelUsage,
   type ProgressCallback,
   RunAbortedError,
@@ -799,9 +800,12 @@ export function createRunSupervisor(
       // carries a `sessionId` like any other, so without this exclusion it
       // would qualify for a SECOND, stacked retry cycle here — silently
       // doubling the documented one-retry limit.
+      // A rejected login fails the same way on every attempt, so it is not
+      // retried either.
       const retryBlocked =
         err instanceof RunAbortedError ||
         (err instanceof RunTimeoutError && err.reason === "idle") ||
+        isLoginRejectedError(err) ||
         adapter.isTransientError(err);
 
       if (retrySessionId && !retryBlocked) {

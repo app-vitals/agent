@@ -8,7 +8,7 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import { ClaudeTimeoutError } from "./claude.ts";
+import { ClaudeRunError, ClaudeTimeoutError } from "./claude.ts";
 import { FixedClock } from "./clock.ts";
 import {
   markCronRunFailureReported,
@@ -140,6 +140,28 @@ describe("reportCronFailure", () => {
 
     expect(capturedErrors).toHaveLength(1);
     expect(capturedErrors[0]).toBe(err);
+  });
+
+  it("records a rejected login (401) as a failed run without an error event", async () => {
+    const { reporter, completeRunCalls } = createFakeCronRunReporter();
+    const { client, capturedErrors, capturedMessages } =
+      createFakeErrorCapturingClient();
+    const report = (status: number) =>
+      reportCronFailure(
+        "my-cron-id",
+        new ClaudeRunError("claude error: no", status, "no", undefined),
+        {
+          cronRunReporter: reporter,
+          sentryClient: client,
+          clock: FixedClock(FIXED_TIME),
+        },
+      );
+    await report(401);
+    expect(completeRunCalls.map((c) => c.outcome)).toEqual(["failed"]);
+    expect(capturedErrors).toEqual([]);
+    expect(capturedMessages).toEqual([]);
+    await report(403);
+    expect(capturedErrors).toHaveLength(1);
   });
 
   it("SENTRY-46: reports a ceiling-reason ClaudeTimeoutError via captureMessage, not captureException", async () => {

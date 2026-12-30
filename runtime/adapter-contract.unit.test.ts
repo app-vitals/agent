@@ -21,7 +21,8 @@ import {
 import { claudeAdapter } from "./claude-adapter.ts";
 import { createCodexAdapter } from "./codex.ts";
 import {
-  topLevelPermanent as codexPermanentError,
+  topLevelForbidden as codexPermanentError,
+  topLevelPermanent as codexLoginRejected,
   turnFailedTransient as codexTransientError,
 } from "./fixtures/codex-json/errors.ts";
 import { lines as claudeCleanLines } from "./fixtures/stream-json/clean-multi-turn.ts";
@@ -49,14 +50,21 @@ interface AdapterCase {
   transientFailureLines: (sessionId: string) => string[];
   /** partialLines followed by a failure the adapter treats as permanent. */
   permanentFailureLines: (sessionId: string) => string[];
+  /** partialLines followed by a rejected login (401). */
+  loginRejectedLines: (sessionId: string) => string[];
 }
 
-const claudeResultError = (sessionId: string, text: string): string =>
+const claudeResultError = (
+  sessionId: string,
+  text: string,
+  apiErrorStatus?: number,
+): string =>
   JSON.stringify({
     type: "result",
     subtype: "error",
     is_error: true,
     result: text,
+    api_error_status: apiErrorStatus,
     session_id: sessionId,
   });
 
@@ -111,7 +119,11 @@ const CASES: AdapterCase[] = [
     ],
     permanentFailureLines: (id) => [
       ...claudePartial(id),
-      claudeResultError(id, "Invalid API key"),
+      claudeResultError(id, "Something failed"),
+    ],
+    loginRejectedLines: (id) => [
+      ...claudePartial(id),
+      claudeResultError(id, "Invalid API key", 401),
     ],
   },
   {
@@ -123,6 +135,7 @@ const CASES: AdapterCase[] = [
     partialLines: codexPartial,
     transientFailureLines: (id) => [...codexPartial(id), codexTransientError],
     permanentFailureLines: (id) => [...codexPartial(id), codexPermanentError],
+    loginRejectedLines: (id) => [...codexPartial(id), codexLoginRejected],
   },
 ];
 
@@ -346,6 +359,17 @@ describe.each(CASES)("adapter contract: $name", (c) => {
     expect(h.argvs[1]).toContain("sess-p");
     expect(out.recoveredFromError).toBe(true);
     expect(h.messages).toHaveLength(0);
+  });
+
+  test("a rejected login (401) is never retried, and its session stays resumable", async () => {
+    const h = harness(c, [
+      { lines: c.loginRejectedLines("sess-401"), exitCode: 1 },
+    ]);
+    const err = await rejection(h.run("hi", "k1"));
+    expect((err as RunError).apiErrorStatus).toBe(401);
+    expect(h.argvs).toHaveLength(1);
+    expect(h.messages).toHaveLength(0);
+    expect(h.store.get("k1")).toBe("sess-401");
   });
 
   test("idle timeout: kills a silent run, carries the session id, is never retried", async () => {

@@ -38,6 +38,10 @@ import { WebClient } from "@slack/web-api";
 import nodeCron from "node-cron";
 import { agentAccountStatusRef } from "./agent-account-status-ref.ts";
 import {
+  createConditionList,
+  createScheduledRunGate,
+} from "./agent-conditions.ts";
+import {
   type AgentExtensionContext,
   type AgentExtensionFactory,
   composeExtensions,
@@ -69,7 +73,7 @@ import {
 import { bunExec } from "./claude-version.ts";
 import { cleanupAfterDaysRef } from "./cleanup-after-days-ref.ts";
 import { detectRuntimeCliVersions } from "./cli-version.ts";
-import { SystemClock } from "./clock.ts";
+import { type Clock, SystemClock } from "./clock.ts";
 import { createRunCodex } from "./codex-runner.ts";
 import { createConfig } from "./config.ts";
 import { createContextStampReader } from "./context-stamp.ts";
@@ -132,6 +136,7 @@ import { HttpChatServiceClient } from "./http-chat-service-client.ts";
 import { buildLogPrefix } from "./log-prefix.ts";
 import { rewriteAllowedToolsToProxy } from "./mcp-proxy-namespace.ts";
 import { McpProxySupervisor } from "./mcp-proxy-supervisor.ts";
+import { createModelLoginWatch } from "./model-login.ts";
 import { validatePiperVoice } from "./piper-voice.ts";
 import {
   createPluginSyncGate,
@@ -208,6 +213,8 @@ export interface StartAgentOptions {
   platform?: NodeJS.Platform;
   /** Test seam: builds the plugin manager for the active runtime. */
   pluginManagerFactory?: PluginManagerFactory;
+  /** Test seam: clock for the pause conditions (agent-conditions.ts). */
+  clock?: Clock;
 }
 
 export async function startAgent(
@@ -303,28 +310,39 @@ export async function startAgent(
       signingSecret: process.env.SLACK_SIGNING_SECRET ?? "",
     };
   }
+  // Reasons not to start scheduled runs right now. Each runtime's runner is
+  // watched, so a login problem is noticed whatever kind of run hit it.
+  const conditionsClock = options.clock ?? SystemClock();
+  const conditions = createConditionList({ clock: conditionsClock });
+  const modelLogin = createModelLoginWatch({ conditions });
   const runner = runGate.guard(
     createDispatchingRunner({
       runners: {
-        claude: createRunClaude(
-          Bun.spawn,
-          sessions,
-          undefined,
-          config.paths.workspace,
-          process.env.SENTRY_DSN ? Sentry : undefined,
-          undefined,
-          undefined,
-          undefined,
-          config.claude.timeoutMs,
-          config.claude.idleTimeoutMs,
+        claude: modelLogin.watch(
+          "claude",
+          createRunClaude(
+            Bun.spawn,
+            sessions,
+            undefined,
+            config.paths.workspace,
+            process.env.SENTRY_DSN ? Sentry : undefined,
+            undefined,
+            undefined,
+            undefined,
+            config.claude.timeoutMs,
+            config.claude.idleTimeoutMs,
+          ),
         ),
-        codex: createRunCodex({
-          sessions,
-          workspace: config.paths.workspace,
-          sentryClient: process.env.SENTRY_DSN ? Sentry : undefined,
-          timeoutMs: config.claude.timeoutMs,
-          idleTimeoutMs: config.claude.idleTimeoutMs,
-        }),
+        codex: modelLogin.watch(
+          "codex",
+          createRunCodex({
+            sessions,
+            workspace: config.paths.workspace,
+            sentryClient: process.env.SENTRY_DSN ? Sentry : undefined,
+            timeoutMs: config.claude.timeoutMs,
+            idleTimeoutMs: config.claude.idleTimeoutMs,
+          }),
+        ),
       },
     }),
   );
@@ -339,6 +357,16 @@ export async function startAgent(
           apiKey: config.shipwright.apiKey,
         })
       : undefined;
+
+  // The one check before any scheduled run, loop or generic.
+  const runUnlessPaused = createScheduledRunGate({
+    conditions,
+    resolveRuntime,
+    modelRunsStarted: modelLogin.runsStarted,
+    cronRunReporter,
+    metrics: process.env.SENTRY_DSN ? Sentry.metrics : undefined,
+    clock: conditionsClock,
+  });
 
   const chatTokenReporter =
     config.shipwright.apiUrl &&
@@ -461,6 +489,7 @@ export async function startAgent(
     cronRunReporter,
     contextStamp,
     sentryClient: process.env.SENTRY_DSN ? Sentry : undefined,
+    conditions,
   };
   const extension = composeExtensions(
     extensions.map((createExtension) => createExtension(extensionContext)),
@@ -760,6 +789,7 @@ export async function startAgent(
         const changed = githubPat.applyEnv(runtimeCredentials, () =>
           applyBundleEnv(effectiveEnv),
         );
+        modelLogin.onConfigSync();
         if (changed.length > 0) {
           console.log(`[config-sync] updated: ${changed.join(", ")}`);
         }
@@ -1303,8 +1333,7 @@ export async function startAgent(
       // kind changed since the last tick.
       reconcileCronTasks(cronTasks, scheduled, (job, dispatch) => {
         const id = job.id;
-        return nodeCron.schedule(job.schedule, async () => {
-          if (runGate.isClosed()) return;
+        const fire = async () => {
           console.log(`[cron] firing job ${id}`);
           try {
             if (dispatch === "loop") {
@@ -1334,6 +1363,10 @@ export async function startAgent(
               clock: SystemClock(),
             });
           }
+        };
+        return nodeCron.schedule(job.schedule, async () => {
+          if (runGate.isClosed()) return;
+          await runUnlessPaused({ jobId: id, dispatch }, fire);
         });
       });
     }
@@ -1353,25 +1386,31 @@ export async function startAgent(
     const chatRunner = runGate.guard(
       createDispatchingRunner({
         runners: {
-          claude: createRunClaude(
-            Bun.spawn,
-            chatSessions,
-            undefined,
-            config.paths.workspace,
-            process.env.SENTRY_DSN ? Sentry : undefined,
-            undefined,
-            undefined,
-            undefined,
-            config.claude.timeoutMs,
-            config.claude.idleTimeoutMs,
+          claude: modelLogin.watch(
+            "claude",
+            createRunClaude(
+              Bun.spawn,
+              chatSessions,
+              undefined,
+              config.paths.workspace,
+              process.env.SENTRY_DSN ? Sentry : undefined,
+              undefined,
+              undefined,
+              undefined,
+              config.claude.timeoutMs,
+              config.claude.idleTimeoutMs,
+            ),
           ),
-          codex: createRunCodex({
-            sessions: chatSessions,
-            workspace: config.paths.workspace,
-            sentryClient: process.env.SENTRY_DSN ? Sentry : undefined,
-            timeoutMs: config.claude.timeoutMs,
-            idleTimeoutMs: config.claude.idleTimeoutMs,
-          }),
+          codex: modelLogin.watch(
+            "codex",
+            createRunCodex({
+              sessions: chatSessions,
+              workspace: config.paths.workspace,
+              sentryClient: process.env.SENTRY_DSN ? Sentry : undefined,
+              timeoutMs: config.claude.timeoutMs,
+              idleTimeoutMs: config.claude.idleTimeoutMs,
+            }),
+          ),
         },
       }),
     );

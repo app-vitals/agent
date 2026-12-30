@@ -32,6 +32,11 @@ export const topLevelPermanent: string = JSON.stringify({
   message: "unexpected status 401 Unauthorized: invalid api key",
 });
 
+export const topLevelForbidden: string = JSON.stringify({
+  type: "error",
+  message: "unexpected status 403 Forbidden: model not allowed",
+});
+
 /** Stream that stops mid-turn: no result, no turn.completed. */
 export const truncated: string[] = [
   JSON.stringify({ type: "thread.started", thread_id: THREAD_ID }),

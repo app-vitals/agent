@@ -30,8 +30,8 @@ import {
 // ─── Fake adapter ─────────────────────────────────────────────────────────────
 // Lines are tiny JSON objects: {"t":"init","id"} |
 // {"t":"turn","mid","usage"?,"content"?} |
-// {"t":"result","text","id","err"?}. A result with err:"transient" is the
-// adapter's transient error.
+// {"t":"result","text","id","err"?,"status"?}. A result with err:"transient" is
+// the adapter's transient error.
 
 const TRANSIENT = "transient-blip";
 
@@ -56,7 +56,7 @@ function fakeInterpret(line: string): RuntimeEvent | undefined {
       result: String(p.text ?? ""),
       sessionId: p.id as string | undefined,
       isError: Boolean(p.err),
-      apiErrorStatus: undefined,
+      apiErrorStatus: p.status as number | undefined,
     };
   return undefined;
 }
@@ -66,7 +66,7 @@ function fakeClassify(input: RuntimeFailureInput): Error | undefined {
   if (result?.isError || exitCode !== 0) {
     return new RunError(
       `fake failed ${exitCode}`,
-      undefined,
+      result?.apiErrorStatus,
       result?.result ?? "",
       result?.sessionId ?? input.earlySessionId,
       input.modelUsage,
@@ -210,6 +210,31 @@ function harness(
 // ─── Tests ────────────────────────────────────────────────────────────────────
 
 describe("createRunSupervisor", () => {
+  const statusFail = (status: number) =>
+    JSON.stringify({ t: "result", text: "no", id: "s-1", err: true, status });
+
+  test("a rejected login (401) is not retried or captured, even on a resumed session", async () => {
+    const h = harness([() => finishedProc([statusFail(401)], 1)], {
+      sessions: memorySessions({ k: "s-1" }).store,
+    });
+    await expect(h.run("hello", "k")).rejects.toMatchObject({
+      apiErrorStatus: 401,
+    });
+    expect(h.spawnCalls).toHaveLength(1);
+    expect(h.exceptions).toEqual([]);
+    expect(h.messages).toEqual([]);
+  });
+
+  test("a 403 is still retried once and captured", async () => {
+    const h = harness([
+      () => finishedProc([statusFail(403)], 1),
+      () => finishedProc([statusFail(403)], 1),
+    ]);
+    await expect(h.run("hello")).rejects.toMatchObject({ apiErrorStatus: 403 });
+    expect(h.spawnCalls).toHaveLength(2);
+    expect(h.exceptions).toHaveLength(1);
+  });
+
   test("spawns the adapter binary with the adapter's argv and returns the result", async () => {
     const h = harness([() => finishedProc([ok("hi")])]);
     const out = await h.run("hello");
