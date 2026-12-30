@@ -46,8 +46,8 @@ An extension card's `AgentDetailCardPlacement` (`admin/src/admin-extension.ts`) 
 The env editor on Environment & repos notes, on its row, each variable the
 agent does not receive, or receives only as a placeholder while the credential
 broker serves it. Below it, the read-only "Set by connections" card lists the
-variables connections set (an http route's URL and token variables, and
-`GH_TOKEN`), with the placeholder and the connection that sets each.
+variables connections set (an http route's URL and token variables, an npm
+route's `npm_config_*` settings, and `GH_TOKEN`), with the placeholder and the connection that sets each.
 `admin-ui-env-notes.ts` derives both from the lists and rules of the runtime's
 child env filter (`lib/child-env.ts`); the page adds the names the runtime reads
 only from the runtime credential record (`RECORD_ONLY_CREDENTIAL_NAMES`), whose

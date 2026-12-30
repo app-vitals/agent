@@ -18,7 +18,10 @@
  */
 
 import type { components } from "@app-vitals/agent-lib/admin-types";
-import type { ChildEnvBrokerRouting } from "@app-vitals/agent-lib/child-env";
+import {
+  type ChildEnvBrokerRouting,
+  servedNpmRoute,
+} from "@app-vitals/agent-lib/child-env";
 import {
   CREDENTIAL_ROUTES_NOT_CONFIGURED_MESSAGE,
   NPM_PUBLIC_REGISTRY_URL,
@@ -305,6 +308,8 @@ interface EnabledHttpRoute extends RouteEnvVars {
 interface MaskedEnabledRoute extends EnabledCredentialRoute, RouteEnvVars {
   upstream: string;
   credentialSource: string;
+  /** npm routes only. */
+  scopes?: string[];
 }
 
 /** The route's variable names, absent when unset (older admins send none). */
@@ -380,6 +385,7 @@ async function fetchEnabledCredentialRoutes(
           credentialSource:
             typeof o.credentialSource === "string" ? o.credentialSource : "",
           ...routeEnvVars(o),
+          ...(isStringArray(o.scopes) ? { scopes: o.scopes } : {}),
         });
       }
     }
@@ -424,7 +430,10 @@ export async function fetchEnabledHttpCredentialRoutes(
   options: HasEnabledCredentialRoutesOptions,
 ): Promise<EnabledHttpRoute[] | null> {
   const routes = await fetchEnabledCredentialRoutes(options);
-  if (routes === null) return null;
+  return routes === null ? null : httpRoutes(routes);
+}
+
+function httpRoutes(routes: readonly MaskedEnabledRoute[]): EnabledHttpRoute[] {
   return routes
     .filter((r) => r.kind === "http")
     .map((r) => ({
@@ -452,6 +461,10 @@ export async function hasEnabledCredentialRoutes(
   );
 }
 
+function brokerBaseUrl(port: number): string {
+  return `http://127.0.0.1:${port}`;
+}
+
 /**
  * Maps masked routes to child-env routing (token var from `platform:NAME`).
  * Skips not yet migrated `agent-env:` routes: the broker does not serve them,
@@ -466,7 +479,7 @@ export function toChildEnvRouting(
   );
   if (served.length === 0) return null;
   return {
-    baseUrl: `http://127.0.0.1:${port}`,
+    baseUrl: brokerBaseUrl(port),
     routes: served.map((r) => ({
       name: r.name,
       upstream: r.upstream,
@@ -497,8 +510,18 @@ export async function refreshChildEnvRouting(
     options.apply(null);
     return true;
   }
-  const routes = await fetchEnabledHttpCredentialRoutes(options);
+  const routes = await fetchEnabledCredentialRoutes(options);
   if (routes === null) return false;
-  options.apply(toChildEnvRouting(routes, options.port));
+  const routing = toChildEnvRouting(httpRoutes(routes), options.port);
+  const npm = servedNpmRoute(routes);
+  options.apply(
+    npm
+      ? {
+          baseUrl: brokerBaseUrl(options.port),
+          routes: routing?.routes ?? [],
+          npm,
+        }
+      : routing,
+  );
   return true;
 }
