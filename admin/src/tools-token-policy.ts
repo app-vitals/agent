@@ -626,8 +626,8 @@ const RD = (
  * Routes a runtime-kind token may not call. Deny-only: every other route,
  * including extension routes, stays allowed (the runtime uses config, crons
  * list, crons/template reconcile, cron run POST/PATCH/GET, github-installations,
- * conditions, baked-marketplaces, chat-tokens/daily and POST /work-queue). Exact matching
- * (no `subpaths` on the cron rules) keeps `/crons/reconcile`,
+ * conditions, baked-marketplaces, chat-tokens/daily and POST /work-queue).
+ * Exact matching (no `subpaths` on the cron rules) keeps `/crons/reconcile`,
  * `/crons/{id}/runs` and `/crons/{id}/runs/{runId}` allowed.
  */
 export const RUNTIME_TOKEN_DENYLIST: readonly ToolsTokenPolicyRule[] = [
