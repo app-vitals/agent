@@ -33,7 +33,7 @@ Pin exact versions in both cases, for example `python = "3.13.7"` in `mise.toml`
 ## Example account image
 
 ```dockerfile
-FROM ghcr.io/app-vitals/agent:latest
+FROM ghcr.io/app-vitals/agent:18.2.0
 
 USER root
 RUN apt-get update \
@@ -50,7 +50,7 @@ USER 1000
 
 The baked interpreter is `python3.13`; `python3` stays the base image's.
 
-Pin `latest` to a release tag in production. The image keeps `ENTRYPOINT` and the marketplace convention (`/opt/shipwright/marketplaces/<name>/`), so nothing else is needed.
+The base image is published under release version tags only (there is no `latest`), so set `FROM` to the release you want. The image keeps `ENTRYPOINT` and the marketplace convention (`/opt/shipwright/marketplaces/<name>/`), so nothing else is needed.
 
 ## Baked marketplaces for both runtimes
 
@@ -106,4 +106,4 @@ jobs:
           tags: ghcr.io/${{ github.repository }}:${{ github.sha }},ghcr.io/${{ github.repository }}:latest
 ```
 
-`pull: true` fetches the newest base each run, so the rebuild picks up every base release.
+To take a new base release, bump the `FROM` tag (a dependency update bot can do this). `pull: true` refetches that tag on each run.
