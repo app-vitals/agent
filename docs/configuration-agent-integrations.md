@@ -13,7 +13,7 @@ Slack vars are env-var-only (secrets); the agent does not function as a Slack bo
 | `SLACK_APP_TOKEN` | `string` | required for Slack | Slack app-level token for Socket Mode (`xapp-...`). Settable via the admin UI agent detail page's "Connect Slack" action. Stored in the runtime-only credential record only; an env bundle value is ignored ([encryption-at-rest.md](./encryption-at-rest.md#runtime-only-credential-record)). |
 | `SLACK_SIGNING_SECRET` | `string` | required for Slack | Used to verify incoming Slack request signatures. |
 | `SLACK_ADMIN_TOKEN` | `string` | — | Optional admin-level token for privileged Slack operations. |
-| `SLACK_ALERT_CHANNEL` | `string` | — | Slack channel ID to post system alerts (e.g. startup errors, trial-expiry warnings). |
+| `SLACK_ALERT_CHANNEL` | `string` | — | Slack channel ID to post system alerts (e.g. startup errors, trial-expiry warnings, a rejected or missing login). |
 | `SLACK_OWNER_USER` | `string` | — | Slack user ID of the agent owner, used for DM fallback. |
 | `SLACK_CHANNEL_ID` | `string` | — | Slack channel for the current run. Not user-configured: injected per run by the runtime (`runtime/cron-handler.ts`). Slack-triggered runs get it set; cron runs also get it (the configured alert/report channel) but no `SLACK_THREAD_TS`. |
 | `SLACK_THREAD_TS` | `string` | — | Slack thread timestamp to reply into for the current run. Not user-configured: injected per run for Slack-triggered runs only (DMs and @mentions). Cron runs never get it because they have no originating thread. |

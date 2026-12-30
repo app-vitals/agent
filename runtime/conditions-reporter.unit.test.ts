@@ -1,7 +1,7 @@
 /**
- * Unit tests for HttpConditionsReporter and startConditionsReporting: change
- * detection, heartbeat (injected Clock), retry after a failed send, payload
- * hygiene, and never-throws behavior.
+ * Unit tests for HttpConditionsReporter and startConditionsReporting (change
+ * detection, heartbeat with an injected Clock, retry after a failed send,
+ * payload hygiene, never-throws behavior) and for fetchReportedConditions.
  */
 
 import { describe, expect, test } from "bun:test";
@@ -9,6 +9,7 @@ import { createConditionList } from "./agent-conditions.ts";
 import {
   CONDITIONS_HEARTBEAT_MS,
   CONDITIONS_TICK_MS,
+  fetchReportedConditions,
   HttpConditionsReporter,
   startConditionsReporting,
 } from "./conditions-reporter.ts";
@@ -133,6 +134,57 @@ describe("HttpConditionsReporter", () => {
     const second = h.reporter.report(h.conditions.list());
     await Promise.all([first, second]);
     expect(h.bodies().map((b) => b.conditions.length)).toEqual([1, 0]);
+  });
+});
+
+describe("fetchReportedConditions", () => {
+  test("GETs this agent's conditions with its key and parses them", async () => {
+    const calls: { url: string; init: RequestInit | undefined }[] = [];
+    const fetchFn = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      calls.push({ url: String(input), init });
+      return Response.json({
+        snapshot: {
+          conditions: [
+            {
+              type: "model-login-rejected",
+              runtime: "claude",
+              startedAt: "2026-01-01T00:00:00.000Z",
+            },
+            {
+              type: "github-rate-limit",
+              startedAt: "2026-01-01T00:00:00.000Z",
+              endsAt: "2026-01-01T00:01:00.000Z",
+            },
+          ],
+        },
+      });
+    }) as unknown as typeof fetch;
+
+    const conditions = await fetchReportedConditions({
+      apiUrl: "http://api",
+      agentId: "a1",
+      apiKey: "KEY",
+      fetchFn,
+    });
+
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.url).toBe("http://api/agents/a1/conditions");
+    expect(calls[0]?.init?.method).toBe("GET");
+    expect(new Headers(calls[0]?.init?.headers).get("Authorization")).toBe(
+      "Bearer KEY",
+    );
+    expect(conditions).toEqual([
+      {
+        type: "model-login-rejected",
+        runtime: "claude",
+        startedAt: new Date("2026-01-01T00:00:00Z"),
+      },
+      {
+        type: "github-rate-limit",
+        startedAt: new Date("2026-01-01T00:00:00Z"),
+        endsAt: new Date("2026-01-01T00:01:00Z"),
+      },
+    ]);
   });
 });
 

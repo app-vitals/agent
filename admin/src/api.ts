@@ -36,6 +36,7 @@ import {
   type AdminScope,
   createAdminAuthFactory,
 } from "./api-auth.ts";
+import { loginFixPaths } from "./agent-login-fix-paths.ts";
 import { composeModelSignInEnv } from "./model-sign-in-service.ts";
 import {
   AGENT_PHASES,
@@ -70,7 +71,15 @@ export interface AgentConfigResponseFeatures {
   repoAccessCheck: boolean;
 }
 
+/** Admin console pages that fix a broken login. */
+export interface AgentConfigFixLinks {
+  modelLogin: string;
+  githubLogin: string;
+}
+
 export interface AgentConfigResponse {
+  /** Present only when the admin's public base URL is configured. */
+  fixLinks?: AgentConfigFixLinks;
   env: Record<string, string>;
   allowedTools: string[];
   plugins: AgentPlugin[];
@@ -325,6 +334,13 @@ export interface AgentRuntimeDeps {
    * runtime as `features.repoAccessCheck` in the config bundle. Defaults to false.
    */
   repoAccessCheckEnabled?: boolean;
+  /**
+   * The configured SHIPWRIGHT_ADMIN_APP_BASE_URL, never a default. Absent, the
+   * config bundle has no `fixLinks`.
+   */
+  adminAppBaseUrl?: string;
+  /** The console offers model sign-in, so that is where a model login is fixed. */
+  modelSignInAvailable?: boolean;
 }
 
 // ─── Route definitions ────────────────────────────────────────────────────────
@@ -402,6 +418,14 @@ export function createAgentRuntimeApp(deps: AgentRuntimeDeps): OpenAPIHono {
   } = deps;
 
   const app = new OpenAPIHono();
+
+  const fixLinksFor = (baseUrl: string, id: string): AgentConfigFixLinks => {
+    const agentUrl = `${baseUrl.replace(/\/+$/, "")}/admin/agents/${encodeURIComponent(id)}`;
+    return loginFixPaths(
+      (section) => `${agentUrl}/${section}`,
+      deps.modelSignInAvailable === true,
+    );
+  };
 
   // Auth middleware — applied per-route, NOT as app.use("*").
   // See file-level comment for why global middleware is avoided here.
@@ -550,6 +574,9 @@ export function createAgentRuntimeApp(deps: AgentRuntimeDeps): OpenAPIHono {
       // Omitted entirely when no phase-methodology service was supplied
       // (platform-only admin, no coding extension).
       ...(agentPhaseMethodologyService ? { phaseMethodology } : {}),
+      ...(deps.adminAppBaseUrl
+        ? { fixLinks: fixLinksFor(deps.adminAppBaseUrl, id) }
+        : {}),
       // APM-1.5: direct passthrough — the DB column always has a value
       // (Prisma schema default), so no `??` fallback is needed.
       autoPostReviews: agent.autoPostReviews,

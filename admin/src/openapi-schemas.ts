@@ -2148,8 +2148,23 @@ const AgentConfigMarketplaceSchema = z
   })
   .openapi("AgentConfigMarketplace");
 
+const AgentConfigFixLinksSchema = z
+  .object({
+    modelLogin: z.string().openapi({
+      example:
+        "https://admin.example.com/admin/agents/abc/connections#model-sign-in",
+    }),
+    githubLogin: z.string().openapi({
+      example:
+        "https://admin.example.com/admin/agents/abc/connections#github-connection",
+    }),
+  })
+  .openapi("AgentConfigFixLinks");
+
 export const AgentConfigResponseSchema = z
   .object({
+    /** Set only when the admin's public base URL is configured. */
+    fixLinks: AgentConfigFixLinksSchema.optional(),
     env: z
       .record(z.string(), z.string())
       .openapi({ example: { SLACK_BOT_TOKEN: "xoxb-..." } }),

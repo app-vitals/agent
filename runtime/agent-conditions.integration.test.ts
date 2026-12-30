@@ -101,16 +101,29 @@ echo '${JSON.stringify({ type: "turn.completed", usage: { input_tokens: 1, outpu
   }
 }
 
-/** Like the repo's index.ts, with one extension that has a loop job. */
+/**
+ * Like the repo's index.ts, with one extension that has a loop job. With
+ * FAKE_SLACK set, a stub Slack client logs each message and the 30s condition
+ * timers run fast.
+ */
 function writeDriver() {
   const boot = JSON.stringify(join(import.meta.dir, "boot.ts"));
+  const slack = JSON.stringify(join(import.meta.dir, "slack-startup.ts"));
   writeFileSync(
     file("driver.ts"),
     `import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { startAgent } from ${boot};
+import { slackClientRef } from ${slack};
+const fakeSlack = !!process.env.FAKE_SLACK;
+if (fakeSlack) {
+  slackClientRef.set({ chat: { postMessage: async (m) => {
+    appendFileSync(${JSON.stringify(file("slack.log"))}, JSON.stringify(m) + "\\n");
+    return {};
+  } } } as never);
+}
 const realSetInterval = globalThis.setInterval;
 globalThis.setInterval = ((fn, ms, ...rest) =>
-  realSetInterval(fn, ms === 60_000 ? 200 : ms, ...rest)) as typeof setInterval;
+  realSetInterval(fn, ms === 60_000 || (fakeSlack && ms === 30_000) ? 200 : ms, ...rest)) as typeof setInterval;
 const offset = () => Number(readFileSync(${JSON.stringify(file("offset"))}, "utf8"));
 const ok = async () => ({ verb: "fake", target: "", exitCode: 0, stdout: "" });
 await startAgent([(ctx) => ({
@@ -153,7 +166,10 @@ class Harness {
   envelopes: string[] = [];
   private out = "";
   private readonly server: ReturnType<typeof Bun.serve>;
-  private readonly proc: ReturnType<typeof Bun.spawn>;
+  private proc: ReturnType<typeof Bun.spawn>;
+  private readonly processEnv: Record<string, string>;
+  /** What the fake admin answers GET /conditions with; 404 while absent. */
+  private storedConditions?: unknown[];
 
   /** `env` is set both in the process and in the config the admin serves. */
   constructor(env: Record<string, string> = {}) {
@@ -163,30 +179,49 @@ class Harness {
     this.advance(0);
     this.server = Bun.serve({ port: 0, fetch: (req) => this.route(req) });
     const url = `http://127.0.0.1:${this.server.port}`;
-    this.proc = Bun.spawn(["bun", file("driver.ts")], {
+    this.processEnv = {
+      PATH: `${join(root, "bin")}:${process.env.PATH ?? ""}`,
+      HOME: file("home"),
+      AGENT_HOME: file("agent-home"),
+      SHIPWRIGHT_HEALTH_PORT: "0",
+      SHIPWRIGHT_API_URL: url,
+      SHIPWRIGHT_AGENT_API_KEY: "test-key",
+      SHIPWRIGHT_AGENT_ID: AGENT_ID,
+      SHIPWRIGHT_CHAT_SERVICE_URL: url,
+      SHIPWRIGHT_CHAT_SERVICE_TOKEN: "chat-token",
+      SHIPWRIGHT_CHAT_POLL_INTERVAL_MS: "200",
+      SENTRY_DSN: `${url.replace("://", "://public@")}/1`,
+      CODEX_MODEL: "stub-model",
+      ...env,
+    };
+    this.proc = this.spawn();
+  }
+
+  private spawn() {
+    const proc = Bun.spawn(["bun", file("driver.ts")], {
       cwd: join(import.meta.dir, ".."),
-      env: {
-        PATH: `${join(root, "bin")}:${process.env.PATH ?? ""}`,
-        HOME: file("home"),
-        AGENT_HOME: file("agent-home"),
-        SHIPWRIGHT_HEALTH_PORT: "0",
-        SHIPWRIGHT_API_URL: url,
-        SHIPWRIGHT_AGENT_API_KEY: "test-key",
-        SHIPWRIGHT_AGENT_ID: AGENT_ID,
-        SHIPWRIGHT_CHAT_SERVICE_URL: url,
-        SHIPWRIGHT_CHAT_SERVICE_TOKEN: "chat-token",
-        SHIPWRIGHT_CHAT_POLL_INTERVAL_MS: "200",
-        SENTRY_DSN: `${url.replace("://", "://public@")}/1`,
-        CODEX_MODEL: "stub-model",
-        ...env,
-      },
+      env: this.processEnv,
       stdout: "pipe",
       stderr: "pipe",
     });
-    for (const stream of [this.proc.stdout, this.proc.stderr]) {
+    for (const stream of [proc.stdout, proc.stderr]) {
       void this.pump(stream as ReadableStream<Uint8Array>);
     }
+    return proc;
   }
+
+  /** Kills the agent and boots it again against the same admin. */
+  async restart() {
+    this.proc.kill("SIGKILL");
+    await this.proc.exited;
+    this.proc = this.spawn();
+  }
+
+  /** Texts of the Slack messages sent so far, by any boot. */
+  slackMessages = () =>
+    lines("slack.log").map(
+      (line) => JSON.parse(line) as { channel: string; text: string },
+    );
 
   private async pump(stream: ReadableStream<Uint8Array>) {
     const decoder = new TextDecoder();
@@ -204,6 +239,10 @@ class Harness {
     }
     if (path === `${agent}/config`) {
       return Response.json({
+        fixLinks: {
+          modelLogin: "https://admin.example/model",
+          githubLogin: "https://admin.example/github",
+        },
         env: this.env,
         allowedTools: [],
         plugins: [],
@@ -227,8 +266,17 @@ class Harness {
       );
     }
     if (path === `${agent}/conditions` && req.method === "PUT") {
-      this.conditionReports.push(await req.json());
+      const body = (await req.json()) as { conditions: unknown[] };
+      this.conditionReports.push(body);
+      this.storedConditions = body.conditions;
       return Response.json({});
+    }
+    if (path === `${agent}/conditions`) {
+      return this.storedConditions
+        ? Response.json({
+            snapshot: { conditions: this.storedConditions },
+          })
+        : Response.json({ error: "not found" }, { status: 404 });
     }
     const run = /\/crons\/([^/]+)\/runs(\/|$)/.exec(path);
     if (run) {
@@ -453,6 +501,102 @@ describe("scheduled runs while a model login is rejected", () => {
       );
       expect(lines("codex.log")).toHaveLength(1);
       expect(h.skipped()).toHaveLength(1);
+    },
+    TEST_TIMEOUT_MS,
+  );
+});
+
+describe("messages about a rejected login", () => {
+  it(
+    "sends one when it starts and one when it ends, across restarts",
+    async () => {
+      const h = start({ FAKE_SLACK: "1", SLACK_ALERT_CHANNEL: "C-alerts" });
+      await h.pauseWith(["job-a", "job-b"]);
+      await until("the first message", () => h.slackMessages().length === 1);
+      await until("the report", () => h.conditionReports.length > 0);
+      expect(h.slackMessages()[0]).toEqual({
+        channel: "C-alerts",
+        text: "The Claude login was rejected. Scheduled runs are paused until it is replaced or works again. Fix it: https://admin.example/model",
+      });
+
+      // Two restarts with nothing run: the condition is carried both times.
+      h.jobs = [];
+      for (let i = 0; i < 2; i++) {
+        const reported = h.conditionReports.length;
+        await h.restart();
+        await until(
+          "a report after the restart",
+          () => h.conditionReports.length > reported,
+        );
+        await Bun.sleep(QUIET_MS);
+        expect(h.conditionReports.at(-1)).toMatchObject({
+          conditions: [{ type: "model-login-rejected", runtime: "claude" }],
+        });
+        expect(h.slackMessages()).toHaveLength(1);
+      }
+
+      // The login is still rejected: the same outage, so no new message.
+      h.chatQueue.push("still broken");
+      await until("the failed chat reply", () => h.chatReplies === 1);
+      await Bun.sleep(QUIET_MS);
+      expect(h.slackMessages()).toHaveLength(1);
+
+      await h.restart();
+      writeFileSync(file("accept"), "");
+      h.chatQueue.push("works now");
+      await until("the recovery message", () => h.slackMessages().length === 2);
+      await until(
+        "the empty report",
+        () => JSON.stringify(h.conditionReports.at(-1)) === '{"conditions":[]}',
+      );
+      await Bun.sleep(QUIET_MS);
+      expect(h.slackMessages().map((m) => m.text)[1]).toBe(
+        "The Claude login works again. Scheduled runs have resumed.",
+      );
+      expect(h.slackMessages()).toHaveLength(2);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    "says a rejected login was replaced, not that it works",
+    async () => {
+      const h = start({ FAKE_SLACK: "1", SLACK_ALERT_CHANNEL: "C-alerts" });
+      await h.pauseWith(["job-a"]);
+      await until("the first message", () => h.slackMessages().length === 1);
+
+      h.jobs = [];
+      h.env = { ...h.env, ANTHROPIC_API_KEY: "new-key" };
+      await until("the end message", () => h.slackMessages().length === 2);
+      expect(h.slackMessages()[1]?.text).toBe(
+        "The Claude login was replaced. Scheduled runs have resumed and will show whether it works.",
+      );
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it.each([
+    ["carried into a boot on another runtime", true],
+    ["after a live switch to another runtime", false],
+  ])(
+    "ends a rejected login %s",
+    async (_name, restart) => {
+      const h = start({ FAKE_SLACK: "1", SLACK_ALERT_CHANNEL: "C-alerts" });
+      await h.pauseWith(["job-a"]);
+      await until("the first message", () => h.slackMessages().length === 1);
+      await until("the report", () => h.conditionReports.length > 0);
+
+      h.jobs = [];
+      h.env = { ...h.env, SHIPWRIGHT_AGENT_RUNTIME: "codex" };
+      if (restart) await h.restart();
+      await until("the end message", () => h.slackMessages().length === 2);
+      await until(
+        "the empty report",
+        () => JSON.stringify(h.conditionReports.at(-1)) === '{"conditions":[]}',
+      );
+      expect(h.slackMessages()[1]?.text).toBe(
+        "The agent no longer uses the Claude login. Scheduled runs have resumed.",
+      );
     },
     TEST_TIMEOUT_MS,
   );

@@ -87,17 +87,30 @@ describe("createModelLoginWatch", () => {
     async (runtime, key) => {
       const h = setup({ [key]: "old" });
       await h.reject(runtime);
-      h.watch.onConfigSync();
+      h.watch.onConfigSync(runtime);
       h.env.UNRELATED = "changed";
       h.env[runtime === "claude" ? "CODEX_API_KEY" : "ANTHROPIC_API_KEY"] =
         "other runtime";
-      h.watch.onConfigSync();
+      h.watch.onConfigSync(runtime);
       expect(h.paused()).toEqual([runtime]);
       h.env[key] = "new";
-      h.watch.onConfigSync();
+      h.watch.onConfigSync(runtime);
       expect(h.paused()).toEqual([]);
     },
   );
+
+  it("a config sync ends the condition of a runtime no longer in use, until it fails again", async () => {
+    const h = setup({ ANTHROPIC_API_KEY: "bad" });
+    await h.reject("claude");
+    await h.reject("codex");
+    h.watch.onConfigSync("codex");
+    expect(h.paused()).toEqual(["codex"]);
+    h.watch.onConfigSync("claude");
+    expect(h.paused()).toEqual([]);
+    await h.reject("claude");
+    h.watch.onConfigSync("claude");
+    expect(h.paused()).toEqual(["claude"]);
+  });
 
   it("a run that started with the old login neither pauses nor resumes the new one", async () => {
     const h = setup({ ANTHROPIC_API_KEY: "old" });
@@ -106,7 +119,7 @@ describe("createModelLoginWatch", () => {
     const failing = h.run("claude", () => oldFails.promise).catch(() => {});
     const working = h.run("claude", () => oldWorks.promise);
     h.env.ANTHROPIC_API_KEY = "new";
-    h.watch.onConfigSync();
+    h.watch.onConfigSync("claude");
     oldFails.reject(failure(401));
     await failing;
     expect(h.paused()).toEqual([]);
