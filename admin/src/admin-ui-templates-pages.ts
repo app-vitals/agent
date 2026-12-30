@@ -12,6 +12,11 @@
  * selected tab is rendered.
  */
 
+import { NPM_PUBLIC_REGISTRY_URL } from "@app-vitals/agent-lib/credential-source";
+import {
+  NPM_BROKER_NOTE,
+  NPM_FORM_STYLE,
+} from "./admin-ui-credential-routes.ts";
 import {
   type InlineHelpId,
   renderHelpTip,
@@ -30,6 +35,7 @@ import {
   type SettingsNav,
 } from "./admin-ui-settings-layout.ts";
 import { escapeHtml } from "./admin-ui-styles.ts";
+import { CREDENTIAL_ROUTE_KINDS } from "./agent-credential-routes.ts";
 import { sourceValueBadge } from "./agent-source-label.ts";
 import {
   AGENT_TEMPLATE_COVERAGE,
@@ -116,6 +122,11 @@ export interface TemplatesPageOpts {
    * (no image service) hides the select.
    */
   accountImages?: TemplateImageOption[];
+  /**
+   * Names of the account's secrets, for npm routes. Absent (no secret store)
+   * offers a stored value only.
+   */
+  accountSecretNames?: readonly string[];
   /**
    * The selected agent type's specialist defaults, shown as read-only
    * "Default" rows (crons, tools, plugins). Absent with no type selected.
@@ -280,6 +291,7 @@ const ROUTE_SHARED_NOTICE =
 function credentialRouteFields(
   p: Record<string, unknown>,
   isNew: boolean,
+  secretNames?: readonly string[],
 ): string {
   const policy =
     p.policy && typeof p.policy === "object"
@@ -296,13 +308,62 @@ function credentialRouteFields(
   const credHelp = saved
     ? "Leave blank to keep the saved credential; any text replaces it"
     : "write-only";
-  return `<label>Kind ${selectOf("routeKind", ["http", "git", "gh"], str(p.kind) || "http")}</label>
+  const kind = str(p.kind) || "http";
+  const kindOptions = CREDENTIAL_ROUTE_KINDS.map(
+    (k) => `<option value="${k}"${k === kind ? " selected" : ""}>${k}</option>`,
+  ).join("");
+  const scopes = Array.isArray(p.scopes) ? p.scopes.map(str).join(", ") : "";
+  return `<label>Kind <select name="routeKind" class="form-input" data-route-kind>${kindOptions}</select></label>
         <label>Upstream URL <input name="upstream" class="form-input mono" value="${escapeHtml(str(p.upstream))}" placeholder="https://api.example.com" /></label>
-        <label>Methods (comma separated, or *) <input name="methods" class="form-input mono" value="${escapeHtml(methods)}" placeholder="GET,POST" /></label>
-        <label>Paths (one per line) <textarea name="paths" class="form-input mono" rows="2" placeholder="/v1/**">${escapeHtml(paths)}</textarea></label>
+        <div data-npm-only style="display:grid;gap:6px">
+          <label>Package scopes (comma separated) <input name="scopes" class="form-input mono" value="${escapeHtml(scopes)}" placeholder="@example-scope" /></label>
+          <label>Public registry <input name="publicUpstream" class="form-input mono" value="${escapeHtml(str(p.publicUpstream) || NPM_PUBLIC_REGISTRY_URL)}" /></label>
+          <div class="help-text">${escapeHtml(`${NPM_BROKER_NOTE} The upstream URL is the private registry.`)}</div>
+          ${secretNames ? npmSecretFields(p, isNew, secretNames) : ""}
+        </div>
+        <label data-not-npm>Methods (comma separated, or *) <input name="methods" class="form-input mono" value="${escapeHtml(methods)}" placeholder="GET,POST" /></label>
+        <label data-not-npm>Paths (one per line) <textarea name="paths" class="form-input mono" rows="2" placeholder="/v1/**">${escapeHtml(paths)}</textarea></label>
         ${savedNote}
         <label>Credential (${escapeHtml(credHelp)}) <input type="password" name="credentialValue" class="form-input mono" autocomplete="new-password" placeholder="secret" /></label>
         <label><input type="checkbox" name="enabled" value="1"${checked(p.enabled)} /> Enabled</label>`;
+}
+
+/**
+ * Which secret an npm route sends. A stored value stays an option for a route
+ * that carries one.
+ */
+function npmSecretFields(
+  p: Record<string, unknown>,
+  isNew: boolean,
+  accountNames: readonly string[],
+): string {
+  const [ref] = templateSecretRefs("credentialRoute", p);
+  const mode = ref
+    ? ref.scope === "shared"
+      ? "existing"
+      : "agent"
+    : isNew
+      ? "new"
+      : "literal";
+  const current = ref?.scope === "shared" ? ref.name : "";
+  const names =
+    current && !accountNames.includes(current)
+      ? [...accountNames, current]
+      : accountNames;
+  const option = (value: string, label: string, selected: string) =>
+    `<option value="${escapeHtml(value)}"${value === selected ? " selected" : ""}>${escapeHtml(label)}</option>`;
+  return `<label>Secret <select name="secretMode" class="form-input">${[
+    option("new", "new account secret", mode),
+    option("existing", "existing account secret", mode),
+    option("agent", "each agent supplies its own", mode),
+    option("literal", "value stored on this route", mode),
+  ].join("")}</select></label>
+          <label>Existing account secret <select name="existingSecret" class="form-input">${[
+            option("", "choose a secret", current),
+            ...names.map((n) => option(n, n, current)),
+          ].join("")}</select></label>
+          <label>Secret name (new, or each agent's own) <input name="secretName" class="form-input mono" value="${escapeHtml(ref?.scope === "agent" ? ref.name : "")}" /></label>
+          <div class="help-text">A new secret or a stored value is typed under Credential below.</div>`;
 }
 
 /** Kinds edited through the generic row, edit form and add form. */
@@ -796,14 +857,14 @@ function allowlistCard(
  * no secret fields, so saving through them would drop the reference. Edit it
  * through the API.
  */
-function secretItemNote(i: TemplateItemRow): string {
+function secretItemNote(i: TemplateItemRow, editable = false): string {
   const refs = templateSecretRefs(i.kind, i.payload)
     .map(
       (ref) =>
         `<code>${escapeHtml(ref.name)}</code> (${ref.scope === "shared" ? "shared account secret" : "each agent supplies its own"})`,
     )
     .join(", ");
-  return `<div class="help-text" data-secret-item>Uses ${refs}. Edit it through the API.</div>`;
+  return `<div class="help-text" data-secret-item>Uses ${refs}.${editable ? "" : " Edit it through the API."}</div>`;
 }
 
 const usesSecrets = (i: TemplateItemRow): boolean =>
@@ -903,11 +964,13 @@ function credentialRoutesCard(o: TemplatesPageOpts): string {
       const p = i.payload;
       const secret = usesSecrets(i);
       const stored = p.credentialValue !== undefined;
-      // The form has no npm fields: saving it would change the route's kind.
       const npm = p.kind === "npm";
       const npmNote = npm
-        ? `<div class="help-text">${escapeHtml(`Scopes ${Array.isArray(p.scopes) ? p.scopes.map(str).join(", ") : ""}; everything else from ${str(p.publicUpstream)}. Edit through the templates API.`)}</div>`
+        ? `<div class="help-text">${escapeHtml(`Scopes ${Array.isArray(p.scopes) ? p.scopes.map(str).join(", ") : ""}; everything else from ${str(p.publicUpstream)}.`)}</div>`
         : "";
+      // Only the npm form has secret fields; saving another kind's secret
+      // item through the form would drop the reference.
+      const editable = !secret || (npm && o.accountSecretNames !== undefined);
       return templateRow(
         o,
         i,
@@ -916,9 +979,13 @@ function credentialRoutesCard(o: TemplatesPageOpts): string {
           escapeHtml(str(p.kind)),
           `${escapeHtml(str(p.upstream))}${npmNote}`,
           escapeHtml(str(p.credentialSource) || "literal"),
-          secret ? secretItemNote(i) : stored ? "available" : "missing",
+          secret
+            ? secretItemNote(i, editable)
+            : stored
+              ? "available"
+              : "missing",
         ],
-        secret || npm ? "" : credentialRouteFields(p, false),
+        editable ? credentialRouteFields(p, false, o.accountSecretNames) : "",
       );
     })
     .join("");
@@ -926,10 +993,11 @@ function credentialRoutesCard(o: TemplatesPageOpts): string {
       <div class="card-title">${ROUTE_TABLE.title}</div>
       <div class="alert alert-warning" id="template-route-credential-notice" style="margin:8px 0">${escapeHtml(ROUTE_SHARED_NOTICE)}</div>
       ${tableHtml(ROUTE_TABLE, rows)}
+      ${NPM_FORM_STYLE}
       <form method="POST" action="${BASE}/items" class="template-add" style="display:grid;gap:6px;margin-top:12px;max-width:480px">
         ${scopeFields(o)}<input type="hidden" name="kind" value="credentialRoute" />
         <label>Name <input name="key" class="form-input" required placeholder="widgets-api" /></label>
-        ${credentialRouteFields({ kind: "http", enabled: true }, true)}
+        ${credentialRouteFields({ kind: "http", enabled: true }, true, o.accountSecretNames)}
         <div><button type="submit" class="btn btn-primary">Add credential route</button></div>
       </form>
     </div>`;

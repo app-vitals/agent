@@ -8,6 +8,7 @@
 import { describe, expect, it } from "bun:test";
 import type { MiddlewareHandler } from "hono";
 import { Hono } from "hono";
+import { assertOneTemplateNpmRoute } from "./agent-template-credential-routes.ts";
 import type { AdminUIEnv } from "./admin-ui.ts";
 import { registerAdminTemplatesRoutes } from "./admin-ui-templates.ts";
 import {
@@ -19,7 +20,12 @@ import {
   type TemplateView,
 } from "./agent-templates.ts";
 import type { CallerScope } from "./caller-scope.ts";
-import { NotFoundError, UnprocessableEntityError } from "./errors.ts";
+import {
+  ConflictError,
+  NotFoundError,
+  UnprocessableEntityError,
+} from "./errors.ts";
+import { validateSecretName, validateSecretValue } from "./secret-store.ts";
 
 const now = new Date("2026-11-14T00:00:00Z");
 const SPECIALTIES = ["specialist", "reviewer"];
@@ -36,10 +42,12 @@ function fakeService() {
       secrets.set(`${t.id}:${item.key}`, String(payload.value));
       payload.value = SECRET_MASK;
     }
-    t.items = [
+    const next = [
       ...t.items.filter((i) => !(i.kind === item.kind && i.key === item.key)),
       { kind: item.kind, key: item.key, payload, updatedAt: now },
     ];
+    assertOneTemplateNpmRoute(next);
+    t.items = next;
   };
   const visible = (a: TemplateActor, t: TemplateView) =>
     a.kind === "admin" || t.accountId === a.accountId;
@@ -98,8 +106,43 @@ function fakeService() {
   return { service, rows, secrets };
 }
 
+/** The account-secret calls of the store, in memory. Keeps names only. */
+function fakeSecretStore() {
+  const secrets: { id: string; accountId: string; name: string }[] = [];
+  let seq = 0;
+  return {
+    secrets,
+    store: {
+      listAccountSecrets: async (accountId: string) =>
+        secrets.filter((s) => s.accountId === accountId) as never,
+      createAccountSecret: async (
+        accountId: string,
+        input: { name: string; value: string },
+      ) => {
+        const name = validateSecretName(input.name);
+        validateSecretValue(input.value);
+        if (secrets.some((s) => s.accountId === accountId && s.name === name)) {
+          throw new ConflictError(`the account already has a secret ${name}`);
+        }
+        const secret = { id: `s${++seq}`, accountId, name };
+        secrets.push(secret);
+        return secret as never;
+      },
+      deleteAccountSecret: async (_accountId: string, id: string) => {
+        secrets.splice(
+          secrets.findIndex((s) => s.id === id),
+          1,
+        );
+        return {} as never;
+      },
+    },
+  };
+}
+
 function setup(
   opts: {
+    /** Wire the account secret store. */
+    secretStore?: ReturnType<typeof fakeSecretStore>["store"];
     isAdmin?: boolean;
     scope?: CallerScope;
     /** Role of u@x.com in acct-1; default "owner" (a non-admin is an owner). */
@@ -149,6 +192,7 @@ function setup(
         ({ id, name: id === "acct-1" ? "Acme" : "Globex" }) as never,
     },
     accountCookieName: "admin_account",
+    ...(opts.secretStore ? { secretStore: opts.secretStore } : {}),
     ...(opts.images
       ? {
           accountImages: {
@@ -1264,5 +1308,209 @@ describe("/admin/settings/templates: no template for all types", () => {
     const html = await tab(app, "tools", "accountId=acct-1&specialty=retired");
     expect(html).toContain('<option value="retired" selected>retired</option>');
     expect(html).toContain('data-key="SharedTool"');
+  });
+});
+
+describe("/admin/settings/templates npm credential routes", () => {
+  const VALUE = "sentinel-npm-token-do-not-show";
+  const npmFields = (over: Record<string, string> = {}) => ({
+    accountId: "acct-1",
+    specialty: "specialist",
+    section: "connections",
+    kind: "credentialRoute",
+    key: "packages",
+    routeKind: "npm",
+    upstream: "https://registry.example.com",
+    scopes: "@example-scope, @other-scope",
+    publicUpstream: "https://registry.npmjs.org",
+    // The hidden http fields are still posted and are ignored for npm.
+    methods: "POST",
+    paths: "/v1/**",
+    secretMode: "new",
+    secretName: "PACKAGES_TOKEN",
+    credentialValue: VALUE,
+    enabled: "1",
+    ...over,
+  });
+
+  function npmSetup(opts: Parameters<typeof setup>[0] = {}) {
+    const account = fakeSecretStore();
+    const t = setup({ secretStore: account.store, ...opts });
+    const save = (over: Record<string, string> = {}) =>
+      t.app.request(`${BASE}/items`, form(npmFields(over)));
+    const payloads = () =>
+      (t.rows[0]?.items ?? [])
+        .filter((i) => i.kind === "credentialRoute")
+        .map(
+          (i): Record<string, unknown> => ({
+            key: i.key,
+            ...(i.payload as Record<string, unknown>),
+          }),
+        );
+    return { ...t, account, save, payloads };
+  }
+
+  it("the add form offers npm, its fields, the secrets and the broker note", async () => {
+    const t = npmSetup();
+    await t.account.store.createAccountSecret("acct-1", {
+      name: "TEAM_TOKEN",
+      value: VALUE,
+    });
+    const html = await tab(t.app, "connections");
+    const card = html.slice(html.indexOf('id="template-credentialRoute"'));
+    for (const s of [
+      '<option value="npm"',
+      'name="scopes"',
+      'name="publicUpstream"',
+      'name="secretMode"',
+      'name="secretName"',
+      '<option value="TEAM_TOKEN"',
+      "All of the agent&#39;s npm packages will download through the broker",
+    ]) {
+      expect(card).toContain(s);
+    }
+    expect(html).not.toContain(VALUE);
+  });
+
+  for (const isAdmin of [true, false]) {
+    const who = isAdmin ? "admin" : "owner";
+    it(`${who}: creates with a new account secret, edits and removes`, async () => {
+      const t = npmSetup(isAdmin ? {} : { isAdmin, scope: ownerScope });
+      expect((await t.save()).status).toBe(302);
+      expect(t.account.secrets.map((s) => s.name)).toEqual(["PACKAGES_TOKEN"]);
+      expect(t.payloads()).toEqual([
+        {
+          key: "packages",
+          kind: "npm",
+          upstream: "https://registry.example.com/",
+          policy: { methods: ["GET", "HEAD"], paths: ["/**"] },
+          enabled: true,
+          scopes: ["@example-scope", "@other-scope"],
+          publicUpstream: "https://registry.npmjs.org/",
+          credentialSource: "secret:PACKAGES_TOKEN",
+          secretScope: "shared",
+          urlEnvVar: null,
+          tokenEnvVar: null,
+        },
+      ]);
+
+      const html = await tab(t.app, "connections");
+      const row = html.slice(
+        html.indexOf('data-kind="credentialRoute" data-key="packages"'),
+      );
+      expect(row).toContain('name="routeKind"');
+      expect(row).toContain('<option value="PACKAGES_TOKEN" selected');
+      expect(html).not.toContain(VALUE);
+
+      const edited = await t.save({
+        secretMode: "existing",
+        existingSecret: "PACKAGES_TOKEN",
+        secretName: "",
+        credentialValue: "",
+        scopes: "@third-scope",
+        publicUpstream: "",
+      });
+      expect(edited.status).toBe(302);
+      expect(t.payloads()[0]).toMatchObject({
+        scopes: ["@third-scope"],
+        publicUpstream: "https://registry.npmjs.org/",
+        credentialSource: "secret:PACKAGES_TOKEN",
+      });
+
+      const removed = await t.app.request(
+        `${BASE}/items/delete`,
+        form({
+          accountId: "acct-1",
+          specialty: "specialist",
+          kind: "credentialRoute",
+          key: "packages",
+        }),
+      );
+      expect(removed.status).toBe(302);
+      expect(t.payloads()).toEqual([]);
+    });
+  }
+
+  it("takes a secret each agent supplies, or a value stored on the route", async () => {
+    const t = npmSetup();
+    await t.save({ secretMode: "agent", secretName: "OWN_TOKEN" });
+    expect(t.payloads()[0]).toMatchObject({
+      credentialSource: "secret:OWN_TOKEN",
+      secretScope: "agent",
+    });
+    expect(t.account.secrets).toEqual([]);
+    const html = await tab(t.app, "connections");
+    expect(html).toContain('value="OWN_TOKEN"');
+
+    await t.save({ secretMode: "literal" });
+    expect(t.payloads()[0]).toMatchObject({ credentialValue: VALUE });
+    expect(t.payloads()[0]).not.toHaveProperty("secretScope");
+    // Blank keeps the saved value.
+    await t.save({
+      secretMode: "literal",
+      credentialValue: "",
+      keepCredential: "1",
+    });
+    expect(t.payloads()[0]).toMatchObject({ credentialValue: "***" });
+  });
+
+  it("edit keeps a policy set through the API", async () => {
+    const t = npmSetup();
+    await t.save();
+    const policy = { methods: ["GET"], paths: ["/a/**"] };
+    const item = t.rows[0]?.items[0];
+    Object.assign(item?.payload as object, { policy });
+    await t.save({ secretMode: "agent" });
+    expect(t.payloads()[0]).toMatchObject({ policy });
+  });
+
+  const invalid: Array<[string, Record<string, string>, string]> = [
+    ["an upper-case scope", { scopes: "@Example" }, "npm scopes such as"],
+    ["no scope", { scopes: "" }, "scopes must be a non-empty array"],
+    [
+      "a non-https registry",
+      { upstream: "http://registry.example.com" },
+      "upstream must be an https URL",
+    ],
+    [
+      "a non-https public registry",
+      { publicUpstream: "http://public.example.com" },
+      "publicUpstream must be an https URL",
+    ],
+    ["a new secret with no value", { credentialValue: "" }, "value"],
+    [
+      "an unknown account secret",
+      { secretMode: "existing", existingSecret: "NOPE" },
+      "the account has no secret NOPE",
+    ],
+  ];
+  for (const [what, over, message] of invalid) {
+    it(`refuses ${what} with a message and leaves no secret behind`, async () => {
+      const t = npmSetup();
+      const res = await t.save(over);
+      expect(res.status).toBe(422);
+      expect(await res.text()).toContain(message);
+      expect(t.account.secrets).toEqual([]);
+      expect(t.payloads()).toEqual([]);
+    });
+  }
+
+  it("refuses a second npm route with a message and removes its new secret", async () => {
+    const t = npmSetup();
+    await t.save();
+    const res = await t.save({ key: "more", secretName: "MORE_TOKEN" });
+    expect(res.status).toBe(422);
+    expect(await res.text()).toContain(
+      "a template can have only one npm route",
+    );
+    expect(t.account.secrets.map((s) => s.name)).toEqual(["PACKAGES_TOKEN"]);
+    expect(t.payloads().map((p) => p.key)).toEqual(["packages"]);
+  });
+
+  it("answers 403 to an account member, writing nothing", async () => {
+    const t = npmSetup({ isAdmin: false, scope: ownerScope, role: "member" });
+    expect((await t.save()).status).toBe(403);
+    expect(t.account.secrets).toEqual([]);
+    expect(t.rows).toEqual([]);
   });
 });

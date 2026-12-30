@@ -30,7 +30,7 @@ An `npm` route takes a private registry (`upstream`, https), one or more lower-c
 - An agent has at most one enabled `npm` route, with any number of scopes, because `npm` can redirect only one private registry host. A second one is a `409`; a template holds at most one, and a hand-added route on the agent wins over the template's (`npm_route_exists` in the reconcile result).
 - A runtime older than this kind does not serve the route at all.
 
-The runtime does not yet configure `npm` to use the route, and the admin forms cannot add or edit one: use the [API](./admin-service-api.md).
+The runtime does not yet configure `npm` to use the route. Add, edit and remove one on the agent's Connections tab, in the template editor or through the [API](./admin-service-api.md). The forms have no method or path fields for it: a new route allows GET and HEAD on `/**`, and an edit keeps the stored policy.
 
 Signed pushes (`scripts/signed-push.ts`) run inside the broker, so the commit-signing path never needs a token in the model's process.
 

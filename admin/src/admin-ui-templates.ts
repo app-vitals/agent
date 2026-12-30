@@ -12,12 +12,14 @@
  * it can be emptied and deleted; it can never be created here.
  */
 
+import { errorMessage } from "@app-vitals/agent-lib/error-message";
 import type { Context, Hono, MiddlewareHandler } from "hono";
 import { accountIdFromScope } from "./account-agent-create.ts";
 import type { AccountImageService } from "./account-images.ts";
 import type { AccountMemberService } from "./account-members.ts";
 import type { AccountService } from "./accounts.ts";
 import type { AdminUIEnv } from "./admin-ui.ts";
+import { defaultNpmPolicy } from "./admin-ui-credential-routes.ts";
 import {
   isUnknownAccountId,
   selectedSingleAdminAccountId,
@@ -31,6 +33,7 @@ import {
   type TemplateItemRow,
   type TemplateScopeOption,
 } from "./admin-ui-templates-pages.ts";
+import { normalizeTemplateCredentialRoute } from "./agent-template-credential-routes.ts";
 import { getTemplateField } from "./agent-template-fields.ts";
 import {
   AGENT_TEMPLATE_ITEM_KINDS,
@@ -46,6 +49,8 @@ import type {
 import { stageConfigAudit } from "./audit-config-detail.ts";
 import type { CallerScopeResolver } from "./caller-scope.ts";
 import { ApiError, ForbiddenError, NotFoundError } from "./errors.ts";
+import { SECRET_SOURCE_PREFIX } from "./secret-references.ts";
+import type { SecretStoreService } from "./secret-store.ts";
 import type { SpecialtyDefaultsResolver } from "./specialty-defaults.ts";
 import type { SpecialtyTypeResolver } from "./specialty-types.ts";
 
@@ -85,7 +90,37 @@ export function credentialRoutePayloadFromForm(
   };
   if (typed !== "") payload.credentialValue = typed;
   else if (form.get("keepCredential") !== null) payload.credentialValue = "***";
+  if (payload.kind !== "npm") return payload;
+  // The form has no method, path or variable fields for npm routes.
+  payload.policy = defaultNpmPolicy();
+  payload.scopes = list(text("scopes"), /[,\s]+/);
+  const publicUpstream = text("publicUpstream").trim();
+  if (publicUpstream !== "") payload.publicUpstream = publicUpstream;
+  payload.urlEnvVar = null;
+  payload.tokenEnvVar = null;
+  const ref = npmSecretFromForm(form);
+  if (ref) {
+    delete payload.credentialValue;
+    payload.credentialSource = `${SECRET_SOURCE_PREFIX}${ref.name}`;
+    payload.secretScope = ref.mode === "agent" ? "agent" : "shared";
+  }
   return payload;
+}
+
+/**
+ * The secret an npm item names: an existing or new account secret, or one each
+ * agent supplies. Null for a value stored on the route.
+ */
+function npmSecretFromForm(
+  form: FormData,
+): { mode: "existing" | "new" | "agent"; name: string } | null {
+  const text = (k: string) => (form.get(k)?.toString() ?? "").trim();
+  const mode = text("secretMode");
+  if (mode !== "existing" && mode !== "new" && mode !== "agent") return null;
+  return {
+    mode,
+    name: text(mode === "existing" ? "existingSecret" : "secretName"),
+  };
 }
 
 /**
@@ -187,6 +222,11 @@ export interface AdminTemplatesRouteDeps {
   accountImages?: Pick<AccountImageService, "list">;
   /** Extension specialist defaults; falls back to the built-in type. */
   specialtyDefaults?: SpecialtyDefaultsResolver;
+  /** Account secrets for npm routes; absent offers a stored value only. */
+  secretStore?: Pick<
+    SecretStoreService,
+    "listAccountSecrets" | "createAccountSecret" | "deleteAccountSecret"
+  >;
   html: (content: string, opts?: { status?: number }) => Response;
 }
 
@@ -380,6 +420,13 @@ export function registerAdminTemplatesRoutes(
         items: (template?.items ?? []) as TemplateItemRow[],
         templateExists: template !== undefined,
         ...(accountImages ? { accountImages } : {}),
+        ...(deps.secretStore && scope.accountId !== ""
+          ? {
+              accountSecretNames: (
+                await deps.secretStore.listAccountSecrets(scope.accountId)
+              ).map((s) => s.name),
+            }
+          : {}),
         ...(builtinDefaults ? { builtinDefaults } : {}),
         ...(override ? { override } : {}),
         ...(flash.error ? { error: flash.error } : {}),
@@ -484,6 +531,52 @@ export function registerAdminTemplatesRoutes(
     }
   }
 
+  /**
+   * Runs `write` with the account secret an npm item names: an existing one
+   * must exist, and a new one is created first and removed if `write` fails.
+   * The account is the template's, so the page's owner-or-admin rule applies.
+   */
+  async function withNpmAccountSecret(
+    accountId: string,
+    form: FormData,
+    item: TemplateItemInput,
+    write: () => Promise<void>,
+  ): Promise<void> {
+    const ref = npmSecretFromForm(form);
+    if (!ref || ref.mode === "agent") return write();
+    const store = deps.secretStore;
+    if (!store || accountId === "") {
+      throw new ApiError(422, "account secrets are not available here");
+    }
+    if (ref.mode === "existing") {
+      const secrets = await store.listAccountSecrets(accountId);
+      if (!secrets.some((s) => s.name === ref.name)) {
+        throw new ApiError(422, `the account has no secret ${ref.name}`);
+      }
+      return write();
+    }
+    // Refused input must not leave a secret behind.
+    normalizeTemplateCredentialRoute(item.key, item.payload ?? {});
+    const secret = await store.createAccountSecret(accountId, {
+      name: ref.name,
+      // Not trimmed: a value's whitespace is the user's business.
+      value: form.get("credentialValue")?.toString() ?? "",
+    });
+    try {
+      await write();
+    } catch (err) {
+      try {
+        await store.deleteAccountSecret(accountId, secret.id);
+      } catch (cleanup) {
+        // The store refuses a secret the saved template already uses.
+        console.warn(
+          `templates: kept account secret ${ref.name}: ${errorMessage(cleanup)}`,
+        );
+      }
+      throw err;
+    }
+  }
+
   /** Runs a mutation; service errors render inline, success redirects. */
   async function mutate(
     c: Context<AdminUIEnv>,
@@ -523,7 +616,11 @@ export function registerAdminTemplatesRoutes(
     try {
       await run(actor, scope, form);
     } catch (err) {
-      if (err instanceof ApiError && err.statusCode < 500) {
+      // 503: no encryption key, so a secret cannot be saved.
+      if (
+        err instanceof ApiError &&
+        (err.statusCode < 500 || err.statusCode === 503)
+      ) {
         return renderPage(c, actor, scope, {
           error: err.message,
           status: err.statusCode,
@@ -610,28 +707,50 @@ export function registerAdminTemplatesRoutes(
         }
         return;
       }
+      const npm =
+        item.kind === "credentialRoute" && item.payload?.kind === "npm";
+      if (npm) {
+        // A policy set through the API survives a save from the form.
+        const prior = template?.items.find(
+          (i) => i.kind === item.kind && i.key === item.key,
+        )?.payload as { kind?: unknown; policy?: unknown } | undefined;
+        if (prior?.kind === "npm" && item.payload) {
+          item.payload.policy = prior.policy;
+        }
+      }
+      const secretName = npm ? npmSecretFromForm(form)?.name : undefined;
       stageConfigAudit(
         c,
-        { keys: [item.kind], ids: [item.key] },
+        {
+          keys: [item.kind],
+          ids: [item.key, ...(secretName ? [secretName] : [])],
+        },
         { targetId: template?.id },
       );
-      if (template) {
-        const saved = await deps.templateService.putItem(
-          actor,
-          template.id,
-          item,
-        );
-        stageConfigAudit(c, { rotated: saved.rotated });
+      const write = async () => {
+        if (template) {
+          const saved = await deps.templateService.putItem(
+            actor,
+            template.id,
+            item,
+          );
+          stageConfigAudit(c, { rotated: saved.rotated });
+        } else {
+          const created = await deps.templateService.replace(
+            actor,
+            {
+              accountId: scope.accountId === "" ? null : scope.accountId,
+              specialty: scope.specialty === "" ? null : scope.specialty,
+            },
+            [item],
+          );
+          stageConfigAudit(c, {}, { targetId: created.template.id });
+        }
+      };
+      if (npm) {
+        await withNpmAccountSecret(scope.accountId, form, item, write);
       } else {
-        const created = await deps.templateService.replace(
-          actor,
-          {
-            accountId: scope.accountId === "" ? null : scope.accountId,
-            specialty: scope.specialty === "" ? null : scope.specialty,
-          },
-          [item],
-        );
-        stageConfigAudit(c, {}, { targetId: created.template.id });
+        await write();
       }
     }),
   );

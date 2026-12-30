@@ -1071,7 +1071,7 @@ describe("renderTemplatesPage credential route editor (CFGUX-10.6)", () => {
     expect(html).toContain("never sees it");
   });
 
-  it("shows an npm route's scopes and offers no form that would change its kind", () => {
+  it("shows an npm route's scopes and edits it with the npm fields", () => {
     const page = renderAllTabs({
       ...base,
       templateExists: true,
@@ -1097,8 +1097,10 @@ describe("renderTemplatesPage credential route editor (CFGUX-10.6)", () => {
     expect(row).toContain(
       "Scopes @example-scope, @other; everything else from https://registry.npmjs.org/",
     );
-    expect(row).not.toContain('name="routeKind"');
-    expect(row).not.toContain('name="keepCredential"');
+    expect(row).toContain('<option value="npm" selected');
+    expect(row).toContain('name="scopes"');
+    expect(row).toContain('value="@example-scope, @other"');
+    expect(row).toContain('name="keepCredential"');
   });
 
   it("the add form has no keep flag and takes a new literal", () => {
