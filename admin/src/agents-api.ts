@@ -60,6 +60,7 @@ import {
   registerAgentAskRoutes,
 } from "./agent-ask.ts";
 import type { AgentChatTokenService } from "./agent-chat-tokens.ts";
+import type { AgentConditionsService } from "./agent-conditions.ts";
 import {
   type AgentCredentialRouteService,
   serializeAgentCredentialRoute,
@@ -77,7 +78,6 @@ import {
   type AgentGitHubAppService,
   serializeAgentGitHubApp,
 } from "./agent-github-apps.ts";
-import type { AgentConditionsService } from "./agent-conditions.ts";
 import type { AgentGitHubInstallationsService } from "./agent-github-installations.ts";
 import { IMAGE_UPDATED_REASON } from "./agent-image-assignment.ts";
 import { AgentMarketplaceService } from "./agent-marketplaces.ts";
@@ -89,11 +89,7 @@ import {
   type AgentProvisioner,
   hasPerAgentIdentity,
 } from "./agent-provisioner.ts";
-import {
-  type AgentRuntimeCredentialService,
-  mirrorEnvWriteToRuntimeCredentials,
-  runtimeCredentialsRemovedByReplace,
-} from "./agent-runtime-credentials.ts";
+import type { AgentRuntimeCredentialService } from "./agent-runtime-credentials.ts";
 import { runtimeEnvFieldsDescription } from "./agent-runtime-fields.ts";
 import type { AgentServicesPreparer } from "./agent-services-preparer.ts";
 import { AGENT_TEMPLATE_ITEM_KINDS } from "./agent-template-items.ts";
@@ -170,11 +166,16 @@ import { createGithubAppChecker } from "./github-app-checks.ts";
 import type { GithubSyncService } from "./github-sync.ts";
 import { normalizeGithubUsername } from "./github-username.ts";
 import type { InstallationReposService } from "./installation-repos-service.ts";
+import {
+  assertManagedEnvWrite,
+  MANAGED_ENV_NAMES_DESCRIPTION,
+} from "./managed-env-names.ts";
 import type { McpOAuthConnectService } from "./mcp-oauth-connect.ts";
 import type { ModelSignInService } from "./model-sign-in-service.ts";
 import {
   AddAgentReposBodySchema,
   AgentChatTokenUsageDailySchema,
+  AgentConditionsSnapshotSchema,
   AgentCredentialRouteIdParamSchema,
   AgentCredentialRouteResolvedSchema,
   AgentCredentialRouteSchema,
@@ -185,7 +186,6 @@ import {
   AgentEnvResponseSchema,
   AgentGitHubAppIdParamSchema,
   AgentGitHubAppSchema,
-  AgentConditionsSnapshotSchema,
   AgentGitHubInstallationsSnapshotSchema,
   AgentIdParamSchema,
   AgentMarketplaceSchema,
@@ -241,8 +241,8 @@ import {
   PatchAgentPluginBodySchema,
   PatchAgentToolBodySchema,
   PluginNameQuerySchema,
-  PutBakedMarketplacesBodySchema,
   PutAgentConditionsBodySchema,
+  PutBakedMarketplacesBodySchema,
   PutGitHubInstallationsBodySchema,
   PutMcpServerStatusBodySchema,
   ServicesRejectionSchema,
@@ -297,7 +297,10 @@ export interface AdminDeps {
   agentEnvService: Pick<
     AgentEnvService,
     "upsert" | "patch" | "getByAgentId" | "deleteKey"
-  >;
+  > &
+    // Optional (additive): without it a leftover managed variable cannot be
+    // matched, so re-submitting one is refused.
+    Partial<Pick<AgentEnvService, "getValue">>;
   /**
    * Names of the exposed secrets in an agent's config bundle, reported by
    * GET /agents/:id/envs to a key scoped to that agent. Optional (additive);
@@ -1099,7 +1102,7 @@ const createAgentRoute = createRoute({
   path: "/agents",
   summary: "Create an agent",
   description:
-    'Admin-only. Validates name/specialty, creates the Agent row, seeds AgentTool/AgentPlugin rows from the resolved type, attaches repos/allowlists/members, patches Claude credentials, and provisions Kubernetes when `runtime` is "in-cluster" — the same createAgent() implementation (APA-1.1) the web UI form at /admin/agents/new uses. Transactional: on any failure zero rows persist, and this route never returns a partial-success 200. Returns the created agent in the same shape as GET /agents/:id.',
+    'Admin-only. Validates name/specialty, creates the Agent row, seeds AgentTool/AgentPlugin rows from the resolved type, attaches repos/allowlists/members, patches Claude credentials, and provisions Kubernetes when `runtime` is "in-cluster" — the same createAgent() implementation (APA-1.1) the web UI form at /admin/agents/new uses. Transactional: on any failure zero rows persist, and this route never returns a partial-success 200. Returns the created agent in the same shape as GET /agents/:id. A name managed elsewhere in `env` (a stored token, chat app value, model sign-in value or platform-minted name) is refused with 422.',
   request: {
     body: {
       content: { "application/json": { schema: CreateAgentBodySchema } },
@@ -1112,6 +1115,7 @@ const createAgentRoute = createRoute({
     },
     400: { description: "Bad request", ...jsonError },
     403: { description: "Forbidden", ...jsonError },
+    422: { description: "A name in env is managed elsewhere", ...jsonError },
   },
 });
 
@@ -1323,7 +1327,7 @@ const upsertEnvsRoute = createRoute({
   method: "post",
   path: "/agents/{id}/envs",
   summary: "Replace all env vars",
-  description: `Bulk-replaces all env vars for the agent atomically. Values are stored encrypted (AES-256-GCM). ${runtimeEnvFieldsDescription()}`,
+  description: `Bulk-replaces all env vars for the agent atomically. Values are stored encrypted (AES-256-GCM). ${runtimeEnvFieldsDescription()} ${MANAGED_ENV_NAMES_DESCRIPTION}`,
   request: {
     params: AgentIdParamSchema,
     body: { content: { "application/json": { schema: AgentEnvBodySchema } } },
@@ -1334,6 +1338,7 @@ const upsertEnvsRoute = createRoute({
       content: { "application/json": { schema: OkSchema } },
     },
     400: { description: "Bad request", ...jsonError },
+    422: { description: "A name is managed elsewhere", ...jsonError },
   },
 });
 
@@ -1356,7 +1361,7 @@ const patchEnvsRoute = createRoute({
   method: "patch",
   path: "/agents/{id}/envs",
   summary: "Update specific env vars",
-  description: `Updates only the specified keys, leaving other existing env vars untouched. ${runtimeEnvFieldsDescription()}`,
+  description: `Updates only the specified keys, leaving other existing env vars untouched. ${runtimeEnvFieldsDescription()} ${MANAGED_ENV_NAMES_DESCRIPTION}`,
   request: {
     params: AgentIdParamSchema,
     body: {
@@ -1369,6 +1374,7 @@ const patchEnvsRoute = createRoute({
       content: { "application/json": { schema: OkSchema } },
     },
     400: { description: "Bad request", ...jsonError },
+    422: { description: "A name is managed elsewhere", ...jsonError },
   },
 });
 
@@ -3947,6 +3953,9 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
           result.errorMessage ?? "Not permitted to add this member.",
         );
       }
+      if (result.errorCode === "managed_env_name") {
+        throw new UnprocessableEntityError(result.errorMessage);
+      }
       if (result.errorCode === ANTHROPIC_CREDENTIALS_BLOCKED_CODE) {
         throw new AnthropicCredentialsBlockedError([
           ...(body.claudeCodeOauthToken ? ["CLAUDE_CODE_OAUTH_TOKEN"] : []),
@@ -3964,26 +3973,26 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
 
   // ─── Env vars ──────────────────────────────────────────────────────────────
 
+  /** The variables to write for a caller's env (managed-env-names.ts). */
+  const managedEnvWrite = (agentId: string, env: Record<string, string>) =>
+    assertManagedEnvWrite({
+      agentId,
+      env,
+      store: agentEnvService,
+      isFederated: async () =>
+        deps.anthropicFederationEnabled === true &&
+        (await agentService.getDetail(agentId))?.selfHosted === false,
+    });
+
   // POST /agents/:id/envs — replace all env vars (bulk upsert)
   app.openapi(upsertEnvsRoute, async (c) => {
     const { id: agentId } = c.req.valid("param");
     const body = c.req.valid("json");
+    // Refuses names managed elsewhere. A replace that omits a leftover one
+    // deletes only the variable.
+    const env = await managedEnvWrite(agentId, body);
     const before = await snapshotEnv(agentEnvService, agentId);
-    await agentEnvService.upsert(agentId, body);
-    // A replace drops omitted keys from the bundle, so drop them from the
-    // runtime credential record too (the runtime reads it from there).
-    // A PAT the env did not hold stays in the record.
-    await mirrorEnvWriteToRuntimeCredentials(
-      deps.agentRuntimeCredentialService,
-      agentId,
-      {
-        set: body,
-        removed: runtimeCredentialsRemovedByReplace(
-          body,
-          Object.keys(before?.env ?? {}),
-        ),
-      },
-    );
+    await agentEnvService.upsert(agentId, env);
     auditDetail(
       c,
       describeEnvWrite(before, { keys: Object.keys(body), replaceAll: true }),
@@ -4013,15 +4022,12 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
   // PATCH /agents/:id/envs — update specific keys (without replacing all)
   app.openapi(patchEnvsRoute, async (c) => {
     const { id: agentId } = c.req.valid("param");
-    const { env, secretKeys } = c.req.valid("json");
+    const body = c.req.valid("json");
+    const { secretKeys } = body;
+    const env = await managedEnvWrite(agentId, body.env);
     const secretSet = secretKeys ? new Set(secretKeys) : undefined;
     const before = await snapshotEnv(agentEnvService, agentId);
     await agentEnvService.patch(agentId, env, secretSet);
-    await mirrorEnvWriteToRuntimeCredentials(
-      deps.agentRuntimeCredentialService,
-      agentId,
-      { set: env },
-    );
     auditDetail(
       c,
       describeEnvWrite(before, {
@@ -4037,11 +4043,6 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
     const { id: agentId, key } = c.req.valid("param");
     const before = await snapshotEnv(agentEnvService, agentId);
     await agentEnvService.deleteKey(agentId, key);
-    await mirrorEnvWriteToRuntimeCredentials(
-      deps.agentRuntimeCredentialService,
-      agentId,
-      { removed: [key] },
-    );
     auditDetail(c, describeEnvDelete(before, key));
     return c.body(null, 204);
   });

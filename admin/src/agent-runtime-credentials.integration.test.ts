@@ -3,8 +3,8 @@
  * The runtime-only credential record against a real PostgreSQL DB with real
  * AES-256-GCM crypto: writes over the admin API (names only in every
  * response, encrypted at rest, unknown names 422) and the auth matrix of
- * GET /agents/{id}/runtime-credentials/resolved, and env writes of the Slack
- * names through /agents/{id}/envs kept in step with the record.
+ * GET /agents/{id}/runtime-credentials/resolved. Env writes never change the
+ * record (managed-env-names.integration.test.ts).
  *
  * Requires DATABASE_URL_ADMIN_TEST to be set; skips otherwise.
  */
@@ -211,100 +211,11 @@ describeOrSkip("agent runtime credentials", () => {
     });
   });
 
-  describe("env writes of the record names", () => {
-    const envs = () => `/agents/${agentId}/envs`;
-
-    it("PATCH rotates the record value, so the record does not shadow it", async () => {
-      await put({ SLACK_BOT_TOKEN: BOT, SLACK_APP_TOKEN: APP });
-      const res = await call(ADMIN_KEY, "PATCH", envs(), {
-        env: { SLACK_BOT_TOKEN: "xoxb-rotated-gadget", WIDGET_MODE: "on" },
-      });
-      expect(res.status).toBe(200);
-      expect(await service.resolve(agentId)).toEqual({
-        SLACK_APP_TOKEN: APP,
-        SLACK_BOT_TOKEN: "xoxb-rotated-gadget",
-      });
-    });
-
-    it("DELETE of an env key also deletes the record row (disconnect)", async () => {
-      await put({ SLACK_BOT_TOKEN: BOT, SLACK_APP_TOKEN: APP });
-      await call(ADMIN_KEY, "PATCH", envs(), {
-        env: { SLACK_APP_TOKEN: APP },
-      });
-      expect(
-        (await call(ADMIN_KEY, "DELETE", `${envs()}/SLACK_APP_TOKEN`)).status,
-      ).toBe(204);
-      expect(await service.names(agentId)).toEqual(["SLACK_BOT_TOKEN"]);
-    });
-
-    it("POST replace sets names in the body and drops omitted ones", async () => {
-      await put({ SLACK_BOT_TOKEN: BOT, SLACK_APP_TOKEN: APP });
-      const res = await call(ADMIN_KEY, "POST", envs(), {
-        SLACK_APP_TOKEN: "xapp-replaced-gadget",
-        WIDGET_MODE: "on",
-      });
-      expect(res.status).toBe(201);
-      expect(await service.resolve(agentId)).toEqual({
-        SLACK_APP_TOKEN: "xapp-replaced-gadget",
-      });
-    });
-
-    describe("GitHub PAT", () => {
-      const PAT = "ghp-fake-record-gadget";
-      const ENV_PAT = "ghp-fake-env-gadget";
-      const envKeys = async () =>
-        Object.keys(
-          (
-            await new AgentEnvService(
-              prisma,
-              makeTokenCrypto(KEY),
-            ).getByAgentId(agentId)
-          )?.env ?? {},
-        ).sort();
-
-      it("POST replace keeps a record PAT the env did not hold", async () => {
-        await put({ GH_TOKEN: PAT });
-        const res = await call(ADMIN_KEY, "POST", envs(), {
-          WIDGET_MODE: "on",
-        });
-        expect(res.status).toBe(201);
-        expect(await service.resolve(agentId)).toEqual({ GH_TOKEN: PAT });
-      });
-
-      it("POST replace that drops an env copy removes both", async () => {
-        await call(ADMIN_KEY, "PATCH", envs(), { env: { GH_TOKEN: ENV_PAT } });
-        expect(await service.resolve(agentId)).toEqual({ GH_TOKEN: ENV_PAT });
-        const res = await call(ADMIN_KEY, "POST", envs(), {
-          WIDGET_MODE: "on",
-        });
-        expect(res.status).toBe(201);
-        expect(await service.names(agentId)).toEqual([]);
-        expect(await envKeys()).toEqual(["WIDGET_MODE"]);
-      });
-
-      it("POST replace with a PAT sets both", async () => {
-        await put({ GH_TOKEN: PAT });
-        await call(ADMIN_KEY, "POST", envs(), { GH_TOKEN: ENV_PAT });
-        expect(await service.resolve(agentId)).toEqual({ GH_TOKEN: ENV_PAT });
-        expect(await envKeys()).toEqual(["GH_TOKEN"]);
-      });
-
-      it("DELETE of an env copy removes both", async () => {
-        await call(ADMIN_KEY, "PATCH", envs(), { env: { GH_TOKEN: ENV_PAT } });
-        expect(
-          (await call(ADMIN_KEY, "DELETE", `${envs()}/GH_TOKEN`)).status,
-        ).toBe(204);
-        expect(await service.names(agentId)).toEqual([]);
-        expect(await envKeys()).toEqual([]);
-      });
-
-      it("the record delete route removes a record-only PAT", async () => {
-        await put({ GH_TOKEN: PAT });
-        expect(
-          (await call(ADMIN_KEY, "DELETE", `${base()}/GH_TOKEN`)).status,
-        ).toBe(204);
-        expect(await service.names(agentId)).toEqual([]);
-      });
-    });
+  it("the record delete route removes a record-only PAT", async () => {
+    await put({ GH_TOKEN: "ghp-fake-record-gadget" });
+    expect((await call(ADMIN_KEY, "DELETE", `${base()}/GH_TOKEN`)).status).toBe(
+      204,
+    );
+    expect(await service.names(agentId)).toEqual([]);
   });
 });

@@ -768,7 +768,6 @@ describeOrSkip("model sign-in", () => {
 
     it.each<[string, Partial<CreateAgentFormInput>]>([
       ["a credential field", { anthropicApiKey: API_KEY }],
-      ["an env credential", { env: { ANTHROPIC_API_KEY: API_KEY } }],
     ])(
       "leaves a template's method out when the request has %s",
       async (_label, input) => {

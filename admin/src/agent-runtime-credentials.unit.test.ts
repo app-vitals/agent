@@ -1,8 +1,7 @@
 /**
  * admin/src/agent-runtime-credentials.unit.test.ts
  * Pure parts of the runtime-only credential record: name and value
- * validation, the record-over-bundle merge, the best-effort admin read and
- * the env-write mirror.
+ * validation, the record-over-bundle merge and the best-effort admin read.
  */
 
 import { describe, expect, it } from "bun:test";
@@ -10,11 +9,9 @@ import { RECORD_ONLY_CREDENTIAL_NAMES } from "@app-vitals/agent-lib/credential-s
 import {
   GITHUB_PAT_RUNTIME_CREDENTIAL_NAMES,
   isRuntimeCredentialName,
-  mirrorEnvWriteToRuntimeCredentials,
   PLATFORM_MINTED_RUNTIME_CREDENTIAL_NAMES,
   RUNTIME_CREDENTIAL_NAMES,
   resolveRuntimeCredentialsOrEmpty,
-  runtimeCredentialsRemovedByReplace,
   SLACK_RUNTIME_CREDENTIAL_NAMES,
   TASK_STORE_ADMIN_TOKEN_CREDENTIAL_NAMES,
   TOOLS_TOKEN_CREDENTIAL_NAMES,
@@ -75,25 +72,6 @@ describe("task-store admin token credential name", () => {
       }).SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN,
     ).toBeUndefined();
   });
-
-  it("mirrors an env write of the token into the record", async () => {
-    const calls: string[] = [];
-    await mirrorEnvWriteToRuntimeCredentials(
-      {
-        set: async (_a, v) => {
-          calls.push(`set:${Object.keys(v).join(",")}`);
-          return [];
-        },
-        delete: async (_a, n) => {
-          calls.push(`delete:${n.join(",")}`);
-          return 1;
-        },
-      },
-      "agent-1",
-      { set: { SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN: "ts-admin-fake" } },
-    );
-    expect(calls).toEqual(["set:SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN"]);
-  });
 });
 
 describe("tools token credential name", () => {
@@ -119,27 +97,6 @@ describe("tools token credential name", () => {
     expect(
       withRuntimeCredentials(bundle, {}).SHIPWRIGHT_AGENT_TOOLS_API_KEY,
     ).toBeUndefined();
-  });
-
-  it("is never mirrored from an env write, so a bulk replace keeps the minted value", async () => {
-    const calls: string[] = [];
-    const service = {
-      set: async (_a: string, v: Record<string, string>) => {
-        calls.push(`set:${Object.keys(v).join(",")}`);
-        return [];
-      },
-      delete: async (_a: string, n: readonly string[]) => {
-        calls.push(`delete:${n.join(",")}`);
-        return 1;
-      },
-    };
-    await mirrorEnvWriteToRuntimeCredentials(service, "agent-1", {
-      set: { SHIPWRIGHT_AGENT_TOOLS_API_KEY: "tools-fake" },
-    });
-    await mirrorEnvWriteToRuntimeCredentials(service, "agent-1", {
-      removed: ["SHIPWRIGHT_AGENT_TOOLS_API_KEY", "SLACK_BOT_TOKEN"],
-    });
-    expect(calls).toEqual(["delete:SLACK_BOT_TOKEN"]);
   });
 });
 
@@ -211,70 +168,6 @@ describe("resolveRuntimeCredentialsOrEmpty", () => {
   });
 });
 
-describe("mirrorEnvWriteToRuntimeCredentials", () => {
-  const recorder = () => {
-    const calls: Array<[string, string, unknown]> = [];
-    return {
-      calls,
-      service: {
-        set: async (agentId: string, values: Record<string, string>) => {
-          calls.push(["set", agentId, values]);
-          return [];
-        },
-        delete: async (agentId: string, names: readonly string[]) => {
-          calls.push(["delete", agentId, [...names]]);
-          return names.length;
-        },
-      },
-    };
-  };
-
-  it("sets record names with a value and ignores other keys", async () => {
-    const r = recorder();
-    await mirrorEnvWriteToRuntimeCredentials(r.service, "a", {
-      set: { SLACK_BOT_TOKEN: "xoxb-rotated", WIDGET_MODE: "on" },
-    });
-    expect(r.calls).toEqual([
-      ["set", "a", { SLACK_BOT_TOKEN: "xoxb-rotated" }],
-    ]);
-  });
-
-  it("deletes removed record names and names set to an empty value", async () => {
-    const r = recorder();
-    await mirrorEnvWriteToRuntimeCredentials(r.service, "a", {
-      set: { SLACK_BOT_TOKEN: " " },
-      removed: ["SLACK_APP_TOKEN", "WIDGET_MODE"],
-    });
-    expect(r.calls).toEqual([
-      ["delete", "a", ["SLACK_BOT_TOKEN", "SLACK_APP_TOKEN"]],
-    ]);
-  });
-
-  it("a name both set and removed is set, not deleted", async () => {
-    const r = recorder();
-    await mirrorEnvWriteToRuntimeCredentials(r.service, "a", {
-      set: { SLACK_APP_TOKEN: "xapp-new" },
-      removed: ["SLACK_APP_TOKEN", "SLACK_BOT_TOKEN"],
-    });
-    expect(r.calls).toEqual([
-      ["set", "a", { SLACK_APP_TOKEN: "xapp-new" }],
-      ["delete", "a", ["SLACK_BOT_TOKEN"]],
-    ]);
-  });
-
-  it("does nothing for non-record keys or without a service", async () => {
-    const r = recorder();
-    await mirrorEnvWriteToRuntimeCredentials(r.service, "a", {
-      set: { WIDGET_MODE: "on" },
-      removed: ["WIDGET_KEY"],
-    });
-    expect(r.calls).toEqual([]);
-    await mirrorEnvWriteToRuntimeCredentials(undefined, "a", {
-      set: { SLACK_BOT_TOKEN: "xoxb-x" },
-    });
-  });
-});
-
 describe("record-only names", () => {
   it("match the whole record allowlist", () => {
     expect([...RECORD_ONLY_CREDENTIAL_NAMES].sort()).toEqual(
@@ -300,58 +193,5 @@ describe("GitHub PAT credential name", () => {
       withRuntimeCredentials(bundle, { GH_TOKEN: "record-pat" }).GH_TOKEN,
     ).toBe("record-pat");
     expect(withRuntimeCredentials(bundle, {})).toEqual({});
-  });
-
-  it("mirrors env writes into the record, so a rotated bundle PAT is never shadowed", async () => {
-    const calls: string[] = [];
-    const service = {
-      set: async (_a: string, v: Record<string, string>) => {
-        calls.push(`set:${Object.keys(v).join(",")}`);
-        return [];
-      },
-      delete: async (_a: string, n: readonly string[]) => {
-        calls.push(`delete:${n.join(",")}`);
-        return 1;
-      },
-    };
-    await mirrorEnvWriteToRuntimeCredentials(service, "a", {
-      set: { GH_TOKEN: "pat-rotated" },
-    });
-    await mirrorEnvWriteToRuntimeCredentials(service, "a", {
-      removed: ["GH_TOKEN"],
-    });
-    expect(calls).toEqual(["set:GH_TOKEN", "delete:GH_TOKEN"]);
-  });
-});
-
-describe("runtimeCredentialsRemovedByReplace", () => {
-  it("removes an omitted PAT only when the env held it", () => {
-    expect(runtimeCredentialsRemovedByReplace({}, [])).not.toContain(
-      "GH_TOKEN",
-    );
-    expect(runtimeCredentialsRemovedByReplace({}, ["OTHER"])).not.toContain(
-      "GH_TOKEN",
-    );
-    expect(runtimeCredentialsRemovedByReplace({}, ["GH_TOKEN"])).toContain(
-      "GH_TOKEN",
-    );
-  });
-
-  it("keeps a PAT the new env supplies", () => {
-    expect(
-      runtimeCredentialsRemovedByReplace({ GH_TOKEN: "pat-fake" }, [
-        "GH_TOKEN",
-      ]),
-    ).not.toContain("GH_TOKEN");
-  });
-
-  it("removes every other omitted record name, held or not", () => {
-    const removed = runtimeCredentialsRemovedByReplace(
-      { GROQ_API_KEY: "groq-fake" },
-      [],
-    );
-    expect(removed).toContain("SLACK_BOT_TOKEN");
-    expect(removed).toContain("ELEVENLABS_API_KEY");
-    expect(removed).not.toContain("GROQ_API_KEY");
   });
 });
