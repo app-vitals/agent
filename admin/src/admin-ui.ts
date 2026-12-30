@@ -563,9 +563,7 @@ export interface AdminUIDeps {
   agentEnvService: Pick<
     AgentEnvService,
     "getByAgentId" | "upsert" | "patch" | "deleteKey" | "getConfigBundle"
-  > &
-    // Optional (additive): see AdminDeps.agentEnvService in agents-api.ts.
-    Partial<Pick<AgentEnvService, "getValue">>;
+  >;
   agentCronJobService: Pick<
     AgentCronJobService,
     | "list"

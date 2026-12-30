@@ -297,10 +297,7 @@ export interface AdminDeps {
   agentEnvService: Pick<
     AgentEnvService,
     "upsert" | "patch" | "getByAgentId" | "deleteKey"
-  > &
-    // Optional (additive): without it a leftover managed variable cannot be
-    // matched, so re-submitting one is refused.
-    Partial<Pick<AgentEnvService, "getValue">>;
+  >;
   /**
    * Names of the exposed secrets in an agent's config bundle, reported by
    * GET /agents/:id/envs to a key scoped to that agent. Optional (additive);

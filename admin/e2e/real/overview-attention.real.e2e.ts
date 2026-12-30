@@ -127,7 +127,7 @@ test.describe("overview: attention rows lead to the tab that fixes them", () => 
     ).toBeVisible();
   });
 
-  test("the env row leads to Environment & repos; setting the var clears it", async ({
+  test("the env row leads to Environment & repos; saving the sign-in clears it", async ({
     page,
     context,
   }) => {
@@ -145,23 +145,36 @@ test.describe("overview: attention rows lead to the tab that fixes them", () => 
     await expect(page).toHaveURL(`${alphaUrl}/environment`);
     await expect(currentTab(page)).toHaveText("Environment & repos");
 
-    const env = page.locator("#env-vars");
-    await expect(env).toContainText(REQUIRED_ENV);
-    await env.locator('input[name="key"][type="text"]').fill(REQUIRED_ENV);
-    await env.locator('input[name="value"]').fill("placeholder-value");
-    await env.getByRole("button", { name: "Add" }).click();
-    // The missing-var badge already shows REQUIRED_ENV before the save, so
-    // wait for the warning to disappear: only the completed POST removes it.
-    await expect(
-      page
-        .locator("#env-vars")
-        .locator(".alert-warning", { hasText: "Missing required" }),
-    ).toHaveCount(0);
+    // The name is a sign-in value, not a variable: the warning says so.
+    const warning = page
+      .locator("#env-vars")
+      .locator(".alert-warning", { hasText: "Missing required" });
+    await expect(warning).toContainText(REQUIRED_ENV);
+    await expect(warning).toContainText("Set it with Model sign-in");
+
+    await page.goto(`${alphaUrl}/connections`);
+    const signIn = page.locator("#model-sign-in-form");
+    await signIn
+      .locator('select[name="modelSignIn"]')
+      .selectOption("claude_subscription");
+    await signIn
+      .locator(
+        'fieldset[data-sign-in-fields="claude_subscription"] input[name="modelSignInValue"]',
+      )
+      .fill("sk-ant-oat-placeholder");
+    await signIn.getByRole("button", { name: "Save sign-in" }).click();
+    await expect(page.locator("[data-sign-in-status]")).not.toContainText(
+      "Not set up",
+    );
+
+    await page.goto(`${alphaUrl}/environment`);
+    await expect(warning).toHaveCount(0);
 
     await page.goto(alphaUrl);
+    // Sign-in is not a variable, so the row has none to report on.
     await expect(row(page, "Environment variables")).toHaveAttribute(
       "data-status",
-      "ok",
+      "neutral",
     );
   });
 });

@@ -120,7 +120,10 @@ export interface ManagedEnvWriteOptions {
   agentId: string;
   /** The variables the caller is writing. */
   env: Readonly<Record<string, string>>;
-  /** Absent `getValue`: no leftover can be matched, so every one is refused. */
+  /**
+   * AgentEnvService. Without `getValue` no leftover can be matched, so every
+   * one is refused.
+   */
   store: Partial<ManagedEnvStore>;
   /**
    * Whether the agent signs in by workload identity federation. Its Anthropic

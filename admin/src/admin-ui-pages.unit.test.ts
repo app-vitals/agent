@@ -1628,6 +1628,16 @@ describe("renderAgentDetailPage — missingRequiredEnv badge", () => {
     expect(html).toContain('class="alert alert-warning"');
   });
 
+  test("says where to set a missing name that is managed elsewhere", () => {
+    for (const missing of [
+      "CLAUDE_CODE_OAUTH_TOKEN",
+      "CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY",
+    ]) {
+      expect(render([missing])).toContain("Set it with Model sign-in");
+    }
+    expect(render(["SOME_VAR"])).not.toContain("cannot be set as a variable");
+  });
+
   test("badge links to the env editor card", () => {
     const html = render(["CLAUDE_CODE_OAUTH_TOKEN"]);
     expect(html).toContain('id="env-vars"');
