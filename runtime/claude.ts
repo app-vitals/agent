@@ -102,7 +102,8 @@ export function dominantModel(modelUsage: ModelUsage): string | undefined {
  * so it stays visible without creating an actionable Sentry Issue (VITALS-
  * OS-46: this previously kept re-triggering error-patrol as "regressed" even
  * though nothing was broken). A `reason: "idle"` timeout (a genuine hang) and
- * any other error are reported unchanged via `captureException`.
+ * any other error are reported unchanged via `captureException`. A rejected
+ * login (401) is not reported (see `reportRunError`).
  *
  * Every call site that can receive a thrown `ClaudeTimeoutError` should
  * report through this helper instead of calling `captureException` directly.

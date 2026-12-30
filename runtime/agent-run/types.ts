@@ -183,6 +183,14 @@ export class RunError extends Error {
 }
 
 /**
+ * True when the model provider rejected the run's login (401). Only 401
+ * counts: a 403, a usage limit, an overload or a timeout is something else.
+ */
+export function isLoginRejectedError(err: unknown): boolean {
+  return err instanceof RunError && err.apiErrorStatus === 401;
+}
+
+/**
  * Thrown when a run is cancelled via its AbortSignal (e.g. a chat cancel
  * request surfaced through the heartbeat tick). Mirrors RunTimeoutError /
  * RunError's shape — it carries whatever session id the killed run managed to

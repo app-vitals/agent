@@ -49,6 +49,13 @@ describe("planCronSchedule", () => {
   });
 });
 
+describe("AgentExtensionContext", () => {
+  it("has an optional conditions field, so a context without it is still valid", () => {
+    const { conditions }: Pick<AgentExtensionContext, "conditions"> = {};
+    expect(conditions).toBeUndefined();
+  });
+});
+
 describe("classifyAllGeneric", () => {
   it("keeps only enabled jobs, all generic", () => {
     expect(

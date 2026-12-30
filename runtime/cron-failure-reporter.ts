@@ -13,7 +13,9 @@
  * sentryClient.captureException(err) — this is a genuinely unhandled failure
  * (the whole tick aborted), not a swallowed/handled one, so it's captured as
  * a proper Sentry Issue rather than relying on consoleLoggingIntegration to
- * turn a console.error call into a lower-signal Sentry log line.
+ * turn a console.error call into a lower-signal Sentry log line. The one
+ * exception is a rejected model login (401): the failed row is recorded, but
+ * no error event is sent (see reportRunError in agent-run/report.ts).
  *
  * `cronRunReporter` and `sentryClient` are both optional-by-convention at the
  * call site (NoopCronRunReporter / undefined respectively) — this function
@@ -78,7 +80,8 @@ function isCronRunFailureReported(err: unknown): boolean {
 
 /**
  * Reports a cron tick's dispatch failure: logs locally (console.error),
- * captures the error in Sentry (when a sentryClient is wired), and records a
+ * captures the error in Sentry (when a sentryClient is wired and the error is
+ * not a rejected login), and records a
  * failed AgentCronRun via createRun/completeRun so the failure shows up in
  * the admin run-history UI and metrics dashboard, not just raw pod logs.
  */

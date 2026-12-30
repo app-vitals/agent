@@ -26,6 +26,8 @@ Cron runs record each execution of a cron job, including token usage, cost, and 
 
 `skipReason` follows a `{command}:{category}:{reason}[:{detail}]` taxonomy (STD-1.1) rather than free text. On a `[silent]`-marker dispatch it's populated from the dispatched command's own `[skip-reason:text]` marker when present (DBV-1.1), falling back to `"command:no-work"` otherwise. No category is exempt (SRB-1.1): every skip reason, including `deferred` ones, is forwarded to the task store's reason-aware streak counter, so only the same reason repeating three times in a row auto-blocks — see `runtime/markers.ts` and the shipwright coding loop orchestrator (`agent/src/coding/loop-orchestrator.ts` in app-vitals/shipwright).
 
+A run the agent did not start because of a current condition uses `condition:paused:{type}[:{runtime}]`, for example `condition:paused:model-login-rejected:claude`, once per outage (see [agent-runtime.md](./agent-runtime.md#conditions-pausing-scheduled-runs)).
+
 ### Cron run stats
 
 ```

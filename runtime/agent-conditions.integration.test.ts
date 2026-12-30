@@ -1,0 +1,425 @@
+/**
+ * Pause conditions through the real scheduling path: startAgent runs in a
+ * child process against a fake admin, chat and error-tracking server, with stub
+ * `claude` and `codex` CLIs whose login is rejected until it is replaced or
+ * accepted. The child's clock for conditions reads an offset file, so an hour
+ * passes at once.
+ */
+
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { gunzipSync } from "node:zlib";
+import { topLevelPermanent as codexLoginRejected } from "./fixtures/codex-json/errors.ts";
+
+const AGENT_ID = "conditions-test-agent";
+const TEST_TIMEOUT_MS = 90_000;
+const HOUR_MS = 60 * 60_000;
+/** Longer than the every-second schedules below need to fire again. */
+const QUIET_MS = 2_500;
+
+interface Job {
+  id: string;
+  schedule: string;
+  runRequestedAt?: string;
+}
+
+interface RunRow {
+  jobId: string;
+  body: Record<string, unknown>;
+}
+
+let root: string;
+let harness: Harness | undefined;
+
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), "agent-conditions-"));
+  mkdirSync(join(root, "home"));
+  mkdirSync(join(root, "bin"));
+});
+
+afterEach(async () => {
+  await harness?.stop();
+  harness = undefined;
+  rmSync(root, { recursive: true, force: true });
+});
+
+const file = (name: string) => join(root, name);
+const lines = (name: string) =>
+  existsSync(file(name))
+    ? readFileSync(file(name), "utf8").split("\n").filter(Boolean)
+    : [];
+
+async function until(what: string, done: () => boolean, timeoutMs = 25_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (!done()) {
+    if (Date.now() > deadline) {
+      throw new Error(`timed out waiting for ${what}\n${harness?.output()}`);
+    }
+    await Bun.sleep(25);
+  }
+}
+
+/** Each stub logs the first line of its prompt, then accepts or rejects. */
+function writeStubs() {
+  const claudeResult = (extra: object) =>
+    JSON.stringify({ type: "result", session_id: "s-1", ...extra });
+  const stubs = {
+    claude: `if [ "$1" = "--version" ]; then echo "9.9.9 (Claude Code)"; exit 0; fi
+if [ "$1" != "-p" ]; then exit 0; fi
+for last; do :; done
+printf '%s\\n' "$last" | head -n 1 >> ${file("claude.log")}
+if [ "$ANTHROPIC_API_KEY" = "good-key" ] || [ -f ${file("accept")} ]; then
+  echo '${claudeResult({ result: "done", is_error: false })}'
+  exit 0
+fi
+echo '${claudeResult({ result: "login rejected", is_error: true, api_error_status: 401 })}'
+exit 1`,
+    codex: `if [ "$1" = "--version" ]; then echo "codex-cli 9.9.9"; exit 0; fi
+if [ "$1" != "exec" ]; then echo '{}'; exit 0; fi
+head -n 1 >> ${file("codex.log")}
+echo '${JSON.stringify({ type: "thread.started", thread_id: "t-1" })}'
+if [ -f ${file("reject-codex")} ]; then
+  echo '${codexLoginRejected}'
+  exit 1
+fi
+echo '${JSON.stringify({ type: "item.completed", item: { id: "i", type: "agent_message", text: "done" } })}'
+echo '${JSON.stringify({ type: "turn.completed", usage: { input_tokens: 1, output_tokens: 1 } })}'`,
+  };
+  for (const [name, body] of Object.entries(stubs)) {
+    writeFileSync(join(root, "bin", name), `#!/bin/sh\n${body}\n`);
+    chmodSync(join(root, "bin", name), 0o755);
+  }
+}
+
+/** Like the repo's index.ts, with one extension that has a loop job. */
+function writeDriver() {
+  const boot = JSON.stringify(join(import.meta.dir, "boot.ts"));
+  writeFileSync(
+    file("driver.ts"),
+    `import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { startAgent } from ${boot};
+const realSetInterval = globalThis.setInterval;
+globalThis.setInterval = ((fn, ms, ...rest) =>
+  realSetInterval(fn, ms === 60_000 ? 200 : ms, ...rest)) as typeof setInterval;
+const offset = () => Number(readFileSync(${JSON.stringify(file("offset"))}, "utf8"));
+const ok = async () => ({ verb: "fake", target: "", exitCode: 0, stdout: "" });
+await startAgent([(ctx) => ({
+  onConfigSync: () => {
+    if (existsSync(${JSON.stringify(file("loop-condition"))})) {
+      ctx.conditions?.start({ type: "source-host-problem", pauses: "loop", reason: "The source host is unavailable." });
+    } else {
+      ctx.conditions?.end("source-host-problem");
+    }
+  },
+  classifyCronJobs: (jobs) => jobs.map((job) => ({ job, dispatch: job.id.startsWith("loop") ? "loop" : "generic" })),
+  dispatchLoop: async (id) => {
+    appendFileSync(${JSON.stringify(file("loop.log"))}, id + "\\n");
+    await ctx.runner("[Cron job: " + id + "] loop phase");
+  },
+})], {
+  clock: { now: () => new Date(Date.now() + offset()) },
+  pluginManagerFactory: (runtime) => ({
+    runtime, stateDir: ${JSON.stringify(file("plugin-state"))}, ledgerFilename: "ledger.json",
+    marketplaceManifestPath: (d) => d + "/marketplace.json",
+    addMarketplace: ok, removeMarketplace: ok, updateMarketplace: ok,
+    installPlugin: ok, uninstallPlugin: ok, updatePlugin: ok,
+    readMarketplaceRegistry: () => ({}), readInstalledState: () => undefined,
+    readMarketplacePluginVersion: () => undefined, childEnv: () => ({}),
+  }),
+});
+`,
+  );
+}
+
+class Harness {
+  env: Record<string, string> = { ANTHROPIC_API_KEY: "bad-key" };
+  jobs: Job[] = [];
+  chatQueue: string[] = [];
+  chatReplies = 0;
+  rows: RunRow[] = [];
+  /** Raw error-tracking envelopes. */
+  envelopes: string[] = [];
+  private out = "";
+  private readonly server: ReturnType<typeof Bun.serve>;
+  private readonly proc: ReturnType<typeof Bun.spawn>;
+
+  /** `env` is set both in the process and in the config the admin serves. */
+  constructor(env: Record<string, string> = {}) {
+    this.env = { ...this.env, ...env };
+    writeStubs();
+    writeDriver();
+    this.advance(0);
+    this.server = Bun.serve({ port: 0, fetch: (req) => this.route(req) });
+    const url = `http://127.0.0.1:${this.server.port}`;
+    this.proc = Bun.spawn(["bun", file("driver.ts")], {
+      cwd: join(import.meta.dir, ".."),
+      env: {
+        PATH: `${join(root, "bin")}:${process.env.PATH ?? ""}`,
+        HOME: file("home"),
+        AGENT_HOME: file("agent-home"),
+        SHIPWRIGHT_HEALTH_PORT: "0",
+        SHIPWRIGHT_API_URL: url,
+        SHIPWRIGHT_AGENT_API_KEY: "test-key",
+        SHIPWRIGHT_AGENT_ID: AGENT_ID,
+        SHIPWRIGHT_CHAT_SERVICE_URL: url,
+        SHIPWRIGHT_CHAT_SERVICE_TOKEN: "chat-token",
+        SHIPWRIGHT_CHAT_POLL_INTERVAL_MS: "200",
+        SENTRY_DSN: `${url.replace("://", "://public@")}/1`,
+        CODEX_MODEL: "stub-model",
+        ...env,
+      },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    for (const stream of [this.proc.stdout, this.proc.stderr]) {
+      void this.pump(stream as ReadableStream<Uint8Array>);
+    }
+  }
+
+  private async pump(stream: ReadableStream<Uint8Array>) {
+    const decoder = new TextDecoder();
+    for await (const chunk of stream) this.out += decoder.decode(chunk);
+  }
+
+  private async route(req: Request): Promise<Response> {
+    const path = new URL(req.url).pathname;
+    const agent = `/agents/${AGENT_ID}`;
+    if (path.endsWith("/envelope/")) {
+      const raw = Buffer.from(await req.arrayBuffer());
+      const zipped = req.headers.get("content-encoding") === "gzip";
+      this.envelopes.push((zipped ? gunzipSync(raw) : raw).toString());
+      return Response.json({});
+    }
+    if (path === `${agent}/config`) {
+      return Response.json({
+        env: this.env,
+        allowedTools: [],
+        plugins: [],
+        repos: [],
+        cleanupAfterDays: 14,
+      });
+    }
+    if (path === `${agent}/crons`) {
+      return Response.json(
+        this.jobs.map((job) => ({
+          name: job.id,
+          enabled: true,
+          parentCronId: null,
+          prompt: "hello",
+          channel: null,
+          user: null,
+          silent: true,
+          preCheck: null,
+          ...job,
+        })),
+      );
+    }
+    const run = /\/crons\/([^/]+)\/runs(\/|$)/.exec(path);
+    if (run) {
+      if (req.method === "POST") return Response.json({ run: { id: "r" } });
+      this.rows.push({
+        jobId: run[1] as string,
+        body: (await req.json()) as Record<string, unknown>,
+      });
+      return Response.json({});
+    }
+    if (path === "/threads/claim-next") {
+      const body = this.chatQueue.shift();
+      if (body === undefined) return new Response(null, { status: 204 });
+      return Response.json({
+        thread: { id: "t1", kind: null },
+        message: { id: "m1", threadId: "t1", role: "user", body },
+      });
+    }
+    if (path.endsWith("/reply")) this.chatReplies++;
+    if (path.includes("/reconcile") || path.startsWith("/threads/")) {
+      return Response.json({});
+    }
+    return Response.json({ error: "not found" }, { status: 404 });
+  }
+
+  output = () => this.out;
+
+  /** Sets how far the child's condition clock runs ahead of real time. */
+  advance(ms: number) {
+    writeFileSync(file("offset"), String(ms));
+  }
+
+  skipped = () => this.rows.filter((r) => r.body.skipped === true);
+  failed = () => this.rows.filter((r) => r.body.outcome === "failed");
+  completed = (jobId: string) =>
+    this.rows.filter(
+      (r) => r.jobId === jobId && r.body.outcome === "completed",
+    );
+
+  /** Boots, lets one scheduled run fail, then adds jobs due every second. */
+  async pauseWith(laterJobs: string[]) {
+    this.jobs = [{ id: "first", schedule: "*/5 * * * * *" }];
+    await until("the first failed run", () => this.failed().length === 1);
+    this.jobs = laterJobs.map((id) => ({ id, schedule: "* * * * * *" }));
+    await until("the skipped run", () => this.skipped().length === 1);
+  }
+
+  async stop() {
+    this.proc.kill("SIGKILL");
+    await this.proc.exited;
+    await this.server.stop(true);
+  }
+}
+
+const start = (env?: Record<string, string>) => {
+  harness = new Harness(env);
+  return harness;
+};
+
+describe("scheduled runs while a model login is rejected", () => {
+  it(
+    "pauses after one failed run, records the outage once, and resumes when a sync brings a new login",
+    async () => {
+      const h = start();
+      await h.pauseWith(["job-a", "job-b", "loop-a"]);
+      await Bun.sleep(QUIET_MS);
+      expect(lines("claude.log")).toHaveLength(1);
+      expect(lines("loop.log")).toEqual([]);
+      expect(h.failed()).toHaveLength(1);
+      expect(h.skipped()).toHaveLength(1);
+      expect(h.skipped()[0]?.body.skipReason).toBe(
+        "condition:paused:model-login-rejected:claude",
+      );
+
+      // Run now and chat still go through; their 401 changes nothing.
+      h.jobs = h.jobs.map((job) =>
+        job.id === "job-b"
+          ? { ...job, runRequestedAt: new Date().toISOString() }
+          : job,
+      );
+      await until("the run-now run", () => h.failed().length === 2);
+      expect(h.failed()[1]?.jobId).toBe("job-b");
+      h.chatQueue.push("hello from chat");
+      await until("the chat reply", () => h.chatReplies === 1);
+      await Bun.sleep(QUIET_MS);
+      expect(lines("claude.log")).toHaveLength(3);
+      expect(h.skipped()).toHaveLength(1);
+
+      const metric = () =>
+        h.envelopes.join("\n").split('"agent_condition_paused"').length - 1;
+      await until("the metric", () => metric() > 0);
+
+      h.env = { ANTHROPIC_API_KEY: "good-key" };
+      await until("runs after the new login", () =>
+        ["job-a", "job-b"].every((id) => h.completed(id).length > 0),
+      );
+      await until("the loop", () => lines("loop.log").length > 0);
+      expect(h.skipped()).toHaveLength(1);
+      expect(metric()).toBe(1);
+      const errorEvents = h.envelopes.filter((e) =>
+        /^\{"type":"event"/m.test(e),
+      );
+      expect(errorEvents).toEqual([]);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    "lets one run through each hour, and resumes when that run succeeds",
+    async () => {
+      const h = start();
+      await h.pauseWith(["job-a", "job-b", "job-c"]);
+
+      h.advance(HOUR_MS);
+      await until("the hourly try", () => lines("claude.log").length > 1);
+      await Bun.sleep(QUIET_MS);
+      expect(lines("claude.log")).toHaveLength(2);
+      expect(h.skipped()).toHaveLength(1);
+
+      writeFileSync(file("accept"), "");
+      await Bun.sleep(QUIET_MS);
+      expect(lines("claude.log")).toHaveLength(2);
+      h.advance(2 * HOUR_MS + 60_000);
+      await until("all jobs", () =>
+        ["job-a", "job-b", "job-c"].every((id) => h.completed(id).length > 0),
+      );
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    "resumes after a successful direct message",
+    async () => {
+      const h = start();
+      await h.pauseWith(["job-a"]);
+      writeFileSync(file("accept"), "");
+      await Bun.sleep(QUIET_MS);
+      expect(lines("claude.log")).toHaveLength(1);
+
+      h.chatQueue.push("hello from chat");
+      await until("a scheduled run", () => h.completed("job-a").length > 0);
+      expect(h.chatReplies).toBe(1);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    "a rejected Claude login does not pause Codex, and an extension's loop condition pauses only the loop",
+    async () => {
+      const h = start();
+      await h.pauseWith(["job-a", "loop-a"]);
+      h.env = { ...h.env, SHIPWRIGHT_AGENT_RUNTIME: "codex" };
+      await until("codex runs", () => h.completed("job-a").length > 0);
+      await until("the loop", () => lines("loop.log").length > 0);
+      expect(lines("claude.log")).toHaveLength(1);
+
+      writeFileSync(file("loop-condition"), "");
+      await until("the loop's skipped run", () => h.skipped().length === 2);
+      expect(h.skipped()[1]).toMatchObject({
+        jobId: "loop-a",
+        body: { skipReason: "condition:paused:source-host-problem" },
+      });
+      const loops = lines("loop.log").length;
+      const generic = h.completed("job-a").length;
+      await Bun.sleep(QUIET_MS);
+      expect(lines("loop.log")).toHaveLength(loops);
+      expect(h.completed("job-a").length).toBeGreaterThan(generic);
+
+      rmSync(file("loop-condition"));
+      await until("the loop again", () => lines("loop.log").length > loops);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    "a rejected Codex login pauses Codex and does not pause Claude",
+    async () => {
+      writeFileSync(file("reject-codex"), "");
+      writeFileSync(file("accept"), "");
+      const h = start({ SHIPWRIGHT_AGENT_RUNTIME: "codex" });
+      await h.pauseWith(["job-a", "job-b"]);
+      await Bun.sleep(QUIET_MS);
+      expect(lines("codex.log")).toHaveLength(1);
+      expect(lines("claude.log")).toEqual([]);
+      expect(h.failed()).toHaveLength(1);
+      expect(h.skipped()).toHaveLength(1);
+      expect(h.skipped()[0]?.body.skipReason).toBe(
+        "condition:paused:model-login-rejected:codex",
+      );
+
+      h.env = { ...h.env, SHIPWRIGHT_AGENT_RUNTIME: "claude" };
+      await until("claude runs", () =>
+        ["job-a", "job-b"].every((id) => h.completed(id).length > 0),
+      );
+      expect(lines("codex.log")).toHaveLength(1);
+      expect(h.skipped()).toHaveLength(1);
+    },
+    TEST_TIMEOUT_MS,
+  );
+});
