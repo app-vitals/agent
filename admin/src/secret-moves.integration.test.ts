@@ -34,6 +34,10 @@ import {
   createCallerScopeResolver,
 } from "./caller-scope.ts";
 import { SystemClock } from "./clock.ts";
+import {
+  storeLiteralRoute,
+  storeTemplateLiteralRoutes,
+} from "./credential-routes.fixtures.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
 import { SecretMoveService } from "./secret-moves.ts";
 import { composeBundleEnv } from "./secret-references.ts";
@@ -306,6 +310,15 @@ describeOrSkip("moving old credential copies into secrets", () => {
     credentialValue: value,
     policy: { methods: ["GET"], paths: ["/v1/**"] },
   });
+
+  /** A stored literal route: the service refuses to create a new one. */
+  const storeRoute = (
+    agentId: string,
+    input: Parameters<typeof storeLiteralRoute>[3],
+  ) => {
+    if (!crypto) throw new Error("test crypto");
+    return storeLiteralRoute(prisma, crypto, agentId, input);
+  };
 
   const server = (credentials: Record<string, string>) => ({
     name: "docs",
@@ -673,7 +686,7 @@ describeOrSkip("moving old credential copies into secrets", () => {
     let routeId: string;
 
     beforeEach(async () => {
-      routeId = (await routes.create(agentA, route("widgets"))).id;
+      routeId = (await storeRoute(agentA, route("widgets"))).id;
     });
 
     const widgets = { kind: "route", key: "widgets" };
@@ -730,7 +743,7 @@ describeOrSkip("moving old credential copies into secrets", () => {
     });
 
     it("merges two agents' routes into one approved account secret", async () => {
-      await routes.create(agentB, route("widgets"));
+      await storeRoute(agentB, route("widgets"));
       expect((await moveIt({ scope: "account" })).reused).toBe(false);
       const second = await move("owner", agentB, {
         ...widgets,
@@ -744,7 +757,7 @@ describeOrSkip("moving old credential copies into secrets", () => {
 
     it("moves an npm route to a shared secret and discards the literal", async () => {
       // An npm approval covers the scopes, unlike the other kinds'.
-      const { id } = await routes.create(agentA, {
+      const { id } = await storeRoute(agentA, {
         ...route("packages"),
         kind: "npm",
         upstream: "https://registry.example.com",
@@ -1025,35 +1038,44 @@ describeOrSkip("moving old credential copies into secrets", () => {
           data: { accountId: acct, name: "Doo D", templateDetached: true },
         })
       ).id;
+      const items = [
+        {
+          kind: "credentialRoute",
+          key: "widgets",
+          payload: {
+            kind: "http",
+            upstream: "https://api.example.com",
+            policy: { methods: ["GET"], paths: ["/v1/**"] },
+            credentialValue: VALUE,
+          },
+        },
+        {
+          kind: "mcpServer",
+          key: "docs",
+          payload: {
+            transport: "http",
+            url: "https://mcp.example.com/mcp",
+            credentials: { Authorization: `Bearer ${OTHER}` },
+          },
+        },
+        {
+          kind: "env",
+          key: "GADGET_TOKEN",
+          payload: { value: VALUE, secret: true },
+        },
+      ];
+      // The route literal is stored already: a save refuses only a new one.
+      if (!crypto) throw new Error("test crypto");
+      await storeTemplateLiteralRoutes(
+        prisma,
+        crypto,
+        { accountId: acct, specialty: "specialist" },
+        items,
+      );
       const { template } = await templates.replace(
         { kind: "account", accountId: acct },
         { specialty: "specialist" },
-        [
-          {
-            kind: "credentialRoute",
-            key: "widgets",
-            payload: {
-              kind: "http",
-              upstream: "https://api.example.com",
-              policy: { methods: ["GET"], paths: ["/v1/**"] },
-              credentialValue: VALUE,
-            },
-          },
-          {
-            kind: "mcpServer",
-            key: "docs",
-            payload: {
-              transport: "http",
-              url: "https://mcp.example.com/mcp",
-              credentials: { Authorization: `Bearer ${OTHER}` },
-            },
-          },
-          {
-            kind: "env",
-            key: "GADGET_TOKEN",
-            payload: { value: VALUE, secret: true },
-          },
-        ],
+        items,
       );
       templateId = template.id;
     });
