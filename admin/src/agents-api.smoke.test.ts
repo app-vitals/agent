@@ -2945,6 +2945,117 @@ describe("admin API — bearer token auth", () => {
   });
 });
 
+// ─── Interrupted cron runs ────────────────────────────────────────────────────
+
+describe("admin API — POST /agents/:id/cron-runs/interrupted", () => {
+  interface MarkCall {
+    agentId: string;
+    startedBefore: Date;
+  }
+
+  function makeDeps(kind: "runtime" | "tools" = "runtime") {
+    const calls: MarkCall[] = [];
+    const base = makeDepsWithTokenValidation(async () => ({
+      agentId: AGENT_ID,
+      kind,
+    }));
+    const deps: AdminDeps = {
+      ...base,
+      agentCronRunInterruptionService: {
+        markInterrupted: async (agentId, startedBefore) => {
+          calls.push({ agentId, startedBefore });
+          return [
+            {
+              id: RUN_ID,
+              itemType: "task",
+              itemId: "ABC-1.1",
+              phaseId: null,
+              sessionId: "session-1",
+              startedAt: new Date("2026-01-01T08:00:00.000Z"),
+              lastHeartbeatAt: null,
+            },
+          ];
+        },
+      },
+    };
+    return { deps, calls };
+  }
+
+  const post = (
+    deps: AdminDeps,
+    agentId: string,
+    body: unknown,
+    token: string | null = VALID_BEARER_TOKEN,
+  ) =>
+    createAdminApp(deps).request(`/agents/${agentId}/cron-runs/interrupted`, {
+      method: "POST",
+      body: JSON.stringify(body),
+      headers: {
+        "Content-Type": "application/json",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+    });
+
+  const BODY = { startedBefore: "2026-01-02T00:00:00.000Z" };
+
+  for (const kind of ["runtime", "tools"] as const) {
+    it(`an agent's own ${kind} token marks its runs (200)`, async () => {
+      const { deps, calls } = makeDeps(kind);
+      const res = await post(deps, AGENT_ID, BODY);
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({
+        runs: [
+          {
+            id: RUN_ID,
+            itemType: "task",
+            itemId: "ABC-1.1",
+            phaseId: null,
+            sessionId: "session-1",
+            startedAt: "2026-01-01T08:00:00.000Z",
+            lastHeartbeatAt: null,
+          },
+        ],
+      });
+      expect(calls).toEqual([
+        { agentId: AGENT_ID, startedBefore: new Date(BODY.startedBefore) },
+      ]);
+    });
+
+    it(`a ${kind} token cannot mark another agent's runs (403)`, async () => {
+      const { deps, calls } = makeDeps(kind);
+      const res = await post(deps, "another-agent", BODY);
+      expect(res.status).toBe(403);
+      expect(calls).toEqual([]);
+    });
+  }
+
+  it("returns 401 without credentials", async () => {
+    const { deps, calls } = makeDeps();
+    const res = await post(deps, AGENT_ID, BODY, null);
+    expect(res.status).toBe(401);
+    expect(calls).toEqual([]);
+  });
+
+  it("returns 503 when the service is not wired", async () => {
+    const { deps } = makeDeps();
+    const res = await post(
+      { ...deps, agentCronRunInterruptionService: undefined },
+      AGENT_ID,
+      BODY,
+    );
+    expect(res.status).toBe(503);
+  });
+
+  it("returns 400 when startedBefore is missing or not a datetime", async () => {
+    const { deps, calls } = makeDeps();
+    expect((await post(deps, AGENT_ID, {})).status).toBe(400);
+    expect(
+      (await post(deps, AGENT_ID, { startedBefore: "yesterday" })).status,
+    ).toBe(400);
+    expect(calls).toEqual([]);
+  });
+});
+
 // ─── Zod request-body validation ──────────────────────────────────────────────
 
 describe("admin API — Zod validation", () => {

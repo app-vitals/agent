@@ -87,7 +87,7 @@ A `tools` token (`AdminScope.tokenKind === "tools"`) is the per-agent token the 
 | Marketplaces | `POST /agents/{id}/marketplaces`, `DELETE /agents/{id}/marketplaces/{marketplaceId}` | Denied (403) |
 | Crons | `GET` list, summary, runs, `GET /agents/{id}/crons/{cronId}/runs` | Allowed |
 | Crons | `POST /agents/{id}/crons`, `PATCH /agents/{id}/crons/{cronId}` | Allowed only if `preCheck` is absent, null or `plugin:script` (see below) |
-| Crons | `DELETE /agents/{id}/crons/{cronId}`, `POST /agents/{id}/crons/reconcile`, `POST .../run-now`, run reporting | Allowed |
+| Crons | `DELETE /agents/{id}/crons/{cronId}`, `POST /agents/{id}/crons/reconcile`, `POST .../run-now`, run reporting (including `POST /agents/{id}/cron-runs/interrupted`) | Allowed |
 | Cron run stats | `GET /agents/{id}/cron-runs/stats`, `.../outcomes` | Allowed |
 | Cron run stats | `GET /agents/all/cron-runs/stats`, `.../outcomes` | Denied (admin only) |
 | Ask and usage | `POST /agents/{id}/ask`, `GET /agents/{id}/asks`, chat-token daily stats and reporting | Allowed |

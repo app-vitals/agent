@@ -223,7 +223,9 @@ import {
   EnvKeyParamSchema,
   ErrorSchema,
   GithubAppGapSchema,
+  InterruptedCronRunsSchema,
   ListCronRunsQuerySchema,
+  MarkInterruptedCronRunsBodySchema,
   MarketplaceIdParamSchema,
   McpOAuthCallbackQuerySchema,
   McpOAuthCallbackResultSchema,
@@ -364,6 +366,14 @@ export interface AdminDeps {
    * (additive); absent means PUT /agents/{id}/mcp-servers/status answers 503.
    */
   agentMcpServerStatusService?: Pick<AgentMcpServerService, "reportStatus">;
+  /**
+   * Marks runs cut off by a restart. Optional (additive); absent means
+   * POST /agents/{id}/cron-runs/interrupted answers 503.
+   */
+  agentCronRunInterruptionService?: Pick<
+    AgentCronRunService,
+    "markInterrupted"
+  >;
   /**
    * Per-agent credential routes. Optional (additive); absent means the
    * /agents/{id}/credential-routes routes answer 503.
@@ -2216,6 +2226,34 @@ const createCronRunRoute = createRoute({
     },
     400: { description: "Bad request", ...jsonError },
     404: { description: "Cron job not found", ...jsonError },
+  },
+});
+
+const markInterruptedCronRunsRoute = createRoute({
+  method: "post",
+  path: "/agents/{id}/cron-runs/interrupted",
+  summary: "Mark an agent's cut-off cron runs as interrupted",
+  description:
+    "Sets `outcome` to `interrupted` on this agent's runs that started before `startedBefore`, are not skipped, and have neither `completedAt` nor `outcome`. `completedAt` stays null. Returns the runs marked by this call, oldest first; a repeat call returns an empty list. An agent calls this at startup; other agents' tokens are rejected.",
+  request: {
+    params: AgentIdParamSchema,
+    body: {
+      required: true,
+      content: {
+        "application/json": { schema: MarkInterruptedCronRunsBodySchema },
+      },
+    },
+  },
+  responses: {
+    200: {
+      description: "Runs marked by this call",
+      content: {
+        "application/json": { schema: InterruptedCronRunsSchema },
+      },
+    },
+    400: { description: "Bad request", ...jsonError },
+    403: { description: "Forbidden", ...jsonError },
+    503: { description: "Not available on this server", ...jsonError },
   },
 });
 
@@ -4268,6 +4306,27 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
       commandVariant: body.commandVariant,
     });
     return c.json({ run: serializeCronRun(run) }, 201);
+  });
+
+  // POST /agents/:id/cron-runs/interrupted — mark runs cut off by a restart
+  app.openapi(markInterruptedCronRunsRoute, async (c) => {
+    const { id: agentId } = c.req.valid("param");
+    const { startedBefore } = c.req.valid("json");
+    const svc = deps.agentCronRunInterruptionService;
+    if (!svc) {
+      throw new ApiError(503, "marking interrupted runs is not available");
+    }
+    const runs = await svc.markInterrupted(agentId, new Date(startedBefore));
+    return c.json(
+      {
+        runs: runs.map((run) => ({
+          ...run,
+          startedAt: run.startedAt.toISOString(),
+          lastHeartbeatAt: run.lastHeartbeatAt?.toISOString() ?? null,
+        })),
+      },
+      200,
+    );
   });
 
   // GET /agents/:id/crons/:cronId/runs — list cron runs (paginated)

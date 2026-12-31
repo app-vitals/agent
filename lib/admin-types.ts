@@ -1511,6 +1511,78 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agents/{id}/cron-runs/interrupted": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mark an agent's cut-off cron runs as interrupted
+         * @description Sets `outcome` to `interrupted` on this agent's runs that started before `startedBefore`, are not skipped, and have neither `completedAt` nor `outcome`. `completedAt` stays null. Returns the runs marked by this call, oldest first; a repeat call returns an empty list. An agent calls this at startup; other agents' tokens are rejected.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["MarkInterruptedCronRunsBody"];
+                };
+            };
+            responses: {
+                /** @description Runs marked by this call */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["InterruptedCronRuns"];
+                    };
+                };
+                /** @description Bad request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Not available on this server */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/agents/{id}/crons/{cronId}/runs/{runId}": {
         parameters: {
             query?: never;
@@ -10720,6 +10792,39 @@ export interface components {
              * @example alternate
              */
             commandVariant?: string | null;
+        };
+        InterruptedCronRuns: {
+            runs: components["schemas"]["InterruptedCronRun"][];
+        };
+        InterruptedCronRun: {
+            /** @example clx1111111111 */
+            id: string;
+            /** @example task */
+            itemType: string | null;
+            /** @example WLS-2.2 */
+            itemId: string | null;
+            /** @example clx0987654321 */
+            phaseId: string | null;
+            /** @example session-abc-123 */
+            sessionId: string | null;
+            /**
+             * Format: date-time
+             * @example 2026-01-01T07:00:00.000Z
+             */
+            startedAt: string;
+            /**
+             * Format: date-time
+             * @example 2026-01-01T07:00:03.000Z
+             */
+            lastHeartbeatAt: string | null;
+        };
+        MarkInterruptedCronRunsBody: {
+            /**
+             * Format: date-time
+             * @description Only runs started before this time are marked (typically the agent's own start time).
+             * @example 2026-01-01T08:00:00.000Z
+             */
+            startedBefore: string;
         };
         CronRunsList: {
             items: components["schemas"]["AgentCronRun"][];

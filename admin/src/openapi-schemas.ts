@@ -710,6 +710,40 @@ export const PatchAgentCronRunBodySchema = z
   })
   .openapi("PatchAgentCronRunBody");
 
+/** POST /agents/:id/cron-runs/interrupted body. */
+export const MarkInterruptedCronRunsBodySchema = z
+  .object({
+    startedBefore: z.string().datetime().openapi({
+      example: "2026-01-01T08:00:00.000Z",
+      description:
+        "Only runs started before this time are marked (typically the agent's own start time).",
+    }),
+  })
+  .openapi("MarkInterruptedCronRunsBody");
+
+export const InterruptedCronRunSchema = z
+  .object({
+    id: z.string().openapi({ example: "clx1111111111" }),
+    itemType: z.string().nullable().openapi({ example: "task" }),
+    itemId: z.string().nullable().openapi({ example: "WLS-2.2" }),
+    phaseId: z.string().nullable().openapi({ example: "clx0987654321" }),
+    sessionId: z.string().nullable().openapi({ example: "session-abc-123" }),
+    startedAt: z
+      .string()
+      .datetime()
+      .openapi({ example: "2026-01-01T07:00:00.000Z" }),
+    lastHeartbeatAt: z
+      .string()
+      .datetime()
+      .nullable()
+      .openapi({ example: "2026-01-01T07:00:03.000Z" }),
+  })
+  .openapi("InterruptedCronRun");
+
+export const InterruptedCronRunsSchema = z
+  .object({ runs: z.array(InterruptedCronRunSchema) })
+  .openapi("InterruptedCronRuns");
+
 export const ListCronRunsQuerySchema = z
   .object({
     limit: z

@@ -1,6 +1,6 @@
 /**
  * admin/src/agent-cron-runs.ts
- * AgentCronRunService — create and list AgentCronRun records.
+ * AgentCronRunService — create, update and list AgentCronRun records.
  *
  * Each run records one cron invocation: whether it was skipped (pre-check
  * returned false), the outcome, and any error.
@@ -14,6 +14,20 @@ import type {
 import { NotFoundError } from "./errors.ts";
 
 export type { AgentCronRun };
+
+/** `outcome` of a run cut off by a restart of its agent (see markInterrupted). */
+const INTERRUPTED_OUTCOME = "interrupted";
+
+/** A run marked by markInterrupted(). */
+export interface InterruptedCronRun {
+  id: string;
+  itemType: string | null;
+  itemId: string | null;
+  phaseId: string | null;
+  sessionId: string | null;
+  startedAt: Date;
+  lastHeartbeatAt: Date | null;
+}
 
 /** commandVariant a runtime reports when it honours a run-now request. */
 const RUN_NOW_VARIANT = "run-now";
@@ -434,6 +448,42 @@ export class AgentCronRunService {
       data: runData,
       include: { modelBreakdown: true },
     });
+  }
+
+  /**
+   * Mark this agent's cut-off runs: started before `startedBefore`, not
+   * skipped, with neither completedAt nor outcome. Sets outcome to
+   * "interrupted" and leaves completedAt null. Returns the runs this call
+   * marked, oldest first.
+   *
+   * A single UPDATE ... RETURNING, so selection and update are atomic: a run
+   * completed concurrently is re-checked and left alone, and no run is
+   * returned by two calls.
+   */
+  async markInterrupted(
+    agentId: string,
+    startedBefore: Date,
+  ): Promise<InterruptedCronRun[]> {
+    const runs = await this.prisma.agentCronRun.updateManyAndReturn({
+      where: {
+        agentId,
+        startedAt: { lt: startedBefore },
+        skipped: false,
+        completedAt: null,
+        outcome: null,
+      },
+      data: { outcome: INTERRUPTED_OUTCOME },
+      select: {
+        id: true,
+        itemType: true,
+        itemId: true,
+        phaseId: true,
+        sessionId: true,
+        startedAt: true,
+        lastHeartbeatAt: true,
+      },
+    });
+    return runs.sort((a, b) => a.startedAt.getTime() - b.startedAt.getTime());
   }
 
   /**
