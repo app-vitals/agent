@@ -209,6 +209,21 @@ describeOrSkip("secret store service", () => {
     expect(await names(agentA)).toEqual([]);
   });
 
+  it("a template stored for every type gives its secrets to no agent", async () => {
+    const untyped = await prisma.agentTemplate.create({
+      data: { accountId: acct, specialty: null },
+    });
+    const s = await store.createAccountSecret(acct, {
+      name: "UNTYPED_TOKEN",
+      value: "made-up-untyped",
+    });
+    await store.attachAccountSecret(acct, s.id, { templateId: untyped.id });
+    for (const id of [agentA, agentC]) {
+      expect(await store.listEffectiveSecrets(id)).toEqual([]);
+      expect(await store.resolveAgentSecrets(id)).toEqual([]);
+    }
+  });
+
   it("precedence: direct attachment, then the type template; another type's template gives nothing", async () => {
     const one = await store.createAccountSecret(acct, {
       name: "PREC_TOKEN",

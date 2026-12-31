@@ -1468,7 +1468,7 @@ export const McpServerStatusReportResultSchema = z
 
 const CredentialRouteKindSchema = z.enum(["http", "git", "gh", "npm"]).openapi({
   description:
-    "`http` routes plain HTTP(S) calls, `git` git-over-https, `gh` GitHub API calls, `npm` a private package registry. `git`, `gh` and `npm` upstreams must be https. An `npm` route is read-only (policy methods GET and HEAD only), takes a `literal` or `secret:NAME` source, and an agent has at most one enabled (409 otherwise).",
+    "`http` routes plain HTTP(S) calls, `git` git-over-https, `gh` GitHub API calls, `npm` a private package registry. `git`, `gh` and `npm` upstreams must be https. An `npm` route is read-only (policy methods GET and HEAD only), takes a `secret:NAME` source (a stored `literal` is kept), and an agent has at most one enabled (409 otherwise).",
 });
 
 const scopesDescription =
@@ -1506,7 +1506,7 @@ const tokenEnvVarDescription =
   "Needs `urlEnvVar`. An env variable set to the placeholder token (never a real value), with the same name rules. Not set while an agent env var or exposed secret holds the `urlEnvVar` name.";
 
 const credentialSourceDescription =
-  "`platform:slack-bot`, `platform:groq` or `platform:elevenlabs` (a platform-held runtime credential), `github-app` (git and gh routes only), `secret:NAME` (one of the agent's secrets; http, git and npm routes only; the resolved endpoint serves it as a `literal`, with no value when it cannot be resolved; only the account owner or an admin can point a route at a shared account secret) or `literal` (the value is sent in `credentialValue`).";
+  "`platform:slack-bot`, `platform:groq` or `platform:elevenlabs` (a platform-held runtime credential), `github-app` (git and gh routes only), `secret:NAME` (one of the agent's secrets; http, git and npm routes only; the resolved endpoint serves it as a `literal`, with no value when it cannot be resolved; only the account owner or an admin can point a route at a shared account secret) or `literal` (a value stored earlier: a route that has one keeps it, but a new literal or a switch to `literal` is a 422; use `secret:NAME`, or move the stored value into a secret with `POST /agents/{id}/secret-moves`).";
 
 /** Read shape: a literal credential is masked as `***`, never returned. */
 export const AgentCredentialRouteSchema = z
@@ -1571,7 +1571,7 @@ export const CreateAgentCredentialRouteBodySchema = z
       .openapi({ description: credentialSourceDescription }),
     credentialValue: z.string().optional().openapi({
       description:
-        "Required with (and only allowed for) a `literal` source. Write-only: encrypted at rest, shown as `***`.",
+        "Not accepted: a new literal is a 422. Create a secret and set `credentialSource` to `secret:NAME`.",
     }),
     policy: CredentialRoutePolicySchema,
     enabled: z.boolean().optional(),
@@ -1610,7 +1610,7 @@ export const UpdateAgentCredentialRouteBodySchema = z
       .openapi({ description: credentialSourceDescription }),
     credentialValue: z.string().optional().openapi({
       description:
-        "Rotates a stored literal. Write-only. Changing `credentialSource` away from `literal` clears the stored value.",
+        "Only for a route that stores a literal: `***` (or omitting the field) keeps it, and any other value is a 422. To change the value, set `credentialSource` to `secret:NAME`, which clears the stored literal, or move it into a secret with `POST /agents/{id}/secret-moves`.",
     }),
     policy: CredentialRoutePolicySchema.optional(),
     enabled: z.boolean().optional(),
@@ -2399,7 +2399,7 @@ const TemplateItemBaseSchema = z.object({
     .optional()
     .openapi({
       description:
-        'Kind-specific fields. env: {value, secret?}; tool: {enabled?}; plugin: {version?, enabled?}; cron: {schedule, prompt, channel?, user?, silent?, enabled?, preCheck?}; marketplace: {source, ref?} (key = marketplace name); setting: {value: boolean} (key = an allowlisted agent field, currently restrictSlackToMembers; applied only when an agent is created, never to existing agents); phaseMethodology: {subagentType: string} (key = phase name; validated by the coding extension when installed, 422 for an unknown phase or invalid value); mcpServer: {transport, command?, args?, url?, toolAllowlist?, authType?: none|header|oauth, enabled?, credentials?, settings?, secretHeaders?, secretScope?} (key = server name; same rules as POST /agents/:id/mcp-servers, 422 otherwise; credentials only with authType header and returned masked as "***", sending "***" back keeps the stored value; oauth is http only; builtin must be named slack with no command, url or credentials; secretHeaders (http only, header name to {secret, scheme?}) need secretScope shared|agent, and no value); credentialRoute: {kind: http|git|gh|npm, upstream, policy: {methods, paths, rules?}, enabled?, scopes? and publicUpstream? (npm only; one enabled npm item per template), credentialSource?: literal|secret:NAME, credentialValue?, secretScope?, urlEnvVar?, tokenEnvVar?} (omitting both env variable names keeps the stored ones, null clears them; key = route name; same rules as POST /agents/:id/credential-routes, 422 otherwise; the source must be a literal or secret:NAME (agent-env:, github-app and platform: sources are rejected); secret:NAME takes secretScope shared (the account secret of that name, which the template then attaches with delivery broker; 422 when the account has none) or agent (each agent supplies its own) and never a credentialValue, the name may not be a platform-generated route name (task-store, admin, chat, git, gh); credentialValue is returned masked as "***", sending "***" back keeps the stored value).',
+        'Kind-specific fields. env: {value, secret?}; tool: {enabled?}; plugin: {version?, enabled?}; cron: {schedule, prompt, channel?, user?, silent?, enabled?, preCheck?}; marketplace: {source, ref?} (key = marketplace name); setting: {value: boolean} (key = an allowlisted agent field, currently restrictSlackToMembers; applied only when an agent is created, never to existing agents); phaseMethodology: {subagentType: string} (key = phase name; validated by the coding extension when installed, 422 for an unknown phase or invalid value); mcpServer: {transport, command?, args?, url?, toolAllowlist?, authType?: none|header|oauth, enabled?, credentials?, settings?, secretHeaders?, secretScope?} (key = server name; same rules as POST /agents/:id/mcp-servers, 422 otherwise; credentials only with authType header and returned masked as "***", sending "***" back keeps the stored value; oauth is http only; builtin must be named slack with no command, url or credentials; secretHeaders (http only, header name to {secret, scheme?}) need secretScope shared|agent, and no value); credentialRoute: {kind: http|git|gh|npm, upstream, policy: {methods, paths, rules?}, enabled?, scopes? and publicUpstream? (npm only; one enabled npm item per template), credentialSource: secret:NAME (literal, or omitted, only to keep a stored literal), credentialValue?, secretScope?, urlEnvVar?, tokenEnvVar?} (omitting both env variable names keeps the stored ones, null clears them; key = route name; same rules as POST /agents/:id/credential-routes, 422 otherwise; the source must be secret:NAME (a new literal is a 422, and agent-env:, github-app and platform: sources are rejected); POST /templates/{id}/secret-moves moves a stored literal into a secret; secret:NAME takes secretScope shared (the account secret of that name, which the template then attaches with delivery broker; 422 when the account has none) or agent (each agent supplies its own) and never a credentialValue, the name may not be a platform-generated route name (task-store, admin, chat, git, gh); a stored credentialValue is returned masked as "***", and sending "***" back keeps it).',
       example: { value: "lin_abc", secret: true },
     }),
 });

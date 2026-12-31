@@ -141,7 +141,7 @@ export interface CreateAgentCredentialRouteInput {
   upstream: string;
   /** `platform:NAME`, `github-app`, `secret:NAME` or `literal`. */
   credentialSource: string;
-  /** Write-only; required with (and only allowed for) `literal`. */
+  /** Never a new literal (422); on update `***` keeps the stored one. */
   credentialValue?: string;
   policy: CredentialRoutePolicy;
   enabled?: boolean;
@@ -159,8 +159,8 @@ export interface CreateAgentCredentialRouteInput {
 }
 
 /**
- * Partial update. Omitted fields are unchanged. `credentialValue` rotates a
- * stored literal; changing `credentialSource` away from `literal` clears it.
+ * Partial update. Omitted fields are unchanged. A stored literal is kept, never
+ * replaced; changing `credentialSource` away from `literal` clears it.
  */
 export type UpdateAgentCredentialRouteInput =
   Partial<CreateAgentCredentialRouteInput>;

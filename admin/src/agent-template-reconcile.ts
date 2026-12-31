@@ -5,9 +5,8 @@
  * crons.
  *
  * reconcile(agentId) resolves the agent's merged template
- * (agent-template-merge.ts: specialty defaults, account/all, account/type;
- * templates are per account since account-consistency-6.3, so the deployment
- * layers are never loaded and an agent with no account gets only the
+ * (agent-template-merge.ts: specialty defaults, then the account's
+ * template for the agent's type; an agent with no account gets only the
  * specialty defaults) and applies it in ONE transaction, so a failure leaves
  * no partial writes:
  *

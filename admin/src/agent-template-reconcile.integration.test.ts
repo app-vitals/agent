@@ -279,14 +279,17 @@ describeOrSkip("AgentTemplateReconcileService (integration)", () => {
       { kind: "plugin", key: "fx@m", payload: { version: "4" } },
       { kind: "env", key: "LEVEL", payload: { value: "account-type" } },
     ]);
-    // Templates outside the agent's scope never apply: another account's and
-    // the agent's account for another type.
+    // Templates outside the agent's scope never apply: another account's, the
+    // agent's account for another type, and one stored for every type.
     await template(other, FIXTURE, [
       { kind: "plugin", key: "fx@m", payload: { version: "other-account" } },
       { kind: "env", key: "OTHER", payload: { value: "x" } },
     ]);
     await template(acct, "specialist", [
       { kind: "plugin", key: "fx@m", payload: { version: "other-type" } },
+    ]);
+    await template(acct, null, [
+      { kind: "env", key: "UNTYPED", payload: { value: "every-type" } },
     ]);
 
     await service.reconcile(agentId);
@@ -303,6 +306,7 @@ describeOrSkip("AgentTemplateReconcileService (integration)", () => {
     expect((await plugin(agentId, "fx@m"))?.version).toBeNull();
     expect((await env(agentId)).LEVEL).toBeUndefined();
     expect((await env(agentId)).OTHER).toBeUndefined();
+    expect((await env(agentId)).UNTYPED).toBeUndefined();
   });
 
   // ─── resolveMerged (row source labels) ────────────────────────────────────
