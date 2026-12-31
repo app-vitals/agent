@@ -32,6 +32,11 @@ import { encodeIdentityCommand } from "./mcp-proxy-protocol.ts";
 const AGENT_ID = "boot-test-agent";
 const API_KEY = "boot-test-key";
 const BOOT_TIMEOUT_MS = 30_000;
+/**
+ * Settle window for cases that shut down with nothing in flight. Cases that
+ * check what a late event does during shutdown keep the default window.
+ */
+const IDLE_SETTLE_MS = 100;
 
 const BUNDLE = {
   specialty: "coding",
@@ -143,6 +148,8 @@ interface BootOptions {
   recordChildStdin?: boolean;
   /** Gives the driver's extension a recovery source with one item. */
   recoverySource?: boolean;
+  /** Shortens the shutdown drain's settle window. */
+  shutdownSettleMs?: number;
 }
 
 /** Vars the bundle-env removal tests record on every config-sync tick. */
@@ -168,6 +175,26 @@ async function watchedTicks(count: number): Promise<WatchedTick[]> {
     await Bun.sleep(50);
   }
   return read().map((line) => JSON.parse(line) as WatchedTick);
+}
+
+/**
+ * A stub `claude` CLI, so no boot here runs a real one that happens to be on
+ * PATH. It answers `--version`, accepts plugin commands and fails anything else.
+ */
+function stubClaudeDir(): string {
+  const stubBin = join(tmpRoot, "stub-claude-bin");
+  mkdirSync(stubBin, { recursive: true });
+  const stub = join(stubBin, "claude");
+  writeFileSync(
+    stub,
+    `#!/bin/sh
+if [ "$1" = "--version" ]; then echo "9.9.9 (Claude Code)"; exit 0; fi
+if [ "$1" = "plugin" ]; then exit 0; fi
+exit 1
+`,
+  );
+  chmodSync(stub, 0o755);
+  return stubBin;
 }
 
 function bootAgent(
@@ -260,6 +287,12 @@ let syncs = 0;
     }],
     `
     : "";
+  const startOptions = [
+    options.fakePluginManagers ? "pluginManagerFactory" : "",
+    options.shutdownSettleMs === undefined
+      ? ""
+      : `shutdownSettleMs: ${options.shutdownSettleMs}`,
+  ].filter(Boolean);
   writeFileSync(
     driver,
     `${sentryImport}import { appendFileSync } from "node:fs";
@@ -304,7 +337,7 @@ await startAgent([
     },
     };
   },
-]${options.fakePluginManagers ? ", { pluginManagerFactory }" : ""});
+], { ${startOptions.join(", ")} });
 `,
   );
 
@@ -323,6 +356,7 @@ await startAgent([
       SHIPWRIGHT_HEALTH_PORT: String(healthPort),
       SHIPWRIGHT_PR_STATE_RECONCILER_INTERVAL_MS: "3600000",
       ...env,
+      PATH: `${stubClaudeDir()}:${env.PATH ?? cleanEnv.PATH ?? ""}`,
     },
     stdout: "pipe",
     stderr: "pipe",
@@ -1939,7 +1973,9 @@ describe("startAgent — startup recovery", () => {
         },
       });
       const spawnedAt = Date.now();
-      const b = bootAgent(adminEnv(admin));
+      const b = bootAgent(adminEnv(admin), {
+        shutdownSettleMs: IDLE_SETTLE_MS,
+      });
       try {
         expect(await shutdownAndWait(b)).toBe(0);
         expect(recoveryLines(b.output(), "[recovery] event=start")).toEqual([
@@ -1989,7 +2025,10 @@ describe("startAgent — startup recovery", () => {
     "recovers the extension's interrupted work once",
     async () => {
       const admin = startFakeAdmin();
-      const b = bootAgent(adminEnv(admin), { recoverySource: true });
+      const b = bootAgent(adminEnv(admin), {
+        recoverySource: true,
+        shutdownSettleMs: IDLE_SETTLE_MS,
+      });
       const finished =
         "[recovery] source=boot-test item=item-1 attempt=1 result=finished";
       try {
@@ -2121,7 +2160,7 @@ describe("startAgent — graceful shutdown (Step 8)", () => {
     it(
       `exits 0 after logging the ordered shutdown sequence on ${signal}`,
       async () => {
-        const b = bootAgent({});
+        const b = bootAgent({}, { shutdownSettleMs: IDLE_SETTLE_MS });
         await b.waitFor("[agent] Slack credentials absent");
         const code = await shutdownAndWait(b, signal);
         expect(code).toBe(0);
@@ -2159,7 +2198,9 @@ describe("startAgent — graceful shutdown (Step 8)", () => {
             { headers: { "Content-Type": "application/json" } },
           ),
       });
-      const b = bootAgent(adminEnv(admin));
+      const b = bootAgent(adminEnv(admin), {
+        shutdownSettleMs: IDLE_SETTLE_MS,
+      });
       try {
         await b.waitFor("[agent] cron sync started");
         // syncCrons is fire-and-forget; wait until it has hit the API.
@@ -2244,7 +2285,7 @@ ${lines}
           CODEX_MODEL: "stub-model",
           PATH: slowCodexStub(release),
         },
-        { runOnSigterm: true },
+        { runOnSigterm: true, shutdownSettleMs: 500 },
       );
       try {
         await b.waitFor("[agent] ready");
@@ -2259,7 +2300,7 @@ ${lines}
         await b.waitFor("[agent] shutting down: run not started");
 
         // Well past the settle window: only the active run holds the exit.
-        await Bun.sleep(4_000);
+        await Bun.sleep(1_500);
         expect(b.proc.exitCode).toBeNull();
         const res = await fetch(`http://127.0.0.1:${port}/mcp`);
         expect(res.status).toBeGreaterThan(0);
