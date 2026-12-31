@@ -2,7 +2,7 @@ name: dependency-scan
 
 on:
   schedule:
-    - cron: "0 6 * * 1" # weekly
+    - cron: "0 5 * * *" # daily
   pull_request:
   workflow_dispatch:
 
