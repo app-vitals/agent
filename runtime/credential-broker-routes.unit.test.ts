@@ -167,14 +167,14 @@ describe("AdminCredentialRouteRegistry", () => {
     expect(logs.join("\n")).not.toContain(SECRET);
   });
 
-  it("does not serve a removed agent-env source, with or without a value", () => {
+  it("does not serve an unknown source, with or without a value", () => {
     for (const value of [SECRET, null]) {
       expect(
         toBrokerRoutes(
           [
             {
               ...HTTP_ENV,
-              credential: { source: "agent-env:TASKS_TOKEN", value },
+              credential: { source: "other-store:TASKS_TOKEN", value },
             },
           ],
           { SHIPWRIGHT_TASK_STORE_TOKEN: "runtime-ts-token" },
@@ -183,12 +183,23 @@ describe("AdminCredentialRouteRegistry", () => {
     }
   });
 
-  it("logs a dropped agent-env route once per route name, names only", async () => {
+  it("serves a secret source and no http route with github-app", () => {
+    const withSource = (source: string) => ({
+      ...HTTP_ENV,
+      credential: { source, value: SECRET },
+    });
+    expect(
+      toBrokerRoutes([withSource("secret:WIDGET_KEY")])[0]?.credential,
+    ).toBe(SECRET);
+    expect(toBrokerRoutes([withSource("github-app")])).toEqual([]);
+  });
+
+  it("logs a route with an unserved source once per route name, names only", async () => {
     const legacy = {
       ...HTTP_ENV,
       id: "r2",
       name: "old",
-      credential: { source: "agent-env:OLD_TOKEN", value: SECRET },
+      credential: { source: "other-store:OLD_TOKEN", value: SECRET },
     };
     const f = fakeFetch(() => Response.json({ routes: [HTTP_ENV, legacy] }));
     const logs: string[] = [];
@@ -200,10 +211,9 @@ describe("AdminCredentialRouteRegistry", () => {
     await reg.refresh();
     await reg.refresh();
     expect(reg.routes().map((r) => r.name)).toEqual(["tasks"]);
-    const dropped = logs.filter((m) => m.includes("agent-env"));
+    const dropped = logs.filter((m) => m.includes("not served"));
     expect(dropped).toHaveLength(1);
     expect(dropped[0]).toContain('"old"');
-    expect(dropped[0]).toContain("not served");
     expect(logs.join("\n")).not.toContain("OLD_TOKEN");
     expect(logs.join("\n")).not.toContain(SECRET);
     expect(logs.some((m) => m.includes('"tasks"'))).toBe(false);
@@ -701,7 +711,7 @@ describe("refreshChildEnvRouting npm route", () => {
     ["disabled", { enabled: false }],
     ["without scopes", { scopes: [] }],
     ["with malformed scopes", { scopes: [7] }],
-    ["on an unserved source", { credentialSource: "agent-env:X" }],
+    ["on an unserved source", { credentialSource: "other-store:X" }],
   ])("sets no routing for an npm route %s", async (_, change) => {
     expect(await routingFor([{ ...NPM, ...change }])).toBeNull();
   });

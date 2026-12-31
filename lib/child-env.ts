@@ -8,7 +8,10 @@
  * skills read directly, and an allowlist would silently break them.
  */
 
-import { RECORD_ONLY_CREDENTIAL_NAMES } from "./credential-source.ts";
+import {
+  RECORD_ONLY_CREDENTIAL_NAMES,
+  SECRET_SOURCE_PREFIX,
+} from "./credential-source.ts";
 import { allSecretEnvVars, type SECRET_ENV_VARS } from "./secret-env-vars.ts";
 
 type SecretEnvVar = (typeof SECRET_ENV_VARS)[number];
@@ -339,8 +342,6 @@ function npmConfigKey(name: string): string | null {
   const match = /^npm_config_(.*)$/i.exec(name);
   return match?.[1]?.replace(/(?!^)_/g, "-").toLowerCase() ?? null;
 }
-
-const SECRET_SOURCE_PREFIX = "secret:";
 
 /** The conventional npm token variable, in the reserved `NODE_` family. */
 const NPM_AUTH_TOKEN_VAR = "NODE_AUTH_TOKEN";
