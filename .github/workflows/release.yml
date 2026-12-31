@@ -391,18 +391,48 @@ jobs:
 
       # The pushed digest is written to a file and uploaded per matrix entry: a
       # matrix job cannot expose one output per entry, only the last writer wins.
+      # Registries fail pushes and read-backs transiently (v18.1.0 and v18.1.1
+      # each lost an image to `blob unknown to registry`). An attempt passes only
+      # when the push exits 0, its own output has a digest and the tag reads back.
+      # Inline, not a script: a dispatched `tag` checks out an older release.
+      # Worst case: 3 x (4m push + 1m read-back) + 2 x 30s pauses = 16m.
       - name: Push image
         id: push
+        timeout-minutes: 17
         if: ${{ needs.resolve.outputs.dry_run != 'true' && steps.exists.outputs.exists != 'true' }}
         run: |
-          docker push "$IMAGE:$VERSION" | tee "$RUNNER_TEMP/push.log"
+          set -o pipefail
           mkdir -p "$RUNNER_TEMP/digest"
-          DIGEST=$(grep -oE 'sha256:[0-9a-f]{64}' "$RUNNER_TEMP/push.log" | tail -n 1)
-          if [ -z "$DIGEST" ]; then
-            echo "Error: no digest in docker push output for $IMAGE:$VERSION" >&2
-            exit 1
-          fi
-          echo "$DIGEST" > "$RUNNER_TEMP/digest/digest.txt"
+          rm -f "$RUNNER_TEMP/digest/digest.txt"
+          last_log=""
+          for attempt in 1 2 3; do
+            if [ "$attempt" -gt 1 ]; then
+              echo "Retrying in 30s (attempt $attempt of 3)" >&2
+              sleep 30
+            fi
+            push_log="$RUNNER_TEMP/push-$attempt.log"
+            if timeout 4m docker push "$IMAGE:$VERSION" 2>&1 | tee "$push_log"; then
+              digest=$(grep -oE 'sha256:[0-9a-f]{64}' "$push_log" | tail -n 1 || true)
+              if [ -n "$digest" ]; then
+                read_log="$RUNNER_TEMP/readback-$attempt.log"
+                if timeout 1m docker buildx imagetools inspect "$IMAGE:$VERSION" > "$read_log" 2>&1; then
+                  echo "$digest" > "$RUNNER_TEMP/digest/digest.txt"
+                  exit 0
+                fi
+                last_log="$read_log"
+                echo "Read-back of $IMAGE:$VERSION failed (attempt $attempt of 3)" >&2
+              else
+                last_log="$push_log"
+                echo "Error: no digest in docker push output for $IMAGE:$VERSION (attempt $attempt of 3)" >&2
+              fi
+            else
+              last_log="$push_log"
+              echo "docker push of $IMAGE:$VERSION failed (attempt $attempt of 3)" >&2
+            fi
+          done
+          echo "Error: $IMAGE:$VERSION was not published after 3 attempts; last output:" >&2
+          tail -n 20 "$last_log" >&2
+          exit 1
 
       # Re-run of an already-published tag: the push was skipped, so read the
       # digest of the image that is already there.

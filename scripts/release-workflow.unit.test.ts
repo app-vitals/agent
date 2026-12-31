@@ -1,5 +1,13 @@
-import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { afterEach, describe, expect, test } from "bun:test";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const root = join(import.meta.dir, "..");
@@ -433,5 +441,173 @@ describe("consumer-smoke workflow", () => {
     expect(cRun).toContain(
       'SHIPWRIGHT_CONTRACT_BASE_IMAGE="ghcr.io/app-vitals/agent:$VERSION" bun test --config=bunfig.smoke.toml runtime/base-image-contract.smoke.test.ts',
     );
+  });
+});
+
+describe("Push image retry", () => {
+  const pushStep = (): Step =>
+    stepsOf("publish-image").find((s) => s.name === "Push image") as Step;
+  const PUSH_ERR = "error from registry: blob unknown to registry";
+  const READ_ERR = "error from registry: manifest unknown";
+  const digestOf = (n: number) => `sha256:${String(n).padStart(64, "0")}`;
+
+  // Stub docker: push N fails while N <= PUSH_FAILS (optionally printing a
+  // digest anyway), a push that succeeds prints digest N, and read-back
+  // (`docker buildx imagetools inspect`) fails while its count <= INSPECT_FAILS.
+  const DOCKER_STUB = `#!/usr/bin/env bash
+echo "$*" >> "$STUB_DIR/calls.log"
+case "$1" in
+  push)
+    n=$(grep -c '^push' "$STUB_DIR/calls.log")
+    if [ "$n" -le "\${PUSH_FAILS:-0}" ]; then
+      if [ -n "\${PUSH_FAIL_PRINTS_DIGEST:-}" ]; then
+        echo "pushed: digest: sha256:$(printf '%064d' "$n") size: 1234"
+      fi
+      echo "${PUSH_ERR}" >&2
+      exit 1
+    fi
+    if [ -n "\${PUSH_NO_DIGEST:-}" ]; then echo "pushed"; exit 0; fi
+    echo "1.2.3: digest: sha256:$(printf '%064d' "$n") size: 1234"
+    exit 0 ;;
+  buildx)
+    n=$(grep -c '^buildx imagetools' "$STUB_DIR/calls.log")
+    if [ "$n" -le "\${INSPECT_FAILS:-0}" ]; then echo "${READ_ERR}" >&2; exit 1; fi
+    echo "Name: ghcr.io/app-vitals/agent:1.2.3"
+    exit 0 ;;
+esac
+exit 0
+`;
+  const SLEEP_STUB = `#!/usr/bin/env bash
+echo "$*" >> "$STUB_DIR/sleep.log"
+`;
+
+  const dirs: string[] = [];
+  afterEach(() => {
+    for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+  });
+
+  function runPush(env: Record<string, string> = {}) {
+    const base = mkdtempSync(join(tmpdir(), "release-push-"));
+    dirs.push(base);
+    const bin = join(base, "bin");
+    const runner = join(base, "runner");
+    const stub = join(base, "stub");
+    for (const d of [bin, runner, stub]) mkdirSync(d);
+    writeFileSync(join(bin, "docker"), DOCKER_STUB, { mode: 0o755 });
+    writeFileSync(join(bin, "sleep"), SLEEP_STUB, { mode: 0o755 });
+    const r = Bun.spawnSync({
+      cmd: ["bash", "-e", "-c", String(pushStep().run)],
+      env: {
+        ...process.env,
+        PATH: `${bin}:${process.env.PATH}`,
+        RUNNER_TEMP: runner,
+        IMAGE: "ghcr.io/app-vitals/agent",
+        VERSION: "1.2.3",
+        STUB_DIR: stub,
+        ...env,
+      },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const lines = (f: string) =>
+      existsSync(join(stub, f))
+        ? readFileSync(join(stub, f), "utf8").trim().split("\n")
+        : [];
+    const calls = lines("calls.log");
+    return {
+      code: r.exitCode,
+      out: `${r.stdout.toString()}${r.stderr.toString()}`,
+      pushes: calls.filter((c) => c.startsWith("push")).length,
+      inspects: calls.filter((c) => c.startsWith("buildx imagetools")).length,
+      sleeps: lines("sleep.log"),
+      digestFile: join(runner, "digest", "digest.txt"),
+    };
+  }
+  const digestText = (path: string) =>
+    existsSync(path) ? readFileSync(path, "utf8").trim() : undefined;
+
+  test("succeeds first time with one push, one read-back and no pause", () => {
+    const r = runPush();
+    expect(r.code).toBe(0);
+    expect(r.pushes).toBe(1);
+    expect(r.inspects).toBe(1);
+    expect(r.sleeps).toEqual([]);
+    expect(digestText(r.digestFile)).toBe(digestOf(1));
+  });
+
+  test("a push that fails once is retried after one pause and the digest comes from the successful attempt", () => {
+    const r = runPush({ PUSH_FAILS: "1" });
+    expect(r.code).toBe(0);
+    expect(r.pushes).toBe(2);
+    expect(r.sleeps).toEqual(["30"]);
+    expect(digestText(r.digestFile)).toBe(digestOf(2));
+  });
+
+  test("a push that always fails makes 3 attempts with 2 pauses, prints the registry error and writes no digest", () => {
+    const r = runPush({ PUSH_FAILS: "99" });
+    expect(r.code).not.toBe(0);
+    expect(r.pushes).toBe(3);
+    expect(r.inspects).toBe(0);
+    expect(r.sleeps).toEqual(["30", "30"]);
+    expect(r.out).toContain(PUSH_ERR);
+    expect(existsSync(r.digestFile)).toBe(false);
+  });
+
+  test("a push that succeeds but whose read-back always fails is retried, prints the read-back error and writes no digest", () => {
+    const r = runPush({ INSPECT_FAILS: "99" });
+    expect(r.code).not.toBe(0);
+    expect(r.pushes).toBe(3);
+    expect(r.inspects).toBe(3);
+    expect(r.sleeps).toEqual(["30", "30"]);
+    expect(r.out).toContain(READ_ERR);
+    expect(existsSync(r.digestFile)).toBe(false);
+  });
+
+  test("a read-back that fails once is retried, and the digest comes from the attempt that passed read-back", () => {
+    const r = runPush({ INSPECT_FAILS: "1" });
+    expect(r.code).toBe(0);
+    expect(r.pushes).toBe(2);
+    expect(r.inspects).toBe(2);
+    expect(r.sleeps).toEqual(["30"]);
+    expect(digestText(r.digestFile)).toBe(digestOf(2));
+  });
+
+  test("a push that exits non-zero counts as a failure even when its output contains a digest", () => {
+    const r = runPush({ PUSH_FAILS: "1", PUSH_FAIL_PRINTS_DIGEST: "1" });
+    expect(r.code).toBe(0);
+    expect(r.pushes).toBe(2);
+    expect(digestText(r.digestFile)).toBe(digestOf(2));
+  });
+
+  test("a push that exits zero without a digest is a failed attempt", () => {
+    const r = runPush({ PUSH_NO_DIGEST: "1" });
+    expect(r.code).not.toBe(0);
+    expect(r.pushes).toBe(3);
+    expect(r.out).toContain("no digest in docker push output");
+    expect(existsSync(r.digestFile)).toBe(false);
+  });
+
+  test("static: pipefail, bounded docker calls, and the step's worst case fits its own timeout", () => {
+    const step = pushStep();
+    const run = String(step.run);
+    expect(run).toContain("set -o pipefail");
+    expect(run).toContain("2>&1 | tee");
+    expect(run).toContain('docker buildx imagetools inspect "$IMAGE:$VERSION"');
+    expect(step.id).toBe("push");
+    expect(step.if).toBe(
+      "${{ needs.resolve.outputs.dry_run != 'true' && steps.exists.outputs.exists != 'true' }}",
+    );
+    const timeouts = [...run.matchAll(/timeout (\d+)m /g)].map((m) =>
+      Number(m[1]),
+    );
+    expect(timeouts.length).toBe(2);
+    const pauses = [...run.matchAll(/sleep (\d+)/g)].map((m) => Number(m[1]));
+    expect(pauses).toEqual([30]);
+    const worstSeconds =
+      3 * timeouts.reduce((a, b) => a + b, 0) * 60 + 2 * pauses[0];
+    expect(step["timeout-minutes"]).toBeGreaterThan(0);
+    expect(worstSeconds).toBeLessThanOrEqual(step["timeout-minutes"] * 60);
+    // Leave room in the 30 minute job for the image build before this step.
+    expect(step["timeout-minutes"]).toBeLessThanOrEqual(20);
   });
 });
