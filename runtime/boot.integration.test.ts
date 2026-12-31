@@ -10,7 +10,8 @@
  * Isolation contract: no mock.module(), no global overrides in this process.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { describe, expect, it } from "bun:test";
 import {
   chmodSync,
   existsSync,
@@ -32,6 +33,8 @@ import { encodeIdentityCommand } from "./mcp-proxy-protocol.ts";
 const AGENT_ID = "boot-test-agent";
 const API_KEY = "boot-test-key";
 const BOOT_TIMEOUT_MS = 30_000;
+/** Ceiling for polling waits, roomy enough for a boot under concurrent load. */
+const POLL_TIMEOUT_MS = 20_000;
 /**
  * Settle window for cases that shut down with nothing in flight. Cases that
  * check what a late event does during shutdown keep the default window.
@@ -99,25 +102,102 @@ function startFakeAdmin(overrides: Record<string, Route> = {}): FakeAdmin {
   };
 }
 
+/** Ports already given out, so concurrent cases never share one. */
+const takenPorts = new Set<number>();
+
 function freePort(): number {
   const s = Bun.serve({ port: 0, fetch: () => new Response("") });
   const port = s.port as number;
   s.stop(true);
+  if (takenPorts.has(port)) return freePort();
+  takenPorts.add(port);
   return port;
 }
 
 // ─── Child process harness ─────────────────────────────────────────────────────
 
-let tmpRoot: string;
+/** A case's own temp root and the agents it booted. */
+interface CaseContext {
+  root: string;
+  procs: Array<ReturnType<typeof Bun.spawn>>;
+}
 
-beforeEach(() => {
-  tmpRoot = `/tmp/test-boot-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-  mkdirSync(join(tmpRoot, "home"), { recursive: true });
-});
+const caseContext = new AsyncLocalStorage<CaseContext>();
 
-afterEach(() => {
-  if (existsSync(tmpRoot)) rmSync(tmpRoot, { recursive: true, force: true });
-});
+function currentCase(): CaseContext {
+  const context = caseContext.getStore();
+  if (!context) throw new Error("not inside bootIt() or serialIt()");
+  return context;
+}
+
+const tmpRoot = () => currentCase().root;
+
+/** Runs `body` with its own temp root; kills its agents and removes the root. */
+async function inOwnRoot(body: () => Promise<void>): Promise<void> {
+  const context: CaseContext = {
+    root: `/tmp/test-boot-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+    procs: [],
+  };
+  mkdirSync(join(context.root, "home"), { recursive: true });
+  try {
+    await caseContext.run(context, body);
+  } finally {
+    for (const proc of context.procs) proc.kill("SIGKILL");
+    await Promise.all(context.procs.map((proc) => proc.exited));
+    rmSync(context.root, { recursive: true, force: true });
+  }
+}
+
+/** How many concurrent cases run at once; each boots at least one process. */
+const MAX_CONCURRENT_CASES = 4;
+/** Bun's timeout also counts the wait for a slot, so it gets this much extra. */
+const QUEUE_ALLOWANCE_MS = 240_000;
+let freeSlots = MAX_CONCURRENT_CASES;
+const slotWaiters: Array<() => void> = [];
+
+/** A case that runs concurrently; `timeoutMs` starts once it has a slot. */
+function bootIt(
+  name: string,
+  body: () => Promise<void>,
+  timeoutMs: number,
+): void {
+  it.concurrent(
+    name,
+    async () => {
+      if (freeSlots > 0) freeSlots--;
+      else await new Promise<void>((resolve) => slotWaiters.push(resolve));
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await inOwnRoot(() =>
+          Promise.race([
+            body(),
+            new Promise<never>((_, reject) => {
+              timer = setTimeout(
+                () => reject(new Error(`case timed out after ${timeoutMs}ms`)),
+                timeoutMs,
+              );
+            }),
+          ]),
+        );
+      } finally {
+        clearTimeout(timer);
+        const next = slotWaiters.shift();
+        if (next) next();
+        else freeSlots++;
+      }
+    },
+    timeoutMs + QUEUE_ALLOWANCE_MS,
+  );
+}
+
+/** A case that runs on its own, for one that other load could break. */
+function serialIt(
+  name: string,
+  body: () => Promise<void>,
+  timeoutMs: number,
+): void {
+  it(name, () => inOwnRoot(body), timeoutMs);
+}
 
 interface Booted {
   proc: ReturnType<typeof Bun.spawn>;
@@ -165,12 +245,12 @@ type WatchedTick = Record<string, string | null>;
 
 /** The first `count` recorded ticks of the watched vars. */
 async function watchedTicks(count: number): Promise<WatchedTick[]> {
-  const logPath = join(tmpRoot, "bundle-env.log");
+  const logPath = join(tmpRoot(), "bundle-env.log");
   const read = () =>
     existsSync(logPath)
       ? readFileSync(logPath, "utf8").split("\n").filter(Boolean)
       : [];
-  const deadline = Date.now() + 15_000;
+  const deadline = Date.now() + POLL_TIMEOUT_MS;
   while (read().length < count && Date.now() < deadline) {
     await Bun.sleep(50);
   }
@@ -182,7 +262,7 @@ async function watchedTicks(count: number): Promise<WatchedTick[]> {
  * PATH. It answers `--version`, accepts plugin commands and fails anything else.
  */
 function stubClaudeDir(): string {
-  const stubBin = join(tmpRoot, "stub-claude-bin");
+  const stubBin = join(tmpRoot(), "stub-claude-bin");
   mkdirSync(stubBin, { recursive: true });
   const stub = join(stubBin, "claude");
   writeFileSync(
@@ -210,7 +290,7 @@ function bootAgent(
   // (voice-env.log) to observe the real merge on every tick, and the
   // SHIPWRIGHT_AGENT_API_KEY a model child would get (tools-token-env.log).
   // bundle-env.log records the vars the removal tests watch, per tick.
-  const driver = join(tmpRoot, "driver.ts");
+  const driver = join(tmpRoot(), "driver.ts");
   const bootPath = join(import.meta.dir, "boot.ts");
   const childEnvPath = join(import.meta.dir, "..", "lib", "child-env.ts");
   const claudePath = join(import.meta.dir, "claude.ts");
@@ -231,7 +311,7 @@ Bun.spawn = ((cmd: string[], ...rest: unknown[]) => {
   if (!child) return proc;
   const { pid, stdin, stdout, stderr, exited } = proc;
   const write = (data: string) => {
-    appendFileSync(${JSON.stringify(join(tmpRoot, "child-stdin.log"))}, child + " " + data);
+    appendFileSync(${JSON.stringify(join(tmpRoot(), "child-stdin.log"))}, child + " " + data);
     return stdin.write(data);
   };
   return {
@@ -243,10 +323,10 @@ Bun.spawn = ((cmd: string[], ...rest: unknown[]) => {
     : "";
   const fakeMgrPatch = options.fakePluginManagers
     ? `const pluginManagerFactory = (runtime: string) => {
-  appendFileSync(${JSON.stringify(join(tmpRoot, "plugin-mgr.log"))}, "MGR=" + runtime + "\\n");
+  appendFileSync(${JSON.stringify(join(tmpRoot(), "plugin-mgr.log"))}, "MGR=" + runtime + "\\n");
   const ok = async () => ({ verb: "fake", target: "", exitCode: 0, stdout: "" });
   return {
-    runtime, stateDir: ${JSON.stringify(join(tmpRoot, "plugin-state"))},
+    runtime, stateDir: ${JSON.stringify(join(tmpRoot(), "plugin-state"))},
     ledgerFilename: "ledger." + runtime + ".json",
     marketplaceManifestPath: (d: string) => d + "/marketplace.json",
     addMarketplace: ok, removeMarketplace: ok, updateMarketplace: ok,
@@ -304,8 +384,8 @@ await startAgent([
   (ctx) => {
     ${lateRunPatch}${captureBefore}return {
     ${recoverySources}onConfigSync: (bundle: { specialty: string }) => {
-      ${captureAfter}appendFileSync(${JSON.stringify(join(tmpRoot, "ext.log"))}, "onConfigSync:" + bundle.specialty + "\\n");
-      appendFileSync(${JSON.stringify(join(tmpRoot, "runtime-env.log"))}, "RUNTIME=" + (process.env.SHIPWRIGHT_AGENT_RUNTIME ?? "") + "\\n");
+      ${captureAfter}appendFileSync(${JSON.stringify(join(tmpRoot(), "ext.log"))}, "onConfigSync:" + bundle.specialty + "\\n");
+      appendFileSync(${JSON.stringify(join(tmpRoot(), "runtime-env.log"))}, "RUNTIME=" + (process.env.SHIPWRIGHT_AGENT_RUNTIME ?? "") + "\\n");
       // Probe the main runner only when codex is selected (claude would spawn).
       if (process.env.SHIPWRIGHT_AGENT_RUNTIME === "codex") {
         ctx.runner("probe").then(
@@ -313,10 +393,10 @@ await startAgent([
           (err: Error) => console.error("[boot-test] main runner failed: " + err.message),
         );
       }
-      appendFileSync(${JSON.stringify(join(tmpRoot, "slack-env.log"))}, "SLACK_BOT_TOKEN=" + (process.env.SLACK_BOT_TOKEN ?? "") + "\\n");
-      appendFileSync(${JSON.stringify(join(tmpRoot, "voice-env.log"))}, "GROQ_API_KEY=" + (process.env.GROQ_API_KEY ?? "") + "\\n");
-      appendFileSync(${JSON.stringify(join(tmpRoot, "admin-token-env.log"))}, "TOKEN=" + (process.env.SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN ?? "") + "\\n");
-      appendFileSync(${JSON.stringify(join(tmpRoot, "tools-token-env.log"))}, "CHILD_AGENT_KEY=" + (buildChildEnv({ ...process.env }).SHIPWRIGHT_AGENT_API_KEY ?? "") + "\\n");
+      appendFileSync(${JSON.stringify(join(tmpRoot(), "slack-env.log"))}, "SLACK_BOT_TOKEN=" + (process.env.SLACK_BOT_TOKEN ?? "") + "\\n");
+      appendFileSync(${JSON.stringify(join(tmpRoot(), "voice-env.log"))}, "GROQ_API_KEY=" + (process.env.GROQ_API_KEY ?? "") + "\\n");
+      appendFileSync(${JSON.stringify(join(tmpRoot(), "admin-token-env.log"))}, "TOKEN=" + (process.env.SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN ?? "") + "\\n");
+      appendFileSync(${JSON.stringify(join(tmpRoot(), "tools-token-env.log"))}, "CHILD_AGENT_KEY=" + (buildChildEnv({ ...process.env }).SHIPWRIGHT_AGENT_API_KEY ?? "") + "\\n");
       // A child env with two made-up credential routes installed (the fake
       // admin has none, so boot's own broker sync leaves routing empty).
       setChildEnvBrokerRouting({
@@ -331,9 +411,9 @@ await startAgent([
       });
       const routedEnv = buildChildEnv({ ...process.env });
       setChildEnvBrokerRouting(null);
-      appendFileSync(${JSON.stringify(join(tmpRoot, "route-env.log"))}, JSON.stringify(Object.fromEntries(["WIDGET_URL", "WIDGET_TOKEN", "GADGET_URL", "GADGET_TOKEN"].map((k) => [k, routedEnv[k] ?? null]))) + "\\n");
-      appendFileSync(${JSON.stringify(join(tmpRoot, "gh-env.log"))}, "ENV=" + (process.env.GH_TOKEN ?? "") + " CHILD=" + (buildChildEnv({ ...process.env }).GH_TOKEN ?? "") + "\\n");
-      appendFileSync(${JSON.stringify(join(tmpRoot, "bundle-env.log"))}, JSON.stringify(Object.fromEntries(${JSON.stringify(WATCHED_VARS)}.map((k) => [k, process.env[k] ?? null]).concat([["liveModel", liveClaudeConfig.model]]))) + "\\n");
+      appendFileSync(${JSON.stringify(join(tmpRoot(), "route-env.log"))}, JSON.stringify(Object.fromEntries(["WIDGET_URL", "WIDGET_TOKEN", "GADGET_URL", "GADGET_TOKEN"].map((k) => [k, routedEnv[k] ?? null]))) + "\\n");
+      appendFileSync(${JSON.stringify(join(tmpRoot(), "gh-env.log"))}, "ENV=" + (process.env.GH_TOKEN ?? "") + " CHILD=" + (buildChildEnv({ ...process.env }).GH_TOKEN ?? "") + "\\n");
+      appendFileSync(${JSON.stringify(join(tmpRoot(), "bundle-env.log"))}, JSON.stringify(Object.fromEntries(${JSON.stringify(WATCHED_VARS)}.map((k) => [k, process.env[k] ?? null]).concat([["liveModel", liveClaudeConfig.model]]))) + "\\n");
     },
     };
   },
@@ -351,9 +431,11 @@ await startAgent([
     cwd: join(import.meta.dir, ".."),
     env: {
       ...cleanEnv,
-      HOME: join(tmpRoot, "home"),
-      AGENT_HOME: join(tmpRoot, "agent-home"),
+      HOME: join(tmpRoot(), "home"),
+      AGENT_HOME: join(tmpRoot(), "agent-home"),
       SHIPWRIGHT_HEALTH_PORT: String(healthPort),
+      // The default is one fixed port, which concurrent boots would fight over.
+      SHIPWRIGHT_CREDENTIAL_BROKER_PORT: String(freePort()),
       SHIPWRIGHT_PR_STATE_RECONCILER_INTERVAL_MS: "3600000",
       ...env,
       PATH: `${stubClaudeDir()}:${env.PATH ?? cleanEnv.PATH ?? ""}`,
@@ -361,6 +443,8 @@ await startAgent([
     stdout: "pipe",
     stderr: "pipe",
   });
+
+  currentCase().procs.push(proc);
 
   let buf = "";
   const waiters: Array<{ needle: string; resolve: () => void }> = [];
@@ -440,7 +524,7 @@ async function shutdownAndWait(
 }
 
 async function waitForRequest(admin: FakeAdmin, request: string) {
-  const deadline = Date.now() + 10_000;
+  const deadline = Date.now() + POLL_TIMEOUT_MS;
   while (!admin.requests.includes(request) && Date.now() < deadline) {
     await Bun.sleep(50);
   }
@@ -453,13 +537,13 @@ const adminEnv = (admin: FakeAdmin): Record<string, string> => ({
 });
 
 /**
- * Writes a stub `codex` CLI into tmpRoot and returns a PATH that finds it
+ * Writes a stub `codex` CLI into tmpRoot() and returns a PATH that finds it
  * first. It answers `--version`, logs each run's argv to codex-argv.log, drains
  * the stdin prompt and prints one `--json` turn whose reply is STUB_CODEX_TEXT.
  */
 const STUB_CODEX_TEXT = "reply from stub codex";
 function stubCodexPath(): string {
-  const stubBin = join(tmpRoot, "stub-codex-bin");
+  const stubBin = join(tmpRoot(), "stub-codex-bin");
   mkdirSync(stubBin, { recursive: true });
   const stub = join(stubBin, "codex");
   const lines = [
@@ -476,7 +560,7 @@ function stubCodexPath(): string {
     stub,
     `#!/bin/sh
 if [ "$1" = "--version" ]; then echo "codex-cli 9.9.9"; exit 0; fi
-echo "$*" >> ${JSON.stringify(join(tmpRoot, "codex-argv.log"))}
+echo "$*" >> ${JSON.stringify(join(tmpRoot(), "codex-argv.log"))}
 cat > /dev/null
 ${lines}
 `,
@@ -488,7 +572,7 @@ ${lines}
 // ─── Tests ─────────────────────────────────────────────────────────────────────
 
 describe("startAgent — agent name and account on error reports", () => {
-  it(
+  bootIt(
     "tags errors after config loads, follows a change and a removal",
     async () => {
       const events: Array<{ message: string; tags: Record<string, string> }> =
@@ -564,7 +648,7 @@ describe("startAgent — agent name and account on error reports", () => {
 });
 
 describe("startAgent — agent name and account for the hardened children", () => {
-  it(
+  bootIt(
     "hands both children the redacted identity and sends them a later change",
     async () => {
       // The children don't hold the runtime's secrets, so only the runtime can
@@ -588,7 +672,7 @@ describe("startAgent — agent name and account for the hardened children", () =
         { syncIntervalMs: 300, recordChildStdin: true },
       );
       const children = ["credential-broker", "mcp-proxy"];
-      const logPath = join(tmpRoot, "child-stdin.log");
+      const logPath = join(tmpRoot(), "child-stdin.log");
       const linesFor = (child: string) =>
         (existsSync(logPath) ? readFileSync(logPath, "utf8") : "")
           .split("\n")
@@ -635,7 +719,7 @@ describe("startAgent — agent name and account for the hardened children", () =
 });
 
 describe("startAgent — startup sequencing (admin wired)", () => {
-  it(
+  bootIt(
     "runs the boot steps in documented order and serves /health",
     async () => {
       const admin = startFakeAdmin();
@@ -671,7 +755,7 @@ describe("startAgent — startup sequencing (admin wired)", () => {
     BOOT_TIMEOUT_MS,
   );
 
-  it(
+  bootIt(
     "calls the admin API in order, authenticated, and fires the extension hook after the config fetch",
     async () => {
       const admin = startFakeAdmin();
@@ -696,7 +780,7 @@ describe("startAgent — startup sequencing (admin wired)", () => {
           true,
         );
 
-        const ext = readFileSync(join(tmpRoot, "ext.log"), "utf8");
+        const ext = readFileSync(join(tmpRoot(), "ext.log"), "utf8");
         expect(ext).toBe("onConfigSync:coding\n");
         // The bundle env was applied before boot finished.
         expect(b.output()).toContain(
@@ -711,7 +795,7 @@ describe("startAgent — startup sequencing (admin wired)", () => {
     BOOT_TIMEOUT_MS,
   );
 
-  it(
+  bootIt(
     "config sync lays the runtime-only credential record over the env bundle (a bundle value is ignored)",
     async () => {
       const resolvedAuth: string[] = [];
@@ -735,7 +819,7 @@ describe("startAgent — startup sequencing (admin wired)", () => {
           `GET /agents/${AGENT_ID}/runtime-credentials/resolved`,
         );
         expect(resolvedAuth).toEqual([`Bearer ${API_KEY}`]);
-        const synced = readFileSync(join(tmpRoot, "slack-env.log"), "utf8");
+        const synced = readFileSync(join(tmpRoot(), "slack-env.log"), "utf8");
         expect(synced).toBe("SLACK_BOT_TOKEN=xoxb-record\n");
       } finally {
         b.proc.kill("SIGKILL");
@@ -746,7 +830,7 @@ describe("startAgent — startup sequencing (admin wired)", () => {
     BOOT_TIMEOUT_MS,
   );
 
-  it(
+  bootIt(
     "the task-store admin token comes from the record only; a bundle value is ignored",
     async () => {
       const cases: Array<[Record<string, string> | null, string]> = [
@@ -757,7 +841,7 @@ describe("startAgent — startup sequencing (admin wired)", () => {
         [null, "TOKEN=\n"],
       ];
       for (const [credentials, expected] of cases) {
-        rmSync(join(tmpRoot, "admin-token-env.log"), { force: true });
+        rmSync(join(tmpRoot(), "admin-token-env.log"), { force: true });
         const admin = startFakeAdmin({
           [`GET /agents/${AGENT_ID}/config`]: () =>
             Response.json({
@@ -778,7 +862,7 @@ describe("startAgent — startup sequencing (admin wired)", () => {
         try {
           await b.waitFor("[agent] cron sync started");
           expect(
-            readFileSync(join(tmpRoot, "admin-token-env.log"), "utf8"),
+            readFileSync(join(tmpRoot(), "admin-token-env.log"), "utf8"),
           ).toBe(expected);
         } finally {
           b.proc.kill("SIGKILL");
@@ -790,7 +874,7 @@ describe("startAgent — startup sequencing (admin wired)", () => {
     BOOT_TIMEOUT_MS * 2,
   );
 
-  it(
+  bootIt(
     "the model child's SHIPWRIGHT_AGENT_API_KEY is the record tools token; a bundle one is ignored",
     async () => {
       const cases: Array<
@@ -812,7 +896,7 @@ describe("startAgent — startup sequencing (admin wired)", () => {
         [null, "tools-bundle", "CHILD_AGENT_KEY=\n"],
       ];
       for (const [credentials, bundleValue, expected] of cases) {
-        rmSync(join(tmpRoot, "tools-token-env.log"), { force: true });
+        rmSync(join(tmpRoot(), "tools-token-env.log"), { force: true });
         const admin = startFakeAdmin({
           [`GET /agents/${AGENT_ID}/config`]: () =>
             Response.json({
@@ -835,7 +919,7 @@ describe("startAgent — startup sequencing (admin wired)", () => {
         try {
           await b.waitFor("[agent] cron sync started");
           expect(
-            readFileSync(join(tmpRoot, "tools-token-env.log"), "utf8"),
+            readFileSync(join(tmpRoot(), "tools-token-env.log"), "utf8"),
           ).toBe(expected);
         } finally {
           b.proc.kill("SIGKILL");
@@ -847,7 +931,7 @@ describe("startAgent — startup sequencing (admin wired)", () => {
     BOOT_TIMEOUT_MS * 3,
   );
 
-  it(
+  bootIt(
     "config sync ignores a bundle Slack token when the admin has no record (404)",
     async () => {
       const admin = startFakeAdmin({
@@ -863,7 +947,7 @@ describe("startAgent — startup sequencing (admin wired)", () => {
         expect(admin.requests).toContain(
           `GET /agents/${AGENT_ID}/runtime-credentials/resolved`,
         );
-        const synced = readFileSync(join(tmpRoot, "slack-env.log"), "utf8");
+        const synced = readFileSync(join(tmpRoot(), "slack-env.log"), "utf8");
         expect(synced).toBe("SLACK_BOT_TOKEN=\n");
       } finally {
         b.proc.kill("SIGKILL");
@@ -874,7 +958,7 @@ describe("startAgent — startup sequencing (admin wired)", () => {
     BOOT_TIMEOUT_MS,
   );
 
-  it(
+  bootIt(
     "config sync keeps a voice key the record still supplies after the bundle copy is removed",
     async () => {
       // Migration path: tick 1 serves GROQ_API_KEY in the bundle; from tick 2
@@ -894,14 +978,14 @@ describe("startAgent — startup sequencing (admin wired)", () => {
           Response.json({ credentials: { GROQ_API_KEY: "gsk-test" } }),
       });
       const b = bootAgent(adminEnv(admin), { syncIntervalMs: 200 });
-      const logPath = join(tmpRoot, "voice-env.log");
+      const logPath = join(tmpRoot(), "voice-env.log");
       const ticks = () =>
         existsSync(logPath)
           ? readFileSync(logPath, "utf8").split("\n").filter(Boolean)
           : [];
       try {
         await b.waitFor("[agent] config sync started");
-        const deadline = Date.now() + 15_000;
+        const deadline = Date.now() + POLL_TIMEOUT_MS;
         while (ticks().length < 3 && Date.now() < deadline) {
           await Bun.sleep(50);
         }
@@ -919,7 +1003,7 @@ describe("startAgent — startup sequencing (admin wired)", () => {
     BOOT_TIMEOUT_MS,
   );
 
-  it(
+  bootIt(
     "config sync reverts a voice key the record supplied and then dropped",
     async () => {
       // The bundle never has GROQ_API_KEY. The record supplies it on tick 1
@@ -937,14 +1021,14 @@ describe("startAgent — startup sequencing (admin wired)", () => {
         },
       });
       const b = bootAgent(adminEnv(admin), { syncIntervalMs: 200 });
-      const logPath = join(tmpRoot, "voice-env.log");
+      const logPath = join(tmpRoot(), "voice-env.log");
       const ticks = () =>
         existsSync(logPath)
           ? readFileSync(logPath, "utf8").split("\n").filter(Boolean)
           : [];
       try {
         await b.waitFor("[agent] config sync started");
-        const deadline = Date.now() + 15_000;
+        const deadline = Date.now() + POLL_TIMEOUT_MS;
         while (ticks().length < 3 && Date.now() < deadline) {
           await Bun.sleep(50);
         }
@@ -962,7 +1046,7 @@ describe("startAgent — startup sequencing (admin wired)", () => {
     BOOT_TIMEOUT_MS,
   );
 
-  it(
+  bootIt(
     "config sync keeps a record value when the record endpoint answers 404 or 503",
     async () => {
       // Tick 1: the record supplies GROQ_API_KEY. Later ticks: the bundle
@@ -984,14 +1068,14 @@ describe("startAgent — startup sequencing (admin wired)", () => {
         },
       });
       const b = bootAgent(adminEnv(admin), { syncIntervalMs: 200 });
-      const logPath = join(tmpRoot, "voice-env.log");
+      const logPath = join(tmpRoot(), "voice-env.log");
       const ticks = () =>
         existsSync(logPath)
           ? readFileSync(logPath, "utf8").split("\n").filter(Boolean)
           : [];
       try {
         await b.waitFor("[agent] config sync started");
-        const deadline = Date.now() + 15_000;
+        const deadline = Date.now() + POLL_TIMEOUT_MS;
         while (ticks().length < 3 && Date.now() < deadline) {
           await Bun.sleep(50);
         }
@@ -1009,14 +1093,14 @@ describe("startAgent — startup sequencing (admin wired)", () => {
     BOOT_TIMEOUT_MS,
   );
 
-  it(
+  bootIt(
     "config sync puts a tool cache default back once the bundle drops its override",
     async () => {
       // The entrypoint applied CARGO_HOME from the bundle, so the server's
       // tool-cache startup keeps it (respectPreset) and the handoff names it
       // with no deployment value. Removing it deletes the var; the removal
       // hook must then pin the default under AGENT_HOME again.
-      const applied = { CARGO_HOME: join(tmpRoot, "custom-cargo") };
+      const applied = { CARGO_HOME: join(tmpRoot(), "custom-cargo") };
       let configCalls = 0;
       const admin = startFakeAdmin({
         [`GET /agents/${AGENT_ID}/config`]: () => {
@@ -1037,7 +1121,7 @@ describe("startAgent — startup sequencing (admin wired)", () => {
         expect(first?.CARGO_HOME).toBe(applied.CARGO_HOME);
         expect(rest.length).toBeGreaterThanOrEqual(2);
         for (const tick of rest) {
-          expect(tick.CARGO_HOME).toBe(join(tmpRoot, "agent-home", "cargo"));
+          expect(tick.CARGO_HOME).toBe(join(tmpRoot(), "agent-home", "cargo"));
         }
       } finally {
         b.proc.kill("SIGKILL");
@@ -1048,7 +1132,7 @@ describe("startAgent — startup sequencing (admin wired)", () => {
     BOOT_TIMEOUT_MS,
   );
 
-  it(
+  bootIt(
     "config sync removes a var applied at boot once the bundle omits it",
     async () => {
       const applied = {
@@ -1076,7 +1160,7 @@ describe("startAgent — startup sequencing (admin wired)", () => {
           BOOT_TEST_REMOVED_VAR: applied.BOOT_TEST_REMOVED_VAR,
           GH_TOKEN: null,
           BOOT_TEST_SHADOWED_VAR: null,
-          CARGO_HOME: join(tmpRoot, "agent-home", "cargo"),
+          CARGO_HOME: join(tmpRoot(), "agent-home", "cargo"),
           [BUNDLE_ENV_HANDOFF_VAR]: null,
           liveModel: applied.ANTHROPIC_MODEL,
         });
@@ -1098,7 +1182,7 @@ describe("startAgent — startup sequencing (admin wired)", () => {
     BOOT_TIMEOUT_MS,
   );
 
-  it(
+  bootIt(
     "config sync restores a deployment value the bundle shadowed at boot",
     async () => {
       const applied = { BOOT_TEST_SHADOWED_VAR: "from-bundle" };
@@ -1139,7 +1223,7 @@ describe("startAgent — startup sequencing (admin wired)", () => {
     BOOT_TIMEOUT_MS,
   );
 
-  it(
+  bootIt(
     "config sync deletes the runtime selector once the bundle omits it, even when it was set at boot",
     async () => {
       // The entrypoint applies the bundle before spawning the server, so the
@@ -1169,14 +1253,14 @@ describe("startAgent — startup sequencing (admin wired)", () => {
         },
         { syncIntervalMs: 200 },
       );
-      const logPath = join(tmpRoot, "runtime-env.log");
+      const logPath = join(tmpRoot(), "runtime-env.log");
       const ticks = () =>
         existsSync(logPath)
           ? readFileSync(logPath, "utf8").split("\n").filter(Boolean)
           : [];
       try {
         await b.waitFor("[config-sync] updated: SHIPWRIGHT_AGENT_RUNTIME");
-        const deadline = Date.now() + 15_000;
+        const deadline = Date.now() + POLL_TIMEOUT_MS;
         while (ticks().length < 3 && Date.now() < deadline) {
           await Bun.sleep(50);
         }
@@ -1188,7 +1272,7 @@ describe("startAgent — startup sequencing (admin wired)", () => {
         // runner registered at boot, which ran the stub CLI with CODEX_MODEL.
         await b.waitFor(`[boot-test] main runner result: ${STUB_CODEX_TEXT}`);
         expect(b.output()).not.toContain("no codex adapter is available");
-        const argv = readFileSync(join(tmpRoot, "codex-argv.log"), "utf8");
+        const argv = readFileSync(join(tmpRoot(), "codex-argv.log"), "utf8");
         expect(argv).toContain("exec --json");
         expect(argv).toContain("-m stub-model");
       } finally {
@@ -1200,7 +1284,7 @@ describe("startAgent — startup sequencing (admin wired)", () => {
     BOOT_TIMEOUT_MS,
   );
 
-  it(
+  bootIt(
     "selects the plugin manager by the live runtime and re-syncs once when it flips",
     async () => {
       let configCalls = 0;
@@ -1221,13 +1305,13 @@ describe("startAgent — startup sequencing (admin wired)", () => {
         syncIntervalMs: 200,
         fakePluginManagers: true,
       });
-      const logPath = join(tmpRoot, "plugin-mgr.log");
+      const logPath = join(tmpRoot(), "plugin-mgr.log");
       const lines = () =>
         existsSync(logPath)
           ? readFileSync(logPath, "utf8").split("\n").filter(Boolean)
           : [];
       try {
-        const deadline = Date.now() + 15_000;
+        const deadline = Date.now() + POLL_TIMEOUT_MS;
         while (!lines().includes("MGR=codex") && Date.now() < deadline) {
           await Bun.sleep(50);
         }
@@ -1251,7 +1335,7 @@ describe("startAgent — startup sequencing (admin wired)", () => {
     const RECORD_PAT = "it-fake-record-pat-7c1e";
     const BUNDLE_PAT = "it-fake-bundle-pat-2f9a";
 
-    it(
+    bootIt(
       "ignores a bundle PAT with a warning and keeps a deployment PAT",
       async () => {
         const DEPLOY_PAT = "it-fake-deploy-pat-8a40";
@@ -1268,13 +1352,13 @@ describe("startAgent — startup sequencing (admin wired)", () => {
           { ...adminEnv(admin), GH_TOKEN: DEPLOY_PAT },
           { syncIntervalMs: 200 },
         );
-        const logPath = join(tmpRoot, "gh-env.log");
+        const logPath = join(tmpRoot(), "gh-env.log");
         const ticks = () =>
           existsSync(logPath)
             ? readFileSync(logPath, "utf8").split("\n").filter(Boolean)
             : [];
         try {
-          const deadline = Date.now() + 15_000;
+          const deadline = Date.now() + POLL_TIMEOUT_MS;
           while (ticks().length < 3 && Date.now() < deadline) {
             await Bun.sleep(50);
           }
@@ -1311,13 +1395,13 @@ describe("startAgent — startup sequencing (admin wired)", () => {
         [`GET /agents/${AGENT_ID}/credential-routes`]: routes,
       });
       const b = bootAgent(adminEnv(admin), { syncIntervalMs: 200 });
-      const logPath = join(tmpRoot, "gh-env.log");
+      const logPath = join(tmpRoot(), "gh-env.log");
       const ticks = () =>
         existsSync(logPath)
           ? readFileSync(logPath, "utf8").split("\n").filter(Boolean)
           : [];
       try {
-        const deadline = Date.now() + 15_000;
+        const deadline = Date.now() + POLL_TIMEOUT_MS;
         while (ticks().length < ticksWanted && Date.now() < deadline) {
           await Bun.sleep(50);
         }
@@ -1329,7 +1413,7 @@ describe("startAgent — startup sequencing (admin wired)", () => {
       }
     }
 
-    it(
+    bootIt(
       "keeps the PAT out of the env and sessions while the route state is unknown",
       async () => {
         const lines = await bootWithRecordPat(
@@ -1347,7 +1431,7 @@ describe("startAgent — startup sequencing (admin wired)", () => {
       BOOT_TIMEOUT_MS,
     );
 
-    it(
+    bootIt(
       "keeps the PAT out of the env and sessions for an agent with brokered routes",
       async () => {
         const lines = await bootWithRecordPat(
@@ -1370,7 +1454,7 @@ describe("startAgent — startup sequencing (admin wired)", () => {
       BOOT_TIMEOUT_MS,
     );
 
-    it(
+    bootIt(
       "gives sessions the record PAT once the agent is known to have no route",
       async () => {
         const lines = await bootWithRecordPat(
@@ -1387,63 +1471,69 @@ describe("startAgent — startup sequencing (admin wired)", () => {
     );
   });
 
-  it.each([
+  for (const [label, routes] of [
     ["no route", []],
     ["a brokered git route", [{ name: "git", kind: "git", enabled: true }]],
-  ])(
-    "with %s, the first tick clones repos only after the PAT publish and the broker route sync",
-    async (_label, routes) => {
-      const events = join(tmpRoot, "events.log");
-      const stubBin = join(tmpRoot, "stub-gh-bin");
-      mkdirSync(stubBin, { recursive: true });
-      const ghStub = join(stubBin, "gh");
-      writeFileSync(
-        ghStub,
-        `#!/bin/sh
+  ] as const) {
+    bootIt(
+      `with ${label}, the first tick clones repos only after the PAT publish and the broker route sync`,
+      async () => {
+        const events = join(tmpRoot(), "events.log");
+        const stubBin = join(tmpRoot(), "stub-gh-bin");
+        mkdirSync(stubBin, { recursive: true });
+        const ghStub = join(stubBin, "gh");
+        writeFileSync(
+          ghStub,
+          `#!/bin/sh
 if [ "$1" = "repo" ] && [ "$2" = "clone" ]; then
   echo "clone GH_TOKEN=$GH_TOKEN" >> ${JSON.stringify(events)}
 fi
 exit 1
 `,
-      );
-      chmodSync(ghStub, 0o755);
-      const admin = startFakeAdmin({
-        [`GET /agents/${AGENT_ID}/config`]: () =>
-          Response.json({ ...BUNDLE, repos: ["acme/widget"] }),
-        [`GET /agents/${AGENT_ID}/runtime-credentials/resolved`]: () =>
-          Response.json({
-            credentials: { GH_TOKEN: "it-fake-clone-pat-5d3b" },
-          }),
-        [`GET /agents/${AGENT_ID}/credential-routes`]: () => {
-          writeFileSync(events, "routes\n", { flag: "a" });
-          return Response.json({ routes });
-        },
-      });
-      const b = bootAgent({
-        ...adminEnv(admin),
-        PATH: `${stubBin}:${process.env.PATH ?? ""}`,
-      });
-      try {
-        await b.waitFor("[agent] cron sync started");
-        const lines = readFileSync(events, "utf8").split("\n").filter(Boolean);
-        const firstClone = lines.findIndex((l) => l.startsWith("clone"));
-        expect(firstClone).toBeGreaterThan(lines.indexOf("routes"));
-        expect(lines.indexOf("routes")).toBeGreaterThanOrEqual(0);
-        // The runtime's own clone gets the record PAT (gh is not routed).
-        expect(lines[firstClone]).toBe("clone GH_TOKEN=it-fake-clone-pat-5d3b");
-      } finally {
-        b.proc.kill("SIGKILL");
-        await b.exited;
-        admin.stop();
-      }
-    },
-    BOOT_TIMEOUT_MS,
-  );
+        );
+        chmodSync(ghStub, 0o755);
+        const admin = startFakeAdmin({
+          [`GET /agents/${AGENT_ID}/config`]: () =>
+            Response.json({ ...BUNDLE, repos: ["acme/widget"] }),
+          [`GET /agents/${AGENT_ID}/runtime-credentials/resolved`]: () =>
+            Response.json({
+              credentials: { GH_TOKEN: "it-fake-clone-pat-5d3b" },
+            }),
+          [`GET /agents/${AGENT_ID}/credential-routes`]: () => {
+            writeFileSync(events, "routes\n", { flag: "a" });
+            return Response.json({ routes });
+          },
+        });
+        const b = bootAgent({
+          ...adminEnv(admin),
+          PATH: `${stubBin}:${process.env.PATH ?? ""}`,
+        });
+        try {
+          await b.waitFor("[agent] cron sync started");
+          const lines = readFileSync(events, "utf8")
+            .split("\n")
+            .filter(Boolean);
+          const firstClone = lines.findIndex((l) => l.startsWith("clone"));
+          expect(firstClone).toBeGreaterThan(lines.indexOf("routes"));
+          expect(lines.indexOf("routes")).toBeGreaterThanOrEqual(0);
+          // The runtime's own clone gets the record PAT (gh is not routed).
+          expect(lines[firstClone]).toBe(
+            "clone GH_TOKEN=it-fake-clone-pat-5d3b",
+          );
+        } finally {
+          b.proc.kill("SIGKILL");
+          await b.exited;
+          admin.stop();
+        }
+      },
+      BOOT_TIMEOUT_MS,
+    );
+  }
 
-  it(
+  bootIt(
     "probes both CLIs at boot and /health reports the active runtime's version",
     async () => {
-      const stubBin = join(tmpRoot, "stub-bin");
+      const stubBin = join(tmpRoot(), "stub-bin");
       mkdirSync(stubBin, { recursive: true });
       const codexStub = join(stubBin, "codex");
       writeFileSync(codexStub, '#!/bin/sh\necho "codex-cli 9.9.9"\n');
@@ -1476,7 +1566,7 @@ exit 1
     BOOT_TIMEOUT_MS,
   );
 
-  it(
+  bootIt(
     "the chat runner dispatches codex to the Codex runner registered at boot, in its own session namespace",
     async () => {
       let replyBody = "";
@@ -1509,7 +1599,7 @@ exit 1
         // The thread id lands under the codex namespace of chat-sessions.json.
         const chatSessions = JSON.parse(
           readFileSync(
-            join(tmpRoot, "agent-home", "chat-sessions.json"),
+            join(tmpRoot(), "agent-home", "chat-sessions.json"),
             "utf8",
           ),
         ) as Record<string, unknown>;
@@ -1524,7 +1614,7 @@ exit 1
     BOOT_TIMEOUT_MS,
   );
 
-  it(
+  bootIt(
     "starts the chat poll loop only when both chat service vars are set",
     async () => {
       const admin = startFakeAdmin();
@@ -1551,7 +1641,7 @@ exit 1
 });
 
 describe("startAgent — credential route variables", () => {
-  it(
+  bootIt(
     "keeps the bundle's variables and replaces inherited ones, also after the bundle drops a name",
     async () => {
       let fetches = 0;
@@ -1571,12 +1661,12 @@ describe("startAgent — credential route variables", () => {
         { syncIntervalMs: 200 },
       );
       try {
-        const logPath = join(tmpRoot, "route-env.log");
+        const logPath = join(tmpRoot(), "route-env.log");
         const read = () =>
           existsSync(logPath)
             ? readFileSync(logPath, "utf8").split("\n").filter(Boolean)
             : [];
-        const deadline = Date.now() + 15_000;
+        const deadline = Date.now() + POLL_TIMEOUT_MS;
         while (read().length < 2 && Date.now() < deadline) await Bun.sleep(50);
         const [first, second] = read().map((line) => JSON.parse(line));
         const gadget = {
@@ -1604,7 +1694,7 @@ describe("startAgent — credential route variables", () => {
 });
 
 describe("startAgent — MCP proxy", () => {
-  it(
+  bootIt(
     "starts the proxy child, which reads the resolved registry with the runtime key, and registers it in ~/.claude.json",
     async () => {
       const admin = startFakeAdmin({
@@ -1627,7 +1717,10 @@ describe("startAgent — MCP proxy", () => {
         expect(resolved).toBeGreaterThanOrEqual(0);
         expect(admin.authHeaders[resolved]).toBe(`Bearer ${API_KEY}`);
 
-        const raw = readFileSync(join(tmpRoot, "home", ".claude.json"), "utf8");
+        const raw = readFileSync(
+          join(tmpRoot(), "home", ".claude.json"),
+          "utf8",
+        );
         expect(raw).not.toContain(API_KEY);
         const servers = JSON.parse(raw).mcpServers;
         expect(Object.keys(servers)).toEqual(["proxy"]);
@@ -1644,12 +1737,12 @@ describe("startAgent — MCP proxy", () => {
 });
 
 describe("startAgent — process hardening", () => {
-  it(
+  serialIt(
     "a failing prctl aborts startup before any config or home setup",
     async () => {
       // Run in a child like every other boot test, so this process never
       // imports boot.ts. The driver injects a failing prctl via the seam.
-      const driver = join(tmpRoot, "harden-driver.ts");
+      const driver = join(tmpRoot(), "harden-driver.ts");
       const bootPath = join(import.meta.dir, "boot.ts");
       writeFileSync(
         driver,
@@ -1674,8 +1767,8 @@ process.exit(0);
         cwd: join(import.meta.dir, ".."),
         env: {
           PATH: process.env.PATH ?? "",
-          HOME: join(tmpRoot, "home"),
-          AGENT_HOME: join(tmpRoot, "agent-home"),
+          HOME: join(tmpRoot(), "home"),
+          AGENT_HOME: join(tmpRoot(), "agent-home"),
         },
       });
       const out = r.stdout.toString() + r.stderr.toString();
@@ -1685,7 +1778,7 @@ process.exit(0);
       expect(result.calls).toEqual([[4, 0]]);
       expect(result.message).toContain("prctl(PR_SET_DUMPABLE, 0) returned -1");
       // Config/home setup never ran: AGENT_HOME was not created.
-      expect(existsSync(join(tmpRoot, "agent-home"))).toBe(false);
+      expect(existsSync(join(tmpRoot(), "agent-home"))).toBe(false);
       expect(out).not.toContain("[agent] piper voice resolved");
     },
     BOOT_TIMEOUT_MS,
@@ -1693,7 +1786,7 @@ process.exit(0);
 });
 
 describe("startAgent — failure paths are non-fatal", () => {
-  it(
+  bootIt(
     "keeps booting when the config bundle fetch returns 404, and still reconciles",
     async () => {
       const admin = startFakeAdmin({
@@ -1711,7 +1804,7 @@ describe("startAgent — failure paths are non-fatal", () => {
         expect(out).toContain("[agent] config sync started (60s interval)");
         expect(out).toContain("[agent] agent template reconciled");
         // The extension hook is never reached when the fetch fails.
-        expect(existsSync(join(tmpRoot, "ext.log"))).toBe(false);
+        expect(existsSync(join(tmpRoot(), "ext.log"))).toBe(false);
       } finally {
         b.proc.kill("SIGKILL");
         await b.exited;
@@ -1721,7 +1814,7 @@ describe("startAgent — failure paths are non-fatal", () => {
     BOOT_TIMEOUT_MS,
   );
 
-  it(
+  bootIt(
     "keeps booting when the config bundle fetch returns 500",
     async () => {
       const admin = startFakeAdmin({
@@ -1747,7 +1840,7 @@ describe("startAgent — failure paths are non-fatal", () => {
     BOOT_TIMEOUT_MS,
   );
 
-  it(
+  bootIt(
     "a reconcileTemplate failure is logged non-fatally and reconcileSystemCrons still runs",
     async () => {
       const admin = startFakeAdmin({
@@ -1770,7 +1863,7 @@ describe("startAgent — failure paths are non-fatal", () => {
     BOOT_TIMEOUT_MS,
   );
 
-  it(
+  bootIt(
     "a reconcileSystemCrons failure is logged non-fatally and the cron sync loop still starts",
     async () => {
       const admin = startFakeAdmin({
@@ -1795,7 +1888,7 @@ describe("startAgent — failure paths are non-fatal", () => {
     BOOT_TIMEOUT_MS,
   );
 
-  it(
+  bootIt(
     "logs a cron-list failure without crashing the process",
     async () => {
       const admin = startFakeAdmin({
@@ -1823,9 +1916,9 @@ describe("startAgent — failure paths are non-fatal", () => {
  * list call, "marker" flips once `plugin add` has run.
  */
 function writeStatefulCodexStub(mode: "count" | "marker"): string {
-  const stubBin = join(tmpRoot, "stub-bin");
+  const stubBin = join(tmpRoot(), "stub-bin");
   mkdirSync(stubBin, { recursive: true });
-  const state = join(tmpRoot, "codex-state");
+  const state = join(tmpRoot(), "codex-state");
   mkdirSync(state, { recursive: true });
   const list = (v: string) =>
     `echo '{"installed":[{"pluginId":"shipwright@shipwright","version":"${v}","installedPath":"/tmp/x/${v}"}]}'`;
@@ -1859,7 +1952,7 @@ echo '{}'
 }
 
 describe("startAgent — /health plugin fields after install", () => {
-  it(
+  bootIt(
     "boot reloads the active codex manager so /health reports the post-install version",
     async () => {
       // No admin: only the boot-time install + refresh can populate /health.
@@ -1882,7 +1975,7 @@ describe("startAgent — /health plugin fields after install", () => {
     BOOT_TIMEOUT_MS,
   );
 
-  it(
+  bootIt(
     "a config-sync plugin install reloads the active manager before /health reads it",
     async () => {
       const stubBin = writeStatefulCodexStub("marker");
@@ -1912,7 +2005,7 @@ describe("startAgent — /health plugin fields after install", () => {
       try {
         await b.waitFor("[agent] health server on port");
         let body: Record<string, unknown> = {};
-        const deadline = Date.now() + 15_000;
+        const deadline = Date.now() + POLL_TIMEOUT_MS;
         while (Date.now() < deadline) {
           const res = await fetch(`http://127.0.0.1:${b.healthPort}/health`);
           body = await res.json();
@@ -1945,10 +2038,10 @@ describe("startAgent — startup recovery", () => {
       // Each line has a timestamp in front.
       .map((line) => line.slice(line.indexOf(start)));
 
-  it(
+  bootIt(
     "marks the runs begun before this process and logs one start line",
     async () => {
-      const stateDir = join(tmpRoot, "agent-home", "workspace", "state");
+      const stateDir = join(tmpRoot(), "agent-home", "workspace", "state");
       mkdirSync(stateDir, { recursive: true });
       writeFileSync(
         join(stateDir, "slack-pending.json"),
@@ -1998,7 +2091,7 @@ describe("startAgent — startup recovery", () => {
     BOOT_TIMEOUT_MS,
   );
 
-  it(
+  bootIt(
     "reaches ready while the interrupted-runs call is still unanswered",
     async () => {
       const admin = startFakeAdmin({
@@ -2021,7 +2114,7 @@ describe("startAgent — startup recovery", () => {
     BOOT_TIMEOUT_MS,
   );
 
-  it(
+  bootIt(
     "recovers the extension's interrupted work once",
     async () => {
       const admin = startFakeAdmin();
@@ -2045,7 +2138,7 @@ describe("startAgent — startup recovery", () => {
 });
 
 describe("startAgent — offline / unwired boot", () => {
-  it(
+  bootIt(
     "without admin credentials skips config sync, reconcile and cron sync, and runs Slack-less",
     async () => {
       const b = bootAgent({});
@@ -2071,14 +2164,16 @@ describe("startAgent — offline / unwired boot", () => {
     BOOT_TIMEOUT_MS,
   );
 
-  it(
+  bootIt(
     "initialises the agent home directory before anything else",
     async () => {
       const b = bootAgent({});
       try {
         await b.waitFor("[agent] health server on port");
-        expect(existsSync(join(tmpRoot, "agent-home"))).toBe(true);
-        expect(existsSync(join(tmpRoot, "agent-home", "workspace"))).toBe(true);
+        expect(existsSync(join(tmpRoot(), "agent-home"))).toBe(true);
+        expect(existsSync(join(tmpRoot(), "agent-home", "workspace"))).toBe(
+          true,
+        );
       } finally {
         b.proc.kill("SIGKILL");
         await b.exited;
@@ -2089,7 +2184,7 @@ describe("startAgent — offline / unwired boot", () => {
 });
 
 describe("startAgent — scheduled jobs on the real node-cron", () => {
-  it(
+  bootIt(
     "records runs of a job that comes due and none of a job that does not",
     async () => {
       // Midnight on the 1st, about six months away whenever the test runs.
@@ -2134,7 +2229,7 @@ describe("startAgent — scheduled jobs on the real node-cron", () => {
         await b.waitFor("[cron-sync] scheduled due");
         // Two runs, so the schedule repeats. "not-due" is scheduled first: if
         // expressions were ignored, it would have fired by then too.
-        const deadline = Date.now() + 8_000;
+        const deadline = Date.now() + POLL_TIMEOUT_MS;
         const dueRuns = () => completed.filter((id) => id === "due").length;
         while (dueRuns() < 2 && Date.now() < deadline) {
           await Bun.sleep(50);
@@ -2157,7 +2252,7 @@ describe("startAgent — scheduled jobs on the real node-cron", () => {
 
 describe("startAgent — graceful shutdown (Step 8)", () => {
   for (const signal of ["SIGTERM", "SIGINT"] as const) {
-    it(
+    bootIt(
       `exits 0 after logging the ordered shutdown sequence on ${signal}`,
       async () => {
         const b = bootAgent({}, { shutdownSettleMs: IDLE_SETTLE_MS });
@@ -2175,7 +2270,7 @@ describe("startAgent — graceful shutdown (Step 8)", () => {
     );
   }
 
-  it(
+  serialIt(
     "unschedules cron tasks on shutdown when jobs were scheduled",
     async () => {
       const admin = startFakeAdmin({
@@ -2225,7 +2320,7 @@ describe("startAgent — graceful shutdown with work in flight", () => {
    * logs each run it starts to runs.log.
    */
   function slowCodexStub(release: string): string {
-    const stubBin = join(tmpRoot, "slow-codex-bin");
+    const stubBin = join(tmpRoot(), "slow-codex-bin");
     mkdirSync(stubBin, { recursive: true });
     const stub = join(stubBin, "codex");
     const lines = [
@@ -2243,9 +2338,9 @@ describe("startAgent — graceful shutdown with work in flight", () => {
       `#!/bin/sh
 if [ "$1" = "--version" ]; then echo "codex-cli 9.9.9"; exit 0; fi
 if [ "$1" != "exec" ]; then echo '{}'; exit 0; fi
-echo run >> ${JSON.stringify(join(tmpRoot, "runs.log"))}
+echo run >> ${JSON.stringify(join(tmpRoot(), "runs.log"))}
 cat > /dev/null
-while [ ! -f ${JSON.stringify(release)} ] && [ -d ${JSON.stringify(tmpRoot)} ]; do sleep 0.1; done
+while [ ! -f ${JSON.stringify(release)} ] && [ -d ${JSON.stringify(tmpRoot())} ]; do sleep 0.1; done
 ${lines}
 `,
     );
@@ -2254,7 +2349,7 @@ ${lines}
   }
 
   async function waitUntil(done: () => boolean) {
-    const deadline = Date.now() + 15_000;
+    const deadline = Date.now() + POLL_TIMEOUT_MS;
     while (!done() && Date.now() < deadline) {
       await Bun.sleep(50);
     }
@@ -2262,16 +2357,16 @@ ${lines}
   }
 
   const runs = () => {
-    const path = join(tmpRoot, "runs.log");
+    const path = join(tmpRoot(), "runs.log");
     return existsSync(path)
       ? readFileSync(path, "utf8").split("\n").filter(Boolean)
       : [];
   };
 
-  it(
+  bootIt(
     "keeps the MCP proxy up until the active run finishes, and starts no new run",
     async () => {
-      const release = join(tmpRoot, "release");
+      const release = join(tmpRoot(), "release");
       const admin = startFakeAdmin({
         [`GET /agents/${AGENT_ID}/config`]: () =>
           Response.json({
@@ -2324,12 +2419,12 @@ ${lines}
     BOOT_TIMEOUT_MS,
   );
 
-  it(
+  bootIt(
     "a chat message claimed while shutting down starts no run",
     async () => {
       // Runs finish at once: the boot probe of the main runner must not hold
       // the drain.
-      const release = join(tmpRoot, "release");
+      const release = join(tmpRoot(), "release");
       writeFileSync(release, "");
       const claim = Promise.withResolvers<Response>();
       let claims = 0;
@@ -2394,7 +2489,7 @@ ${lines}
     BOOT_TIMEOUT_MS,
   );
 
-  it(
+  bootIt(
     "a signal during the first config sync shuts down cleanly and that sync starts nothing",
     async () => {
       const config = Promise.withResolvers<Response>();
@@ -2426,11 +2521,11 @@ ${lines}
     BOOT_TIMEOUT_MS,
   );
 
-  it(
+  bootIt(
     "a signal after the config fetch but before the repo clone step clones nothing",
     async () => {
-      const events = join(tmpRoot, "events.log");
-      const stubBin = join(tmpRoot, "stub-gh-bin");
+      const events = join(tmpRoot(), "events.log");
+      const stubBin = join(tmpRoot(), "stub-gh-bin");
       mkdirSync(stubBin, { recursive: true });
       const ghStub = join(stubBin, "gh");
       writeFileSync(
@@ -2479,7 +2574,7 @@ exit 1
     BOOT_TIMEOUT_MS,
   );
 
-  it(
+  bootIt(
     "a cron sync in flight at shutdown schedules nothing",
     async () => {
       const crons = Promise.withResolvers<Response>();
