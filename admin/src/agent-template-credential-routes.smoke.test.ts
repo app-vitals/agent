@@ -302,6 +302,7 @@ describe("credentialRoute template literal smoke", () => {
       headers: admin,
       body: JSON.stringify({
         accountId: "acct-1",
+        specialty: "specialist",
         items: [
           {
             ...ROUTE_ITEM,

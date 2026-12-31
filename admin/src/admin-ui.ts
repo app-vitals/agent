@@ -30,7 +30,6 @@ import { type Context, Hono, type MiddlewareHandler } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { sign, verify } from "hono/jwt";
 import {
-  accountIdFromScope,
   canCreateAgent,
   createAccountIdFromScope,
   getOwnerAgentSpecialty,

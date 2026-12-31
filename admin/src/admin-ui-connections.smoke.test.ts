@@ -128,7 +128,7 @@ function fakeDb() {
     createdAt: DATE,
   });
   // The account's template for every agent type.
-  const template = { id: "tpl-1", accountId: ACCOUNT, specialty: null };
+  const template = { id: "tpl-1", accountId: ACCOUNT, specialty: "coding" };
   /** Attachments with their secret and template, for nested filters. */
   const joined = () =>
     attachment.rows.map((a) => ({

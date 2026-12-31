@@ -282,7 +282,7 @@ describe("GET /admin/settings/secrets", () => {
     expect(html).not.toContain("OTHER_ACCOUNT_TOKEN");
     expect(html).toContain("Direct Agent");
     expect(html).toContain("Follower Agent");
-    expect(html).toContain("All agent types");
+    expect(html).toContain("Template <strong>");
     expect(html).toContain("Not used");
     expect(html).toContain("11/15/2026");
     expect(html).not.toContain(SENTINEL);
@@ -506,7 +506,7 @@ describe("deleting secrets", () => {
     const html = await confirmPage(ctx, "s9");
     expect(html).toContain("will break");
     expect(html).toContain("Direct Agent");
-    expect(html).toContain("All agent types");
+    expect(html).toContain("Template <strong>");
     expect(html).toContain("Follower Agent");
     expect(confirmOf(html)).not.toBe("");
   });
