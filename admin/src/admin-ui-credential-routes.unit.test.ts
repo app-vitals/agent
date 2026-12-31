@@ -311,7 +311,9 @@ describe("renderCredentialRoutesCard: manage controls", () => {
     expect(html).toContain(
       'action="/admin/agents/agent-1/credential-routes/r-1/delete"',
     );
-    expect(html).toContain('name="credentialValue"');
+    // No secret store: nothing takes a value, and the stored one is flagged.
+    expect(html).not.toContain('name="credentialValue"');
+    expect(html).toContain("should be moved to a secret");
     expect(html).toContain("GET,POST");
   });
 

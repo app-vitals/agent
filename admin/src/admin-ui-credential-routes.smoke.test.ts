@@ -370,36 +370,30 @@ describe("Credential routes card: managing custom routes", () => {
     expect(card).not.toContain(LITERAL_SECRET);
   });
 
-  it("creates a literal route and never echoes the secret", async () => {
+  it("refuses a value for the route itself, on create and on edit, and never echoes it", async () => {
     const { app, calls } = manageSetup();
-    const res = await app.request(
-      base,
-      post(base, {
-        name: "gadgets",
-        kind: "http",
-        upstream: "https://gadgets.example.com",
-        methods: "GET",
-        paths: "/**",
-        credentialValue: NEW_SECRET,
-      }),
-    );
-    expect(res.status).toBe(302);
-    expect(res.headers.get("location")).not.toContain("routeError");
-    expect(res.headers.get("location")).not.toContain(NEW_SECRET);
-    expect(calls[0]).toMatchObject({
-      op: "create",
-      args: [
-        {
-          name: "gadgets",
-          credentialSource: "literal",
-          credentialValue: NEW_SECRET,
-          policy: { methods: ["GET"], paths: ["/**"] },
-        },
-      ],
-    });
-    const html = await (await envPage(app)).text();
-    expect(html).toContain("gadgets");
-    expect(html).not.toContain(NEW_SECRET);
+    const fields = {
+      name: "widgets",
+      kind: "http",
+      upstream: "https://widgets.example.com",
+      methods: "GET",
+      paths: "/**",
+      credentialValue: NEW_SECRET,
+    };
+    for (const [path, message] of [
+      [base, "choose a platform credential"],
+      [`${base}/r-1/update`, "can no longer be stored on a route"],
+    ] as const) {
+      const res = await app.request(path, post(path, fields));
+      expect(res.status).toBe(302);
+      const loc = new URL(
+        res.headers.get("location") ?? "",
+        "http://localhost",
+      );
+      expect(loc.searchParams.get("routeError")).toContain(message);
+      expect(loc.href).not.toContain(NEW_SECRET);
+    }
+    expect(calls).toEqual([]);
   });
 
   it("creates a platform route and drops any submitted secret", async () => {
@@ -433,6 +427,7 @@ describe("Credential routes card: managing custom routes", () => {
         upstream: "",
         methods: "GET",
         paths: "/**",
+        platformCredential: "groq",
         credentialValue: NEW_SECRET,
       }),
     );
@@ -456,6 +451,7 @@ describe("Credential routes card: managing custom routes", () => {
         upstream: "",
         methods: "GET",
         paths: "/**",
+        platformCredential: "groq",
         credentialValue: NEW_SECRET,
       }),
     );
@@ -477,6 +473,7 @@ describe("Credential routes card: managing custom routes", () => {
         upstream: "https://widgets.example.com",
         methods: "GET",
         paths: "/**",
+        platformCredential: "groq",
         credentialValue: NEW_SECRET,
       }),
     );

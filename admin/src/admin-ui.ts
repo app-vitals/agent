@@ -5851,35 +5851,28 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         ...envVars,
         ...(npm ? npmRouteInput(f) : {}),
       };
-      // "platform" (and older posts with no mode) names a platform credential
-      // or stores a literal on the route.
+      // "platform" (and a form with no mode) names a platform credential.
       const secretName =
         agentSecretStore &&
         (f.secretMode === "new" || f.secretMode === "existing")
           ? (f.secretName ?? "")
           : null;
-      if (
-        agentSecretStore &&
-        f.secretMode === "platform" &&
-        f.platformCredential === undefined
-      ) {
-        throw new UnprocessableEntityError("choose a platform credential");
+      if (secretName === null && f.platformCredential === undefined) {
+        throw new UnprocessableEntityError(
+          f.secretMode === "platform" || !agentSecretStore
+            ? "choose a platform credential"
+            : "choose a new secret, an existing secret or a platform credential",
+        );
       }
       const create = () =>
         service.create?.(
           agentId,
           {
             ...base,
-            ...(secretName !== null
-              ? { credentialSource: `secret:${secretName}` }
-              : f.platformCredential !== undefined
-                ? { credentialSource: `platform:${f.platformCredential}` }
-                : {
-                    credentialSource: "literal",
-                    ...(f.credentialValue !== undefined
-                      ? { credentialValue: f.credentialValue }
-                      : {}),
-                  }),
+            credentialSource:
+              secretName !== null
+                ? `secret:${secretName}`
+                : `platform:${f.platformCredential}`,
           },
           scope,
         ) ?? Promise.resolve(undefined);
@@ -5979,12 +5972,6 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
           upstream: f.upstream,
           policy,
           ...(npm ? npmRouteInput(f) : {}),
-          // Only a literal route takes a value; blank was dropped by the reader.
-          ...(secretName === null &&
-          f.credentialValue !== undefined &&
-          existing.credentialSource === "literal"
-            ? { credentialValue: f.credentialValue }
-            : {}),
           // Absent from the form keeps them; a non-http route has none.
           ...(f.kind !== "http"
             ? { urlEnvVar: null, tokenEnvVar: null }
