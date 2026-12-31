@@ -1353,8 +1353,8 @@ export class AgentTemplateService {
    * TMK-3.2: make each of `accountId`'s per-type templates hold exactly
    * `itemsInput` among the items `managedBy` owns for `kinds`, creating the
    * missing templates (templateTypesForAccount(); none when there is nothing
-   * to add). The account must exist (422 otherwise); the template seed passes the bootstrap account
-   * (template-seed.ts). In one transaction under a constant advisory lock, so
+   * to add). The account must exist (422 otherwise); the template seed passes
+   * the bootstrap account (template-seed.ts). In one transaction under a constant advisory lock, so
    * concurrent admin replicas serialize and end with one copy of each item.
    * In each template:
    *
