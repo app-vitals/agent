@@ -42,6 +42,7 @@ Email-to-member helpers: `ensure-account-member.ts` (`ensureAccountMember()`, sh
 |---|---|
 | `kubernetes-client.ts` | Kubernetes API |
 | `anthropic-identity-client.ts`, `anthropic-identity-name.ts`, `anthropic-federated-token-provider.ts` | Anthropic Admin API (service accounts, federation rules) and the admin pod's own workload-identity token exchange |
+| `google-service-account-tokens.ts` | GCP metadata server and IAM Credentials API (read-only access tokens for credential routes) |
 | `github-app-provisioning-client.ts` | GitHub App manifest conversion |
 | `slack-provisioning-client.ts` | Slack app creation and deletion |
 | `chat-service-provisioning-client.ts` | Per-agent chat-service tokens and thread cleanup (`Http*` or `Noop*`) |

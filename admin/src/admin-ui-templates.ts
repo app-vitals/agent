@@ -12,6 +12,7 @@
  * it can be emptied and deleted; it can never be created here.
  */
 
+import { GOOGLE_SERVICE_ACCOUNT_SOURCE_PREFIX } from "@app-vitals/agent-lib/credential-source";
 import { errorMessage } from "@app-vitals/agent-lib/error-message";
 import type { Context, Hono, MiddlewareHandler } from "hono";
 import { accountIdFromScope } from "./account-agent-create.ts";
@@ -94,6 +95,8 @@ export function credentialRoutePayloadFromForm(
   if (ref) {
     payload.credentialSource = `${SECRET_SOURCE_PREFIX}${ref.name}`;
     payload.secretScope = ref.mode === "agent" ? "agent" : "shared";
+  } else if (isGoogleMode(form)) {
+    payload.credentialSource = `${GOOGLE_SERVICE_ACCOUNT_SOURCE_PREFIX}${text("googleServiceAccount").trim()}`;
   } else if (form.get("keepCredential") !== null) {
     payload.credentialValue = "***";
   }
@@ -107,6 +110,10 @@ export function credentialRoutePayloadFromForm(
   payload.tokenEnvVar = null;
   return payload;
 }
+
+/** The form names a Google service account, which has no secret. */
+const isGoogleMode = (form: FormData): boolean =>
+  form.get("secretMode")?.toString() === "google";
 
 /**
  * The secret a route item names: an existing or new account secret, or one each
@@ -145,6 +152,13 @@ function ignoredRouteSecretInput(
   }
   const names = (k: string) =>
     !["", current].includes((form.get(k)?.toString() ?? "").trim());
+  if (isGoogleMode(form)) {
+    return (form.get("credentialValue")?.toString() ?? "") !== "" ||
+      names("secretName") ||
+      names("existingSecret")
+      ? "a Google service account route has no secret: clear the secret fields, or choose one of the secret options"
+      : null;
+  }
   if (mode === "agent") {
     return (form.get("credentialValue")?.toString() ?? "") !== "" ||
       names("existingSecret")
@@ -271,6 +285,8 @@ export interface AdminTemplatesRouteDeps {
     SecretStoreService,
     "listAccountSecrets" | "createAccountSecret" | "deleteAccountSecret"
   >;
+  /** Offer a Google service account as a route's credential. */
+  googleServiceAccounts?: boolean;
   html: (content: string, opts?: { status?: number }) => Response;
 }
 
@@ -464,6 +480,7 @@ export function registerAdminTemplatesRoutes(
               ).map((s) => s.name),
             }
           : {}),
+        googleServiceAccounts: deps.googleServiceAccounts === true,
         ...(builtinDefaults ? { builtinDefaults } : {}),
         ...(override ? { override } : {}),
         ...(flash.error ? { error: flash.error } : {}),

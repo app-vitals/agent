@@ -158,7 +158,7 @@ describe("parseCredentialSource", () => {
   it("rejects the removed agent-env source with a 422 that does not echo the key", () => {
     const msg = messageOf(() => parseCredentialSource(`agent-env:${SECRET}`));
     expect(msg).toBe(
-      "credentialSource must be 'secret:NAME', 'platform:NAME', 'github-app' or 'literal'",
+      "credentialSource must be 'secret:NAME', 'google-service-account:EMAIL', 'platform:NAME', 'github-app' or 'literal'",
     );
     expect(msg).not.toContain(SECRET);
     expect(() =>

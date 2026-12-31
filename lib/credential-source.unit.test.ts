@@ -4,6 +4,8 @@ import {
   CUSTOM_PLATFORM_SOURCE_NAMES,
   credentialSourceTokenVar,
   customPlatformNameForKey,
+  googleServiceAccountOf,
+  isServedCredentialSource,
   platformCredentialSource,
   platformRecordName,
   RECORD_ONLY_CREDENTIAL_NAMES,
@@ -126,5 +128,25 @@ describe("record-only credential names", () => {
       GH_TOKEN: "p",
       OTHER: "o",
     });
+  });
+});
+
+describe("google-service-account sources", () => {
+  const source =
+    "google-service-account:reader@example-project.iam.gserviceaccount.com";
+
+  test("are served for http routes only and hide no token var", () => {
+    expect(isServedCredentialSource("http", source)).toBe(true);
+    for (const kind of ["git", "gh", "npm"]) {
+      expect(isServedCredentialSource(kind, source)).toBe(false);
+    }
+    expect(credentialSourceTokenVar(source)).toBeNull();
+  });
+
+  test("name the account", () => {
+    expect(googleServiceAccountOf(source)).toBe(
+      "reader@example-project.iam.gserviceaccount.com",
+    );
+    expect(googleServiceAccountOf("literal")).toBeNull();
   });
 });

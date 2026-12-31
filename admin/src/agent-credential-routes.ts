@@ -5,11 +5,15 @@
  *
  * A route has a name, a kind (http|git|gh|npm), an upstream URL, a credential
  * source and a method/path policy. The source is `platform:NAME`,
- * `github-app`, `secret:NAME` or a write-only literal. A `secret:NAME` route
+ * `github-app`, `secret:NAME`, `google-service-account:EMAIL` or a write-only
+ * literal. A `secret:NAME` route
  * (http and git) is resolved by listResolved() from the agent's effective
  * secrets and served as a `literal`, so any runtime can use it; unresolved it
  * has no value and the broker refuses the call. See secret-references.ts for
- * who may point a route at a shared secret. Literals are
+ * who may point a route at a shared secret. A `google-service-account:EMAIL`
+ * route (http, googleapis.com only) is served the same way, with a short-lived
+ * read-only token minted by google-service-account-tokens.ts; the account must
+ * be in the operator's allowlist on every save and every resolve. Literals are
  * encrypted with the same TokenCrypto (AES-256-GCM via
  * SHIPWRIGHT_ENCRYPTION_KEY) as AgentEnvService and AgentMcpServerService;
  * reads show them as `***`; only listResolved() decrypts, for the
@@ -47,6 +51,7 @@
 
 import { routeEnvVarNameProblem } from "@app-vitals/agent-lib/child-env";
 import {
+  googleServiceAccountOf,
   NPM_PUBLIC_REGISTRY_URL,
   PLATFORM_SOURCE_PREFIX,
   platformCredentialSource,
@@ -72,6 +77,14 @@ import {
   NotFoundError,
   UnprocessableEntityError,
 } from "./errors.ts";
+import {
+  assertGoogleServiceAccountAllowed,
+  GOOGLE_SERVICE_ACCOUNT_SOURCE_KIND,
+  GoogleServiceAccountTokenError,
+  type GoogleServiceAccountTokens,
+  isGoogleApisUpstream,
+  isGoogleServiceAccountEmail,
+} from "./google-service-account-tokens.ts";
 import {
   decideSecretApproval,
   headerSecretValue,
@@ -139,7 +152,10 @@ export interface CreateAgentCredentialRouteInput {
   name: string;
   kind: CredentialRouteKind;
   upstream: string;
-  /** `platform:NAME`, `github-app`, `secret:NAME` or `literal`. */
+  /**
+   * `platform:NAME`, `github-app`, `secret:NAME`,
+   * `google-service-account:EMAIL` or `literal`.
+   */
   credentialSource: string;
   /** Never a new literal (422); on update `***` keeps the stored one. */
   credentialValue?: string;
@@ -183,6 +199,11 @@ export interface ValidatedCredentialRoute {
    * `sourceKind` then reads `literal`, which is how it is served.
    */
   secretName?: string;
+  /**
+   * Set for a `google-service-account:EMAIL` source; `sourceKind` then reads
+   * `literal`, as for a secret. The allowlist is checked by the services.
+   */
+  googleServiceAccount?: string;
   /** Set on `npm` routes only. */
   scopes?: string[];
   publicUpstream?: string;
@@ -492,7 +513,7 @@ export function parseCredentialSource(
   ref: string | null;
 } {
   const fmt =
-    "credentialSource must be 'secret:NAME', 'platform:NAME', 'github-app' or 'literal'";
+    "credentialSource must be 'secret:NAME', 'google-service-account:EMAIL', 'platform:NAME', 'github-app' or 'literal'";
   if (typeof raw !== "string") return fail(fmt);
   if (raw === "github-app") return { kind: "github-app", ref: null };
   if (raw === "literal") return { kind: "literal", ref: null };
@@ -537,6 +558,35 @@ function validateUpstream(
     fail(`${field} must not carry a query or fragment`);
   }
   return parsed.toString();
+}
+
+/**
+ * The account of a `google-service-account:EMAIL` source, undefined for any
+ * other source. Its token goes only to a Google API, over https.
+ */
+function parseGoogleServiceAccount(
+  raw: unknown,
+  kind: CredentialRouteKind,
+  upstream: string,
+): string | undefined {
+  const email = typeof raw === "string" ? googleServiceAccountOf(raw) : null;
+  if (email === null) return undefined;
+  if (kind !== "http") {
+    fail(
+      "a google-service-account credentialSource is only allowed for http routes",
+    );
+  }
+  if (!isGoogleServiceAccountEmail(email)) {
+    fail(
+      "credentialSource google-service-account needs a service account email (NAME@PROJECT.iam.gserviceaccount.com)",
+    );
+  }
+  if (!isGoogleApisUpstream(upstream)) {
+    fail(
+      "a google-service-account credentialSource needs an https googleapis.com upstream",
+    );
+  }
+  return email;
 }
 
 function parseNpmScopes(raw: unknown): string[] {
@@ -673,19 +723,26 @@ export function validateCredentialRouteInput(
       "a secret credentialSource is only allowed for http, git and npm routes",
     );
   }
+  const googleServiceAccount = parseGoogleServiceAccount(
+    input.credentialSource,
+    routeKind,
+    upstream,
+  );
+  // Both name where the value comes from, and are served as a literal.
+  const isReference =
+    secretName !== undefined || googleServiceAccount !== undefined;
   const source: {
     kind: ValidatedCredentialRoute["sourceKind"];
     ref: string | null;
-  } =
-    secretName !== undefined
-      ? { kind: "literal", ref: null }
-      : opts.keepLegacySource !== undefined &&
-          input.credentialSource ===
-            sourceString(LEGACY_SOURCE_KIND, opts.keepLegacySource)
-        ? { kind: LEGACY_SOURCE_KIND, ref: opts.keepLegacySource }
-        : parseCredentialSource(input.credentialSource, {
-            allowPlatform: opts.allowPlatform,
-          });
+  } = isReference
+    ? { kind: "literal", ref: null }
+    : opts.keepLegacySource !== undefined &&
+        input.credentialSource ===
+          sourceString(LEGACY_SOURCE_KIND, opts.keepLegacySource)
+      ? { kind: LEGACY_SOURCE_KIND, ref: opts.keepLegacySource }
+      : parseCredentialSource(input.credentialSource, {
+          allowPlatform: opts.allowPlatform,
+        });
   if (source.kind === "github-app" && routeKind === "http") {
     fail("credentialSource github-app is only allowed for git and gh routes");
   }
@@ -695,7 +752,7 @@ export function validateCredentialRouteInput(
   }
   const value = input.credentialValue;
   let literal: string | null = null;
-  if (source.kind === "literal" && secretName === undefined) {
+  if (source.kind === "literal" && !isReference) {
     if (value === undefined || value === null) {
       if (!opts.keepLiteral) {
         fail("credentialValue is required for a literal credentialSource");
@@ -727,13 +784,17 @@ export function validateCredentialRouteInput(
     enabled: enabled ?? true,
     ...parseRouteEnvVars(routeKind, input),
     ...(secretName !== undefined ? { secretName } : {}),
+    ...(googleServiceAccount !== undefined ? { googleServiceAccount } : {}),
   };
 }
 
 // ─── Serializers ──────────────────────────────────────────────────────────────
 
 function sourceString(kind: string, ref: string | null): string {
-  return kind === "platform" || kind === "secret" || kind === LEGACY_SOURCE_KIND
+  return kind === "platform" ||
+    kind === "secret" ||
+    kind === GOOGLE_SERVICE_ACCOUNT_SOURCE_KIND ||
+    kind === LEGACY_SOURCE_KIND
     ? `${kind}:${ref ?? ""}`
     : kind;
 }
@@ -804,6 +865,12 @@ function sourceColumns(v: ValidatedCredentialRoute): {
   sourceKind: string;
   sourceRef: string | null;
 } {
+  if (v.googleServiceAccount !== undefined) {
+    return {
+      sourceKind: GOOGLE_SERVICE_ACCOUNT_SOURCE_KIND,
+      sourceRef: v.googleServiceAccount,
+    };
+  }
   return v.secretName === undefined
     ? { sourceKind: v.sourceKind, sourceRef: v.sourceRef }
     : { sourceKind: "secret", sourceRef: v.secretName };
@@ -895,7 +962,28 @@ export class AgentCredentialRouteService {
     private runtimeCredentials?: Pick<AgentRuntimeCredentialService, "resolve">,
     /** Absent: `secret:NAME` routes are stored but resolve to no value. */
     private secrets?: ReferencedSecretStore,
+    /** Absent: no route may name a Google service account. */
+    private googleTokens?: GoogleServiceAccountTokens,
   ) {}
+
+  /** Whether any Google service account may be named (for the admin UI). */
+  get googleServiceAccountsEnabled(): boolean {
+    return this.googleTokens?.enabled === true;
+  }
+
+  /** Whether a route may name `email` now. */
+  isGoogleServiceAccountAllowed(email: string): boolean {
+    return this.googleTokens?.isAllowed(email) === true;
+  }
+
+  private assertSourceAllowed(v: ValidatedCredentialRoute): void {
+    if (v.googleServiceAccount === undefined) return;
+    assertGoogleServiceAccountAllowed(
+      this.googleTokens,
+      v.name,
+      v.googleServiceAccount,
+    );
+  }
 
   /** The agent's repos and marketplace sources, for the git group. */
   private async gitRouteOptions(
@@ -1050,6 +1138,7 @@ export class AgentCredentialRouteService {
     if (v.literal !== null) {
       refuseNewLiteralCredential(v.name, "/agents/{id}/secret-moves");
     }
+    this.assertSourceAllowed(v);
     const agent = await this.prisma.agent.findUnique({
       where: { id: agentId },
       select: { id: true, accountId: true },
@@ -1197,6 +1286,7 @@ export class AgentCredentialRouteService {
     ) {
       refuseNewLiteralCredential(merged.name, "/agents/{id}/secret-moves");
     }
+    this.assertSourceAllowed(merged);
     // Only a change that claims a name is checked, so a clash a template
     // wrote does not block unrelated edits.
     if (
@@ -1263,7 +1353,8 @@ export class AgentCredentialRouteService {
       // literalEncrypted is left as stored.
     } else if (
       merged.sourceKind !== "literal" ||
-      merged.secretName !== undefined
+      merged.secretName !== undefined ||
+      merged.googleServiceAccount !== undefined
     ) {
       data.literalEncrypted = null;
     }
@@ -1331,7 +1422,10 @@ export class AgentCredentialRouteService {
       rows.map(toAgentCredentialRouteView),
       await this.platformViews(agentId),
     );
-    const secretValues = await this.secretRouteValues(agentId, rows);
+    const referenceValues = new Map([
+      ...(await this.secretRouteValues(agentId, rows)),
+      ...(await this.googleRouteValues(rows)),
+    ]);
     try {
       return await Promise.all(
         views.map(async (view) => ({
@@ -1342,8 +1436,8 @@ export class AgentCredentialRouteService {
           policy: view.policy,
           ...npmFields(view),
           // A reference is served as a literal, which every runtime knows.
-          credential: secretValues.has(view.id)
-            ? { source: "literal", value: secretValues.get(view.id) ?? null }
+          credential: referenceValues.has(view.id)
+            ? { source: "literal", value: referenceValues.get(view.id) ?? null }
             : {
                 source: view.credentialSource,
                 value: await this.resolveValue(agentId, view, byId),
@@ -1388,6 +1482,46 @@ export class AgentCredentialRouteService {
         ),
       ]),
     );
+  }
+
+  /**
+   * The access token of each Google service account row by route id, null when
+   * there is none: the account left the allowlist, the row does not point at a
+   * Google API, or Google refused. One failing route never fails the others.
+   */
+  private async googleRouteValues(
+    rows: readonly AgentCredentialRouteRow[],
+  ): Promise<Map<string, string | null>> {
+    const refs = rows.filter(
+      (r) => r.sourceKind === GOOGLE_SERVICE_ACCOUNT_SOURCE_KIND,
+    );
+    return new Map(
+      await Promise.all(
+        refs.map(
+          async (row) => [row.id, await this.googleRouteValue(row)] as const,
+        ),
+      ),
+    );
+  }
+
+  private async googleRouteValue(
+    row: AgentCredentialRouteRow,
+  ): Promise<string | null> {
+    const email = row.sourceRef ?? "";
+    if (
+      !this.googleTokens?.isAllowed(email) ||
+      row.kind !== "http" ||
+      !isGoogleApisUpstream(row.upstream)
+    ) {
+      return null;
+    }
+    try {
+      return await this.googleTokens.getAccessToken(email);
+    } catch (err) {
+      // Already logged where it failed.
+      if (err instanceof GoogleServiceAccountTokenError) return null;
+      throw new ApiError(500, "failed to resolve credential routes");
+    }
   }
 
   /**
