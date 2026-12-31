@@ -1383,33 +1383,102 @@ describe("/admin/settings/templates npm credential routes", () => {
     });
   }
 
-  it("takes a secret each agent supplies, or a value stored on the route", async () => {
+  for (const routeKind of ["http", "git", "npm"]) {
+    const other = routeKind === "npm" ? {} : { methods: "GET" };
+
+    it(`${routeKind}: takes a new, an existing and a per-agent secret`, async () => {
+      const t = npmSetup();
+      const add = (over: Record<string, string>) =>
+        t.save({ routeKind, ...other, ...over });
+      expect((await add({})).status).toBe(302);
+      expect(t.account.secrets.map((s) => s.name)).toEqual(["PACKAGES_TOKEN"]);
+      expect(t.payloads()[0]).toMatchObject({
+        kind: routeKind,
+        credentialSource: "secret:PACKAGES_TOKEN",
+        secretScope: "shared",
+      });
+      const existing = await add({
+        secretMode: "existing",
+        existingSecret: "PACKAGES_TOKEN",
+        secretName: "",
+        credentialValue: "",
+      });
+      expect(existing.status).toBe(302);
+      const own = await add({
+        secretMode: "agent",
+        secretName: "OWN_TOKEN",
+        credentialValue: "",
+      });
+      expect(own.status).toBe(302);
+      expect(t.payloads()[0]).toMatchObject({
+        credentialSource: "secret:OWN_TOKEN",
+        secretScope: "agent",
+      });
+      expect(await tab(t.app, "connections")).toContain('value="OWN_TOKEN"');
+    });
+
+    it(`${routeKind}: keeps a stored value, refuses a new one and moves to a secret`, async () => {
+      const t = npmSetup();
+      const save = (over: Record<string, string>) =>
+        t.save({ routeKind, ...other, secretName: "", ...over });
+      await save({
+        secretMode: "agent",
+        secretName: "OWN_TOKEN",
+        credentialValue: "",
+      });
+      // As an earlier version stored it.
+      const stored = t.rows[0]?.items[0]?.payload as Record<string, unknown>;
+      delete stored.credentialSource;
+      delete stored.secretScope;
+      stored.credentialValue = "***";
+
+      const keep = { secretMode: "keep", keepCredential: "1" };
+      expect((await save({ ...keep, credentialValue: "" })).status).toBe(302);
+      expect(t.payloads()[0]).toMatchObject({ credentialValue: "***" });
+
+      const typed = await save(keep);
+      expect(typed.status).toBe(422);
+      const html = await typed.text();
+      expect(html).toContain("a value can no longer be stored on a route");
+      expect(html).not.toContain(VALUE);
+
+      const moved = await save({
+        secretMode: "new",
+        secretName: "MOVED_TOKEN",
+        keepCredential: "1",
+      });
+      expect(moved.status).toBe(302);
+      expect(t.payloads()[0]).toMatchObject({
+        credentialSource: "secret:MOVED_TOKEN",
+      });
+      expect(t.payloads()[0]).not.toHaveProperty("credentialValue");
+    });
+  }
+
+  it("refuses an add with no secret chosen", async () => {
     const t = npmSetup();
-    await t.save({
+    const res = await t.save({ secretMode: "", secretName: "" });
+    expect(res.status).toBe(422);
+    expect(await res.text()).toContain(
+      "choose a new or existing account secret",
+    );
+    expect(t.payloads()).toEqual([]);
+  });
+
+  it("an http edit keeps extra rules set through the API", async () => {
+    const t = npmSetup();
+    await t.save({ routeKind: "http" });
+    const rules = [{ method: "POST", path: "/extra" }];
+    const payload = t.rows[0]?.items[0]?.payload as { policy: object };
+    payload.policy = { ...payload.policy, rules };
+    const res = await t.save({
+      routeKind: "http",
       secretMode: "agent",
       secretName: "OWN_TOKEN",
       credentialValue: "",
     });
-    expect(t.payloads()[0]).toMatchObject({
-      credentialSource: "secret:OWN_TOKEN",
-      secretScope: "agent",
-    });
-    expect(t.account.secrets).toEqual([]);
-    const html = await tab(t.app, "connections");
-    expect(html).toContain('value="OWN_TOKEN"');
-
-    // The saved name is still in the form and is not a change.
-    await t.save({ secretMode: "literal", secretName: "OWN_TOKEN" });
-    expect(t.payloads()[0]).toMatchObject({ credentialValue: VALUE });
-    expect(t.payloads()[0]).not.toHaveProperty("secretScope");
-    // Blank keeps the saved value.
-    await t.save({
-      secretMode: "literal",
-      secretName: "",
-      credentialValue: "",
-      keepCredential: "1",
-    });
-    expect(t.payloads()[0]).toMatchObject({ credentialValue: "***" });
+    expect(res.status).toBe(302);
+    expect(t.payloads()[0]).toMatchObject({ policy: { rules } });
   });
 
   it("edit keeps a policy set through the API", async () => {
@@ -1508,7 +1577,6 @@ describe("/admin/settings/templates npm credential routes", () => {
         { secretMode: "agent", secretName: "OWN_TOKEN", credentialValue: "" },
         { credentialSource: "secret:OWN_TOKEN", secretScope: "agent" },
       ],
-      [{ secretMode: "literal", secretName: "" }, { credentialValue: VALUE }],
     ];
     for (const [over, saved] of moves) {
       const t = npmSetup();

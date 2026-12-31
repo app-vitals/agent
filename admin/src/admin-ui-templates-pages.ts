@@ -120,7 +120,7 @@ export interface TemplatesPageOpts {
    */
   accountImages?: TemplateImageOption[];
   /**
-   * Names of the account's secrets, for npm routes. Absent (no secret store)
+   * Names of the account's secrets, for credential routes. Absent (no secret store)
    * offers a stored value only.
    */
   accountSecretNames?: readonly string[];
@@ -272,13 +272,12 @@ function mcpServerFields(p: Record<string, unknown>, isNew: boolean): string {
 }
 
 const ROUTE_SHARED_NOTICE =
-  "The credential is shared: every agent in this account that uses this template gets the same credential. The broker injects it into the agent's outbound calls, so the agent never sees it. The value is write-only: it is never shown or prefilled, and a saved route only says a credential is stored.";
+  "An account secret is shared: every agent in this account that uses this template gets the same credential, unless each agent supplies its own. The broker injects it into the agent's outbound calls, so the agent never sees it. The value is write-only: it is never shown or prefilled, and a saved route only names its secret.";
 
 /**
- * CFGUX-10.6: the fields of a credential route item. The literal is
- * write-only: the input is never prefilled; a saved route posts a
- * `keepCredential` flag so a blank field keeps the stored value and any
- * text replaces it.
+ * CFGUX-10.6: the fields of a credential route item. The credential is a
+ * secret. A route saved with a value of its own posts a `keepCredential` flag,
+ * so saving it unchanged keeps that value; it is never rendered.
  */
 function credentialRouteFields(
   p: Record<string, unknown>,
@@ -295,11 +294,8 @@ function credentialRouteFields(
   const paths = Array.isArray(policy.paths) ? lines(policy.paths) : "/**";
   const saved = !isNew && p.credentialValue !== undefined;
   const savedNote = saved
-    ? `<div class="help-text" data-saved-credential>A credential is saved (value hidden).</div><input type="hidden" name="keepCredential" value="1" />`
+    ? `<div class="help-text" data-saved-credential>The credential is stored on this route (value hidden). Move it to a secret: choose one of the secret options.</div><input type="hidden" name="keepCredential" value="1" />`
     : "";
-  const credHelp = saved
-    ? "Leave blank to keep the saved credential; any text replaces it"
-    : "write-only";
   const kind = str(p.kind) || "http";
   const kindOptions = CREDENTIAL_ROUTE_KINDS.map(
     (k) => `<option value="${k}"${k === kind ? " selected" : ""}>${k}</option>`,
@@ -311,51 +307,66 @@ function credentialRouteFields(
           <label>Package scopes (comma separated) <input name="scopes" class="form-input mono" value="${escapeHtml(scopes)}" placeholder="@example-scope" /></label>
           <label>Public registry <input name="publicUpstream" class="form-input mono" value="${escapeHtml(str(p.publicUpstream) || NPM_PUBLIC_REGISTRY_URL)}" /></label>
           <div class="help-text">${escapeHtml(`${NPM_BROKER_NOTE} The upstream URL is the private registry.`)}</div>
-          ${secretNames ? npmSecretFields(p, isNew, secretNames) : ""}
         </div>
         <label data-not-npm>Methods (comma separated, or *) <input name="methods" class="form-input mono" value="${escapeHtml(methods)}" placeholder="GET,POST" /></label>
         <label data-not-npm>Paths (one per line) <textarea name="paths" class="form-input mono" rows="2" placeholder="/v1/**">${escapeHtml(paths)}</textarea></label>
         ${savedNote}
-        <label>Credential (${escapeHtml(credHelp)}) <input type="password" name="credentialValue" class="form-input mono" autocomplete="new-password" placeholder="secret" /></label>
+        ${routeSecretFields(p, saved, secretNames)}
         <label><input type="checkbox" name="enabled" value="1"${checked(p.enabled)} /> Enabled</label>`;
 }
 
 /**
- * Which secret an npm route sends. A stored value stays an option for a route
- * that carries one.
+ * Which secret a route sends. Keeping a stored value is offered only for a
+ * route that carries one. Without the secret store only a secret each agent
+ * supplies can be named.
  */
-function npmSecretFields(
+function routeSecretFields(
   p: Record<string, unknown>,
-  isNew: boolean,
-  accountNames: readonly string[],
+  saved: boolean,
+  accountNames?: readonly string[],
 ): string {
   const [ref] = templateSecretRefs("credentialRoute", p);
   const mode = ref
     ? ref.scope === "shared"
       ? "existing"
       : "agent"
-    : isNew
-      ? "new"
-      : "literal";
-  const current = ref?.scope === "shared" ? ref.name : "";
-  const names =
-    current && !accountNames.includes(current)
-      ? [...accountNames, current]
-      : accountNames;
+    : saved
+      ? "keep"
+      : accountNames
+        ? "new"
+        : "agent";
   const option = (value: string, label: string, selected: string) =>
     `<option value="${escapeHtml(value)}"${value === selected ? " selected" : ""}>${escapeHtml(label)}</option>`;
-  return `<label>Secret <select name="secretMode" class="form-input">${[
-    option("new", "new account secret", mode),
-    option("existing", "existing account secret", mode),
+  const modes = [
+    ...(saved
+      ? [option("keep", "keep the value stored on this route", mode)]
+      : []),
+    ...(accountNames
+      ? [
+          option("new", "new account secret", mode),
+          option("existing", "existing account secret", mode),
+        ]
+      : []),
     option("agent", "each agent supplies its own", mode),
-    option("literal", "value stored on this route", mode),
-  ].join("")}</select></label>
-          <label>Existing account secret <select name="existingSecret" class="form-input">${[
-            option("", "choose a secret", current),
-            ...names.map((n) => option(n, n, current)),
-          ].join("")}</select></label>
-          <label>Secret name (new, or each agent's own) <input name="secretName" class="form-input mono" value="${escapeHtml(ref?.scope === "agent" ? ref.name : "")}" /></label>
-          <div class="help-text">A new secret or a stored value is typed under Credential below.</div>`;
+  ].join("");
+  const current = ref?.scope === "shared" ? ref.name : "";
+  const names =
+    accountNames && current && !accountNames.includes(current)
+      ? [...accountNames, current]
+      : (accountNames ?? []);
+  const accountFields = accountNames
+    ? `<label>Existing account secret <select name="existingSecret" class="form-input">${[
+        option("", "choose a secret", current),
+        ...names.map((n) => option(n, n, current)),
+      ].join("")}</select></label>`
+    : "";
+  const valueField = accountNames
+    ? `<label>Value of a new account secret (write-only) <input type="password" name="credentialValue" class="form-input mono" autocomplete="new-password" /></label>`
+    : "";
+  return `<label>Secret <select name="secretMode" class="form-input">${modes}</select></label>
+        ${accountFields}
+        <label>Secret name (new, or each agent's own) <input name="secretName" class="form-input mono" value="${escapeHtml(ref?.scope === "agent" ? ref.name : "")}" /></label>
+        ${valueField}`;
 }
 
 /** Kinds edited through the generic row, edit form and add form. */
@@ -948,7 +959,7 @@ const ROUTE_TABLE: TableCardSpec = {
   empty: "No credential routes.",
 };
 
-/** CFGUX-10.6: the credential routes editor; the literal is write-only. */
+/** CFGUX-10.6: the credential routes editor; values are write-only. */
 function credentialRoutesCard(o: TemplatesPageOpts): string {
   const rows = o.items
     .filter((i) => i.kind === "credentialRoute")
@@ -960,9 +971,8 @@ function credentialRoutesCard(o: TemplatesPageOpts): string {
       const npmNote = npm
         ? `<div class="help-text">${escapeHtml(`Scopes ${Array.isArray(p.scopes) ? p.scopes.map(str).join(", ") : ""}; everything else from ${str(p.publicUpstream)}.`)}</div>`
         : "";
-      // Only the npm form has secret fields; saving another kind's secret
-      // item through the form would drop the reference.
-      const editable = !secret || (npm && o.accountSecretNames !== undefined);
+      // Without the secret store the form cannot name an account secret.
+      const editable = !secret || o.accountSecretNames !== undefined;
       return templateRow(
         o,
         i,
