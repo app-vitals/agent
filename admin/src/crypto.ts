@@ -12,6 +12,7 @@ import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 
 const ALGORITHM = "aes-256-gcm";
 const IV_BYTES = 12; // 96-bit IV — recommended for GCM
+const AUTH_TAG_BYTES = 16; // full GCM tag, what getAuthTag() returns
 
 /**
  * True when `keyHex` is a 64-char hex string (32 bytes) usable as an AES-256-GCM
@@ -71,7 +72,9 @@ export function decrypt(encrypted: string, keyHex: string): string {
   const ciphertext = Buffer.from(ciphertextHex, "hex");
   const authTag = Buffer.from(authTagHex, "hex");
 
-  const decipher = createDecipheriv(ALGORITHM, key, iv);
+  const decipher = createDecipheriv(ALGORITHM, key, iv, {
+    authTagLength: AUTH_TAG_BYTES,
+  });
   decipher.setAuthTag(authTag);
 
   const decrypted = Buffer.concat([

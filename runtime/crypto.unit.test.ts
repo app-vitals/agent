@@ -151,3 +151,19 @@ describe("encrypt / decrypt (AES-256-GCM)", () => {
     });
   });
 });
+
+describe("decrypt auth tag length", () => {
+  // Produced by encrypt() with TEST_KEY before the tag length was pinned.
+  const STORED =
+    "6839e5a27b06038d18353fe4:c3bc4214ed59744c4f977f471a986fe80eee0c672e1657:87299c8c1c388e2b80588acb33754242";
+
+  it("decrypts an existing ciphertext", () => {
+    expect(decrypt(STORED, TEST_KEY)).toBe("fixed fixture plaintext");
+  });
+
+  it.each([4, 8, 12, 15])("rejects a tag shortened to %i bytes", (bytes) => {
+    const [iv, ciphertext, tag = ""] = STORED.split(":");
+    const short = [iv, ciphertext, tag.slice(0, bytes * 2)].join(":");
+    expect(() => decrypt(short, TEST_KEY)).toThrow();
+  });
+});
