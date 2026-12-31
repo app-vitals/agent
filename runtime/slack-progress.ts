@@ -345,10 +345,10 @@ export class SlackProgress {
           chunks: [{ type: "task_update", id: this.taskId, title, status }],
         })
         .catch((err: unknown) => {
-          console.warn(`[slack-progress] ${label} failed:`, errorMessage(err));
+          console.warn("[slack-progress] %s failed:", label, errorMessage(err));
         });
     } catch (err) {
-      console.warn(`[slack-progress] ${label} failed:`, errorMessage(err));
+      console.warn("[slack-progress] %s failed:", label, errorMessage(err));
     }
   }
 

@@ -65,7 +65,8 @@ export async function loadReplyFile(
     };
   } catch (err) {
     console.warn(
-      `[chat-poller] reply file unreadable, skipped: ${requested}:`,
+      "[chat-poller] reply file unreadable, skipped: %s:",
+      requested,
       errorMessage(err),
     );
     return null;

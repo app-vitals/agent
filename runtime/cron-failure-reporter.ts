@@ -93,7 +93,7 @@ export async function reportCronFailure(
   const { cronRunReporter, sentryClient, clock } = deps;
   const message = errorMessage(err);
 
-  console.error(`[cron] job ${cronId} failed:`, message);
+  console.error("[cron] job %s failed:", cronId, message);
 
   reportClaudeError(sentryClient, err);
 

@@ -535,7 +535,27 @@ describe("renderAgentDetailCards", () => {
       );
       expect(html).toEqual(["<div>ok</div>"]);
       expect(errors).toHaveBeenCalledTimes(1);
-      expect(String(errors.mock.calls[0][0])).toContain("bad");
+      expect(errors.mock.calls[0]?.[1]).toBe("bad");
+    } finally {
+      errors.mockRestore();
+    }
+  });
+
+  it("a slot name containing %s is logged literally and the error is kept", async () => {
+    const errors = spyOn(console, "error").mockImplementation(() => {});
+    const failure = new Error("down");
+    try {
+      await renderAgentDetailCards(
+        [{ name: "card %s", render: () => Promise.reject(failure) }],
+        cardCtx,
+      );
+      expect(errors.mock.calls).toEqual([
+        [
+          '[admin] agent detail card "%s" failed to render:',
+          "card %s",
+          failure,
+        ],
+      ]);
     } finally {
       errors.mockRestore();
     }

@@ -670,7 +670,8 @@ describe("GithubRepoRefresher.tick", () => {
       const bad = target("bad", { crawlOpts: { throws: new Error("boom") } });
       await refresher([bad]).tick();
       expect(errors).toHaveBeenCalledWith(
-        "[github-repo-refresher] target acc|lookup|555|bad failed:",
+        "[github-repo-refresher] target %s failed:",
+        "acc|lookup|555|bad",
         "boom",
       );
     } finally {

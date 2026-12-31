@@ -152,7 +152,7 @@ export async function downloadFile(
       break;
     }
   } catch (err) {
-    console.warn(`[slack] file fetch error for ${file.name}:`, err);
+    console.warn("[slack] file fetch error for %s:", file.name, err);
     return null;
   }
 
@@ -684,7 +684,7 @@ async function buildPromptWithFiles(
         fileParts.push(unfetchedNotice(file));
       }
     } catch (err) {
-      console.warn(`[slack] file download error for ${file.name}:`, err);
+      console.warn("[slack] file download error for %s:", file.name, err);
       fileParts.push(unfetchedNotice(file));
     }
   }

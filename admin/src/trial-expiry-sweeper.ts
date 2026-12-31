@@ -115,7 +115,9 @@ export class TrialExpirySweeper {
         disabled++;
       } catch (err) {
         console.error(
-          `[trial-expiry-sweeper] disable cron ${row.id} (agent ${row.agentId}) failed:`,
+          "[trial-expiry-sweeper] disable cron %s (agent %s) failed:",
+          row.id,
+          row.agentId,
           err,
         );
       }

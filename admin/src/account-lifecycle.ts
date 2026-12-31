@@ -172,7 +172,9 @@ export class AccountLifecycle {
         disabled++;
       } catch (err) {
         console.error(
-          `[account-lifecycle] disable cron ${row.id} (agent ${row.agentId}) failed:`,
+          "[account-lifecycle] disable cron %s (agent %s) failed:",
+          row.id,
+          row.agentId,
           err,
         );
       }

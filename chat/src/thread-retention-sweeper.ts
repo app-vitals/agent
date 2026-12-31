@@ -126,7 +126,7 @@ export class ThreadRetentionSweeper {
     try {
       await step(count);
     } catch (err) {
-      console.error(`[thread-retention] ${name} failed:`, err);
+      console.error("[thread-retention] %s failed:", name, err);
     }
     return count.n;
   }

@@ -165,7 +165,8 @@ export function createChatPoller(opts: ChatPollerOptions): ChatPoller {
     const run: Promise<void> = processClaimed(threadId, kind, message)
       .catch((err) => {
         console.error(
-          `[chat-poller] error processing thread ${threadId}:`,
+          "[chat-poller] error processing thread %s:",
+          threadId,
           errorMessage(err),
         );
       })
@@ -217,7 +218,9 @@ export function createChatPoller(opts: ChatPollerOptions): ChatPoller {
               transcript = await transcribeAudioFn(filePath, voiceConfig);
             } catch (err) {
               console.error(
-                `[chat-poller] transcription failed for thread ${threadId} message ${message.id}:`,
+                "[chat-poller] transcription failed for thread %s message %s:",
+                threadId,
+                message.id,
                 errorMessage(err),
               );
               transcript = null;
@@ -231,7 +234,9 @@ export function createChatPoller(opts: ChatPollerOptions): ChatPoller {
         }
       } catch (err) {
         console.error(
-          `[chat-poller] failed to pull attachment for thread ${threadId} message ${message.id}:`,
+          "[chat-poller] failed to pull attachment for thread %s message %s:",
+          threadId,
+          message.id,
           errorMessage(err),
         );
       }
@@ -263,7 +268,9 @@ export function createChatPoller(opts: ChatPollerOptions): ChatPoller {
         })
         .catch((err) => {
           console.error(
-            `[chat-poller] heartbeat failed for thread ${threadId} message ${message.id}:`,
+            "[chat-poller] heartbeat failed for thread %s message %s:",
+            threadId,
+            message.id,
             errorMessage(err),
           );
         });
@@ -302,7 +309,9 @@ export function createChatPoller(opts: ChatPollerOptions): ChatPoller {
           ? "cancelled"
           : "stalled";
       console.error(
-        `[chat-poller] runner failed for thread ${threadId} (${errorKind}):`,
+        "[chat-poller] runner failed for thread %s (%s):",
+        threadId,
+        errorKind,
         errorMessage(err),
       );
     } finally {
@@ -353,7 +362,9 @@ export function createChatPoller(opts: ChatPollerOptions): ChatPoller {
           }
         } catch (err) {
           console.error(
-            `[chat-poller] speech synthesis failed for thread ${threadId} message ${message.id}:`,
+            "[chat-poller] speech synthesis failed for thread %s message %s:",
+            threadId,
+            message.id,
             errorMessage(err),
           );
         }
@@ -416,7 +427,9 @@ export function createChatPoller(opts: ChatPollerOptions): ChatPoller {
       });
     } catch (err) {
       console.error(
-        `[chat-poller] replyToMessage failed for thread ${threadId} message ${message.id}:`,
+        "[chat-poller] replyToMessage failed for thread %s message %s:",
+        threadId,
+        message.id,
         errorMessage(err),
       );
     }
@@ -474,7 +487,8 @@ export function createChatPoller(opts: ChatPollerOptions): ChatPoller {
             (message) => ({ thread, message }),
             (err) => {
               console.error(
-                `[chat-poller] error processing thread ${thread.id}:`,
+                "[chat-poller] error processing thread %s:",
+                thread.id,
                 errorMessage(err),
               );
               return { thread, message: null };

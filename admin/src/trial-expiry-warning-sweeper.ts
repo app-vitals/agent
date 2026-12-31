@@ -377,7 +377,8 @@ export class TrialExpiryWarningSweeper {
         await this.sweepAgent(agent, now, result);
       } catch (err) {
         console.error(
-          `[trial-expiry-warning-sweeper] agent ${agent.id} failed:`,
+          "[trial-expiry-warning-sweeper] agent %s failed:",
+          agent.id,
           err,
         );
       }
