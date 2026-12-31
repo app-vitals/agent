@@ -12,10 +12,9 @@
  *   logs carry names, ids and failure classes, never a value.
  * - A new account secret reaches no agent. It reaches an agent through a
  *   direct attachment, or through an attachment to a template the agent
- *   follows (its account's template for its type or the all-types template,
- *   while it is not detached). An agent secret overrides an account secret of
- *   the same name. Between account sources: direct attachment, then the
- *   type template, then the all-types template.
+ *   follows (its account's template for its type, while it is not detached).
+ *   An agent secret overrides an account secret of the same name. Between
+ *   account sources: direct attachment, then the type template.
  * - A template item naming a shared secret attaches it to the template
  *   (syncTemplateSecretAttachments, managedBy "template-item"); the attachment
  *   goes when no item names it, unless the owner has since chosen its delivery.
@@ -140,8 +139,6 @@ export interface PickEffectiveSecretsInput {
   direct: readonly AttachedSecretRef[];
   /** Attached to the account's template for the agent's type. */
   typeTemplate: readonly AttachedSecretRef[];
-  /** Attached to the account's all-types template. */
-  anyTemplate: readonly AttachedSecretRef[];
 }
 
 /** One secret the agent receives, without its value. */
@@ -164,7 +161,7 @@ export interface EffectiveSecret {
 
 /**
  * The secrets an agent receives, one per name, sorted by name. Precedence:
- * own secret, direct attachment, type template, all-types template. Pure.
+ * own secret, direct attachment, type template. Pure.
  */
 export function pickEffectiveSecrets(
   input: PickEffectiveSecretsInput,
@@ -183,7 +180,6 @@ export function pickEffectiveSecrets(
   const layers: Array<[readonly AttachedSecretRef[], "agent" | "template"]> = [
     [input.direct, "agent"],
     [input.typeTemplate, "template"],
-    [input.anyTemplate, "template"],
   ];
   for (const [refs, via] of layers) {
     for (const r of refs) {
@@ -233,7 +229,7 @@ export interface SecretTemplateFollower {
 export interface SecretTemplateUse {
   attachmentId: string;
   templateId: string;
-  /** The template's type; null for the all-types template. */
+  /** The template's type; no agent follows a template without one. */
   specialty: string | null;
   delivery: SecretDelivery;
   /** Agents of the account that follow the template (not detached). */
@@ -406,10 +402,7 @@ function followsTemplate(
   agent: FollowerAgent,
   template: { specialty: string | null },
 ): boolean {
-  return (
-    !agent.templateDetached &&
-    (template.specialty === null || template.specialty === agent.specialty)
-  );
+  return !agent.templateDetached && template.specialty === agent.specialty;
 }
 
 const ATTACHMENT_SELECT = {
@@ -590,7 +583,7 @@ export class SecretStoreService {
         ...agents.map((a) => `agent ${a.agentName}`),
         ...templates.map(
           (t) =>
-            `template ${t.specialty ?? "all types"} (${t.agents.length} agent(s))`,
+            `template ${t.specialty ?? t.templateId} (${t.agents.length} agent(s))`,
         ),
       ];
       throw new ConflictError(
@@ -870,14 +863,13 @@ export class SecretStoreService {
               secret: { accountId: agent.accountId },
               template: {
                 accountId: agent.accountId,
-                OR: [{ specialty: null }, { specialty: agent.specialty }],
+                specialty: agent.specialty,
               },
             },
             select: {
               id: true,
               delivery: true,
               secret: { select: { id: true, name: true } },
-              template: { select: { specialty: true } },
             },
           }),
     ]);
@@ -894,12 +886,7 @@ export class SecretStoreService {
     return pickEffectiveSecrets({
       own: own.map((o) => ({ ...o, delivery: toDelivery(o.delivery) })),
       direct: direct.map(ref),
-      typeTemplate: templated
-        .filter((t) => t.template?.specialty !== null)
-        .map(ref),
-      anyTemplate: templated
-        .filter((t) => t.template?.specialty === null)
-        .map(ref),
+      typeTemplate: templated.map(ref),
     });
   }
 

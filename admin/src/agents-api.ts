@@ -1640,7 +1640,7 @@ const createCredentialRouteRoute = createRoute({
   path: "/agents/{id}/credential-routes",
   summary: "Add a credential route",
   description:
-    "Adds a credential route to the agent. A literal credential is encrypted and never returned. 409 when the agent already has this `name`; 422 on an invalid or unknown field. Only the agent's owner or an admin may call this (403 otherwise).",
+    "Adds a credential route to the agent. The credential is a reference such as `secret:NAME`: a new literal `credentialValue` is a 422. 409 when the agent already has this `name`; 422 on an invalid or unknown field. Only the agent's owner or an admin may call this (403 otherwise).",
   request: {
     params: AgentIdParamSchema,
     body: {
@@ -1686,7 +1686,7 @@ const updateCredentialRouteRoute = createRoute({
   path: "/agents/{id}/credential-routes/{routeId}",
   summary: "Update a credential route",
   description:
-    "Partial update: omitted fields are unchanged. `credentialValue` rotates a stored literal and is never returned. Editing a route added by the agent's template (`source` `template`) makes it `custom`, so the template no longer changes it.",
+    "Partial update: omitted fields are unchanged. A stored literal is kept when `credentialValue` is omitted or `***`; a new literal, or a switch to `literal`, is a 422. For a new value use `credentialSource` `secret:NAME`, or move the stored one with `POST /agents/{id}/secret-moves`. Editing a route added by the agent's template (`source` `template`) makes it `custom`, so the template no longer changes it.",
   request: {
     params: AgentCredentialRouteIdParamSchema,
     body: {
@@ -3982,6 +3982,10 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
       env,
       secretKeys,
       store: agentEnvService,
+      listRoutes: deps.agentCredentialRouteService
+        ? async () =>
+            (await deps.agentCredentialRouteService?.list(agentId)) ?? []
+        : undefined,
       isFederated: async () =>
         deps.anthropicFederationEnabled === true &&
         (await agentService.getDetail(agentId))?.selfHosted === false,

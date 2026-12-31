@@ -13,6 +13,7 @@ import {
   serializeAgentCredentialRoute,
   validateCredentialRouteInput,
 } from "./agent-credential-routes.ts";
+import { storeLiteralRoute } from "./credential-routes.fixtures.ts";
 import { ConflictError, UnprocessableEntityError } from "./errors.ts";
 import { makeTokenCrypto } from "./token-crypto.ts";
 
@@ -157,7 +158,7 @@ describe("parseCredentialSource", () => {
   it("rejects the removed agent-env source with a 422 that does not echo the key", () => {
     const msg = messageOf(() => parseCredentialSource(`agent-env:${SECRET}`));
     expect(msg).toBe(
-      "credentialSource must be 'platform:NAME', 'github-app' or 'literal'",
+      "credentialSource must be 'secret:NAME', 'platform:NAME', 'github-app' or 'literal'",
     );
     expect(msg).not.toContain(SECRET);
     expect(() =>
@@ -401,7 +402,12 @@ describe("AgentCredentialRouteService", () => {
       prisma as never,
       makeTokenCrypto(KEY),
     );
-    const view = await svc.create("a1", literalRoute);
+    const view = await storeLiteralRoute(
+      prisma as never,
+      makeTokenCrypto(KEY),
+      "a1",
+      literalRoute,
+    );
     expect(prisma.rows[0]?.literalEncrypted).toEqual(expect.any(String));
     expect(JSON.stringify(prisma.rows)).not.toContain(SECRET);
     const wire = serializeAgentCredentialRoute(view);
@@ -490,26 +496,108 @@ describe("AgentCredentialRouteService", () => {
       prisma as never,
       makeTokenCrypto(KEY),
     );
-    const created = await svc.create("a1", literalRoute);
+    const created = await storeLiteralRoute(
+      prisma as never,
+      makeTokenCrypto(KEY),
+      "a1",
+      literalRoute,
+    );
     const before = prisma.rows[0]?.literalEncrypted;
     await svc.update("a1", created.id, { enabled: false });
     expect(prisma.rows[0]?.literalEncrypted).toBe(before);
     expect(prisma.rows[0]?.enabled).toBe(false);
   });
 
-  it("update rotates the literal and clears it when the source changes", async () => {
+  it("create refuses a literal without echoing it", async () => {
     const prisma = fakePrisma();
     const svc = new AgentCredentialRouteService(
       prisma as never,
       makeTokenCrypto(KEY),
     );
-    const created = await svc.create("a1", literalRoute);
-    await svc.update("a1", created.id, { credentialValue: "rotated" });
-    const r = (await svc.listResolved("a1")).find(
-      (x) => x.name === literalRoute.name,
+    const err = await svc.create("a1", literalRoute).catch((e) => e);
+    expect(err).toBeInstanceOf(UnprocessableEntityError);
+    expect(err.message).toContain("secret:NAME");
+    expect(err.message).toContain("/agents/{id}/secret-moves");
+    expect(err.message).not.toContain(SECRET);
+    expect(prisma.rows).toHaveLength(0);
+  });
+
+  it("update refuses a new literal value and a switch to literal", async () => {
+    const prisma = fakePrisma();
+    const svc = new AgentCredentialRouteService(
+      prisma as never,
+      makeTokenCrypto(KEY),
     );
-    expect(r?.credential.value).toBe("rotated");
-    await svc.update("a1", created.id, {
+    const stored = await storeLiteralRoute(
+      prisma as never,
+      makeTokenCrypto(KEY),
+      "a1",
+      literalRoute,
+    );
+    const before = prisma.rows[0]?.literalEncrypted;
+    const err = await svc
+      .update("a1", stored.id, { credentialValue: "rotated-value" })
+      .catch((e) => e);
+    expect(err).toBeInstanceOf(UnprocessableEntityError);
+    expect(err.message).toContain("secret:NAME");
+    expect(err.message).not.toContain("rotated-value");
+    expect(prisma.rows[0]?.literalEncrypted).toBe(before);
+
+    const other = await svc.create("a1", { ...httpRoute, name: "other" });
+    for (const credentialValue of [SECRET, "***"]) {
+      await expect(
+        svc.update("a1", other.id, {
+          credentialSource: "literal",
+          credentialValue,
+        }),
+      ).rejects.toThrow("secret:NAME");
+    }
+    // A literal parked by a move comes back through a rollback only.
+    Object.assign(prisma.rows[0] as object, {
+      sourceKind: "secret",
+      sourceRef: "WIDGETS",
+    });
+    await expect(
+      svc.update("a1", stored.id, { credentialSource: "literal" }),
+    ).rejects.toThrow("secret:NAME");
+  });
+
+  it("update keeps the stored literal sent as the mask, also on a rename", async () => {
+    const prisma = fakePrisma();
+    const svc = new AgentCredentialRouteService(
+      prisma as never,
+      makeTokenCrypto(KEY),
+    );
+    const stored = await storeLiteralRoute(
+      prisma as never,
+      makeTokenCrypto(KEY),
+      "a1",
+      literalRoute,
+    );
+    await svc.update("a1", stored.id, {
+      name: "renamed",
+      credentialSource: "literal",
+      credentialValue: "***",
+    });
+    const resolved = (await svc.listResolved("a1")).find(
+      (x) => x.name === "renamed",
+    );
+    expect(resolved?.credential).toEqual({ source: "literal", value: SECRET });
+  });
+
+  it("update clears the literal when the source changes", async () => {
+    const prisma = fakePrisma();
+    const svc = new AgentCredentialRouteService(
+      prisma as never,
+      makeTokenCrypto(KEY),
+    );
+    const stored = await storeLiteralRoute(
+      prisma as never,
+      makeTokenCrypto(KEY),
+      "a1",
+      literalRoute,
+    );
+    await svc.update("a1", stored.id, {
       credentialSource: "platform:elevenlabs",
     });
     expect(prisma.rows[0]).toMatchObject({
@@ -1025,11 +1113,10 @@ describe("legacy agent-env rows", () => {
   it("migrates a legacy row to a supported source through an update", async () => {
     const { svc, id } = await legacyService();
     const moved = await svc.update("a1", id, {
-      credentialSource: "literal",
-      credentialValue: SECRET,
+      credentialSource: "platform:groq",
     });
-    expect(moved.credentialSource).toBe("literal");
-    expect(moved.hasLiteral).toBe(true);
+    expect(moved.credentialSource).toBe("platform:groq");
+    expect(moved.hasLiteral).toBe(false);
   });
 });
 

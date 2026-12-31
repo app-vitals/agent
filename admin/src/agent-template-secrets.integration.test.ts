@@ -17,6 +17,7 @@ import { AgentTemplateService } from "./agent-templates.ts";
 import { createAgentTemplatesApp } from "./agent-templates-api.ts";
 import { parseAdminApiKeys } from "./api-auth.ts";
 import { SystemClock } from "./clock.ts";
+import { storeTemplateLiteralRoutes } from "./credential-routes.fixtures.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
 import { SecretStoreService } from "./secret-store.ts";
 import { createSecretsApp } from "./secrets-api.ts";
@@ -136,6 +137,17 @@ describeOrSkip("template secrets (integration)", () => {
 
   const put = (items: unknown[], service = templates) =>
     service.replace(owner, { specialty: "specialist" }, items as never);
+
+  /** `put` over literal route rows stored before new ones were refused. */
+  const putStored = async (items: Parameters<typeof put>[0]) => {
+    await storeTemplateLiteralRoutes(
+      prisma,
+      crypto,
+      { accountId: account, specialty: "specialist" },
+      items as Parameters<typeof storeTemplateLiteralRoutes>[3],
+    );
+    return put(items);
+  };
 
   async function resolved(agentId: string) {
     const route = await routes.listResolved(agentId);
@@ -321,7 +333,7 @@ describeOrSkip("template secrets (integration)", () => {
       policy: { methods: ["GET"], paths: ["/v1/**"] },
       credentialValue: LITERAL,
     };
-    await put([
+    await putStored([
       { ...sharedRoute, payload: literal },
       { ...ownRoute, payload: literal },
     ]);
@@ -578,7 +590,7 @@ describeOrSkip("template secrets (integration)", () => {
         credentialValue: LITERAL,
       },
     };
-    const { template } = await put([literal, sharedRoute]);
+    const { template } = await putStored([literal, sharedRoute]);
 
     expect((await resolved(following)).route("sprockets")).toBe(LITERAL);
     const sprockets = template.items.find((i) => i.key === "sprockets");

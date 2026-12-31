@@ -12,6 +12,7 @@ import {
   routeEnvVarNameProblem,
   servedNpmRoute,
 } from "@app-vitals/agent-lib/child-env";
+import { isServedCredentialSource } from "@app-vitals/agent-lib/credential-source";
 import { escapeHtml } from "@app-vitals/agent-lib/web/toolbar.ts";
 
 /** The filter replaces a set value with the platform's own token. */
@@ -115,8 +116,10 @@ export function connectionEnvVars(
   const claimed = new Set<string>();
   for (const r of enabled) {
     const { urlEnvVar, tokenEnvVar } = r;
-    // The runtime does not serve the removed agent-env source.
-    if (r.kind !== "http" || r.credentialSource.startsWith("agent-env:")) {
+    if (
+      r.kind !== "http" ||
+      !isServedCredentialSource(r.kind, r.credentialSource)
+    ) {
       continue;
     }
     if (!urlEnvVar) continue;

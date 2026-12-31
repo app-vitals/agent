@@ -16,6 +16,7 @@ import { AgentRuntimeCredentialService } from "./agent-runtime-credentials.ts";
 import { AgentTokenService } from "./agent-tokens.ts";
 import { AgentService } from "./agents.ts";
 import { createAdminApp, parseAdminApiKeys } from "./agents-api.ts";
+import { storeLiteralRoute } from "./credential-routes.fixtures.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
 import { defaultAccountId } from "./test-support/fixture-account.ts";
 import { makeTokenCrypto } from "./token-crypto.ts";
@@ -108,7 +109,7 @@ describeOrSkip("agent credential routes", () => {
   const base = () => `/agents/${agentId}/credential-routes`;
   const literalBody = {
     name: "widgets-api",
-    kind: "http",
+    kind: "http" as const,
     upstream: "https://api.example.com",
     credentialSource: "literal",
     credentialValue: SECRET,
@@ -123,14 +124,20 @@ describeOrSkip("agent credential routes", () => {
   };
   const create = (body: unknown = literalBody) =>
     call(ADMIN_KEY, "POST", base(), body);
+  const seedLiteral = () =>
+    storeLiteralRoute(prisma, makeTokenCrypto(KEY), agentId, literalBody);
 
-  it("encrypts a literal at rest and masks it on every read", async () => {
+  it("refuses a new literal with a 422 and stores nothing", async () => {
     const res = await create();
-    expect(res.status).toBe(201);
-    const { route } = (await res.json()) as {
-      route: { id: string; credentialValue: string; policy: unknown };
-    };
-    expect(route.credentialValue).toBe("***");
+    expect(res.status).toBe(422);
+    expect(await res.text()).not.toContain(SECRET);
+    expect(
+      await prisma.agentCredentialRoute.count({ where: { agentId } }),
+    ).toBe(0);
+  });
+
+  it("encrypts a stored literal at rest and masks it on every read", async () => {
+    const route = await seedLiteral();
     expect(route.policy).toEqual({ methods: ["GET"], paths: ["/v1/**"] });
     const row = await prisma.agentCredentialRoute.findUniqueOrThrow({
       where: { id: route.id },
@@ -174,8 +181,8 @@ describeOrSkip("agent credential routes", () => {
   });
 
   it("answers 409 for a duplicate name and 422 for invalid or unknown fields", async () => {
-    expect((await create()).status).toBe(201);
-    expect((await create()).status).toBe(409);
+    expect((await create(envBody)).status).toBe(201);
+    expect((await create(envBody)).status).toBe(409);
     const unknown = await create({ ...envBody, token: SECRET });
     expect(unknown.status).toBe(422);
     expect(await unknown.text()).not.toContain(SECRET);
@@ -193,15 +200,18 @@ describeOrSkip("agent credential routes", () => {
     ).toBe(1);
   });
 
-  it("updates, rotates and deletes; 404 across agents", async () => {
-    const { route } = (await (await create()).json()) as {
-      route: { id: string };
-    };
+  it("updates a stored literal, refuses a rotation and deletes; 404 across agents", async () => {
+    const route = await seedLiteral();
     const rotated = await call(ADMIN_KEY, "PATCH", `${base()}/${route.id}`, {
       credentialValue: "rotated-value",
       enabled: true,
     });
-    expect(rotated.status).toBe(200);
+    expect(rotated.status).toBe(422);
+    expect(await rotated.text()).not.toContain("rotated-value");
+    const updated = await call(ADMIN_KEY, "PATCH", `${base()}/${route.id}`, {
+      enabled: true,
+    });
+    expect(updated.status).toBe(200);
     const unknown = await call(ADMIN_KEY, "PATCH", `${base()}/${route.id}`, {
       surprise: 1,
     });
@@ -212,7 +222,7 @@ describeOrSkip("agent credential routes", () => {
     };
     expect(
       body.routes.find((r) => r.name === "widgets-api")?.credential.value,
-    ).toBe("rotated-value");
+    ).toBe(SECRET);
 
     expect(
       (
@@ -233,7 +243,7 @@ describeOrSkip("agent credential routes", () => {
 
   describe("resolved", () => {
     it("returns decrypted literal and platform values to the agent's runtime token only", async () => {
-      await create();
+      await seedLiteral();
       await create(envBody);
       await create({ ...envBody, name: "off", enabled: false });
       const res = await call(runtimeKey, "GET", `${base()}/resolved`);
@@ -261,7 +271,7 @@ describeOrSkip("agent credential routes", () => {
     });
 
     it("is 403 for tools tokens, other agents' tokens, admin keys and anonymous callers", async () => {
-      await create();
+      await seedLiteral();
       for (const key of [toolsKey, otherRuntimeKey, ADMIN_KEY]) {
         expect((await call(key, "GET", `${base()}/resolved`)).status).toBe(403);
       }
@@ -269,9 +279,7 @@ describeOrSkip("agent credential routes", () => {
     });
 
     it("tools and runtime tokens cannot write; tools tokens can list masked", async () => {
-      const { route } = (await (await create()).json()) as {
-        route: { id: string };
-      };
+      const route = await seedLiteral();
       for (const key of [toolsKey, runtimeKey]) {
         expect((await call(key, "POST", base(), envBody)).status).toBe(403);
         expect(
@@ -297,10 +305,9 @@ describeOrSkip("agent credential routes", () => {
   describe("npm routes", () => {
     const npmBody = {
       name: "packages",
-      kind: "npm",
+      kind: "npm" as const,
       upstream: "https://registry.example.com",
-      credentialSource: "literal",
-      credentialValue: SECRET,
+      credentialSource: "secret:PACKAGES_TOKEN",
       scopes: ["@example-scope"],
       policy: { methods: ["GET", "HEAD"], paths: ["/**"] },
     };
@@ -309,8 +316,12 @@ describeOrSkip("agent credential routes", () => {
     const patch = (id: string, body: unknown) =>
       call(ADMIN_KEY, "PATCH", `${base()}/${id}`, body);
 
-    it("stores one and serves it with the private registry as upstream", async () => {
-      expect((await create(npmBody)).status).toBe(201);
+    it("serves a stored literal one with the private registry as upstream", async () => {
+      await storeLiteralRoute(prisma, makeTokenCrypto(KEY), agentId, {
+        ...npmBody,
+        credentialSource: "literal",
+        credentialValue: SECRET,
+      });
       const res = await call(runtimeKey, "GET", `${base()}/resolved`);
       const { routes } = (await res.json()) as {
         routes: Record<string, unknown>[];
@@ -349,7 +360,7 @@ describeOrSkip("agent credential routes", () => {
 
     it("applies the limit to a kind change and to re-enabling", async () => {
       const first = await idOf(await create(npmBody));
-      const http = await idOf(await create());
+      const http = (await seedLiteral()).id;
       const change = await patch(http, {
         kind: "npm",
         scopes: ["@other"],

@@ -49,11 +49,11 @@ describe("repo item kind", () => {
   it("merges by key, the more specific layer winning", () => {
     const merged = mergeTemplateLayers([
       {
-        layer: "account",
+        layer: "account-specialty",
         items: [{ kind: "repo", key: "acme/app", payload: {} }],
       },
       {
-        layer: "deployment",
+        layer: "specialty-default",
         items: [
           { kind: "repo", key: "acme/app", payload: {} },
           { kind: "repo", key: "acme/lib", payload: {} },
@@ -64,7 +64,7 @@ describe("repo item kind", () => {
       "acme/app",
       "acme/lib",
     ]);
-    expect(merged.repo?.get("acme/app")?.layer).toBe("account");
+    expect(merged.repo?.get("acme/app")?.layer).toBe("account-specialty");
   });
 });
 

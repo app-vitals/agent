@@ -182,8 +182,8 @@ export function normalizeCredentialRouteTemplateItem(
           : null;
     fail(
       named
-        ? `credentialRoute ${key}: credentialSource ${named} is not allowed in a template; use a literal`
-        : `credentialRoute ${key}: credentialSource must be literal in a template`,
+        ? `credentialRoute ${key}: credentialSource ${named} is not allowed in a template; use secret:NAME with secretScope shared or agent`
+        : `credentialRoute ${key}: credentialSource must be secret:NAME, with secretScope shared or agent, in a template`,
     );
   }
   const { credentialSource: _source, ...rest } = payload;

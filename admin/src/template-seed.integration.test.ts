@@ -292,29 +292,6 @@ describeOrSkip("template seed (integration)", () => {
     expect(await prisma.agentTemplate.count()).toBe(0);
   });
 
-  it("keeps writing to an all-types template that could not be converted", async () => {
-    const { id } = await prisma.agentTemplate.create({
-      data: {
-        accountId: BOOTSTRAP_ACCOUNT_ID,
-        items: {
-          create: {
-            kind: "marketplace",
-            key: "example-plugins",
-            payload: { source: "example-org/fork" },
-          },
-        },
-      },
-    });
-    const { outcome } = await seed(SEED);
-    expect(outcome.status === "applied" && outcome.result).toMatchObject({
-      templateId: id,
-      templateIds: [id],
-      created: 2,
-      skipped: [{ kind: "marketplace", key: "example-plugins" }],
-    });
-    expect(await prisma.agentTemplate.count()).toBe(1);
-  });
-
   it("an unset or blank seed changes nothing", async () => {
     await seed(SEED);
     const before = await templateItems();

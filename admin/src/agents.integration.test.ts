@@ -444,7 +444,7 @@ describeOrSkip("createAgent() — integration (real Postgres)", () => {
     ] as const;
 
     it("a new agent receives the merged template (env, tools, plugins, crons) as template-sourced rows, plus the built-in specialty defaults", async () => {
-      await seedTemplate(tplAccount, null, [...TEMPLATE_ITEMS]);
+      await seedTemplate(tplAccount, "coding", [...TEMPLATE_ITEMS]);
 
       const result = await createAgent(
         deps(),
@@ -485,7 +485,7 @@ describeOrSkip("createAgent() — integration (real Postgres)", () => {
     });
 
     it("an explicit env value in the request wins per key, is written custom, and survives later reconciles", async () => {
-      await seedTemplate(tplAccount, null, [...TEMPLATE_ITEMS]);
+      await seedTemplate(tplAccount, "coding", [...TEMPLATE_ITEMS]);
 
       const result = await createAgent(
         deps(),
@@ -533,7 +533,7 @@ describeOrSkip("createAgent() — integration (real Postgres)", () => {
       const b = await prisma.account.create({
         data: { name: "B", status: "active", maxAgents: 5 },
       });
-      await seedTemplate(a.id, null, [
+      await seedTemplate(a.id, "coding", [
         { kind: "env", key: "ACCOUNT_FLAG", payload: { value: "a" } },
       ]);
 
@@ -555,7 +555,7 @@ describeOrSkip("createAgent() — integration (real Postgres)", () => {
     });
 
     it("templateDetached:true yields only the built-in specialty defaults and ignores later template writes", async () => {
-      await seedTemplate(tplAccount, null, [...TEMPLATE_ITEMS]);
+      await seedTemplate(tplAccount, "coding", [...TEMPLATE_ITEMS]);
 
       const result = await createAgent(
         deps(),

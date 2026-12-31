@@ -3,12 +3,9 @@
  * ATP-2.1: resolves the effective template for one agent by merging the
  * template layers by (kind, key), ascending specificity:
  *
- *   0. specialty-default    built-in specialty defaults (extension hook or
- *                           the built-in type, plus the platform plugins)
- *   1. deployment           AgentTemplate(accountId null, specialty null)
- *   2. deployment-specialty AgentTemplate(accountId null, specialty = agent's)
- *   3. account              AgentTemplate(accountId = agent's, specialty null)
- *   4. account-specialty    AgentTemplate(accountId = agent's, specialty = agent's)
+ *   0. specialty-default  built-in specialty defaults (extension hook or
+ *                         the built-in type, plus the platform plugins)
+ *   1. account-specialty  the account's template for the agent's type
  *
  * A more specific layer replaces the whole payload of a key defined lower
  * down. Pure: no DB, no crypto; the reconcile (agent-template-reconcile.ts)
@@ -26,9 +23,6 @@ import type { SpecialtyTypeResolver } from "./specialty-types.ts";
 // biome-ignore lint/plugin: literal type kept on purpose: other types and callers derive from it (typeof/keyof).
 export const TEMPLATE_LAYERS = [
   "specialty-default",
-  "deployment",
-  "deployment-specialty",
-  "account",
   "account-specialty",
 ] as const;
 export type TemplateLayer = (typeof TEMPLATE_LAYERS)[number];
@@ -78,21 +72,6 @@ export type MergedTemplate = Record<
   /** CFGUX-10.5: optional for the same reason. */
   credentialRoute?: Map<string, MergedTemplateItem>;
 };
-
-export interface TemplateLayerForScopeOptions {
-  accountId: string | null;
-  specialty: string | null;
-}
-
-/** The layer an AgentTemplate row's scope sits in. */
-export function templateLayerForScope(
-  scope: TemplateLayerForScopeOptions,
-): Exclude<TemplateLayer, "specialty-default"> {
-  if (scope.accountId === null) {
-    return scope.specialty === null ? "deployment" : "deployment-specialty";
-  }
-  return scope.specialty === null ? "account" : "account-specialty";
-}
 
 /** Merge layers by (kind, key); the most specific layer wins. */
 export function mergeTemplateLayers(

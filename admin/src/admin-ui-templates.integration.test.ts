@@ -20,7 +20,6 @@ import {
   mergeTemplateLayers,
   resolveSpecialtyDefaultSet,
   specialtyDefaultLayer,
-  templateLayerForScope,
 } from "./agent-template-merge.ts";
 import { AgentTemplateService } from "./agent-templates.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
@@ -118,7 +117,7 @@ describeOrSkip("Templates page Override (integration)", () => {
     const layers = [
       specialtyDefaultLayer(set),
       {
-        layer: templateLayerForScope(tpl),
+        layer: "account-specialty" as const,
         items: tpl.items.map((i) => ({
           kind: i.kind as "cron",
           key: i.key,

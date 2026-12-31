@@ -130,6 +130,10 @@ export interface RouteAccessInput {
   unreadableNames?: ReadonlySet<string>;
 }
 
+/** An older route's own value still works, but no form or API takes a new one. */
+const STORED_ON_ROUTE =
+  "the credential is stored on this route and should be moved to a secret";
+
 function routeSource(input: RouteAccessInput): ConnectionSource {
   if (input.generated) return "default";
   return input.source === "template" ? "template" : "agent";
@@ -181,14 +185,13 @@ export function routeAccess(input: RouteAccessInput): ConnectionAccess {
   if (!input.available) {
     return { ...base, state: "needs-setup", status: missing };
   }
-  return {
-    ...base,
-    state: "ready",
-    status:
-      handSet.length > 0
-        ? `Ready; ${handSet.join(", ")} is set by hand and overrides the route`
-        : "Ready",
-  };
+  const notes = [
+    ...(cs === "literal" ? [STORED_ON_ROUTE] : []),
+    ...(handSet.length > 0
+      ? [`${handSet.join(", ")} is set by hand and overrides the route`]
+      : []),
+  ];
+  return { ...base, state: "ready", status: ["Ready", ...notes].join("; ") };
 }
 
 export interface McpAccessInput {

@@ -45,7 +45,7 @@ describeOrSkip("secret store service", () => {
   let agentC: string; // other type
   let otherAgent: string; // other account
   let typeTemplate: string;
-  let anyTemplate: string;
+  let otherTypeTemplate: string;
   let otherTemplate: string;
 
   beforeEach(async () => {
@@ -74,9 +74,9 @@ describeOrSkip("secret store service", () => {
         data: { accountId: acct, specialty: "specialist" },
       })
     ).id;
-    anyTemplate = (
+    otherTypeTemplate = (
       await prisma.agentTemplate.create({
-        data: { accountId: acct, specialty: null },
+        data: { accountId: acct, specialty: "other-type" },
       })
     ).id;
     otherTemplate = (
@@ -186,10 +186,12 @@ describeOrSkip("secret store service", () => {
     await store.attachAccountSecret(acct, typed.id, {
       templateId: typeTemplate,
     });
-    await store.attachAccountSecret(acct, any.id, { templateId: anyTemplate });
+    await store.attachAccountSecret(acct, any.id, {
+      templateId: otherTypeTemplate,
+    });
     const names = async (id: string) =>
       (await store.listEffectiveSecrets(id)).map((e) => e.name);
-    expect(await names(agentA)).toEqual(["ANY_TOKEN", "TYPED_TOKEN"]);
+    expect(await names(agentA)).toEqual(["TYPED_TOKEN"]);
     expect(await names(agentB)).toEqual([]);
     expect(await names(agentC)).toEqual(["ANY_TOKEN"]);
     expect(await names(otherAgent)).toEqual([]);
@@ -199,7 +201,7 @@ describeOrSkip("secret store service", () => {
       where: { id: agentB },
       data: { templateDetached: false },
     });
-    expect(await names(agentB)).toEqual(["ANY_TOKEN", "TYPED_TOKEN"]);
+    expect(await names(agentB)).toEqual(["TYPED_TOKEN"]);
     await prisma.agent.update({
       where: { id: agentA },
       data: { templateDetached: true },
@@ -207,7 +209,22 @@ describeOrSkip("secret store service", () => {
     expect(await names(agentA)).toEqual([]);
   });
 
-  it("precedence: direct attachment, then the type template, then the all-types template", async () => {
+  it("a template stored for every type gives its secrets to no agent", async () => {
+    const untyped = await prisma.agentTemplate.create({
+      data: { accountId: acct, specialty: null },
+    });
+    const s = await store.createAccountSecret(acct, {
+      name: "UNTYPED_TOKEN",
+      value: "made-up-untyped",
+    });
+    await store.attachAccountSecret(acct, s.id, { templateId: untyped.id });
+    for (const id of [agentA, agentC]) {
+      expect(await store.listEffectiveSecrets(id)).toEqual([]);
+      expect(await store.resolveAgentSecrets(id)).toEqual([]);
+    }
+  });
+
+  it("precedence: direct attachment, then the type template; another type's template gives nothing", async () => {
     const one = await store.createAccountSecret(acct, {
       name: "PREC_TOKEN",
       value: "made-up-one",
@@ -217,9 +234,11 @@ describeOrSkip("secret store service", () => {
       value: "made-up-two",
     });
     await store.attachAccountSecret(acct, one.id, {
-      templateId: anyTemplate,
+      templateId: otherTypeTemplate,
       delivery: "broker",
     });
+    expect(await store.listEffectiveSecrets(agentA)).toEqual([]);
+    expect(await store.resolveAgentSecrets(agentA)).toEqual([]);
     await store.attachAccountSecret(acct, one.id, {
       templateId: typeTemplate,
       delivery: "exposed",
@@ -449,13 +468,15 @@ describeOrSkip("secret store service", () => {
       value: VALUE,
     });
     await store.attachAccountSecret(acct, s.id, { agentId: agentC });
-    await store.attachAccountSecret(acct, s.id, { templateId: anyTemplate });
+    await store.attachAccountSecret(acct, s.id, {
+      templateId: otherTypeTemplate,
+    });
     await store.setAgentSecret(agentC, "OWN_TOKEN", { value: OWN_VALUE });
     await prisma.agent.delete({ where: { id: agentC } });
     expect(await prisma.agentSecret.count({ where: { agentId: agentC } })).toBe(
       0,
     );
-    await prisma.agentTemplate.delete({ where: { id: anyTemplate } });
+    await prisma.agentTemplate.delete({ where: { id: otherTypeTemplate } });
     expect(
       await prisma.accountSecretAttachment.count({ where: { secretId: s.id } }),
     ).toBe(0);

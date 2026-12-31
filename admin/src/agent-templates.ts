@@ -3,9 +3,8 @@
  * AgentTemplateService (ATP-1.3) — CRUD for agent templates and their items.
  *
  * A template is the default env/tool/plugin/cron set for one account and agent
- * type (specialty). A template for every type (specialty null) can no longer
- * be created: admin boot converts existing ones (agent-template-all-types.ts),
- * and one that could not be converted stays readable, editable and in use.
+ * type (specialty). A template always names a type: admin boot converts the
+ * ones earlier releases stored for every type (agent-template-all-types.ts).
  * Templates are per account
  * (account-consistency-6.3): there is no deployment-wide template, and an
  * account with none of its own inherits nothing. Items are keyed by (kind,
@@ -29,7 +28,10 @@ import { z } from "zod";
 import type { PrismaClient } from "../prisma/client/client.ts";
 import type { AccountImageService } from "./account-images.ts";
 import { requireSettingAccount } from "./account-scoped-settings.ts";
-import { CREDENTIAL_ROUTE_KINDS } from "./agent-credential-routes.ts";
+import {
+  CREDENTIAL_ROUTE_KINDS,
+  refuseNewLiteralCredential,
+} from "./agent-credential-routes.ts";
 import { isCredentialLikeKey } from "./agent-envs.ts";
 import { MCP_TRANSPORTS } from "./agent-mcp-server-contract.ts";
 import type { AgentServicesPreparer } from "./agent-services-preparer.ts";
@@ -659,12 +661,7 @@ export class AgentTemplateService {
    * A new template needs a known agent type (built in or from an extension).
    * One that exists stays editable, also when its type is no longer known.
    */
-  private assertCreatable(specialty: string | null): void {
-    if (specialty === null) {
-      throw new UnprocessableEntityError(
-        "a template needs an agent type: templates for all types can no longer be created",
-      );
-    }
+  private assertCreatable(specialty: string): void {
     if (
       !this.specialtyRegistry.tryGetType(specialty) &&
       !this.specialtyRegistry.hasExtensionType?.(specialty)
@@ -699,6 +696,28 @@ export class AgentTemplateService {
       }
     }
     assertTemplateEnvKeyAllowed(item.key);
+  }
+
+  /**
+   * 422 for a credential route literal, unless it is the stored one sent
+   * unchanged or as the mask: a template that holds one must still be savable.
+   */
+  private assertRouteLiteralAllowed(
+    item: TemplateItemInput & { payload: Record<string, unknown> },
+    prior: unknown,
+  ): void {
+    if (item.kind !== "credentialRoute") return;
+    const value = item.payload.credentialValue;
+    if (value === undefined) return;
+    const stored = (prior as Record<string, unknown> | null | undefined)
+      ?.credentialValue;
+    if (
+      typeof stored === "string" &&
+      (value === SECRET_MASK || value === this.tryOpen(stored))
+    ) {
+      return;
+    }
+    refuseNewLiteralCredential(item.key, "/templates/{id}/secret-moves");
   }
 
   /**
@@ -839,8 +858,9 @@ export class AgentTemplateService {
 
   /**
    * Create the template for the scope, or replace the items of the existing
-   * one. A scope with no agent type is a 422 unless its template exists. A secret env item sent with the mask "***" keeps the stored value of
-   * the same key (so a GET → edit → PUT round trip does not need the secret).
+   * one. A scope with no agent type is a 422. A secret env item sent with the
+   * mask "***" keeps the stored value of the same key (so a GET → edit → PUT
+   * round trip does not need the secret).
    */
   async replace(
     actor: TemplateActor,
@@ -863,6 +883,9 @@ export class AgentTemplateService {
       );
     }
     const specialty = scopeInput.specialty ?? null;
+    if (specialty === null) {
+      throw new UnprocessableEntityError("a template needs an agent type");
+    }
 
     const seen = new Set<string>();
     const items = itemsInput.map((raw) => {
@@ -905,6 +928,7 @@ export class AgentTemplateService {
         const data = items.map((item) => {
           const prior = stored.get(`${item.kind}:${item.key}`);
           this.assertEnvItemAllowed(item, prior?.payload);
+          this.assertRouteLiteralAllowed(item, prior?.payload);
           return {
             kind: item.kind,
             key: item.key,
@@ -1187,13 +1211,13 @@ export class AgentTemplateService {
     kind: string,
   ): Promise<void> {
     const store = this.secretStore as TemplateSecretMoveStore;
+    // No agent follows a template without a type.
+    if (template.specialty === null) return;
     const followers = await this.prisma.agent.findMany({
       where: {
         accountId: template.accountId,
         templateDetached: false,
-        ...(template.specialty !== null
-          ? { specialty: template.specialty }
-          : {}),
+        specialty: template.specialty,
       },
       select: { id: true, name: true },
       orderBy: { name: "asc" },
@@ -1257,6 +1281,7 @@ export class AgentTemplateService {
       (it) => it.kind === item.kind && it.key === item.key,
     );
     this.assertEnvItemAllowed(item, prior?.payload);
+    this.assertRouteLiteralAllowed(item, prior?.payload);
     await assertTemplateImagesInAccount(
       [item],
       existing.accountId,
@@ -1270,7 +1295,7 @@ export class AgentTemplateService {
     const rotated: string[] = [];
     const payload = this.seal(item, prior?.payload, rotated);
     // Only a write of an npm route can break the limit; other writes to a
-    // template that already holds two (a converted all-types one) still work.
+    // template that already holds two (from a boot conversion) still work.
     if (item.kind === "credentialRoute" && item.payload.kind === "npm") {
       assertOneTemplateNpmRoute([
         ...existing.items.filter((it) => it !== prior),
@@ -1328,10 +1353,8 @@ export class AgentTemplateService {
    * TMK-3.2: make each of `accountId`'s per-type templates hold exactly
    * `itemsInput` among the items `managedBy` owns for `kinds`, creating the
    * missing templates (templateTypesForAccount(); none when there is nothing
-   * to add). While the account still has an unconverted all-types template the
-   * items go there instead, so its hand-added items keep winning. The account
-   * must exist (422 otherwise); the template seed passes the bootstrap account
-   * (template-seed.ts). In one transaction under a constant advisory lock, so
+   * to add). The account must exist (422 otherwise); the template seed passes
+   * the bootstrap account (template-seed.ts). In one transaction under a constant advisory lock, so
    * concurrent admin replicas serialize and end with one copy of each item.
    * In each template:
    *
@@ -1382,13 +1405,14 @@ export class AgentTemplateService {
       async (tx) => {
         await tx.$queryRaw`SELECT pg_advisory_xact_lock(${MANAGED_ITEMS_LOCK_KEY}::bigint)::text`;
         const existing = await tx.agentTemplate.findMany({
-          where: { accountId },
+          where: { accountId, specialty: { not: null } },
           include: { items: true },
         });
-        const bySpecialty = new Map(existing.map((t) => [t.specialty, t]));
-        const specialties = bySpecialty.has(null)
-          ? [null]
-          : items.length === 0
+        const bySpecialty = new Map(
+          existing.map((t) => [t.specialty as string, t]),
+        );
+        const specialties =
+          items.length === 0
             ? [...bySpecialty.keys()]
             : await templateTypesForAccount(
                 tx,
@@ -1436,7 +1460,7 @@ export class AgentTemplateService {
         payload: Record<string, unknown>;
       })[];
       accountId: string;
-      specialty: string | null;
+      specialty: string;
     },
     existing: TemplateRow | undefined,
     out: ManagedItemsResult,

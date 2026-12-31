@@ -9,10 +9,10 @@
  * Boot order (pinned by admin-boot.boot-order.unit.test.ts):
  *   Sentry → migrations → Prisma → platform services → resolve extensions →
  *   routes (health, runtime API, admin API, accounts API, extension APIs,
- *   admin UI, extension UI) → platform sweepers → extension background
- *   passes → Bun.serve → graceful shutdown → all-types template conversion →
- *   template seed → tools-token and GitHub App backfills → startup policy
- *   reconcile.
+ *   admin UI, extension UI) → all-types template conversion (awaited; a
+ *   failure stops the boot) → platform sweepers → extension background
+ *   passes → Bun.serve → graceful shutdown → template seed → tools-token and
+ *   GitHub App backfills → startup policy reconcile.
  *
  * Route mount order (important — avoids shadowing):
  *   GET  /health                 — liveness check (no auth, DB-independent)
@@ -118,7 +118,7 @@ import {
   AgentSlackAppService,
   backfillSlackAppIds,
 } from "./agent-slack-app.ts";
-import { convertAllTypesTemplates } from "./agent-template-all-types.ts";
+import { requireAllTypesConverted } from "./agent-template-all-types.ts";
 import { AgentTemplateReconcileService } from "./agent-template-reconcile.ts";
 import { AgentTemplateService } from "./agent-templates.ts";
 import { AgentTokenService } from "./agent-tokens.ts";
@@ -1193,6 +1193,17 @@ export async function startAdmin(
   // 4b. Extension admin UI routes — after the platform UI.
   mountRouteContributions(root, resolvedExtensions.adminUiRoutes);
 
+  // All-types templates become per-type ones (agent-template-all-types.ts).
+  // Nothing reads an all-types template any more, so this must finish before
+  // anything can reconcile an agent or resolve a secret: no background work
+  // and no serving until then. A failure rejects startAdmin().
+  await requireAllTypesConverted({
+    prisma,
+    registry: specialtyRegistry,
+    recorder: auditRecorder,
+    logger: console,
+  });
+
   // Trial-expiry warning sweeper (ATE-2.1) — warns an agent's own Slack alert
   // channel once, shortly BEFORE its trial lapses. Registered HERE, never
   // inside createAdminUIApp()/createAdminApp(), which must stay
@@ -1368,13 +1379,6 @@ export async function startAdmin(
 
   console.log(`[admin] admin service listening on port ${port}`);
 
-  // All-types templates become per-type ones (agent-template-all-types.ts),
-  // then the template seed (TMK-3.2) applies SHIPWRIGHT_TEMPLATE_SEED (Helm
-  // admin.templateSeed) to the bootstrap account's templates through the
-  // template service, whose fan-out reconciles the agents. Migrations already ran
-  // above. Fire-and-forget: neither throws (an account that cannot be
-  // converted keeps its template; an invalid seed logs one error and writes
-  // nothing) and they must not delay serving.
   // Slack app details: moves old SLACK_APP_ID/CLIENT_ID/CLIENT_SECRET/
   // SIGNING_SECRET env rows into them, then looks up the app id of connected
   // agents that have none. Fire-and-forget: it never delays or fails startup.
@@ -1398,18 +1402,16 @@ export async function startAdmin(
       console.error("[admin] slack app id backfill failed:", errorMessage(err)),
     );
 
-  void convertAllTypesTemplates({
-    prisma,
-    registry: specialtyRegistry,
-    recorder: auditRecorder,
+  // The template seed (TMK-3.2) applies SHIPWRIGHT_TEMPLATE_SEED (Helm
+  // admin.templateSeed) to the bootstrap account's templates through the
+  // template service, whose fan-out reconciles the agents. Fire-and-forget: it
+  // never throws (an invalid seed logs one error and writes nothing) and must
+  // not delay serving.
+  void runTemplateSeed({
+    raw: process.env.SHIPWRIGHT_TEMPLATE_SEED,
+    templateService,
     logger: console,
-  }).then(() =>
-    runTemplateSeed({
-      raw: process.env.SHIPWRIGHT_TEMPLATE_SEED,
-      templateService,
-      logger: console,
-    }),
-  );
+  });
 
   // Tools-token backfill: every non-self-hosted agent gets a tools-kind token
   // and env row. Fire-and-forget; per-agent failures are logged, never thrown.

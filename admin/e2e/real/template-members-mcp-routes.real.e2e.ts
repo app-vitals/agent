@@ -18,7 +18,7 @@
  * allowlists, MCP servers and credential routes.
  */
 
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 import { ACCOUNTS, EMAILS } from "./constants.ts";
 import { RealHarness } from "./fixture.ts";
 
@@ -46,22 +46,21 @@ const MEMBER_EMAIL = EMAILS.member1;
 
 const HEADER_SECRET = "sentinel-header-secret-a1";
 const HEADER_ROTATED = "sentinel-header-secret-a2";
-const WIDGETS_SECRET = "sentinel-route-literal-b1";
-const WIDGETS_ROTATED = "sentinel-route-literal-b2";
-const GADGETS_SECRET = "sentinel-route-literal-c1";
-const GADGETS_ROTATED = "sentinel-route-literal-c2";
+const WIDGETS_SECRET = "sentinel-route-secret-b1";
+const WIDGETS_ROTATED = "sentinel-route-secret-b2";
+const GADGETS_SECRET = "sentinel-route-secret-c1";
 const SECRETS = [
   HEADER_SECRET,
   HEADER_ROTATED,
   WIDGETS_SECRET,
   WIDGETS_ROTATED,
   GADGETS_SECRET,
-  GADGETS_ROTATED,
 ];
 
 const WIDGETS_URL = "https://widgets.example.com";
 const GADGETS_URL = "https://gadgets.example.com";
 const GADGETS_OWN_URL = "https://gadgets-own.example.com";
+const GADGETS_NEW_URL = "https://gadgets-new.example.com";
 
 const templatePage = (section = "connections") =>
   `${harness.adminUrl}/admin/settings/templates?accountId=${ACCOUNTS.one.id}&specialty=${TYPE}&section=${section}`;
@@ -100,17 +99,21 @@ async function addMcpServer(
   ).toBeVisible();
 }
 
+/** Adds a route whose value is a new account secret, named `secretName`. */
 async function addRoute(
   page: Page,
   name: string,
   upstream: string,
-  literal: string,
+  secretName: string,
+  value: string,
 ) {
   await page.goto(templatePage());
   const add = page.locator("#template-credentialRoute form.template-add");
   await add.locator('input[name="key"]').fill(name);
   await add.locator('input[name="upstream"]').fill(upstream);
-  await add.locator('input[name="credentialValue"]').fill(literal);
+  await add.locator('select[name="secretMode"]').selectOption("new");
+  await add.locator('input[name="secretName"]').fill(secretName);
+  await add.locator('input[name="credentialValue"]').fill(value);
   await add.getByRole("button", { name: "Add credential route" }).click();
   await expect(
     page.locator(
@@ -225,18 +228,18 @@ test.describe("template members, allowlists, MCP servers and credential routes",
     await record(page);
   });
 
-  test("sets credential routes with literals on the template", async ({
+  test("sets credential routes with new secrets on the template", async ({
     page,
     context,
   }) => {
     await harness.signIn(context, EMAILS.owner1);
-    await addRoute(page, "widgets", WIDGETS_URL, WIDGETS_SECRET);
-    await addRoute(page, "gadgets", GADGETS_URL, GADGETS_SECRET);
+    await addRoute(page, "widgets", WIDGETS_URL, "WIDGETS_KEY", WIDGETS_SECRET);
+    await addRoute(page, "gadgets", GADGETS_URL, "GADGETS_KEY", GADGETS_SECRET);
     await expect(
       page.locator(
         '#template-credentialRoute tr.template-row[data-key="widgets"]',
       ),
-    ).toContainText("available");
+    ).toContainText("Uses WIDGETS_KEY (shared account secret)");
     await record(page);
   });
 
@@ -407,23 +410,30 @@ test.describe("template members, allowlists, MCP servers and credential routes",
       .locator('textarea[name="credentials"]')
       .fill(`Authorization=${HEADER_ROTATED}`);
     await docs.getByRole("button", { name: "Save", exact: true }).click();
-    for (const [name, value] of [
-      ["widgets", WIDGETS_ROTATED],
-      ["gadgets", GADGETS_ROTATED],
-    ] as const) {
+    // A route value is not rotated in place: the item moves to a new secret.
+    // The route edited on the agent gets a new upstream in the template, which
+    // must not reach it. Its item keeps naming the secret that row uses.
+    const editRoute = async (
+      name: string,
+      edit: (row: Locator) => Promise<void>,
+    ) => {
       await page.goto(templatePage());
-      const form = page.locator(
+      const row = page.locator(
         `#template-credentialRoute tr.template-row[data-key="${name}"]`,
       );
-      await form.locator("summary", { hasText: "Edit" }).click();
-      await form.locator('input[name="credentialValue"]').fill(value);
-      await form.getByRole("button", { name: "Save", exact: true }).click();
-      await expect(
-        page.locator(
-          `#template-credentialRoute tr.template-row[data-key="${name}"]`,
-        ),
-      ).toBeVisible();
-    }
+      await row.locator("summary", { hasText: "Edit" }).click();
+      await edit(row);
+      await row.getByRole("button", { name: "Save", exact: true }).click();
+      await expect(row).toBeVisible();
+    };
+    await editRoute("widgets", async (row) => {
+      await row.locator('select[name="secretMode"]').selectOption("new");
+      await row.locator('input[name="secretName"]').fill("WIDGETS_KEY_2");
+      await row.locator('input[name="credentialValue"]').fill(WIDGETS_ROTATED);
+    });
+    await editRoute("gadgets", async (row) => {
+      await row.locator('input[name="upstream"]').fill(GADGETS_NEW_URL);
+    });
     await record(page);
 
     // The rotated values reached the untouched rows; the edited route kept

@@ -9,7 +9,8 @@
  * Custom routes can be added, edited and deleted by callers who can manage
  * the agent. With the secret store wired, the add form creates (or picks) the
  * secret and the route in one submit. Values are write-only: an input never
- * carries one, and leaving it blank on edit keeps the stored one.
+ * carries one. A value stored on the route itself (an older route) is kept on
+ * edit, but no form takes a new one.
  * Platform-managed routes are never editable. Platform groups are always on,
  * so there is no switch.
  */
@@ -194,9 +195,6 @@ function routeFields(r?: CredentialRouteItem): string {
         <textarea name="paths" data-not-npm class="form-input mono" rows="2" placeholder="paths, one per line (e.g. /v1/**)" required>${escapeHtml((r?.paths ?? ["/**"]).join("\n"))}</textarea>`;
 }
 
-const literalValueField = (placeholder: string): string =>
-  `<input name="credentialValue" type="password" class="form-input mono" placeholder="${placeholder}" autocomplete="new-password" />`;
-
 /** The URL and token variable names of an http route. */
 function envVarFields(r?: CredentialRouteItem): string {
   return `<input name="urlEnvVar" data-not-npm type="text" class="form-input mono" title="URL variable: set to the route's broker address (http routes)" placeholder="URL variable (e.g. WIDGETS_URL)" value="${escapeHtml(r?.urlEnvVar ?? "")}" />
@@ -296,13 +294,8 @@ function renderRow(
   let actions = "";
   if (manage && r.id) {
     const base = `/admin/agents/${escapeHtml(opts.agentId)}/credential-routes/${escapeHtml(r.id)}`;
-    const literal = r.credentialSource === "literal";
     const credential =
-      r.kind === "npm" && opts.secrets
-        ? editSecretFields(opts.secrets)
-        : literal
-          ? literalValueField("secret (blank keeps the stored one)")
-          : "";
+      r.kind === "npm" && opts.secrets ? editSecretFields(opts.secrets) : "";
     const extra = [
       credential,
       opts.secrets && r.kind === "http" ? envVarFields(r) : "",
@@ -352,7 +345,7 @@ const NO_CUSTOM_ROUTES =
   "No custom credential routes. Platform routes (task store, admin, chat, git) are managed for you.";
 
 const ADD_HELP =
-  "Use a stored secret, or name a platform-held credential (Slack bot token, Groq or ElevenLabs key) and no secret is needed. The secret is write-only and never shown again; leave it blank when editing to keep the stored one.";
+  "Name a platform-held credential (Slack bot token, Groq or ElevenLabs key). Secrets are not available here, so a route with its own credential cannot be added.";
 
 const ADD_SECRET_HELP =
   "One step: the secret and the route are saved together, and the agent gets the broker address and a placeholder in the variables named here. Do not set those variables yourself.";
@@ -366,7 +359,7 @@ function platformSelect(noneLabel: string): string {
 /** The name, value and existing-secret inputs of a route's credential. */
 function secretInputs(secrets: AgentSecretsView): string {
   return `<input name="secretName" type="text" class="form-input mono" placeholder="secret name (new secret)" />
-        ${literalValueField("value (new secret, write-only)")}
+        <input name="credentialValue" type="password" class="form-input mono" placeholder="value (new secret, write-only)" autocomplete="new-password" />
         <select name="existingSecret" class="form-input" title="Existing secret">${existingSecretOptions(secrets)}</select>`;
 }
 
@@ -396,8 +389,7 @@ function renderAddForm(opts: CredentialRoutesCardOptions): string {
   const action = `/admin/agents/${escapeHtml(opts.agentId)}/credential-routes`;
   const credential = opts.secrets
     ? addSecretFields(opts.secrets)
-    : `${literalValueField("secret (write-only)")}
-        ${platformSelect("stored secret (literal)")}`;
+    : platformSelect("choose a platform credential");
   return `${NPM_FORM_STYLE}
       <form method="POST" action="${action}" id="add-credential-route-form"${opts.secrets ? " data-suggest-names" : ""} style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;align-items:flex-start">
         ${routeFields()}
@@ -461,9 +453,9 @@ export interface CredentialRouteFormFields {
   kind: string;
   upstream: string;
   policy: CredentialRoutePolicy;
-  /** Blank input is omitted so an edit keeps the stored secret. */
+  /** The value of a new secret; blank input is omitted. */
   credentialValue?: string;
-  /** Platform-held credential name chosen in the add form; blank means a literal. */
+  /** Platform-held credential name chosen in the add form. */
   platformCredential?: string;
   /** Where the add form's credential comes from; absent on older posts. */
   secretMode?: "new" | "existing" | "platform";
@@ -552,7 +544,10 @@ export function ignoredCredentialInput(
   if (mode === "new" || mode === "existing") {
     return "only an npm route can move to another secret here: keep the current credential";
   }
-  if (typed && credentialSource !== "literal") {
+  if (typed && credentialSource === "literal") {
+    return "the typed value was not saved: a value can no longer be stored on a route, so move the credential to a secret instead";
+  }
+  if (typed) {
     return "the typed value was not saved: this route keeps its current credential, so replace the secret's value instead, or choose new secret on an npm route";
   }
   if (names("secretName") || names("existingSecret")) {

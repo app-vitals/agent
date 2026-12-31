@@ -37,6 +37,10 @@ describeOrSkip("credential route env variables", () => {
   beforeEach(async () => {
     prisma = createAdminPrismaClient(TEST_DB as string);
     h = await createSecretDeliveryHarness(prisma);
+    await h.store.setAgentSecret(h.agentId, "SPROCKET_KEY", {
+      value: LITERAL,
+      delivery: "broker",
+    });
   });
 
   afterEach(async () => {
@@ -58,8 +62,7 @@ describeOrSkip("credential route env variables", () => {
       name,
       kind: "http",
       upstream: "https://api.sprocket.test",
-      credentialSource: "literal",
-      credentialValue: LITERAL,
+      credentialSource: "secret:SPROCKET_KEY",
       policy: { methods: ["GET"], paths: ["/**"] },
       ...fields,
     });

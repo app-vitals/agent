@@ -17,6 +17,7 @@ import { resolveDefaultSpecialtyName } from "./specialty-types.ts";
 function build(
   stored: Record<string, string> = {},
   storedSecretKeys: string[] = [],
+  routes: unknown[] = [],
 ) {
   const recordWrites: string[] = [];
   const envPatches: Array<Record<string, string>> = [];
@@ -43,6 +44,7 @@ function build(
       },
       getConfigBundle: async () => null,
     } as never,
+    agentCredentialRouteService: { list: async () => routes } as never,
     agentRuntimeCredentialService: {
       set: async () => {
         recordWrites.push("set");
@@ -105,6 +107,35 @@ describe("console: names managed elsewhere", () => {
     expect(errorOf(res)).not.toContain("new-value");
     expect(b.envPatches).toEqual([]);
     expect(b.recordWrites).toEqual([]);
+  });
+
+  it("the env editor refuses a name a route sets, unless unchanged", async () => {
+    const b = build(
+      { WIDGET_URL: "old-value" },
+      [],
+      [
+        {
+          name: "widgets",
+          kind: "http",
+          enabled: true,
+          credentialSource: "literal",
+          urlEnvVar: "WIDGET_URL",
+        },
+      ],
+    );
+    const path = `/admin/agents/${AGENT_ID}/envs`;
+    const res = await post(b, path, { key: "WIDGET_URL", value: "new-value" });
+    expect(res.status).toBe(302);
+    expect(errorOf(res)).toContain("credential route widgets");
+    expect(errorOf(res)).not.toContain("new-value");
+    expect(b.envPatches).toEqual([]);
+
+    const same = await post(b, path, { key: "WIDGET_URL", value: "old-value" });
+    expect(errorOf(same)).toBe("");
+    expect(b.envPatches).toEqual([{ WIDGET_URL: "old-value" }]);
+
+    await post(b, `${path}/delete`, { key: "WIDGET_URL" });
+    expect(b.envDeletes).toEqual(["WIDGET_URL"]);
   });
 
   it("saves a leftover sent unchanged", async () => {

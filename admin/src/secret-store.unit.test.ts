@@ -128,7 +128,6 @@ describe("pickEffectiveSecrets", () => {
         own: [],
         direct: [],
         typeTemplate: [],
-        anyTemplate: [],
       }),
     ).toEqual([]);
   });
@@ -138,7 +137,6 @@ describe("pickEffectiveSecrets", () => {
       own: [{ id: "own-1", name: "WIDGET_TOKEN", delivery: "broker" }],
       direct: [acct("WIDGET_TOKEN", "s1", "exposed")],
       typeTemplate: [acct("WIDGET_TOKEN", "s2")],
-      anyTemplate: [],
     });
     expect(out).toEqual([
       {
@@ -152,19 +150,17 @@ describe("pickEffectiveSecrets", () => {
     ]);
   });
 
-  it("direct attachment beats the type template, which beats the all-types template", () => {
+  it("direct attachment beats the type template", () => {
     const out = pickEffectiveSecrets({
       own: [],
       direct: [acct("A_TOKEN", "d1", "exposed")],
       typeTemplate: [acct("A_TOKEN", "t1"), acct("B_TOKEN", "t2", "exposed")],
-      anyTemplate: [acct("B_TOKEN", "x1"), acct("C_TOKEN", "x2")],
     });
     expect(
       out.map((e) => [e.name, e.source, e.via, e.delivery, e.secretId]),
     ).toEqual([
       ["A_TOKEN", "account", "agent", "exposed", "d1"],
       ["B_TOKEN", "account", "template", "exposed", "t2"],
-      ["C_TOKEN", "account", "template", "broker", "x2"],
     ]);
   });
 
@@ -173,7 +169,6 @@ describe("pickEffectiveSecrets", () => {
       own: [{ id: "o", name: "SLACK_BOT_TOKEN", delivery: "exposed" }],
       direct: [acct("GROQ_API_KEY", "d", "exposed")],
       typeTemplate: [acct("ELEVENLABS_API_KEY", "t", "exposed")],
-      anyTemplate: [],
     });
     expect(out.every((e) => e.delivery === "broker")).toBe(true);
   });

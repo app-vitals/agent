@@ -521,7 +521,7 @@ describeOrSkip("/templates (integration)", () => {
       expect(await prisma.agentTemplate.count()).toBe(0);
     });
 
-    it("still edits and deletes one that was not converted", async () => {
+    it("422 writing to one an earlier release left", async () => {
       const { id } = await prisma.agentTemplate.create({
         data: { accountId: accountA },
       });
@@ -529,11 +529,10 @@ describeOrSkip("/templates (integration)", () => {
         accountId: accountA,
         items,
       });
-      expect(put.status).toBe(200);
-      expect(((await put.json()) as { id: string }).id).toBe(id);
-      expect((await call("DELETE", `/templates/${id}`, admin)).status).toBe(
-        204,
-      );
+      expect(put.status).toBe(422);
+      expect(
+        await prisma.agentTemplateItem.count({ where: { templateId: id } }),
+      ).toBe(0);
     });
   });
 

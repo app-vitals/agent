@@ -9,14 +9,30 @@ import { describe, expect, it } from "bun:test";
 import {
   BROKER_PLACEHOLDER_TOKEN,
   buildChildEnv,
+  RUNTIME_ONLY_ENV_VARS,
   setChildEnvBrokerRouting,
 } from "@app-vitals/agent-lib/child-env";
+import { RECORD_ONLY_CREDENTIAL_NAMES } from "@app-vitals/agent-lib/credential-source";
 import {
   createIgnoredBundleCredentialWarner,
   ignoredBundleCredentialNames,
   RuntimeCredentialSource,
   withRuntimeCredentials,
 } from "./runtime-credentials.ts";
+
+describe("leftover variables under platform names", () => {
+  it("never reach the agent's child env", () => {
+    const names = [
+      ...new Set([...RECORD_ONLY_CREDENTIAL_NAMES, ...RUNTIME_ONLY_ENV_VARS]),
+    ];
+    expect(names).toContain("SLACK_BOT_TOKEN");
+    expect(names).toContain("ELEVENLABS_API_KEY");
+    const bundle: Record<string, string> = { WIDGET_MODE: "on" };
+    for (const name of names) bundle[name] = `leftover-${name}`;
+    const child = buildChildEnv(withRuntimeCredentials(bundle, {}));
+    expect(child).toEqual({ WIDGET_MODE: "on" });
+  });
+});
 
 describe("ignoredBundleCredentialNames", () => {
   it("lists record-only names with a bundle value and no record value", () => {

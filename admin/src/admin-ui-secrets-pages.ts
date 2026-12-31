@@ -70,7 +70,7 @@ const templateLabel = (
   o: SecretsPageBaseOptions,
   t: SecretTemplateUse,
 ): string =>
-  t.specialty === null ? "All agent types" : o.specialtyLabel(t.specialty);
+  t.specialty === null ? t.templateId : o.specialtyLabel(t.specialty);
 
 /** The templates (with their followers) and agents using a secret. */
 function usageList(

@@ -5,9 +5,8 @@
  * crons.
  *
  * reconcile(agentId) resolves the agent's merged template
- * (agent-template-merge.ts: specialty defaults, account/all, account/type;
- * templates are per account since account-consistency-6.3, so the deployment
- * layers are never loaded and an agent with no account gets only the
+ * (agent-template-merge.ts: specialty defaults, then the account's
+ * template for the agent's type; an agent with no account gets only the
  * specialty defaults) and applies it in ONE transaction, so a failure leaves
  * no partial writes:
  *
@@ -141,7 +140,6 @@ import {
   specialtyDefaultLayer,
   TEMPLATE_ITEM_ORDER,
   type TemplateLayerInput,
-  templateLayerForScope,
 } from "./agent-template-merge.ts";
 import {
   appliedRepos,
@@ -1086,8 +1084,9 @@ export class AgentTemplateReconcileService {
 
   /**
    * Fan a template change out to the agents that follow it: every attached
-   * agent the template's scope covers (an account = that account's agents; a
-   * specialty narrows to that type; a null account still means every agent).
+   * agent the scope covers (an account = that account's agents; a specialty
+   * narrows to that type, null means every type; a null account still means
+   * every agent).
    * One transaction per agent; a failing agent is logged and skipped so one
    * bad agent never blocks the rest.
    */
@@ -1486,8 +1485,8 @@ export class AgentTemplateReconcileService {
   }
 
   /**
-   * Loads the account's in-scope templates and merges them over `base`. No
-   * fallback: an account with no template of its own, or no account, gets
+   * Loads the account's template for the type and merges it over `base`. No
+   * fallback: an account with no template for the type, or no account, gets
    * `base` alone.
    */
   private async resolve(
@@ -1498,14 +1497,14 @@ export class AgentTemplateReconcileService {
   ): Promise<MergedTemplate> {
     const templates = accountId
       ? await tx.agentTemplate.findMany({
-          where: { accountId, OR: [{ specialty: null }, { specialty }] },
+          where: { accountId, specialty },
           include: { items: { orderBy: TEMPLATE_ITEM_ORDER } },
         })
       : [];
     const layers: TemplateLayerInput[] = [base];
     for (const t of templates) {
       layers.push({
-        layer: templateLayerForScope(t),
+        layer: "account-specialty",
         items: t.items.map((it) => {
           const kind = it.kind as AgentTemplateItemKind;
           return {

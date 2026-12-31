@@ -19,19 +19,18 @@ describe("sourceLabel", () => {
       sourceLabel({ source: "template", layer: "specialty-default" }),
     ).toBe("Default");
   });
-  it.each([
-    "deployment",
-    "deployment-specialty",
-    "account",
-    "account-specialty",
-  ] as const)("a template row won by %s is Template", (layer) => {
-    expect(sourceLabel({ source: "template", layer })).toBe("Template");
+  it("a template row won by the account's template is Template", () => {
+    expect(
+      sourceLabel({ source: "template", layer: "account-specialty" }),
+    ).toBe("Template");
   });
   it("a template row with no resolved layer is Template", () => {
     expect(sourceLabel({ source: "template" })).toBe("Template");
   });
   it("a custom row is Agent whatever the layer", () => {
-    expect(sourceLabel({ source: "custom", layer: "account" })).toBe("Agent");
+    expect(sourceLabel({ source: "custom", layer: "account-specialty" })).toBe(
+      "Agent",
+    );
     expect(sourceLabel({ source: "custom" })).toBe("Agent");
   });
   it("system crons are Built-in", () => {

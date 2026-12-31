@@ -331,7 +331,7 @@ describeOrSkip("agent template triggers (integration)", () => {
     it("reconcile applies the template; detach stops it; reattach resumes; reset restores", async () => {
       const agent = await mkAgent("a", { templateDetached: true });
       await prisma.agentTemplate
-        .create({ data: { accountId: home, specialty: null } })
+        .create({ data: { accountId: home, specialty: "specialist" } })
         .then((t) =>
           prisma.agentTemplateItem.create({
             data: {

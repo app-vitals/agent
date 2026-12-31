@@ -44,6 +44,7 @@ import { auditContextMiddleware } from "./audit-context.ts";
 import { auditMiddleware } from "./audit-middleware.ts";
 import { AuditRecorder } from "./audit-recorder.ts";
 import { SystemClock } from "./clock.ts";
+import { storeTemplateLiteralRoutes } from "./credential-routes.fixtures.ts";
 import { McpOAuthStore } from "./mcp-oauth-store.ts";
 import { McpOAuthTokenResolver } from "./mcp-oauth-token-resolver.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
@@ -446,12 +447,27 @@ describeOrSkip("template secret sentinel sweep (integration)", () => {
 
       // 2. Creation: the template, the editor page, agents seeded from it and
       //    their pages and API views.
-      const saved = await call("PUT /templates", "PUT", "/templates", {
-        accountId: home,
-        specialty: "specialist",
-        items: [mcpItem(MCP), routeItem(ROUTE)],
-      });
-      expect(saved.status).toBe(201);
+      // A new route literal is refused, so the template is created without it,
+      // the literal is stored as an earlier version did and then sent unchanged.
+      const put = (label: string, items: unknown[]) =>
+        call(label, "PUT", "/templates", {
+          accountId: home,
+          specialty: "specialist",
+          items,
+        });
+      const created = await put("PUT /templates (create)", [mcpItem(MCP)]);
+      expect(created.status).toBe(201);
+      const both = [mcpItem(MCP), routeItem(ROUTE)];
+      const refused = await put("PUT /templates (refused)", both);
+      expect(refused.status).toBe(422);
+      await storeTemplateLiteralRoutes(
+        prisma,
+        crypto,
+        { accountId: home, specialty: "specialist" },
+        both,
+      );
+      const saved = await put("PUT /templates", both);
+      expect(saved.status).toBe(200);
       const templateId = (JSON.parse(saved.text) as { id: string }).id;
       await call("GET /templates/:id", "GET", `/templates/${templateId}`);
       await call("GET /templates", "GET", "/templates");
@@ -475,6 +491,23 @@ describeOrSkip("template secret sentinel sweep (integration)", () => {
         [mcpItem(MCP_ROTATED), "mcp"],
         [routeItem(ROUTE_ROTATED), "route"],
       ] as const) {
+        if (label === "route") {
+          // A new literal is refused, so the rotated one is stored as an
+          // earlier version did and then sent unchanged.
+          const refused = await call(
+            "PUT /templates/:id/items (rotate route, refused)",
+            "PUT",
+            `/templates/${templateId}/items`,
+            item,
+          );
+          expect(refused.status).toBe(422);
+          await storeTemplateLiteralRoutes(
+            prisma,
+            crypto,
+            { accountId: home, specialty: "specialist" },
+            [item],
+          );
+        }
         const res = await call(
           `PUT /templates/:id/items (rotate ${label})`,
           "PUT",

@@ -75,14 +75,14 @@ describe("child env broker routing in a real child", () => {
     expect(token).toBe("broker-managed");
   });
 
-  test("a legacy agent-env route is not redirected: the broker does not serve it", async () => {
+  test("a route with an unserved source is not redirected: the broker does not serve it", async () => {
     resetChildEnvWarning();
     const routing = toChildEnvRouting(
       [
         {
           name: "task-store",
           upstream: "https://ts.example.com/",
-          credentialSource: "agent-env:SHIPWRIGHT_TASK_STORE_TOKEN",
+          credentialSource: "other-store:SHIPWRIGHT_TASK_STORE_TOKEN",
         },
       ],
       3462,
@@ -94,13 +94,18 @@ describe("child env broker routing in a real child", () => {
     expect(token).toBe("real-token");
   });
 
-  test("a legacy agent-env route is dropped beside a served route", () => {
+  test("a route with an unserved source is dropped beside served routes", () => {
     const routing = toChildEnvRouting(
       [
         {
           name: "legacy",
           upstream: "https://legacy.example.com",
-          credentialSource: "agent-env:LEGACY_KEY",
+          credentialSource: "other-store:LEGACY_KEY",
+        },
+        {
+          name: "widgets",
+          upstream: "https://widgets.example.com",
+          credentialSource: "secret:WIDGET_KEY",
         },
         {
           name: "task-store",
@@ -110,7 +115,10 @@ describe("child env broker routing in a real child", () => {
       ],
       3462,
     );
-    expect(routing?.routes.map((r) => r.name)).toEqual(["task-store"]);
+    expect(routing?.routes.map((r) => r.name)).toEqual([
+      "widgets",
+      "task-store",
+    ]);
   });
 
   test("unrouted agent: child env keeps real values", async () => {

@@ -135,6 +135,18 @@ describe("routeAccess", () => {
     expect(a.status).toContain("WIDGETS_URL is set by hand");
   });
 
+  it("a value stored on the route works and says to move it to a secret", () => {
+    const literal = route({ credentialSource: "literal", available: true });
+    expect(routeAccess(literal)).toMatchObject({
+      state: "ready",
+      status:
+        "Ready; the credential is stored on this route and should be moved to a secret",
+    });
+    expect(routeAccess({ ...literal, available: false }).status).toBe(
+      "No credential stored",
+    );
+  });
+
   it("literal, platform, github-app and generated routes", () => {
     expect(routeAccess(route({ credentialSource: "literal" })).origin).toBe(
       "Stored on this route",

@@ -42,6 +42,26 @@ export function withoutRecordOnlyCredentials(
 
 export const PLATFORM_SOURCE_PREFIX: string = "platform:";
 
+/** Prefix of a source that names one of the agent's secrets (`secret:NAME`). */
+export const SECRET_SOURCE_PREFIX: string = "secret:";
+
+/**
+ * Whether the broker serves a route of `kind` with this credential source. Any
+ * source not listed here is not served, whatever its name: `literal`,
+ * `secret:NAME` and `platform:NAME`, plus `github-app` for `git` and `gh`.
+ */
+export function isServedCredentialSource(
+  kind: string,
+  source: string,
+): boolean {
+  if (source === "github-app") return kind === "git" || kind === "gh";
+  return (
+    source === "literal" ||
+    source.startsWith(SECRET_SOURCE_PREFIX) ||
+    source.startsWith(PLATFORM_SOURCE_PREFIX)
+  );
+}
+
 export interface PlatformCredentialSource {
   /** Env var holding the token. */
   tokenVar: string;

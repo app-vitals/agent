@@ -22,6 +22,7 @@ import { AgentMcpServerService } from "./agent-mcp-servers.ts";
 import { AUDIT_ACTIONS } from "./audit-actions.ts";
 import { auditMiddleware } from "./audit-middleware.ts";
 import type { CallerScope } from "./caller-scope.ts";
+import { storeLiteralRoute } from "./credential-routes.fixtures.ts";
 import { ModelSignInService } from "./model-sign-in-service.ts";
 import { SecretStoreService } from "./secret-store.ts";
 import type { TokenCrypto } from "./token-crypto.ts";
@@ -128,7 +129,7 @@ function fakeDb() {
     createdAt: DATE,
   });
   // The account's template for every agent type.
-  const template = { id: "tpl-1", accountId: ACCOUNT, specialty: null };
+  const template = { id: "tpl-1", accountId: ACCOUNT, specialty: "coding" };
   /** Attachments with their secret and template, for nested filters. */
   const joined = () =>
     attachment.rows.map((a) => ({
@@ -1944,9 +1945,9 @@ describe("npm route form", () => {
     });
   }
 
-  it("a value typed on a route that stores its own is saved", async () => {
+  it("a value typed on a route that stores its own is refused", async () => {
     const t = setup();
-    const { id } = await t.routes.create(AGENT_ID, {
+    const { id } = await storeLiteralRoute(t.prisma, fakeCrypto, AGENT_ID, {
       name: "packages",
       kind: "npm",
       upstream: "https://registry.example.com",
@@ -1959,8 +1960,9 @@ describe("npm route form", () => {
       ...npmForm({ secretName: "" }),
       secretMode: "keep",
     });
-    expect(location(res)).not.toContain("routeError");
-    expect(t.route.rows[0]?.literalEncrypted).toBe(`enc:${VALUE}`);
+    expect(location(res)).toContain("routeError");
+    expect(location(res)).not.toContain(VALUE);
+    expect(t.route.rows[0]?.literalEncrypted).toBe("enc:before");
   });
 
   const invalid: Array<[string, Record<string, string>, string]> = [

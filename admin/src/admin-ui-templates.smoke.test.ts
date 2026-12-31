@@ -67,9 +67,7 @@ function fakeService() {
         actor.kind === "account" ? actor.accountId : (scope.accountId ?? null);
       const specialty = scope.specialty ?? null;
       if (specialty === null) {
-        throw new UnprocessableEntityError(
-          "a template needs an agent type: templates for all types can no longer be created",
-        );
+        throw new UnprocessableEntityError("a template needs an agent type");
       }
       if (!SPECIALTIES.includes(specialty)) {
         throw new UnprocessableEntityError(`unknown specialty ${specialty}`);
@@ -1222,15 +1220,6 @@ describe("/admin/settings/templates tabs", () => {
 });
 
 describe("/admin/settings/templates: no template for all types", () => {
-  const leftover = (rows: TemplateView[]) =>
-    rows.push({
-      id: "t-all",
-      accountId: "acct-1",
-      specialty: null,
-      createdAt: now,
-      updatedAt: now,
-      items: [{ kind: "tool", key: "SharedTool", payload: {}, updatedAt: now }],
-    });
   const save = (specialty: string) =>
     form({ accountId: "acct-1", specialty, kind: "tool", key: "Bash" });
 
@@ -1243,7 +1232,6 @@ describe("/admin/settings/templates: no template for all types", () => {
       const html = await (await app.request(`${BASE}?specialty=`)).text();
       expect(html).not.toContain("All agent types");
       expect(html).not.toContain('<option value=""');
-      expect(html).not.toContain("template-all-types-notice");
       expect(html).toContain('<option value="specialist" selected>');
       expect(html).toContain('name="specialty" value="specialist"');
     });
@@ -1254,57 +1242,21 @@ describe("/admin/settings/templates: no template for all types", () => {
       expect(res.status).toBe(422);
       const html = await res.text();
       expect(html).toContain("alert-error");
-      expect(html).toContain("can no longer be created");
+      expect(html).toContain("a template needs an agent type");
       expect(rows).toEqual([]);
     });
   }
 
-  it("shows a leftover one with a notice, lets it be edited and deleted, then drops it", async () => {
-    const { app, rows } = setup();
-    leftover(rows);
-    // A type's page still opens by default and links to it.
-    const typed = await tab(app, "tools", "accountId=acct-1");
-    expect(typed).toContain('id="template-all-types-notice"');
-    expect(typed).not.toContain("SharedTool");
-    expect(typed).toContain('<option value="">All agent types (being removed)');
-
-    const own = await tab(app, "tools", "accountId=acct-1&specialty=");
-    expect(own).toContain('data-key="SharedTool"');
-    expect(own).toContain("applies to every agent type");
-
-    const removed = await app.request(
-      `${BASE}/items/delete`,
-      form({
-        accountId: "acct-1",
-        specialty: "",
-        kind: "tool",
-        key: "SharedTool",
-      }),
-    );
-    expect(removed.status).toBe(302);
-    expect(rows[0]?.items).toEqual([]);
-    const del = await app.request(
-      `${BASE}/delete`,
-      form({ accountId: "acct-1", specialty: "" }),
-    );
-    expect(del.status).toBe(302);
-    expect(rows).toEqual([]);
-    const after = await app.request(del.headers.get("location") as string);
-    expect(await after.text()).not.toContain("All agent types");
-  });
-
-  it("does not show another account's leftover", async () => {
-    const { app, rows } = setup();
-    leftover(rows);
-    const html = await tab(app, "tools", "accountId=acct-2");
-    expect(html).not.toContain("template-all-types-notice");
-    expect(html).not.toContain("All agent types");
-  });
-
   it("offers a type the account has a template for that is no longer registered", async () => {
     const { app, rows } = setup();
-    leftover(rows);
-    (rows[0] as TemplateView).specialty = "retired";
+    rows.push({
+      id: "t-old",
+      accountId: "acct-1",
+      specialty: "retired",
+      createdAt: now,
+      updatedAt: now,
+      items: [{ kind: "tool", key: "SharedTool", payload: {}, updatedAt: now }],
+    });
     const html = await tab(app, "tools", "accountId=acct-1&specialty=retired");
     expect(html).toContain('<option value="retired" selected>retired</option>');
     expect(html).toContain('data-key="SharedTool"');
@@ -1431,33 +1383,103 @@ describe("/admin/settings/templates npm credential routes", () => {
     });
   }
 
-  it("takes a secret each agent supplies, or a value stored on the route", async () => {
+  for (const routeKind of ["http", "git", "npm"]) {
+    const other: Record<string, string> =
+      routeKind === "npm" ? {} : { methods: "GET" };
+
+    it(`${routeKind}: takes a new, an existing and a per-agent secret`, async () => {
+      const t = npmSetup();
+      const add = (over: Record<string, string>) =>
+        t.save({ routeKind, ...other, ...over });
+      expect((await add({})).status).toBe(302);
+      expect(t.account.secrets.map((s) => s.name)).toEqual(["PACKAGES_TOKEN"]);
+      expect(t.payloads()[0]).toMatchObject({
+        kind: routeKind,
+        credentialSource: "secret:PACKAGES_TOKEN",
+        secretScope: "shared",
+      });
+      const existing = await add({
+        secretMode: "existing",
+        existingSecret: "PACKAGES_TOKEN",
+        secretName: "",
+        credentialValue: "",
+      });
+      expect(existing.status).toBe(302);
+      const own = await add({
+        secretMode: "agent",
+        secretName: "OWN_TOKEN",
+        credentialValue: "",
+      });
+      expect(own.status).toBe(302);
+      expect(t.payloads()[0]).toMatchObject({
+        credentialSource: "secret:OWN_TOKEN",
+        secretScope: "agent",
+      });
+      expect(await tab(t.app, "connections")).toContain('value="OWN_TOKEN"');
+    });
+
+    it(`${routeKind}: keeps a stored value, refuses a new one and moves to a secret`, async () => {
+      const t = npmSetup();
+      const save = (over: Record<string, string>) =>
+        t.save({ routeKind, ...other, secretName: "", ...over });
+      await save({
+        secretMode: "agent",
+        secretName: "OWN_TOKEN",
+        credentialValue: "",
+      });
+      // As an earlier version stored it.
+      const stored = t.rows[0]?.items[0]?.payload as Record<string, unknown>;
+      delete stored.credentialSource;
+      delete stored.secretScope;
+      stored.credentialValue = "***";
+
+      const keep = { secretMode: "keep", keepCredential: "1" };
+      expect((await save({ ...keep, credentialValue: "" })).status).toBe(302);
+      expect(t.payloads()[0]).toMatchObject({ credentialValue: "***" });
+
+      const typed = await save(keep);
+      expect(typed.status).toBe(422);
+      const html = await typed.text();
+      expect(html).toContain("a value can no longer be stored on a route");
+      expect(html).not.toContain(VALUE);
+
+      const moved = await save({
+        secretMode: "new",
+        secretName: "MOVED_TOKEN",
+        keepCredential: "1",
+      });
+      expect(moved.status).toBe(302);
+      expect(t.payloads()[0]).toMatchObject({
+        credentialSource: "secret:MOVED_TOKEN",
+      });
+      expect(t.payloads()[0]).not.toHaveProperty("credentialValue");
+    });
+  }
+
+  it("refuses an add with no secret chosen", async () => {
     const t = npmSetup();
-    await t.save({
+    const res = await t.save({ secretMode: "", secretName: "" });
+    expect(res.status).toBe(422);
+    expect(await res.text()).toContain(
+      "choose a new or existing account secret",
+    );
+    expect(t.payloads()).toEqual([]);
+  });
+
+  it("an http edit keeps extra rules set through the API", async () => {
+    const t = npmSetup();
+    await t.save({ routeKind: "http" });
+    const rules = [{ method: "POST", path: "/extra" }];
+    const payload = t.rows[0]?.items[0]?.payload as { policy: object };
+    payload.policy = { ...payload.policy, rules };
+    const res = await t.save({
+      routeKind: "http",
       secretMode: "agent",
       secretName: "OWN_TOKEN",
       credentialValue: "",
     });
-    expect(t.payloads()[0]).toMatchObject({
-      credentialSource: "secret:OWN_TOKEN",
-      secretScope: "agent",
-    });
-    expect(t.account.secrets).toEqual([]);
-    const html = await tab(t.app, "connections");
-    expect(html).toContain('value="OWN_TOKEN"');
-
-    // The saved name is still in the form and is not a change.
-    await t.save({ secretMode: "literal", secretName: "OWN_TOKEN" });
-    expect(t.payloads()[0]).toMatchObject({ credentialValue: VALUE });
-    expect(t.payloads()[0]).not.toHaveProperty("secretScope");
-    // Blank keeps the saved value.
-    await t.save({
-      secretMode: "literal",
-      secretName: "",
-      credentialValue: "",
-      keepCredential: "1",
-    });
-    expect(t.payloads()[0]).toMatchObject({ credentialValue: "***" });
+    expect(res.status).toBe(302);
+    expect(t.payloads()[0]).toMatchObject({ policy: { rules } });
   });
 
   it("edit keeps a policy set through the API", async () => {
@@ -1556,7 +1578,6 @@ describe("/admin/settings/templates npm credential routes", () => {
         { secretMode: "agent", secretName: "OWN_TOKEN", credentialValue: "" },
         { credentialSource: "secret:OWN_TOKEN", secretScope: "agent" },
       ],
-      [{ secretMode: "literal", secretName: "" }, { credentialValue: VALUE }],
     ];
     for (const [over, saved] of moves) {
       const t = npmSetup();

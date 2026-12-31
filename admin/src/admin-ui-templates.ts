@@ -67,10 +67,9 @@ export function phaseMethodologyPayloadFromForm(form: FormData): {
 
 /**
  * CFGUX-10.6: maps the credentialRoute form fields to the item payload
- * (pure). The literal is write-only: typed text is the new value; a blank
- * field with the keep flag (posted for a saved route) sends the mask, which
- * keeps the stored value; a blank field otherwise omits it (the service
- * answers 422).
+ * (pure). The credential is a secret reference; a typed value belongs to a new
+ * account secret and is never part of the payload. A route saved with a value
+ * of its own posts the keep flag, which sends the mask and keeps that value.
  */
 export function credentialRoutePayloadFromForm(
   form: FormData,
@@ -81,7 +80,6 @@ export function credentialRoutePayloadFromForm(
       .split(sep)
       .map((v) => v.trim())
       .filter((v) => v !== "");
-  const typed = text("credentialValue");
   const payload: Record<string, unknown> = {
     // `routeKind`: the form's own `kind` field is the template item kind.
     kind: text("routeKind").trim(),
@@ -92,8 +90,13 @@ export function credentialRoutePayloadFromForm(
     },
     enabled: form.get("enabled") !== null,
   };
-  if (typed !== "") payload.credentialValue = typed;
-  else if (form.get("keepCredential") !== null) payload.credentialValue = "***";
+  const ref = routeSecretFromForm(form);
+  if (ref) {
+    payload.credentialSource = `${SECRET_SOURCE_PREFIX}${ref.name}`;
+    payload.secretScope = ref.mode === "agent" ? "agent" : "shared";
+  } else if (form.get("keepCredential") !== null) {
+    payload.credentialValue = "***";
+  }
   if (payload.kind !== "npm") return payload;
   // The form has no method, path or variable fields for npm routes.
   payload.policy = defaultNpmPolicy();
@@ -102,20 +105,14 @@ export function credentialRoutePayloadFromForm(
   if (publicUpstream !== "") payload.publicUpstream = publicUpstream;
   payload.urlEnvVar = null;
   payload.tokenEnvVar = null;
-  const ref = npmSecretFromForm(form);
-  if (ref) {
-    delete payload.credentialValue;
-    payload.credentialSource = `${SECRET_SOURCE_PREFIX}${ref.name}`;
-    payload.secretScope = ref.mode === "agent" ? "agent" : "shared";
-  }
   return payload;
 }
 
 /**
- * The secret an npm item names: an existing or new account secret, or one each
- * agent supplies. Null for a value stored on the route.
+ * The secret a route item names: an existing or new account secret, or one each
+ * agent supplies. Null keeps a value already stored on the route.
  */
-function npmSecretFromForm(
+function routeSecretFromForm(
   form: FormData,
 ): { mode: "existing" | "new" | "agent"; name: string } | null {
   const text = (k: string) => (form.get(k)?.toString() ?? "").trim();
@@ -128,14 +125,17 @@ function npmSecretFromForm(
 }
 
 /**
- * Why an npm item cannot be saved as posted: it carries a value or secret
+ * Why a route item cannot be saved as posted: it carries a value or secret
  * choice the save would drop. The Connections form refuses the same input. The
  * name of the secret the saved item uses is prefilled, so it is not a change.
  */
-function ignoredNpmSecretInput(form: FormData, saved: unknown): string | null {
+function ignoredRouteSecretInput(
+  form: FormData,
+  saved: unknown,
+): string | null {
   const [ref] = templateSecretRefs("credentialRoute", saved);
   const current = ref?.name ?? "";
-  const mode = npmSecretFromForm(form)?.mode;
+  const mode = routeSecretFromForm(form)?.mode;
   if (mode === "existing" || mode === "new") {
     return ignoredCredentialInput(
       form,
@@ -151,9 +151,20 @@ function ignoredNpmSecretInput(form: FormData, saved: unknown): string | null {
       ? "each agent supplies its own value: clear the credential and the existing secret choice, or choose a new or existing account secret"
       : null;
   }
-  return names("secretName") || names("existingSecret")
-    ? "the value is stored on this route: clear the secret fields, or choose one of the secret options"
-    : null;
+  if (names("secretName") || names("existingSecret")) {
+    return "the value is stored on this route: clear the secret fields, or choose one of the secret options";
+  }
+  const stored =
+    (saved as { credentialValue?: unknown } | undefined)?.credentialValue !==
+    undefined;
+  if (
+    !stored ||
+    form.get("keepCredential") === null ||
+    (form.get("credentialValue")?.toString() ?? "") !== ""
+  ) {
+    return "a value can no longer be stored on a route: choose a new or existing account secret, or one each agent supplies";
+  }
+  return null;
 }
 
 /**
@@ -255,7 +266,7 @@ export interface AdminTemplatesRouteDeps {
   accountImages?: Pick<AccountImageService, "list">;
   /** Extension specialist defaults; falls back to the built-in type. */
   specialtyDefaults?: SpecialtyDefaultsResolver;
-  /** Account secrets for npm routes; absent offers a stored value only. */
+  /** Account secrets for credential routes; absent offers per-agent secrets only. */
   secretStore?: Pick<
     SecretStoreService,
     "listAccountSecrets" | "createAccountSecret" | "deleteAccountSecret"
@@ -275,7 +286,7 @@ const isKind = (v: string): v is AgentTemplateItemKind =>
 interface Scope {
   /** The account being edited. */
   accountId: string;
-  /** "" = the account's leftover template for all types, or none named. */
+  /** "" = none named. */
   specialty: string;
 }
 
@@ -324,7 +335,7 @@ export function registerAdminTemplatesRoutes(
     return templates.find(
       (t) =>
         (t.accountId ?? "") === scope.accountId &&
-        (t.specialty ?? "") === scope.specialty,
+        t.specialty === scope.specialty,
     );
   }
 
@@ -367,9 +378,8 @@ export function registerAdminTemplatesRoutes(
   }
 
   /**
-   * The types to pick from: the registered ones, the selected one, any other
-   * type the account already has a template for, and the leftover template for all types while
-   * it exists.
+   * The types to pick from: the registered ones, the selected one and any
+   * other type the account already has a template for.
    */
   function specialtyOptions(
     templates: readonly TemplateView[],
@@ -387,9 +397,6 @@ export function registerAdminTemplatesRoutes(
         value: name,
         label: deps.specialtyRegistry.tryGetType(name)?.displayName ?? name,
       })),
-      ...(templates.some((t) => t.specialty === null)
-        ? [{ value: "", label: "All agent types (being removed)" }]
-        : []),
     ];
   }
 
@@ -417,14 +424,11 @@ export function registerAdminTemplatesRoutes(
         requested.accountId !== "" ? { accountId: requested.accountId } : {},
       )
     ).filter((t) => (t.accountId ?? "") === requested.accountId);
-    const leftover = templates.some((t) => t.specialty === null);
     const scope: Scope =
-      requested.specialty === "" && !leftover
+      requested.specialty === ""
         ? { ...requested, specialty: defaultType() }
         : requested;
-    const template = templates.find(
-      (t) => (t.specialty ?? "") === scope.specialty,
-    );
+    const template = templates.find((t) => t.specialty === scope.specialty);
     const builtinDefaults =
       scope.specialty === ""
         ? undefined
@@ -465,7 +469,6 @@ export function registerAdminTemplatesRoutes(
         ...(flash.error ? { error: flash.error } : {}),
         ...(flash.notice ? { notice: flash.notice } : {}),
         ...(flash.section ? { section: flash.section } : {}),
-        ...(leftover ? { allTypesLeftover: true } : {}),
       }),
       { status: flash.status ?? 200 },
     );
@@ -565,17 +568,17 @@ export function registerAdminTemplatesRoutes(
   }
 
   /**
-   * Runs `write` with the account secret an npm item names: an existing one
+   * Runs `write` with the account secret a route item names: an existing one
    * must exist, and a new one is created first and removed if `write` fails.
    * The account is the template's, so the page's owner-or-admin rule applies.
    */
-  async function withNpmAccountSecret(
+  async function withRouteAccountSecret(
     accountId: string,
     form: FormData,
     item: TemplateItemInput,
     write: () => Promise<void>,
   ): Promise<void> {
-    const ref = npmSecretFromForm(form);
+    const ref = routeSecretFromForm(form);
     if (!ref || ref.mode === "agent") return write();
     const store = deps.secretStore;
     if (!store || accountId === "") {
@@ -740,20 +743,28 @@ export function registerAdminTemplatesRoutes(
         }
         return;
       }
-      const npm =
-        item.kind === "credentialRoute" && item.payload?.kind === "npm";
-      if (npm) {
+      const isRoute = item.kind === "credentialRoute";
+      if (isRoute) {
         // A policy set through the API survives a save from the form.
         const prior = template?.items.find(
           (i) => i.kind === item.kind && i.key === item.key,
-        )?.payload as { kind?: unknown; policy?: unknown } | undefined;
-        const ignored = ignoredNpmSecretInput(form, prior);
+        )?.payload as
+          | { kind?: unknown; policy?: { rules?: unknown } }
+          | undefined;
+        const ignored = ignoredRouteSecretInput(form, prior);
         if (ignored) throw new ApiError(422, ignored);
-        if (prior?.kind === "npm" && item.payload) {
-          item.payload.policy = prior.policy;
+        if (prior?.policy && item.payload && item.payload.kind === prior.kind) {
+          if (prior.kind === "npm") item.payload.policy = prior.policy;
+          else if (prior.policy.rules !== undefined) {
+            // The form edits methods and paths only.
+            item.payload.policy = {
+              ...(item.payload.policy as object),
+              rules: prior.policy.rules,
+            };
+          }
         }
       }
-      const secretName = npm ? npmSecretFromForm(form)?.name : undefined;
+      const secretName = isRoute ? routeSecretFromForm(form)?.name : undefined;
       stageConfigAudit(
         c,
         {
@@ -782,8 +793,8 @@ export function registerAdminTemplatesRoutes(
           stageConfigAudit(c, {}, { targetId: created.template.id });
         }
       };
-      if (npm) {
-        await withNpmAccountSecret(scope.accountId, form, item, write);
+      if (isRoute) {
+        await withRouteAccountSecret(scope.accountId, form, item, write);
       } else {
         await write();
       }

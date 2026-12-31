@@ -202,8 +202,8 @@ describe("credential route console audit events", () => {
                 name: "gadgets",
                 kind: "http",
                 upstream: input.upstream,
-                credentialSource: "literal",
-                hasLiteral: true,
+                credentialSource: "platform:groq",
+                hasLiteral: false,
                 policy: { methods: ["GET"], paths: ["/**"] },
                 enabled: true,
                 createdAt: now,
@@ -237,6 +237,7 @@ describe("credential route console audit events", () => {
     upstream,
     methods: "GET",
     paths: "/**",
+    platformCredential: "groq",
     credentialValue: SECRET,
   });
 

@@ -6,8 +6,8 @@
  * decrypted credentials; admin/src/agent-credential-routes.ts). Runs inside
  * the broker child, which holds the runtime key.
  *
- * This phase serves `http`, `git` and `gh` routes whose credential is an
- * agent env value or a stored literal, `npm` routes with a literal, plus `git`
+ * This phase serves `http`, `git` and `gh` routes whose credential is a
+ * platform value, a secret or a stored literal, `npm` routes with a literal, plus `git`
  * and `gh` routes with the `github-app` source (token chosen per owner from
  * broker memory); `http` routes with `github-app` are skipped.
  *
@@ -26,6 +26,7 @@ import {
   CREDENTIAL_ROUTES_NOT_CONFIGURED_MESSAGE,
   NPM_PUBLIC_REGISTRY_URL,
   credentialSourceTokenVar,
+  isServedCredentialSource,
   PLATFORM_SOURCE_PREFIX,
   platformCredentialSource,
 } from "@app-vitals/agent-lib/credential-source";
@@ -34,17 +35,7 @@ import type { BrokerRoute } from "./credential-broker.ts";
 export type ResolvedCredentialRoute =
   components["schemas"]["AgentCredentialRouteResolved"];
 
-/** The retired source; a not yet migrated route may still carry it. */
-const LEGACY_AGENT_ENV_PREFIX = "agent-env:";
-
-function isServedSource(source: string): boolean {
-  return source === "literal" || source.startsWith(PLATFORM_SOURCE_PREFIX);
-}
-
 function isServed(r: ResolvedCredentialRoute): boolean {
-  if (r.credential.source === "github-app") {
-    return r.kind === "git" || r.kind === "gh";
-  }
   if (r.kind === "npm") {
     // Without scopes there is nothing to tell private from public. A registry
     // token is the route's own, never a runtime-held one.
@@ -56,7 +47,7 @@ function isServed(r: ResolvedCredentialRoute): boolean {
   }
   return (
     (r.kind === "http" || r.kind === "git" || r.kind === "gh") &&
-    isServedSource(r.credential.source)
+    isServedCredentialSource(r.kind, r.credential.source)
   );
 }
 
@@ -255,21 +246,21 @@ export class AdminCredentialRouteRegistry {
       );
       return null;
     }
-    this.logDroppedLegacy(routes);
+    this.logUnservedSources(routes);
     return toBrokerRoutes(routes, this.runtimeEnv);
   }
 
   /**
-   * One line per not yet migrated `agent-env:` route, once per registry, so an
-   * unmigrated environment is visible. Route names only, never a key or value.
+   * One line per route whose credential source is not served, once per
+   * registry. Route names only: a source may carry a key name.
    */
-  private logDroppedLegacy(routes: readonly ResolvedCredentialRoute[]): void {
+  private logUnservedSources(routes: readonly ResolvedCredentialRoute[]): void {
     for (const r of routes) {
-      if (!r.credential.source.startsWith(LEGACY_AGENT_ENV_PREFIX)) continue;
+      if (isServedCredentialSource(r.kind, r.credential.source)) continue;
       if (this.droppedLogged.has(r.name)) continue;
       this.droppedLogged.add(r.name);
       this.log(
-        `credential-broker: route "${r.name}" uses the removed agent-env credential source and is not served; recreate it as a literal or platform route`,
+        `credential-broker: route "${r.name}" is not served: its credential source is not one the broker serves; point it at a secret`,
       );
     }
   }
@@ -289,7 +280,7 @@ interface HasEnabledCredentialRoutesOptions {
 interface EnabledCredentialRoute {
   name: string;
   kind: string;
-  /** `platform:NAME`, `github-app` or `literal`, when the list reports it. */
+  /** `platform:NAME`, `secret:NAME`, `github-app` or `literal`, when the list reports it. */
   credentialSource?: string;
 }
 
@@ -467,15 +458,17 @@ function brokerBaseUrl(port: number): string {
 
 /**
  * Maps masked routes to child-env routing (token var from `platform:NAME`).
- * Skips not yet migrated `agent-env:` routes: the broker does not serve them,
- * so redirecting a child's URL var there would break its calls.
+ * Skips routes whose source the broker does not serve: redirecting a child's
+ * URL var there would break its calls. An older admin may not report the source.
  */
 export function toChildEnvRouting(
   routes: readonly EnabledHttpRoute[],
   port: number,
 ): ChildEnvBrokerRouting | null {
   const served = routes.filter(
-    (r) => !r.credentialSource.startsWith(LEGACY_AGENT_ENV_PREFIX),
+    (r) =>
+      r.credentialSource === "" ||
+      isServedCredentialSource("http", r.credentialSource),
   );
   if (served.length === 0) return null;
   return {

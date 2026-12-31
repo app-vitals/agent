@@ -36,6 +36,7 @@ import { auditContextMiddleware } from "./audit-context.ts";
 import { auditMiddleware } from "./audit-middleware.ts";
 import { AuditRecorder } from "./audit-recorder.ts";
 import { SystemClock } from "./clock.ts";
+import { storeLiteralRouteItem } from "./credential-routes.fixtures.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
 import type { SpecialtyType } from "./specialty-types.ts";
 import { makeStrictTokenCrypto } from "./token-crypto.ts";
@@ -263,14 +264,27 @@ describeOrSkip("template credential route sentinel sweep (integration)", () => {
         );
       }
 
-      // 2. The template, then agent creation seeded from it.
-      const saved = await call("PUT /templates", "PUT", "/templates", {
-        accountId: home,
-        specialty: "specialist",
+      // 2. The template, then agent creation seeded from it. A new literal is
+      //    refused; the value is one stored before that.
+      const scope = { accountId: home, specialty: "specialist" };
+      const refused = await call("PUT /templates (new)", "PUT", "/templates", {
+        ...scope,
         items: [routeItem(SENTINEL)],
       });
-      expect(saved.status).toBe(201);
-      const templateId = (JSON.parse(saved.text) as { id: string }).id;
+      expect(refused.status).toBe(422);
+      const empty = await call("PUT /templates (empty)", "PUT", "/templates", {
+        ...scope,
+        items: [],
+      });
+      expect(empty.status).toBe(201);
+      const templateId = (JSON.parse(empty.text) as { id: string }).id;
+      await storeLiteralRouteItem(
+        prisma,
+        crypto,
+        templateId,
+        "widgets",
+        routeItem(SENTINEL).payload,
+      );
       const following = await createAgent("POST /agents (following)");
       const detached = await createAgent("POST /agents (detached)");
       const drifted = await createAgent("POST /agents (drifted)");
@@ -289,12 +303,27 @@ describeOrSkip("template credential route sentinel sweep (integration)", () => {
       await call("GET /templates/:id", "GET", `/templates/${templateId}`);
       await call("GET /templates", "GET", "/templates");
 
-      // 3. Rotation through the templates API.
-      const rotated = await call(
+      // 3. Rotation: refused through the templates API, then a stored value
+      //    that changed fans out on the next save.
+      const newValue = await call(
         "PUT /templates/:id/items (rotate)",
         "PUT",
         `/templates/${templateId}/items`,
         routeItem(ROTATED_SENTINEL),
+      );
+      expect(newValue.status).toBe(422);
+      await storeLiteralRouteItem(
+        prisma,
+        crypto,
+        templateId,
+        "widgets",
+        routeItem(ROTATED_SENTINEL).payload,
+      );
+      const rotated = await call(
+        "PUT /templates/:id/items (stored)",
+        "PUT",
+        `/templates/${templateId}/items`,
+        routeItem("***"),
       );
       expect(rotated.status).toBe(200);
       expect(
@@ -363,7 +392,6 @@ describeOrSkip("template credential route sentinel sweep (integration)", () => {
     // Audit events name the rotated key, never a value.
     const details = auditRows.map((r) => r.detail as Record<string, unknown>);
     expect(details.filter((d) => d?.rotated !== undefined)).toEqual([
-      expect.objectContaining({ rotated: ["widgets"] }),
       expect.objectContaining({ rotated: ["widgets"] }),
     ]);
     keep("audit rows", JSON.stringify(auditRows));

@@ -15,6 +15,7 @@ import {
   MANAGED_ENV_NAMES,
   ManagedEnvNameError,
   managedEnvNamesMessage,
+  RouteEnvNameError,
   whereToSetManagedName,
 } from "./managed-env-names.ts";
 import { MODEL_CREDENTIAL_ENV_NAMES } from "./model-sign-in.ts";
@@ -131,6 +132,74 @@ describe("managed env names", () => {
         env: { ANTHROPIC_API_KEY: "v", GH_TOKEN: "v" },
       }),
     ).rejects.toThrow("GH_TOKEN cannot be set");
+  });
+});
+
+describe("names a credential route sets", () => {
+  const route = {
+    name: "widgets",
+    kind: "http",
+    enabled: true,
+    credentialSource: "secret:WIDGET_SECRET",
+    urlEnvVar: "WIDGET_URL",
+    tokenEnvVar: "WIDGET_TOKEN",
+  };
+  const write = (
+    env: Record<string, string>,
+    over: Partial<typeof route> = {},
+    stored: Record<string, string> = {},
+    secretKeys: string[] = [],
+  ) =>
+    assertManagedEnvWrite({
+      agentId: "a",
+      env,
+      store: store(stored, secretKeys),
+      listRoutes: async () => [{ ...route, ...over }],
+    });
+
+  it.each(["WIDGET_URL", "WIDGET_TOKEN"])(
+    "refuses a new or changed %s, naming the route and no value",
+    async (key) => {
+      for (const stored of [{}, { [key]: "old-value" }]) {
+        const err = await write({ [key]: "new-value" }, {}, stored).catch(
+          (e) => e,
+        );
+        expect(err).toBeInstanceOf(RouteEnvNameError);
+        expect(err.statusCode).toBe(422);
+        expect(err.message).toContain(key);
+        expect(err.message).toContain("widgets");
+        expect(err.message).not.toContain("value");
+      }
+    },
+  );
+
+  it("accepts an unchanged variable, also as the mask of a secret one", async () => {
+    const stored = { WIDGET_TOKEN: "v" };
+    expect((await write({ WIDGET_TOKEN: "v" }, {}, stored)).env).toEqual(
+      stored,
+    );
+    expect(
+      (await write({ WIDGET_TOKEN: "***" }, {}, stored, ["WIDGET_TOKEN"])).env,
+    ).toEqual(stored);
+  });
+
+  it("ignores routes that set nothing and names no route sets", async () => {
+    for (const over of [
+      { enabled: false },
+      { kind: "git" },
+      { credentialSource: "other-store:X" },
+    ]) {
+      expect((await write({ WIDGET_URL: "v" }, over)).env).toEqual({
+        WIDGET_URL: "v",
+      });
+    }
+    expect((await write({ OTHER: "v" })).env).toEqual({ OTHER: "v" });
+  });
+
+  it("names managed names in the same refusal", async () => {
+    await expect(write({ WIDGET_URL: "v", GH_TOKEN: "v" })).rejects.toThrow(
+      /GH_TOKEN cannot be set.*WIDGET_URL cannot be set/,
+    );
   });
 });
 

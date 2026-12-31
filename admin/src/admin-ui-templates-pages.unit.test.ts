@@ -526,28 +526,6 @@ describe("the editor uses the agent page's tabs and rows", () => {
   });
 });
 
-describe("a leftover template for all agent types", () => {
-  it("shows no notice without one", () => {
-    expect(renderTemplatesPage(base)).not.toContain(
-      "template-all-types-notice",
-    );
-  });
-
-  it("each type's page links to it, and its own page says what to do", () => {
-    const typed = renderTemplatesPage({ ...base, allTypesLeftover: true });
-    expect(typed).toContain('id="template-all-types-notice"');
-    expect(typed).toContain("specialty=&amp;section=general");
-    const own = renderTemplatesPage({
-      ...base,
-      specialty: "",
-      allTypesLeftover: true,
-      templateExists: true,
-    });
-    expect(own).toContain("applies to every agent type");
-    expect(own).toContain("Delete this template");
-  });
-});
-
 describe("renderTemplatesPage phaseMethodology kind", () => {
   const html = renderAllTabs({
     ...base,
@@ -1053,15 +1031,16 @@ describe("renderTemplatesPage credential route editor (CFGUX-10.6)", () => {
     expect(html).toMatch(/name="enabled" value="1" checked/);
   });
 
-  it("never renders or prefills the literal, and keeps it when blank", () => {
+  it("never renders a stored literal, keeps it by default and says to move it", () => {
     expect(html).not.toContain(SECRET);
-    expect(html).toMatch(/<input[^>]*name="credentialValue"[^>]*>/);
-    expect(html).not.toMatch(/name="credentialValue"[^>]*value=/);
+    // No secret store: nothing on the form takes a value.
+    expect(html).not.toContain('name="credentialValue"');
+    expect(html).toContain('<option value="keep" selected>');
     expect(html).toContain("data-saved-credential");
     expect(html).toContain(
       '<input type="hidden" name="keepCredential" value="1" />',
     );
-    expect(html).toContain("Leave blank to keep the saved credential");
+    expect(html).toContain("Move it to a secret");
   });
 
   it("shows the sharing and broker notice", () => {
@@ -1120,10 +1099,12 @@ describe("renderTemplatesPage credential route editor (CFGUX-10.6)", () => {
       "",
       "OWN_TOKEN",
     ],
-    ["a stored value", { credentialValue: "***" }, "literal", "", ""],
+    ["a stored value", { credentialValue: "***" }, "keep", "", ""],
   ];
-  for (const [what, source, mode, existing, name] of npmSecrets) {
-    it(`an npm row with ${what} opens on that choice`, () => {
+  for (const [what, source, mode, existing, name, kind] of npmSecrets.flatMap(
+    (row) => (["npm", "http", "git"] as const).map((k) => [...row, k] as const),
+  )) {
+    it(`an ${kind} row with ${what} opens on that choice`, () => {
       const page = renderAllTabs({
         ...base,
         templateExists: true,
@@ -1133,10 +1114,14 @@ describe("renderTemplatesPage credential route editor (CFGUX-10.6)", () => {
             kind: "credentialRoute",
             key: "packages",
             payload: {
-              kind: "npm",
+              kind,
               upstream: "https://registry.example.com/",
-              scopes: ["@example-scope"],
-              publicUpstream: "https://registry.npmjs.org/",
+              ...(kind === "npm"
+                ? {
+                    scopes: ["@example-scope"],
+                    publicUpstream: "https://registry.npmjs.org/",
+                  }
+                : {}),
               ...source,
             },
           },
@@ -1157,12 +1142,14 @@ describe("renderTemplatesPage credential route editor (CFGUX-10.6)", () => {
     });
   }
 
-  it("the add form has no keep flag and takes a new literal", () => {
-    const empty = renderAllTabs(base);
+  it("the add form offers secrets only, with no stored value to keep", () => {
+    const empty = renderAllTabs({ ...base, accountSecretNames: [] });
     expect(empty).toContain('id="template-credentialRoute"');
     expect(empty).toContain("Add credential route");
     expect(empty).not.toContain('name="keepCredential"');
-    expect(empty).toContain('name="credentialValue"');
+    expect(empty).not.toContain('<option value="keep"');
+    expect(empty).toContain('<option value="new" selected>');
+    expect(empty).toContain("Value of a new account secret");
   });
 });
 
@@ -1181,13 +1168,12 @@ describe("credentialRoutePayloadFromForm (CFGUX-10.6)", () => {
     enabled: "1",
   };
 
-  it("maps the fields and a typed literal", () => {
+  it("maps the fields and never puts a typed value in the payload", () => {
     expect(build({ ...fields, credentialValue: "tok" })).toEqual({
       kind: "http",
       upstream: "https://api.example.com",
       policy: { methods: ["GET", "POST"], paths: ["/v1/**", "/health"] },
       enabled: true,
-      credentialValue: "tok",
     });
   });
 
@@ -1197,10 +1183,19 @@ describe("credentialRoutePayloadFromForm (CFGUX-10.6)", () => {
     ).toBe("***");
   });
 
-  it("typed text beats the keep flag", () => {
-    expect(
-      build({ ...fields, credentialValue: "new" }, true).credentialValue,
-    ).toBe("new");
+  it("a secret choice beats the keep flag, for every kind", () => {
+    for (const routeKind of ["http", "git", "npm"]) {
+      const payload = build(
+        { ...fields, routeKind, secretMode: "agent", secretName: "OWN_TOKEN" },
+        true,
+      );
+      expect(payload).toMatchObject({
+        kind: routeKind,
+        credentialSource: "secret:OWN_TOKEN",
+        secretScope: "agent",
+      });
+      expect(payload).not.toHaveProperty("credentialValue");
+    }
   });
 
   it("a blank literal without the flag omits it (the service answers 422)", () => {
@@ -1253,7 +1248,7 @@ describe("renderTemplatesPage secret items", () => {
     }
   });
 
-  it("keeps an http route's secret read-only when the account secrets are listed", () => {
+  it("edits an http route's secret when the account secrets are listed", () => {
     const html = renderAllTabs({
       ...base,
       accountSecretNames: ["WIDGET_TOKEN"],
@@ -1273,8 +1268,9 @@ describe("renderTemplatesPage secret items", () => {
     const row = rowOf(html, "credentialRoute", "widgets");
     expect(row).toContain("<code>WIDGET_TOKEN</code> (shared account secret)");
     expect(row).toContain("Remove");
-    expect(row).not.toContain(">Save<");
-    expect(row).not.toContain(">Edit<");
-    expect(row).not.toContain('name="routeKind"');
+    expect(row).toContain(">Save<");
+    expect(row).toContain('<option value="WIDGET_TOKEN" selected>');
+    expect(row).toContain(">Edit<");
+    expect(row).toContain('name="routeKind"');
   });
 });

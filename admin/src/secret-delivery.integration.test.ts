@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import type { Hono } from "hono";
 import type { PrismaClient } from "../prisma/client/client.ts";
 import { AgentCredentialRouteService } from "./agent-credential-routes.ts";
+import { storeLiteralRoute } from "./credential-routes.fixtures.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
 import { SecretStoreService } from "./secret-store.ts";
 import {
@@ -179,6 +180,17 @@ describeOrSkip("secret delivery", () => {
     return { status: res.status, id: json.route?.id ?? "" };
   }
 
+  /** A stored literal route: the service refuses to create a new one. */
+  const storeRoute = (name = "widgets-api") =>
+    storeLiteralRoute(prisma, makeTokenCrypto(HARNESS_KEY), h.agentId, {
+      name,
+      kind: "http",
+      upstream: "https://api.widgets.test",
+      credentialSource: "literal",
+      credentialValue: LITERAL,
+      policy: { methods: ["GET"], paths: ["/v1/**"] },
+    });
+
   async function createServer(
     caller: HarnessCaller,
     body: unknown,
@@ -288,15 +300,7 @@ describeOrSkip("secret delivery", () => {
         WIDGET_REGION: "made-up-region",
         WIDGET_ZONE: "made-up-zone",
       });
-      expect(
-        (
-          await createRoute("admin", {
-            ...routeBody("UNUSED"),
-            credentialSource: "literal",
-            credentialValue: LITERAL,
-          })
-        ).status,
-      ).toBe(201);
+      await storeRoute();
       expect(
         (
           await createServer("admin", {
@@ -447,11 +451,17 @@ describeOrSkip("secret delivery", () => {
       expect(
         (await createRoute("member", routeBody("WIDGET_TOKEN"))).status,
       ).toBe(403);
-      const literal = await createRoute("member", {
-        ...routeBody("X", { name: "mine" }),
-        credentialSource: "literal",
-        credentialValue: LITERAL,
-      });
+      // A member cannot create a new literal; a stored one stays.
+      expect(
+        (
+          await createRoute("member", {
+            ...routeBody("X", { name: "new" }),
+            credentialSource: "literal",
+            credentialValue: LITERAL,
+          })
+        ).status,
+      ).toBe(422);
+      const literal = await storeRoute("mine");
       expect(
         await patchRoute("member", literal.id, {
           credentialSource: "secret:WIDGET_TOKEN",
@@ -545,11 +555,7 @@ describeOrSkip("secret delivery", () => {
       const shared = await accountSecret("WIDGET_TOKEN");
       await createRoute("owner", routeBody("WIDGET_TOKEN"));
       await createRoute("owner", routeBody("MISSING", { name: "dangling" }));
-      await createRoute("owner", {
-        ...routeBody("X", { name: "plain" }),
-        credentialSource: "literal",
-        credentialValue: LITERAL,
-      });
+      await storeRoute("plain");
       expect((await routeNamed("dangling")).credential).toEqual({
         source: "literal",
         value: null,

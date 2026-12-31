@@ -1,32 +1,37 @@
 /**
  * admin/src/agent-template-all-types.ts
  * Converts an account's all-types template (specialty null) into its per-type
- * templates. All-types templates can no longer be created; the reconcile
- * still reads one that exists, below the type's own template.
+ * templates. Nothing reads an all-types template any more, so a reconcile
+ * before the conversion would take its items and secrets away from the agents
+ * that have them. Admin boot therefore waits for requireAllTypesConverted()
+ * before it starts background work or serves, and stops when it fails.
  *
- * Runs on every admin boot, before the template seed. Per account, in one
- * transaction:
+ * Per account, in one transaction:
  *
  * - Each item is copied, as stored (ciphertext included, never decrypted), to
  *   the template of every agent type that does not set the same kind and key.
  *   The type's own item already won, so it stays. Missing templates are
  *   created. The types are templateTypesForAccount(): every offered type,
  *   plus any type an agent or template of the account names.
+ * - All-types items used to be read before the type's own, and of two repos
+ *   with the same clone folder an agent gets the first. The copies, and a key
+ *   both templates set, get a creation time before the type's other items, in
+ *   the all-types order, so every item is still read in the same place.
  * - Secret attachments follow the same rule per secret. One that no item of
  *   the target template references is kept as attached by hand, or the next
  *   item write would drop it.
  * - The all-types template is then deleted, so a converted item that an owner
  *   later removes does not come back.
  *
- * An agent resolves to the same items and secrets before and after, so no
- * agent is reconciled. An account that cannot be converted without changing
- * what its agents get, or whose conversion fails, keeps its all-types
- * template (still read), is logged, and is tried again on the next boot.
+ * An agent resolves to the same items and secrets as in the release that read
+ * the all-types template, so no agent is reconciled. Every template can be
+ * converted: only a database error stops one, and it leaves the account as it
+ * was.
  */
 
+import { errorMessage } from "@app-vitals/agent-lib/error-message";
 import type { Prisma, PrismaClient } from "../prisma/client/client.ts";
 import { TEMPLATE_ITEM_ORDER } from "./agent-template-merge.ts";
-import { repoNameCollides } from "./agent-template-repos.ts";
 import { templateSecretRefs } from "./agent-template-secrets.ts";
 import {
   MANAGED_ITEMS_LOCK_KEY,
@@ -71,41 +76,15 @@ export interface ConvertAllTypesTemplatesDeps {
   logger: Pick<Console, "log" | "error">;
 }
 
-/** A conversion that would change what an agent gets. */
-class NotConvertible extends Error {}
-
 /** Error class and code only: a Prisma message can quote stored payloads. */
 function describeFailure(err: unknown): string {
-  if (err instanceof NotConvertible) return err.message;
   const code = (err as { code?: unknown } | null)?.code;
   const name = err instanceof Error ? err.name : "error";
   return typeof code === "string" ? `${name} (${code})` : name;
 }
 
-/**
- * Two repos of the same name share a clone folder, and only the first one
- * listed reaches an agent. All-types repos come first today, so a clash with
- * the type's own repo would resolve the other way after the copy.
- */
-function assertRepoOrderKept(
-  specialty: string,
-  inherited: readonly string[],
-  own: readonly string[],
-): void {
-  for (const repo of inherited) {
-    const clash = own.find((o) => o !== repo && repoNameCollides(repo, [o]));
-    if (clash !== undefined) {
-      throw new NotConvertible(
-        `repo ${repo} and repo ${clash} of the ${specialty} template share a clone folder; remove one of them`,
-      );
-    }
-  }
-}
-
 const itemId = (item: { kind: string; key: string }): string =>
   `${item.kind}:${item.key}`;
-const repoKeys = (items: readonly { kind: string; key: string }[]): string[] =>
-  items.filter((i) => i.kind === "repo").map((i) => i.key);
 
 interface Converted {
   summary: AllTypesConversion;
@@ -157,7 +136,16 @@ async function convertAccount(
       for (const specialty of types) {
         const target = byType.get(specialty);
         const own = target?.items ?? [];
-        assertRepoOrderKept(specialty, repoKeys(source.items), repoKeys(own));
+        // One millisecond apart, ending just before the oldest item of both.
+        const oldest = Math.min(
+          ...[...source.items, ...own].map((i) => i.createdAt.getTime()),
+        );
+        const readAt = new Map(
+          source.items.map((i, n) => [
+            itemId(i),
+            new Date(oldest - source.items.length + n),
+          ]),
+        );
 
         let templateId = target?.id;
         if (templateId === undefined) {
@@ -173,10 +161,20 @@ async function convertAccount(
             templateId,
             kind: i.kind,
             key: i.key,
-            payload: i.payload as Prisma.InputJsonValue,
+            // A JSON null cannot be written back; it is read as {}.
+            payload: (i.payload ?? {}) as Prisma.InputJsonValue,
             managedBy: i.managedBy,
+            createdAt: readAt.get(itemId(i)),
           })),
         });
+        for (const i of own) {
+          const createdAt = readAt.get(itemId(i));
+          if (!createdAt) continue;
+          await tx.agentTemplateItem.update({
+            where: { id: i.id },
+            data: { createdAt, updatedAt: i.updatedAt },
+          });
+        }
         summary.copied += items.length;
         summary.kept += source.items.length - items.length;
 
@@ -213,7 +211,10 @@ async function convertAccount(
   );
 }
 
-/** Converts every account's all-types template. Never throws; idempotent. */
+/**
+ * One pass over every account's all-types template; idempotent. Throws only
+ * when the templates cannot be listed; a failing account is in `skipped`.
+ */
 export async function convertAllTypesTemplates(
   deps: ConvertAllTypesTemplatesDeps,
 ): Promise<AllTypesConversionResult> {
@@ -227,10 +228,9 @@ export async function convertAllTypesTemplates(
       orderBy: { createdAt: "asc" },
     });
   } catch (err) {
-    logger.error(
-      `[template-conversion] could not list all-types templates: ${describeFailure(err)}`,
+    throw new Error(
+      `could not list all-types templates: ${describeFailure(err)}`,
     );
-    return result;
   }
   for (const { id, accountId } of sources) {
     try {
@@ -263,9 +263,50 @@ export async function convertAllTypesTemplates(
       const reason = describeFailure(err);
       result.skipped.push({ accountId, templateId: id, reason });
       logger.error(
-        `[template-conversion] account=${accountId} template=${id} not converted, still in use: ${reason}`,
+        `[template-conversion] account=${accountId} template=${id} not converted: ${reason}`,
       );
     }
   }
   return result;
+}
+
+export interface RequireAllTypesConvertedDeps
+  extends ConvertAllTypesTemplatesDeps {
+  /** Waits between attempts; replaced in tests. */
+  sleep?: (ms: number) => Promise<void>;
+}
+
+/** Waits before each retry: short, as nothing answers /health meanwhile. */
+const RETRY_DELAYS_MS = [1_000, 2_000, 4_000];
+
+/**
+ * Converts every all-types template, retrying what fails. Rejects when one is
+ * still left: serving would drop what its agents get from it. The error names
+ * the accounts and what to do, never a stored value.
+ */
+export async function requireAllTypesConverted(
+  deps: RequireAllTypesConvertedDeps,
+): Promise<void> {
+  const sleep = deps.sleep ?? ((ms: number) => Bun.sleep(ms));
+  let left = "";
+  for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt++) {
+    const delay = RETRY_DELAYS_MS[attempt - 1];
+    if (delay !== undefined) await sleep(delay);
+    try {
+      const { skipped } = await convertAllTypesTemplates(deps);
+      if (skipped.length === 0) return;
+      left = skipped
+        .map(
+          (s) =>
+            `account=${s.accountId} template=${s.templateId} not converted: ${s.reason}`,
+        )
+        .join("; ");
+    } catch (err) {
+      left = errorMessage(err);
+      deps.logger.error(`[template-conversion] ${left}`);
+    }
+  }
+  throw new Error(
+    `[template-conversion] admin stopped before serving, so that no agent loses settings or secrets: ${left}. Nothing was changed for these accounts. Fix the database error and restart, or run the previous version, which still reads these templates, and move their items to the type templates. See docs/upgrade-secrets-and-connections.md#all-types-templates`,
+  );
 }
