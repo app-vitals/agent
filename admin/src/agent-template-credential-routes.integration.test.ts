@@ -17,6 +17,7 @@ import { AgentEnvService } from "./agent-envs.ts";
 import { AgentMemberService } from "./agent-members.ts";
 import { AgentPluginService } from "./agent-plugins.ts";
 import { NoopAgentProvisioner } from "./agent-provisioner.ts";
+import type { TemplateItemPayload } from "./agent-template-items.ts";
 import { AgentTemplateReconcileService } from "./agent-template-reconcile.ts";
 import {
   AgentTemplateService,
@@ -31,6 +32,10 @@ import {
   parseAdminApiKeys,
 } from "./agents-api.ts";
 import { SystemClock } from "./clock.ts";
+import {
+  storeLiteralRoute,
+  storeLiteralRouteItem,
+} from "./credential-routes.fixtures.ts";
 import { UnprocessableEntityError } from "./errors.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
 import type { SpecialtyType } from "./specialty-types.ts";
@@ -159,12 +164,42 @@ describeOrSkip("template credential routes (integration)", () => {
     return (JSON.parse(text) as { id: string }).id;
   };
 
-  const setItems = (items: TemplateItemInput[]) =>
-    templates.replace(
-      { kind: "admin" },
-      { accountId: home, specialty: "specialist" },
-      items,
-    );
+  const SCOPE = () => ({ accountId: home, specialty: "specialist" });
+
+  /** Saves through the service, with no help for literal values. */
+  const replaceItems = (items: TemplateItemInput[]) =>
+    templates.replace({ kind: "admin" }, SCOPE(), items);
+
+  /**
+   * Writes each literal as a row stored before new ones were refused, then
+   * saves the template through the service with the literal sent as the mask.
+   */
+  const setItems = async (items: TemplateItemInput[]) => {
+    const templateId =
+      (await templates.list({ kind: "admin" }))[0]?.id ??
+      (await replaceItems([])).template.id;
+    const masked: TemplateItemInput[] = [];
+    for (const item of items) {
+      const payload = item.payload as TemplateItemPayload;
+      const value = payload.credentialValue;
+      if (typeof value !== "string" || value === "***") {
+        masked.push(item);
+        continue;
+      }
+      await storeLiteralRouteItem(
+        prisma,
+        crypto,
+        templateId,
+        item.key,
+        payload,
+      );
+      masked.push({
+        ...item,
+        payload: { ...payload, credentialValue: "***" },
+      });
+    }
+    return replaceItems(masked);
+  };
 
   const rowsOf = (agentId: string) =>
     prisma.agentCredentialRoute.findMany({
@@ -252,18 +287,47 @@ describeOrSkip("template credential routes (integration)", () => {
     const detached = await create();
     await engine.setDetached(detached, true);
     const editedRow = await rowOf(edited, "widgets");
-    await routes.update(edited, editedRow.id, {
-      credentialValue: "made-up-own-literal",
+    await expect(
+      routes.update(edited, editedRow.id, {
+        credentialValue: "made-up-own-literal",
+      }),
+    ).rejects.toThrow(UnprocessableEntityError);
+    await prisma.agentCredentialRoute.update({
+      where: { id: editedRow.id },
+      data: {
+        source: "custom",
+        literalEncrypted: crypto.encrypt("made-up-own-literal"),
+      },
     });
     const template = (await templates.list({ kind: "admin" }))[0];
     if (!template) throw new Error("no template");
 
+    const refused = await templates
+      .putItem(
+        { kind: "admin" },
+        template.id,
+        route("widgets", { credentialValue: ROTATED }),
+      )
+      .catch((e: unknown) => e);
+    expect(refused).toBeInstanceOf(UnprocessableEntityError);
+    expect((refused as Error).message).not.toContain(ROTATED);
+    expect(literalOf(await rowOf(a, "widgets"))).toBe(SECRET);
+
+    // A stored value that changed under the template still fans out.
+    await storeLiteralRouteItem(
+      prisma,
+      crypto,
+      template.id,
+      "widgets",
+      route("widgets", { credentialValue: ROTATED })
+        .payload as TemplateItemPayload,
+    );
     const saved = await templates.putItem(
       { kind: "admin" },
       template.id,
-      route("widgets", { credentialValue: ROTATED }),
+      route("widgets", { credentialValue: "***" }),
     );
-    expect(saved.rotated).toEqual(["widgets"]);
+    expect(saved.rotated).toBeUndefined();
     expect(JSON.stringify(saved)).not.toContain(ROTATED);
 
     for (const id of [a, b]) {
@@ -287,13 +351,13 @@ describeOrSkip("template credential routes (integration)", () => {
     expect(literalOf(await rowOf(a, "widgets"))).toBe(ROTATED);
   });
 
-  it("reports a rotation from a whole-template replace and rotates following agents", async () => {
+  it("refuses a rotation by a whole-template replace and keeps following agents", async () => {
     await setItems(ITEMS());
     const agentId = await create();
-    const out = await setItems(ITEMS(ROTATED));
-    expect(out.template.rotated).toEqual(["widgets"]);
-    expect(JSON.stringify(out)).not.toContain(ROTATED);
-    expect(literalOf(await rowOf(agentId, "widgets"))).toBe(ROTATED);
+    await expect(replaceItems(ITEMS(ROTATED))).rejects.toThrow(
+      UnprocessableEntityError,
+    );
+    expect(literalOf(await rowOf(agentId, "widgets"))).toBe(SECRET);
   });
 
   it("keeps the stored literal when the mask is sent back, and masks every read", async () => {
@@ -366,7 +430,7 @@ describeOrSkip("template credential routes (integration)", () => {
 
   it("leaves custom rows alone, adopts an equal one and removes orphans", async () => {
     const agentId = await create();
-    const equal = await routes.create(agentId, {
+    const equal = await storeLiteralRoute(prisma, crypto, agentId, {
       name: "widgets",
       kind: "http",
       upstream: UPSTREAM,
@@ -374,7 +438,7 @@ describeOrSkip("template credential routes (integration)", () => {
       credentialValue: SECRET,
       policy: POLICY,
     });
-    const different = await routes.create(agentId, {
+    const different = await storeLiteralRoute(prisma, crypto, agentId, {
       name: "mirror",
       kind: "git",
       upstream: "https://git.example.com/",
@@ -382,7 +446,7 @@ describeOrSkip("template credential routes (integration)", () => {
       credentialValue: "made-up-own-literal",
       policy: { methods: ["*"], paths: ["/**"] },
     });
-    const mine = await routes.create(agentId, {
+    const mine = await storeLiteralRoute(prisma, crypto, agentId, {
       name: "mine",
       kind: "http",
       upstream: "https://mine.example.com",
@@ -419,7 +483,7 @@ describeOrSkip("template credential routes (integration)", () => {
   it("previews exactly what sync applies, names a rotation and writes nothing", async () => {
     await setItems(ITEMS());
     const agentId = await create();
-    await routes.create(agentId, {
+    await storeLiteralRoute(prisma, crypto, agentId, {
       name: "other",
       kind: "http",
       upstream: UPSTREAM,
@@ -484,7 +548,7 @@ describeOrSkip("template credential routes (integration)", () => {
       route("widgets", { credentialValue: "***" }),
     ];
     for (const item of bad) {
-      const err = await setItems([item]).catch((e: unknown) => e);
+      const err = await replaceItems([item]).catch((e: unknown) => e);
       expect(err).toBeInstanceOf(UnprocessableEntityError);
       expect((err as Error).message).not.toContain(SECRET);
     }
@@ -583,7 +647,15 @@ describeOrSkip("template credential routes (integration)", () => {
       );
       const { template } = await setItems([npm("one")]);
       await expect(
-        templates.putItem({ kind: "admin" }, template.id, npm("two")),
+        templates.putItem(
+          { kind: "admin" },
+          template.id,
+          npm("two", {
+            credentialValue: undefined,
+            credentialSource: "secret:EXAMPLE_TOKEN",
+            secretScope: "shared",
+          }),
+        ),
       ).rejects.toThrow("only one npm route");
       await templates.putItem({ kind: "admin" }, template.id, npm("one"));
     });
@@ -591,7 +663,7 @@ describeOrSkip("template credential routes (integration)", () => {
     it("leaves a hand-added npm route in place and reports the conflict", async () => {
       await setItems([]);
       const agentId = await create();
-      await routes.create(agentId, {
+      await storeLiteralRoute(prisma, crypto, agentId, {
         name: "mine",
         kind: "npm",
         upstream: "https://own.example.com",
@@ -617,8 +689,7 @@ describeOrSkip("template credential routes (integration)", () => {
         name: "mine",
         kind: "npm" as const,
         upstream: "https://own.example.com",
-        credentialSource: "literal",
-        credentialValue: ROTATED,
+        credentialSource: "secret:EXAMPLE_TOKEN",
         scopes: ["@mine"],
         policy: { methods: ["GET"], paths: ["/**"] },
       };
