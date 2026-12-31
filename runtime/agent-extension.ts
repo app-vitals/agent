@@ -148,8 +148,9 @@ export type AgentExtensionFactory = (
  * extension the runtime talks to. No extensions reproduces an agent with no
  * specialty behavior; one extension is returned as-is. With several, notify
  * hooks (onConfigSync, onCronJobs) fan out to all, periodic passes and recovery
- * sources concatenate in order, and the first extension defining classifyCronJobs / dispatchLoop
- * owns it — those two decide a single outcome, so they cannot be merged.
+ * sources concatenate in order, and the first extension defining
+ * classifyCronJobs / dispatchLoop owns it — those two decide a single outcome,
+ * so they cannot be merged.
  */
 export function composeExtensions(
   extensions: readonly AgentExtension[],
