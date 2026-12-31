@@ -492,7 +492,7 @@ export function parseCredentialSource(
   ref: string | null;
 } {
   const fmt =
-    "credentialSource must be 'platform:NAME', 'github-app' or 'literal'";
+    "credentialSource must be 'secret:NAME', 'platform:NAME', 'github-app' or 'literal'";
   if (typeof raw !== "string") return fail(fmt);
   if (raw === "github-app") return { kind: "github-app", ref: null };
   if (raw === "literal") return { kind: "literal", ref: null };

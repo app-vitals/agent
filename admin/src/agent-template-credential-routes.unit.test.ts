@@ -107,6 +107,17 @@ describe("credentialRoute item validation", () => {
     );
   });
 
+  it("names the secret reference to use when it rejects a source", () => {
+    for (const credentialSource of ["agent-env:WIDGET_KEY", "vault"]) {
+      const message = rejection(() =>
+        item("widgets", { ...BASE, credentialSource }),
+      );
+      expect(message).toContain("secret:NAME");
+      expect(message).toContain("secretScope shared or agent");
+      expect(message).not.toContain("literal");
+    }
+  });
+
   it("rejects every platform-generated route name, in any case", () => {
     expect(PLATFORM_CREDENTIAL_ROUTE_NAMES).toEqual(
       expect.arrayContaining(["task-store", "admin", "chat", "git", "gh"]),

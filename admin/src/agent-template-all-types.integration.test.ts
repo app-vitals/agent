@@ -703,6 +703,39 @@ describeOrSkip("all-types template conversion (integration)", () => {
     expect(repos).not.toContain("other-org/app");
   });
 
+  it("puts the all-types repos first when the type template is the older one", async () => {
+    const id = await allTypes([
+      { kind: "repo", key: "example-org/app", payload: {} },
+    ]);
+    const { template } = await quiet.replace(
+      ADMIN,
+      { accountId: account, specialty: "specialist" },
+      [{ kind: "repo", key: "other-org/app", payload: {} }],
+    );
+    const source = await prisma.agentTemplateItem.findFirstOrThrow({
+      where: { templateId: id },
+    });
+    await prisma.agentTemplateItem.updateMany({
+      where: { templateId: template.id },
+      data: { createdAt: new Date(source.createdAt.getTime() - 86_400_000) },
+    });
+    const { result } = await convert();
+    expect(result.skipped).toEqual([]);
+
+    expect(
+      await engine.resolveRepos({
+        accountId: account,
+        specialty: "specialist",
+      }),
+    ).toEqual(["example-org/app", "other-org/app"]);
+    const agent = await mkAgent("a");
+    await engine.sync(agent);
+    const { repos } = await prisma.agent.findUniqueOrThrow({
+      where: { id: agent },
+    });
+    expect(repos).toEqual(["example-org/app"]);
+  });
+
   it("converts an item whose stored payload is JSON null", async () => {
     const id = await allTypes([{ kind: "tool", key: "Glob" }]);
     await prisma.$executeRaw`UPDATE "AgentTemplateItem" SET "payload" = 'null'::jsonb WHERE "templateId" = ${id}`;
