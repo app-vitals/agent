@@ -301,6 +301,7 @@ import {
 import { parseByteRange } from "./http-range.ts";
 import {
   assertManagedEnvWrite,
+  RouteEnvNameError,
   ManagedEnvNameError,
 } from "./managed-env-names.ts";
 import { SLACK_BUILTIN_NAME } from "./mcp-builtin-slack.ts";
@@ -4497,6 +4498,9 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
           env: { [key]: value },
           secretKeys: new Set(isSecret ? [key] : []),
           store: agentEnvService,
+          listRoutes: agentCredentialRouteService
+            ? () => agentCredentialRouteService.list(agentId)
+            : undefined,
           isFederated: async () =>
             deps.anthropicFederationEnabled === true &&
             (await agentService.getDetail(agentId))?.selfHosted === false,
@@ -4508,7 +4512,8 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         // value) on the agent page instead of a 500.
         if (
           err instanceof AnthropicCredentialsBlockedError ||
-          err instanceof ManagedEnvNameError
+          err instanceof ManagedEnvNameError ||
+          err instanceof RouteEnvNameError
         ) {
           return c.redirect(
             agentSectionPath(agentId, "environment", { error: err.message }),

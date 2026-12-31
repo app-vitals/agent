@@ -10,12 +10,17 @@
  * copy (the source-control connect flow, model sign-in, agent creation's
  * sign-in fields) go through it directly.
  *
+ * The same check refuses a name one of the agent's enabled credential routes
+ * sets (routeEnvNames): the runtime lets the variable win, so a new one would
+ * silently bypass the route.
+ *
  * A leftover variable stays deletable, and may be re-submitted unchanged so a
  * bulk replace or a re-saved set is still possible. It keeps its secret flag:
  * re-submitting one never makes a write-only value readable. Messages carry
  * names only, never a value.
  */
 
+import { isServedCredentialSource } from "@app-vitals/agent-lib/credential-source";
 import {
   GITHUB_PAT_RUNTIME_CREDENTIAL_NAMES,
   SLACK_RUNTIME_CREDENTIAL_NAMES,
@@ -86,7 +91,7 @@ export function whereToSetManagedName(name: string): string | null {
 }
 
 /** How the env write routes describe the refusal in the OpenAPI spec. */
-export const MANAGED_ENV_NAMES_DESCRIPTION: string = `Names managed elsewhere (${MANAGED_ENV_NAMES.map((n) => `\`${n}\``).join(", ")}) are refused with 422, saying where to set them, and nothing is written. A leftover variable of such a name may be re-submitted unchanged (a secret one as \`***\`, and it stays secret); deleting it, including by omitting it from a bulk replace, removes only the variable.`;
+export const MANAGED_ENV_NAMES_DESCRIPTION: string = `Names managed elsewhere (${MANAGED_ENV_NAMES.map((n) => `\`${n}\``).join(", ")}) are refused with 422, saying where to set them, and nothing is written. A leftover variable of such a name may be re-submitted unchanged (a secret one as \`***\`, and it stays secret); deleting it, including by omitting it from a bulk replace, removes only the variable. The same goes for a name an enabled credential route of the agent sets (its \`urlEnvVar\` or \`tokenEnvVar\`).`;
 
 /** The refusal of `names`, grouped by where they are set. */
 export function managedEnvNamesMessage(names: readonly string[]): string {
@@ -110,6 +115,47 @@ export class ManagedEnvNameError extends UnprocessableEntityError {
   }
 }
 
+/** A credential route, as far as the variables it sets go. */
+export interface EnvSettingRoute {
+  name: string;
+  kind: string;
+  enabled: boolean;
+  credentialSource: string;
+  urlEnvVar?: string | null;
+  tokenEnvVar?: string | null;
+}
+
+/** Each variable the agent's enabled, served routes set, and the route. */
+export function routeEnvNames(
+  routes: readonly EnvSettingRoute[],
+): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const r of routes) {
+    if (!r.enabled || r.kind !== "http" || !r.urlEnvVar) continue;
+    if (!isServedCredentialSource(r.kind, r.credentialSource)) continue;
+    for (const name of [r.urlEnvVar, r.tokenEnvVar]) {
+      if (name && !out.has(name)) out.set(name, r.name);
+    }
+  }
+  return out;
+}
+
+/** The refusal of names a route sets, with any names managed elsewhere. */
+export class RouteEnvNameError extends UnprocessableEntityError {
+  constructor(
+    refused: ReadonlyMap<string, string>,
+    managed: readonly string[] = [],
+  ) {
+    const parts = [...refused].map(
+      ([name, route]) =>
+        `${name} cannot be set as a variable: the credential route ${route} already sets it. Change or disable that route on the Connections tab first.`,
+    );
+    if (managed.length > 0) parts.unshift(managedEnvNamesMessage(managed));
+    super(parts.join(" "));
+    this.name = "RouteEnvNameError";
+  }
+}
+
 /** The stored variables a write is compared with. */
 export interface ManagedEnvStore {
   /** Decrypted value of an enabled variable, or null. */
@@ -128,6 +174,8 @@ export interface ManagedEnvWriteOptions {
    * one is refused.
    */
   store: Partial<ManagedEnvStore>;
+  /** The agent's credential routes; absent when the admin serves none. */
+  listRoutes?: () => Promise<readonly EnvSettingRoute[]>;
   /**
    * Whether the agent signs in by workload identity federation. Its Anthropic
    * credential names are then left to AgentEnvService, whose refusal says why.
@@ -167,8 +215,9 @@ async function unchangedLeftover(
  * The variables to write for a caller's `env`: `env` itself, with a masked
  * leftover replaced by its stored value, and the caller's `secretKeys` plus
  * every leftover that is stored as secret. 422 (ManagedEnvNameError), naming
- * every refused name, when a managed name is new or changed: nothing should
- * then be written.
+ * every refused name, when a managed name is new or changed, or
+ * RouteEnvNameError when a name a route sets is: nothing should then be
+ * written.
  */
 export async function assertManagedEnvWrite(
   opts: ManagedEnvWriteOptions,
@@ -177,24 +226,35 @@ export async function assertManagedEnvWrite(
   const secretKeys = opts.secretKeys && new Set(opts.secretKeys);
   const out: ManagedEnvWrite = { env, secretKeys };
   const refused: string[] = [];
+  const routeNames: ReadonlyMap<string, string> =
+    opts.listRoutes && Object.keys(opts.env).length > 0
+      ? routeEnvNames(await opts.listRoutes())
+      : new Map();
+  const refusedByRoute = new Map<string, string>();
   for (const [key, value] of Object.entries(opts.env)) {
-    if (whereToSetManagedName(key) === null) continue;
+    const managed = whereToSetManagedName(key) !== null;
+    const route = routeNames.get(key);
+    if (!managed && route === undefined) continue;
     const leftover = await unchangedLeftover(opts, key, value);
     if (leftover === null) {
-      refused.push(key);
+      if (managed) refused.push(key);
+      else if (route !== undefined) refusedByRoute.set(key, route);
       continue;
     }
     env[key] = leftover.value;
     // Clearing the flag would show a write-only value on the next read.
     if (leftover.secret) secretKeys?.add(key);
   }
-  if (refused.length === 0) return out;
+  if (refused.length === 0 && refusedByRoute.size === 0) return out;
   const federated = refused.some((k) => ANTHROPIC_CREDENTIAL_KEYS.includes(k))
     ? await opts.isFederated?.()
     : false;
   const named = federated
     ? refused.filter((k) => !ANTHROPIC_CREDENTIAL_KEYS.includes(k))
     : refused;
+  if (refusedByRoute.size > 0) {
+    throw new RouteEnvNameError(refusedByRoute, named);
+  }
   if (named.length > 0) throw new ManagedEnvNameError(named);
   return out;
 }

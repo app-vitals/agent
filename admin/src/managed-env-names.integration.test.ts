@@ -10,6 +10,7 @@
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import type { PrismaClient } from "../prisma/client/client.ts";
+import { AgentCredentialRouteService } from "./agent-credential-routes.ts";
 import { AgentCronJobService } from "./agent-cron-jobs.ts";
 import { AgentEnvService } from "./agent-envs.ts";
 import { AgentMemberService } from "./agent-members.ts";
@@ -110,6 +111,10 @@ describeOrSkip("managed names are not variables (integration)", () => {
       agentService: new AgentService(prisma, registry as never),
       agentEnvService: envs,
       agentRuntimeCredentialService: record,
+      agentCredentialRouteService: new AgentCredentialRouteService(
+        prisma,
+        crypto,
+      ),
       agentCronJobService: new AgentCronJobService(prisma),
       agentToolService: new AgentToolService(prisma),
       agentTokenService: new AgentTokenService(prisma),
@@ -168,6 +173,47 @@ describeOrSkip("managed names are not variables (integration)", () => {
       expect(res.status).toBe(422);
       expect(await errorOf(res)).toContain(where);
       expect(await variables()).toEqual({ WIDGET_MODE: "on" });
+    });
+
+    it("refuses a new or changed name an enabled route sets, keeps an unchanged one", async () => {
+      await envs.patch(agentId, { WIDGET_URL: LEFTOVER });
+      const route = await prisma.agentCredentialRoute.create({
+        data: {
+          agentId,
+          name: "widgets",
+          kind: "http",
+          upstream: "https://widgets.example.com",
+          policy: { methods: ["GET"], paths: ["/*"] },
+          sourceKind: "secret",
+          sourceRef: "WIDGET_SECRET",
+          urlEnvVar: "WIDGET_URL",
+          tokenEnvVar: "WIDGET_TOKEN",
+        },
+      });
+      for (const env of [{ WIDGET_URL: "new-value" }, { WIDGET_TOKEN: "x" }]) {
+        for (const res of [
+          await call("PATCH", envPath(), { env }),
+          await call("POST", envPath(), env),
+        ]) {
+          expect(res.status).toBe(422);
+          expect(await errorOf(res)).toContain("credential route widgets");
+        }
+      }
+      expect(await variables()).toEqual({ WIDGET_URL: LEFTOVER });
+
+      const same = { WIDGET_URL: LEFTOVER, WIDGET_MODE: "on" };
+      expect((await call("POST", envPath(), same)).status).toBe(201);
+      expect(await variables()).toEqual(same);
+      expect(
+        (await call("DELETE", `${envPath()}/WIDGET_URL`)).status,
+      ).toBeLessThan(300);
+
+      await prisma.agentCredentialRoute.update({
+        where: { id: route.id },
+        data: { enabled: false },
+      });
+      const free = { env: { WIDGET_URL: "new-value" } };
+      expect((await call("PATCH", envPath(), free)).status).toBe(200);
     });
 
     it("SENTRY_DSN and the gateway address stay variables", async () => {

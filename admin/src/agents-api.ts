@@ -3982,6 +3982,10 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
       env,
       secretKeys,
       store: agentEnvService,
+      listRoutes: deps.agentCredentialRouteService
+        ? async () =>
+            (await deps.agentCredentialRouteService?.list(agentId)) ?? []
+        : undefined,
       isFederated: async () =>
         deps.anthropicFederationEnabled === true &&
         (await agentService.getDetail(agentId))?.selfHosted === false,
