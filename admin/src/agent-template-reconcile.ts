@@ -1076,7 +1076,8 @@ export class AgentTemplateReconcileService {
     } catch (err) {
       counts.failed = errorMessage(err);
       console.error(
-        `template reconcile: phaseMethodology ${method} failed for agent ${result.agentId}:`,
+        "template",
+        `reconcile: phaseMethodology ${method} failed for agent ${result.agentId}:`,
         counts.failed,
       );
     }
@@ -1111,7 +1112,8 @@ export class AgentTemplateReconcileService {
       } catch (err) {
         failed++;
         console.error(
-          `template fan-out: reconcile of agent ${id} failed:`,
+          "template",
+          `fan-out: reconcile of agent ${id} failed:`,
           errorMessage(err),
         );
       }

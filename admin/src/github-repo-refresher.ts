@@ -657,7 +657,8 @@ export class GithubRepoRefresher {
     };
     if (full.state === "error") {
       console.error(
-        `[github-repo-refresher] target ${snapshotKeyString(target.key)} failed:`,
+        "[github-repo-refresher]",
+        `target ${snapshotKeyString(target.key)} failed:`,
         full.error,
       );
     }

@@ -2045,7 +2045,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       if ((err as NodeJS.ErrnoException).code === "ENOENT") {
         return c.json({ error: "Not found" }, 404);
       }
-      console.error(`[admin-ui] PWA icon read error [${filename}]:`, err);
+      console.error("[admin-ui]", `PWA icon read error [${filename}]:`, err);
       return c.json({ error: "Internal server error" }, 500);
     }
   });
@@ -4634,7 +4634,8 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       result = await preview.call(templateReconcile, agentId);
     } catch (err) {
       console.error(
-        `[admin-ui] template sync preview failed for agent ${agentId}:`,
+        "[admin-ui]",
+        `template sync preview failed for agent ${agentId}:`,
         err,
       );
       return c.redirect(
@@ -4692,7 +4693,8 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       }
     } catch (err) {
       console.error(
-        `[admin-ui] template sync failed for agent ${agentId}:`,
+        "[admin-ui]",
+        `template sync failed for agent ${agentId}:`,
         err,
       );
       return c.redirect(

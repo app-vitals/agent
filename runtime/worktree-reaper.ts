@@ -249,7 +249,8 @@ export async function reconcileStaleWorktrees(
       }
     } catch (err) {
       console.error(
-        `[worktree-reaper] failed to reconcile worktree ${dirname}:`,
+        "[worktree-reaper]",
+        `failed to reconcile worktree ${dirname}:`,
         errorMessage(err),
       );
     }
@@ -276,7 +277,8 @@ async function reapOrphanDir(
     );
   } catch (err) {
     console.error(
-      `[worktree-reaper] failed to remove orphan worktree dir ${dirname}:`,
+      "[worktree-reaper]",
+      `failed to remove orphan worktree dir ${dirname}:`,
       errorMessage(err),
     );
   }

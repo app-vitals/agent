@@ -131,7 +131,7 @@ export function observeAdminPool(
 ): () => void {
   const { holdThresholdMs, monitorIntervalMs } =
     resolveAdminPoolObservabilityConfig(env);
-  const log: PoolLog = deps.log ?? ((m, d) => console.warn(`[admin] ${m}`, d));
+  const log: PoolLog = deps.log ?? ((m, d) => console.warn("[admin]", m, d));
   const stopHold = trackConnectionHold(pool, {
     thresholdMs: holdThresholdMs,
     log,

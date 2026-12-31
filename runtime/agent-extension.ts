@@ -121,7 +121,8 @@ export async function runPeriodicPasses(
       await pass.run();
     } catch (err) {
       console.error(
-        `${pass.logPrefix} tick failed (non-fatal):`,
+        pass.logPrefix,
+        "tick failed (non-fatal):",
         errorMessage(err),
       );
     }
