@@ -28,6 +28,7 @@ import { dirname, join } from "node:path";
 import {
   BREAK_CHECK_PACKAGE,
   type Classification,
+  classifyExportedTs,
   realExportsDeps,
 } from "./check-breaking-change-exports.ts";
 
@@ -219,7 +220,7 @@ afterAll(() => {
   if (repo) rmSync(repo, { recursive: true, force: true });
 });
 
-/** `classifyExportedTs` over the real tools, in its own process. */
+/** `classifyExportedTs` over the real tools, for a run in its own process. */
 const CLASSIFY_SCRIPT = `
 const [modulePath, repo, mb, head] = process.argv.slice(1);
 const { classifyExportedTs, realExportsDeps } = await import(modulePath);
@@ -413,10 +414,9 @@ describe.skipIf(!nodeOk)(
         { cwd: join(repo, "admin"), encoding: "utf8" },
       ).status;
 
-      const env = { ...process.env };
       // Prove the child never sees a key: this one must be scrubbed.
       const keyed = {
-        ...env,
+        ...process.env,
         ANTHROPIC_API_KEY: "must-not-reach-the-child",
       };
       const jobs = {
@@ -425,14 +425,25 @@ describe.skipIf(!nodeOk)(
         newFile: classifyInChild(base, newFile, keyed),
         removed: classifyInChild(base, removed, keyed),
         unchanged: classifyInChild(base, base, keyed),
-        prisma: classifyInChild(prismaBase, prismaRequired, env),
-        generated: classifyInChild(generatedBase, generatedRemoved, env),
+        prisma: classifyInChild(prismaBase, prismaRequired, process.env),
+      };
+      // One runs in this process, which is what coverage measures. It blocks
+      // here while the children above keep running.
+      const generated: ClassifyRun = {
+        status: 0,
+        stdout: classifyExportedTs(
+          generatedBase,
+          generatedRemoved,
+          await realExportsDeps(repo, { ...process.env }),
+        ),
+        stderr: "",
       };
       runs = Object.fromEntries(
         await Promise.all(
           Object.entries(jobs).map(async ([name, job]) => [name, await job]),
         ),
       );
+      runs.generated = generated;
     }, 240_000);
 
     test("an added required parameter is breaking", () => {
