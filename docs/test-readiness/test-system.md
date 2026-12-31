@@ -104,7 +104,7 @@ canary            : post-deploy (when deploy model is staged)
 - **Fail-fast:** lower-layer failure skips higher layers on pull requests. On pushes to the default branch, smoke still runs after an integration failure so the published coverage holds every layer, and the `CI` check still fails.
 - **Job shape:** default is one test job running all three layers (per-job overhead outweighs savings). Layers may stay in separate jobs where measurements show a saving above 2x the added fixed overhead; all join the single `CI` check via `needs`.
 - **Parallelism:** unit and integration run with bun's in-process workers; integration files isolate by table truncation/unique ids; Postgres service shared across the integration and smoke steps; Playwright with 2 workers on the mocked project, serial on the real-stack project.
-- **Real-CLI matrix:** where behaviour depends on the npm the runtime image ships, a separate job runs those tests with that npm and the next major; it joins the single `CI` check via `needs`.
+- **Real-CLI matrix:** where behaviour depends on the npm the runtime image ships, a separate job runs those tests with that npm and the previous major (npm 11); it joins the single `CI` check via `needs`.
 - **Budget:** <15 min total per PR.
 - **Coverage toolchain:** lcov (bun test native `--coverage --coverage-reporter=lcov`)
 - **Coverage report path:** `coverage/<layer>/lcov.info` per layer

@@ -89,7 +89,7 @@ The suite matches the blueprint: naming convention, per-layer runner configs, ca
 
 | Layer | Current | Target | Closed by |
 |---|---|---|---|
-| Integration suite | 239 to 278 s | <180 s | T-029, T-031 (in part: about 170 to 210 s projected) |
+| Integration suite | 239 to 278 s | <180 s | T-029, T-031 (in part: about 190 to 230 s projected) |
 | Integration per-test cap | 13.7 s worst | <10 s | T-029 |
 | Unit per-test cap | 306 ms worst | <200 ms | T-030 |
 
@@ -132,7 +132,7 @@ Flat, ordered, agent-executable. Format: `T-NNN | M# | files | layer | bucket | 
 
 - The merged coverage (96.26%) sits about 1.3 points above the 94.9 minimum, so a PR that adds code without tests may turn `CI` red; consider a minimum with a small tolerance or round-down policy in `scripts/check-coverage-min.ts`.
 - CI wall time (typically 8 to 9 min) is past the 7.5 min point that triggers per-layer speed measurement. The integration test step has a 5 min `timeout-minutes` and reached 278 s.
-- T-029 and T-031 together save at least about 50 s, which may leave the integration test step over its 180 s target on slower runs; re-measure after both land and add a further speed task if so.
+- T-029 and T-031 together save at least about 50 s, which at that minimum saving is likely to leave the integration test step over its 180 s target; re-measure after both land and add a further speed task if so.
 - The integration job's Playwright browser install is normally 11 to 13 s but took 403 s in run 52968556280, pushing that run to 15.5 min, over the 15 min budget; one occurrence, so no task, but cache the browser if it recurs.
 - Branch coverage is not measured (lcov from bun carries no branch data), so the 80% branch target cannot be checked.
 - Canary: deploy_model is undeclared, so Milestone 3 is skipped. Declare `## Deploy model` in CLAUDE.md to enable.
