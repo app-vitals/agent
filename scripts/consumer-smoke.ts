@@ -114,6 +114,7 @@ export function deriveEntries(
       const sub = `${subPre}${star}${subPost}`;
       out.push({
         specifier: specifierFor(name, sub),
+        // nosemgrep: javascript.lang.security.audit.incomplete-sanitization.incomplete-sanitization -- not sanitization: the result only feeds entryMode's end-anchored file-extension test
         mode: entryMode(sub, target.replace("*", star)),
       });
     }

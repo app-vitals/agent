@@ -155,6 +155,7 @@ export function planSubpaths(
         const relDir = target.slice(0, -"*.ts".length);
         for (const f of listDir(relDir).sort()) {
           if (!f.endsWith(".ts") || TEST_FILE.test(f)) continue;
+          // nosemgrep: javascript.lang.security.audit.incomplete-sanitization.incomplete-sanitization -- not sanitization: Node only treats an exports key with exactly one "*" as a pattern
           const sub = key.replace("*", f.slice(0, -".ts".length));
           if (sub in exportsMap || generated.includes(sub)) continue;
           entries[sub] = `${relDir}${f}`;

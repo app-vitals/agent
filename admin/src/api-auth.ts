@@ -196,6 +196,7 @@ export const AGENT_CROSS_ROUTES: readonly PlatformOpsRoute[] = [
 function routeMatchers(routes: readonly PlatformOpsRoute[]) {
   const matchers = routes.map((r) => ({
     method: r.method,
+    // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp -- built once at load from the constant route tables in this file; request values are only tested against it
     re: new RegExp(
       `^${r.path.replace(/\{[^}]+\}/g, "[^/]+")}${r.subpaths ? "(?:/.*)?" : ""}/?$`,
     ),
