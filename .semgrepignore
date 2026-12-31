@@ -1,0 +1,29 @@
+# Read by both Semgrep scans in CI. This file replaces Semgrep's default ignore
+# list, so the defaults that still matter are repeated here. The secret scan
+# (gitleaks) does not read it and still covers test code.
+
+# Dependencies and build output
+node_modules/
+vendor/
+dist/
+build/
+_build/
+*.min.js
+.venv/
+.tox/
+.npm/
+.yarn/
+.env/
+
+# Test code
+test/
+tests/
+testsuite/
+*_test.go
+*.test.*
+*.spec.*
+*.e2e.*
+*.fixtures.*
+fixtures/
+e2e/
+test-support/
