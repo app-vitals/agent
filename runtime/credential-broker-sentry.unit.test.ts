@@ -252,3 +252,120 @@ describe("caller context tags", () => {
     expect(a.events[1]?.[1].tags.ua).toBe("git");
   });
 });
+
+describe("denied git requests", () => {
+  const gitLine = (repo: string, over: Record<string, unknown> = {}) =>
+    line({
+      kind: "git",
+      route: "git",
+      path: `/${repo}.git/info/refs`,
+      ...over,
+    });
+
+  test("different repos share one fingerprint and message, repo kept as a tag", () => {
+    const { events, report, advance } = setup();
+    report(gitLine("acme/app"));
+    advance(1000);
+    report(gitLine("acme/other"));
+    expect(events.map(([m]) => m)).toEqual([
+      "credential broker denied: GET git",
+      "credential broker denied: GET git",
+    ]);
+    expect(events.map(([, h]) => h.fingerprint)).toEqual([
+      ["credential-broker", "git", "GET", "denied"],
+      ["credential-broker", "git", "GET", "denied"],
+    ]);
+    expect(events.map(([, h]) => h.tags.path_pattern)).toEqual([
+      "/acme/app.git/info/refs",
+      "/acme/other.git/info/refs",
+    ]);
+  });
+
+  test("the repeat window counts denials across repos", () => {
+    const { events, report, advance } = setup();
+    report(gitLine("acme/app"));
+    report(gitLine("acme/other"));
+    report(gitLine("example/tool", { path: "/example/tool.git/info/lfs" }));
+    expect(events).toHaveLength(1);
+    advance(1000);
+    report(gitLine("acme/third"));
+    expect(events[1]?.[1].tags.repeats_since_last).toBe("2");
+  });
+
+  test("route and method still separate groups", () => {
+    const { events, report } = setup();
+    report(gitLine("acme/app"));
+    report(gitLine("acme/app", { method: "POST" }));
+    report(gitLine("acme/app", { route: "git-two" }));
+    expect(events).toHaveLength(3);
+  });
+
+  test("unavailable and error on a git route keep the path pattern", () => {
+    for (const decision of ["unavailable", "error"]) {
+      const { events, report } = setup();
+      report(gitLine("acme/app", { decision }));
+      report(gitLine("acme/other", { decision }));
+      expect(events).toHaveLength(2);
+      expect(events[0]?.[0]).toBe(
+        `credential broker ${decision}: GET git /acme/app.git/info/refs`,
+      );
+      expect(events[0]?.[1].fingerprint).toContain("/acme/app.git/info/refs");
+    }
+  });
+
+  test("non-git routes keep grouping by path pattern", () => {
+    const { events, report } = setup();
+    report(line({ path: "/repos/acme/app" }));
+    report(line({ path: "/repos/acme/other" }));
+    expect(events).toHaveLength(2);
+    expect(events[0]?.[0]).toBe(
+      "credential broker denied: GET api /repos/acme/app",
+    );
+    expect(events[0]?.[1].fingerprint).toEqual([
+      "credential-broker",
+      "api",
+      "GET",
+      "/repos/acme/app",
+      "denied",
+    ]);
+  });
+
+  test("failed signed pushes keep their grouping", () => {
+    const { events, report } = setup();
+    report(
+      line({
+        decision: "allowed",
+        outcome: "failed",
+        reason: "auth",
+        route: null,
+        path: "/_signed-push",
+        method: "POST",
+        target: "acme/app",
+      }),
+    );
+    expect(events[0]?.[0]).toBe(
+      "credential broker signed-push-failed: POST signed-push /_signed-push",
+    );
+    expect(events[0]?.[1].fingerprint).toEqual([
+      "credential-broker",
+      "signed-push",
+      "POST",
+      "/_signed-push",
+      "signed-push-failed",
+      "auth",
+    ]);
+  });
+
+  test("no header, query or credential reaches the event", () => {
+    const { events, report } = setup();
+    report(
+      gitLine("acme/app", {
+        path: "/acme/app.git/info/refs?token=sekret-query",
+        authorization: "Basic sekret-header",
+        query: "service=sekret",
+        credential: "sekret-cred",
+      }),
+    );
+    expect(JSON.stringify(events)).not.toContain("sekret");
+  });
+});
