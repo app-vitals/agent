@@ -42,6 +42,7 @@ export function ruleMatches(
         : part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
     )
     .join("");
+  // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp -- literal parts of the template are regex-escaped above and each placeholder becomes the fixed [^/]+
   const re = new RegExp(`^${body}${rule.subpaths ? "(?:/.*)?" : ""}$`);
   return re.test(normalizePolicyPath(path));
 }

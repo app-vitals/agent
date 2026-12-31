@@ -150,6 +150,7 @@ export class AnthropicIdentityNameAllocator {
       select: { anthropicIdentityName: true },
     });
     const sfx = this.suffix ? `-${escapeRegExp(this.suffix)}` : "";
+    // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp -- base and suffix go through escapeRegExp and the only other input is the constant MAX_N_DIGITS
     const pattern = new RegExp(
       `^${escapeRegExp(base)}-a([1-9][0-9]{0,${MAX_N_DIGITS - 1}})${sfx}$`,
     );

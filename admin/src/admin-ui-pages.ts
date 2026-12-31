@@ -3790,7 +3790,10 @@ export function renderGithubAppManifestRedirectPage(
         Redirecting to GitHub to create the GitHub App under <strong>${escapeHtml(opts.githubOrg)}</strong>…
       </p>
       <form id="github-app-manifest-form" method="POST" action="${escapeHtml(actionUrl)}">
-        <input type="hidden" name="manifest" value="${escapeHtml(manifestJson)}" />
+        <input type="hidden" name="manifest" value="${
+          // nosemgrep: javascript.lang.security.audit.unknown-value-with-script-tag.unknown-value-with-script-tag -- HTML attribute, not script; escapeHtml (lib/web/toolbar.ts) encodes <, >, & and both quotes
+          escapeHtml(manifestJson)
+        }" />
         <button type="submit" class="btn btn-primary">Continue to GitHub →</button>
       </form>
       <script>
@@ -4265,8 +4268,10 @@ export function renderChatMessageBubble(
 
   // Render body: assistant messages get markdown, others get escaped text
   const bodyHtml = isAssistant
-    ? `<div style="font-size:14px;line-height:1.6;color:${bubbleColor}">${renderMarkdown(cleanedBody)}</div>`
-    : `<div style="font-size:14px;white-space:pre-wrap;color:${bubbleColor}">${escapeHtml(m.body)}</div>`;
+    ? // nosemgrep: javascript.express.security.injection.raw-html-format.raw-html-format -- bubbleColor is a fixed CSS variable and renderMarkdown escapes the body with escapeHtml before adding its own attribute-free tags
+      `<div style="font-size:14px;line-height:1.6;color:${bubbleColor}">${renderMarkdown(cleanedBody)}</div>`
+    : // nosemgrep: javascript.express.security.injection.raw-html-format.raw-html-format -- bubbleColor is a fixed CSS variable and the body goes through escapeHtml
+      `<div style="font-size:14px;white-space:pre-wrap;color:${bubbleColor}">${escapeHtml(m.body)}</div>`;
 
   // Attachment: an inline <audio> player for audio attachments (VM-3.1) —
   // mic-recorded user messages and VM-2.1's TTS-authored assistant replies —
@@ -4745,6 +4750,14 @@ export interface RenderChatThreadPageOptions {
 }
 
 /**
+ * A JS string literal safe inside an inline <script>: `<` is written as
+ * \u003c so the value cannot close the element or open an HTML comment.
+ */
+function scriptString(value: string): string {
+  return JSON.stringify(value).replace(/</g, "\\u003c");
+}
+
+/**
  * Renders a thread detail page at /admin/chat/:agentId/threads/:threadId.
  *
  * @param agentId  - agent ID
@@ -4911,8 +4924,8 @@ export function renderChatThreadPage(
   var fileName = document.getElementById('file-name');
   var micBtn = document.getElementById('mic-btn');
   var container = document.getElementById('messages-container');
-  var agentId = ${JSON.stringify(agentId)};
-  var threadId = ${JSON.stringify(thread.id)};
+  var agentId = ${scriptString(agentId)};
+  var threadId = ${scriptString(thread.id)};
   var sessionUrl = '/admin/session.json';
   var signedOutBanner = document.getElementById('signed-out-banner');
   var draftKey = 'chat-draft:' + agentId + ':' + threadId;
@@ -5834,10 +5847,16 @@ export function renderChatThreadPage(
       <div>
         <div class="chat-thread-header-top" style="display:flex;align-items:center;gap:8px;margin-bottom:8px">
           ${drawerHamburger}
-          <a href="/admin/chat?agentId=${safeAgentId}" class="btn btn-secondary">&larr; Back to threads</a>
+          <a href="/admin/chat?agentId=${
+            // nosemgrep: javascript.lang.security.audit.unknown-value-with-script-tag.unknown-value-with-script-tag -- HTML attribute, not script; safeAgentId is escapeHtml(agentId)
+            safeAgentId
+          }" class="btn btn-secondary">&larr; Back to threads</a>
         </div>
         <h1 class="page-title">${title}</h1>
-        <div class="chat-thread-meta" style="font-size:12px;color:var(--vos-text-faint);margin-top:4px">Thread <span class="mono">${safeThreadId}</span></div>
+        <div class="chat-thread-meta" style="font-size:12px;color:var(--vos-text-faint);margin-top:4px">Thread <span class="mono">${
+          // nosemgrep: javascript.lang.security.audit.unknown-value-with-script-tag.unknown-value-with-script-tag -- HTML text, not script; safeThreadId is escapeHtml(threadId)
+          safeThreadId
+        }</span></div>
         ${archivedBadge}
         ${
           stats &&
@@ -5868,7 +5887,10 @@ export function renderChatThreadPage(
         <!-- Messages area (scrollable) -->
         <div id="messages-container" class="chat-messages-container">
           ${loadOlder}
-          ${messageBubbles}
+          ${
+            // nosemgrep: javascript.lang.security.audit.unknown-value-with-script-tag.unknown-value-with-script-tag -- HTML body, not script; renderChatMessageBubble passes message text through escapeHtml or renderMarkdown
+            messageBubbles
+          }
           ${liveStatusBubble}
           ${emptyState}
         </div>
