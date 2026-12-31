@@ -1671,3 +1671,176 @@ describeOrSkip(
     });
   },
 );
+
+// ─── markInterrupted ──────────────────────────────────────────────────────────
+
+describeOrSkip("AgentCronRunService.markInterrupted (integration)", () => {
+  let prisma: PrismaClient;
+  let cronJobService: AgentCronJobService;
+  let runService: AgentCronRunService;
+  let agentId: string;
+  let cronId: string;
+
+  const CUTOFF = new Date("2026-01-15T12:00:00Z");
+  const BEFORE = new Date("2026-01-15T11:00:00Z");
+  const AFTER = new Date("2026-01-15T13:00:00Z");
+
+  beforeEach(async () => {
+    prisma = makePrisma();
+    await prisma.agentCronRun.deleteMany();
+    await prisma.agentCronJob.deleteMany();
+    await prisma.agent.deleteMany();
+    cronJobService = new AgentCronJobService(prisma, FixedClock(FIXED_NOW));
+    runService = new AgentCronRunService(prisma);
+    agentId = await createAgent(prisma);
+    cronId = await createCron(cronJobService, agentId);
+  });
+
+  afterEach(async () => {
+    await prisma.$disconnect();
+  });
+
+  const outcomeOf = async (id: string) =>
+    (await prisma.agentCronRun.findUniqueOrThrow({ where: { id } })).outcome;
+
+  it("marks a cut-off run, leaves completedAt null and returns its fields", async () => {
+    const phase = await cronJobService.create(agentId, {
+      schedule: "0 9 * * *",
+      prompt: "Test prompt",
+      silent: true,
+      name: "phase",
+    });
+    const run = await runService.create(cronId, agentId, {
+      startedAt: BEFORE,
+      phaseId: phase.id,
+      itemType: "task",
+      itemId: "ABC-1.1",
+    });
+    const heartbeat = new Date("2026-01-15T11:05:00Z");
+    await runService.patch(run.id, agentId, cronId, {
+      sessionId: "session-1",
+      lastHeartbeatAt: heartbeat,
+    });
+
+    const marked = await runService.markInterrupted(agentId, CUTOFF);
+
+    expect(marked).toEqual([
+      {
+        id: run.id,
+        itemType: "task",
+        itemId: "ABC-1.1",
+        phaseId: phase.id,
+        sessionId: "session-1",
+        startedAt: BEFORE,
+        lastHeartbeatAt: heartbeat,
+      },
+    ]);
+    const row = await prisma.agentCronRun.findUniqueOrThrow({
+      where: { id: run.id },
+    });
+    expect(row.outcome).toBe("interrupted");
+    expect(row.completedAt).toBeNull();
+  });
+
+  it("returns an empty list on a repeat call", async () => {
+    await runService.create(cronId, agentId, { startedAt: BEFORE });
+    expect(await runService.markInterrupted(agentId, CUTOFF)).toHaveLength(1);
+    expect(await runService.markInterrupted(agentId, CUTOFF)).toEqual([]);
+  });
+
+  it("leaves finished, outcome-carrying, skipped and newer runs alone", async () => {
+    const finished = await runService.create(cronId, agentId, {
+      startedAt: BEFORE,
+      completedAt: BEFORE,
+    });
+    const withOutcome = await runService.create(cronId, agentId, {
+      startedAt: BEFORE,
+      outcome: "failed",
+    });
+    const skipped = await runService.create(cronId, agentId, {
+      startedAt: BEFORE,
+      skipped: true,
+    });
+    const newer = await runService.create(cronId, agentId, {
+      startedAt: AFTER,
+    });
+    const atCutoff = await runService.create(cronId, agentId, {
+      startedAt: CUTOFF,
+    });
+
+    expect(await runService.markInterrupted(agentId, CUTOFF)).toEqual([]);
+    expect(await outcomeOf(finished.id)).toBeNull();
+    expect(await outcomeOf(withOutcome.id)).toBe("failed");
+    expect(await outcomeOf(skipped.id)).toBeNull();
+    expect(await outcomeOf(newer.id)).toBeNull();
+    expect(await outcomeOf(atCutoff.id)).toBeNull();
+  });
+
+  it("marks only the given agent's runs", async () => {
+    const otherAgentId = await createAgent(prisma, "Other Agent");
+    const otherCronId = await createCron(cronJobService, otherAgentId);
+    const other = await runService.create(otherCronId, otherAgentId, {
+      startedAt: BEFORE,
+    });
+    const own = await runService.create(cronId, agentId, { startedAt: BEFORE });
+
+    const marked = await runService.markInterrupted(agentId, CUTOFF);
+
+    expect(marked.map((r) => r.id)).toEqual([own.id]);
+    expect(await outcomeOf(other.id)).toBeNull();
+  });
+
+  it("returns several marked runs oldest first", async () => {
+    const second = await runService.create(cronId, agentId, {
+      startedAt: BEFORE,
+    });
+    const first = await runService.create(cronId, agentId, {
+      startedAt: new Date("2026-01-15T10:00:00Z"),
+    });
+    const marked = await runService.markInterrupted(agentId, CUTOFF);
+    expect(marked.map((r) => r.id)).toEqual([first.id, second.id]);
+  });
+
+  it("concurrent calls never return the same run twice", async () => {
+    for (let i = 0; i < 20; i++) {
+      await runService.create(cronId, agentId, { startedAt: BEFORE });
+    }
+    const results = await Promise.all(
+      Array.from({ length: 5 }, () =>
+        runService.markInterrupted(agentId, CUTOFF),
+      ),
+    );
+    const ids = results.flat().map((r) => r.id);
+    expect(ids).toHaveLength(20);
+    expect(new Set(ids).size).toBe(20);
+  });
+
+  it("does not mark a run completed by a transaction it had to wait for", async () => {
+    const run = await runService.create(cronId, agentId, { startedAt: BEFORE });
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let locked = () => {};
+    const isLocked = new Promise<void>((resolve) => {
+      locked = resolve;
+    });
+    const completing = prisma.$transaction(async (tx) => {
+      await tx.agentCronRun.update({
+        where: { id: run.id },
+        data: { completedAt: AFTER, outcome: "completed" },
+      });
+      locked();
+      await held;
+    });
+    await isLocked;
+    const marking = runService.markInterrupted(agentId, CUTOFF);
+    // Let the mark statement reach the row lock before the completion commits.
+    await Bun.sleep(200);
+    release();
+
+    expect(await marking).toEqual([]);
+    await completing;
+    expect(await outcomeOf(run.id)).toBe("completed");
+  });
+});

@@ -448,6 +448,12 @@ export const TOOLS_TOKEN_POLICY: readonly ToolsTokenPolicyRule[] = [
     note: "runs an existing cron; no caller-supplied content",
   },
   {
+    method: "POST",
+    path: "/agents/{id}/cron-runs/interrupted",
+    decision: A,
+    note: "run reporting",
+  },
+  {
     method: "GET",
     path: "/agents/all/cron-runs/stats",
     decision: D,
@@ -625,7 +631,8 @@ const RD = (
 /**
  * Routes a runtime-kind token may not call. Deny-only: every other route,
  * including extension routes, stays allowed (the runtime uses config, crons
- * list, crons/template reconcile, cron run POST/PATCH/GET, github-installations,
+ * list, crons/template reconcile, cron run POST/PATCH/GET and interrupted,
+ * github-installations,
  * conditions, baked-marketplaces, chat-tokens/daily and POST /work-queue).
  * Exact matching (no `subpaths` on the cron rules) keeps `/crons/reconcile`,
  * `/crons/{id}/runs` and `/crons/{id}/runs/{runId}` allowed.
@@ -717,6 +724,7 @@ export const RUNTIME_TOKEN_POLICY: readonly RoutePolicyRule[] = [
   { method: "POST", path: "/agents/{id}/crons/reconcile" },
   { method: "POST", path: "/agents/{id}/crons/{cronId}/runs" },
   { method: "PATCH", path: "/agents/{id}/crons/{cronId}/runs/{runId}" },
+  { method: "POST", path: "/agents/{id}/cron-runs/interrupted" },
   { method: "POST", path: "/agents/{id}/template/reconcile" },
   { method: "POST", path: "/agents/{id}/chat-tokens/daily" },
   { method: "PUT", path: "/agents/{id}/github-installations" },

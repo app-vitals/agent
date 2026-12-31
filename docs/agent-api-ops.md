@@ -28,6 +28,8 @@ Cron runs record each execution of a cron job, including token usage, cost, and 
 
 A run the agent did not start because of a current condition uses `condition:paused:{type}[:{runtime}]`, for example `condition:paused:model-login-rejected:claude`, once per outage (see [agent-runtime.md](./agent-runtime.md#conditions-pausing-scheduled-runs)).
 
+`POST /agents/:id/cron-runs/interrupted` (described in the spec) marks runs cut off by a restart with `outcome: "interrupted"`. `completedAt` stays `null` on those runs, so a missing finish time still identifies them.
+
 ### Cron run stats
 
 ```
