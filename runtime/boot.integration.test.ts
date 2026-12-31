@@ -2049,6 +2049,73 @@ describe("startAgent — offline / unwired boot", () => {
   );
 });
 
+describe("startAgent — scheduled jobs on the real node-cron", () => {
+  it(
+    "records runs of a job that comes due and none of a job that does not",
+    async () => {
+      // Midnight on the 1st, about six months away whenever the test runs.
+      const farMonth = ((new Date().getMonth() + 6) % 12) + 1;
+      const job = (id: string, schedule: string) => ({
+        id,
+        name: id,
+        enabled: true,
+        parentCronId: null,
+        schedule,
+        prompt: "hello",
+        channel: null,
+        user: null,
+        silent: true,
+        preCheck: null,
+      });
+      const completed: string[] = [];
+      const runRoutes = (id: string): Record<string, Route> => ({
+        [`POST /agents/${AGENT_ID}/crons/${id}/runs`]: () =>
+          Response.json({ run: { id: "r" } }),
+        [`PATCH /agents/${AGENT_ID}/crons/${id}/runs/r`]: async (req) => {
+          const { outcome } = (await req.json()) as { outcome?: string };
+          if (outcome === "completed") completed.push(id);
+          return Response.json({});
+        },
+      });
+      const admin = startFakeAdmin({
+        [`GET /agents/${AGENT_ID}/crons`]: () =>
+          Response.json([
+            job("not-due", `0 0 1 ${farMonth} *`),
+            job("due", "* * * * * *"),
+          ]),
+        ...runRoutes("not-due"),
+        ...runRoutes("due"),
+      });
+      const b = bootAgent({
+        ...adminEnv(admin),
+        PATH: stubCodexPath(),
+        SHIPWRIGHT_AGENT_RUNTIME: "codex",
+      });
+      try {
+        await b.waitFor("[cron-sync] scheduled due");
+        // Two runs, so the schedule repeats. "not-due" is scheduled first: if
+        // expressions were ignored, it would have fired by then too.
+        const deadline = Date.now() + 8_000;
+        const dueRuns = () => completed.filter((id) => id === "due").length;
+        while (dueRuns() < 2 && Date.now() < deadline) {
+          await Bun.sleep(50);
+        }
+        expect(dueRuns(), b.output()).toBeGreaterThanOrEqual(2);
+        expect(b.output()).toContain("[cron-sync] scheduled not-due");
+        expect(b.output()).not.toContain("[cron] firing job not-due");
+        expect(admin.requests).not.toContain(
+          `POST /agents/${AGENT_ID}/crons/not-due/runs`,
+        );
+      } finally {
+        b.proc.kill("SIGKILL");
+        await b.exited;
+        admin.stop();
+      }
+    },
+    BOOT_TIMEOUT_MS,
+  );
+});
+
 describe("startAgent — graceful shutdown (Step 8)", () => {
   for (const signal of ["SIGTERM", "SIGINT"] as const) {
     it(
