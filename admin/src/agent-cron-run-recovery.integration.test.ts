@@ -269,6 +269,137 @@ describeOrSkip("AgentCronRunRecoveryService (integration)", () => {
     expect(report.totals.resumed).toBe(1);
   });
 
+  it("does not count a run started at the same moment as a next run", async () => {
+    const a = await createAgent();
+    await run(a, { startedAt: at("09:00"), sessionId: "s1", ...cut });
+    await run(a, { startedAt: at("09:00"), sessionId: "s2", ...done("09:30") });
+
+    const { totals } = await service.report();
+
+    expect(totals).toMatchObject({ cutOff: 1, notPickedUp: 1 });
+  });
+
+  // ─── adding up several runs ────────────────────────────────────────────────
+
+  it("sums minutes lost over every run that started over", async () => {
+    const a = await createAgent();
+    await run(a, {
+      startedAt: at("09:00"),
+      lastHeartbeatAt: at("09:45"),
+      itemId: "T-1",
+      sessionId: "s1",
+      ...cut,
+    });
+    await run(a, {
+      startedAt: at("09:00"),
+      lastHeartbeatAt: at("09:20"),
+      itemId: "T-2",
+      sessionId: "s2",
+      ...cut,
+    });
+    for (const itemId of ["T-1", "T-2"]) {
+      await run(a, {
+        startedAt: at("10:00"),
+        itemId,
+        sessionId: `${itemId}-next`,
+        ...done("10:30"),
+      });
+    }
+
+    const report = await service.report();
+
+    expect(report.totals.startedOver.sameAgent).toBe(2);
+    expect(report.totals.minutesLost).toBe(65);
+    expect(report.groups.map((g) => g.minutesLost)).toEqual([65]);
+  });
+
+  it("counts hours and part-minutes in minutes lost", async () => {
+    const a = await createAgent();
+    await run(a, {
+      startedAt: at("09:00"),
+      lastHeartbeatAt: new Date(at("10:30").getTime() + 30_000),
+      sessionId: "s1",
+      ...cut,
+    });
+    await run(a, { startedAt: at("11:00"), sessionId: "s2", ...done("11:30") });
+
+    const { totals } = await service.report();
+
+    expect(totals.minutesLost).toBe(90.5);
+  });
+
+  it("counts every run of each kind, per command and in the totals", async () => {
+    const a = await createAgent();
+    const b = await createAgent();
+    let items = 0;
+    /** Runs on `a` cut off after 10 minutes, each followed by `next`. */
+    async function cutOffRuns(
+      count: number,
+      phase: "devTask" | "review",
+      next: { agent: TestAgent; sessionId: string } | null,
+    ): Promise<void> {
+      for (let i = 0; i < count; i++) {
+        const itemId = `item-${items++}`;
+        await run(a, {
+          startedAt: at("09:00"),
+          lastHeartbeatAt: at("09:10"),
+          phase,
+          itemId,
+          sessionId: "first",
+          ...cut,
+        });
+        if (next) {
+          await run(next.agent, {
+            startedAt: at("10:00"),
+            phase,
+            itemId,
+            sessionId: next.sessionId,
+            ...done("10:30"),
+          });
+        }
+      }
+    }
+    await cutOffRuns(1, "devTask", { agent: a, sessionId: "first" });
+    // A resume is a resume on any agent.
+    await cutOffRuns(1, "devTask", { agent: b, sessionId: "first" });
+    await cutOffRuns(3, "devTask", { agent: a, sessionId: "second" });
+    await cutOffRuns(4, "devTask", { agent: b, sessionId: "second" });
+    await cutOffRuns(5, "devTask", null);
+    await cutOffRuns(1, "review", { agent: a, sessionId: "second" });
+
+    const report = await service.report();
+    const group = (command: string, agent: TestAgent) =>
+      report.groups.find(
+        (g) => g.command === command && g.agentId === agent.agentId,
+      );
+
+    expect(report.groups).toHaveLength(3);
+    expect(group("dev-task", a)).toMatchObject({
+      runs: 18,
+      cutOff: 14,
+      resumed: 2,
+      startedOver: { sameAgent: 3, otherAgent: 4 },
+      notPickedUp: 5,
+      minutesLost: 70,
+    });
+    expect(group("dev-task", b)).toMatchObject({ runs: 5, cutOff: 0 });
+    expect(group("review", a)).toMatchObject({
+      runs: 2,
+      cutOff: 1,
+      startedOver: { sameAgent: 1, otherAgent: 0 },
+      minutesLost: 10,
+    });
+    expect(report.totals).toEqual({
+      runs: 25,
+      cutOff: 15,
+      resumed: 2,
+      startedOver: { sameAgent: 4, otherAgent: 4 },
+      notPickedUp: 5,
+      minutesLost: 80,
+      maxInARow: 1,
+    });
+  });
+
   // ─── the 2-hour rule ───────────────────────────────────────────────────────
 
   it("counts an unmarked unfinished run only after more than 2 hours without a sign of life", async () => {
@@ -348,6 +479,38 @@ describeOrSkip("AgentCronRunRecoveryService (integration)", () => {
     const { totals } = await service.report();
 
     expect(totals.maxInARow).toBe(2);
+  });
+
+  it("keeps streaks separate by phase, item and item type", async () => {
+    const a = await createAgent();
+    await run(a, { startedAt: at("01:00"), ...cut });
+    // Each of these neither extends nor breaks the streak around it.
+    for (const other of [
+      { phase: "review" as const },
+      { itemId: "T-2" },
+      { itemType: "pr" },
+    ]) {
+      await run(a, { startedAt: at("01:30"), ...other, ...cut });
+      await run(a, { startedAt: at("02:00"), ...other, ...done("02:30") });
+    }
+    await run(a, { startedAt: at("03:00"), ...cut });
+
+    const { totals } = await service.report();
+
+    expect(totals.cutOff).toBe(5);
+    expect(totals.maxInARow).toBe(2);
+  });
+
+  it("reports no streak for an agent whose finished run came before another agent's cut-off", async () => {
+    const a = await createAgent();
+    const b = await createAgent();
+    await run(b, { startedAt: at("01:00"), ...done("01:30") });
+    await run(a, { startedAt: at("02:00"), ...cut });
+
+    const { groups } = await service.report();
+
+    expect(groups.find((g) => g.agentId === a.agentId)?.maxInARow).toBe(1);
+    expect(groups.find((g) => g.agentId === b.agentId)?.maxInARow).toBe(0);
   });
 
   // ─── filters ───────────────────────────────────────────────────────────────
