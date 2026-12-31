@@ -96,6 +96,7 @@ import { parseAgentAskConfig } from "./agent-ask-config.ts";
 import { AgentChatTokenService } from "./agent-chat-tokens.ts";
 import { AgentCredentialRouteService } from "./agent-credential-routes.ts";
 import { AgentCronJobService } from "./agent-cron-jobs.ts";
+import { AgentCronRunRecoveryService } from "./agent-cron-run-recovery.ts";
 import { AgentCronRunStatsService } from "./agent-cron-run-stats.ts";
 import { AgentCronRunService } from "./agent-cron-runs.ts";
 import { AgentEnvService } from "./agent-envs.ts";
@@ -395,6 +396,10 @@ export async function startAdmin(
   );
   const agentChatTokenService = new AgentChatTokenService(prisma);
   const agentCronRunStatsService = new AgentCronRunStatsService(prisma);
+  const agentCronRunRecoveryService = new AgentCronRunRecoveryService(
+    prisma,
+    SystemClock(),
+  );
   const agentConditionsService = new AgentConditionsService(prisma);
   const agentGitHubInstallationsService = new AgentGitHubInstallationsService(
     prisma,
@@ -858,6 +863,7 @@ export async function startAdmin(
         agentCronJobService,
         agentCronRunService,
         agentCronRunStatsService,
+        agentCronRunRecoveryService,
         agentToolService,
         agentTokenService,
         agentPluginService,

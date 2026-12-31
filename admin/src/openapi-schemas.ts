@@ -2166,6 +2166,36 @@ export const CronRunOutcomesSchema = z
   .object({ series: z.array(CronRunOutcomeSeriesSchema) })
   .openapi("CronRunOutcomes");
 
+const cronRunRecoveryCounts = {
+  runs: z.number().int().openapi({ example: 40 }),
+  cutOff: z.number().int().openapi({ example: 5 }),
+  resumed: z.number().int().openapi({ example: 2 }),
+  startedOver: z.object({
+    sameAgent: z.number().int().openapi({ example: 1 }),
+    otherAgent: z.number().int().openapi({ example: 1 }),
+  }),
+  notPickedUp: z.number().int().openapi({ example: 1 }),
+  minutesLost: z.number().openapi({ example: 37.5 }),
+  maxInARow: z.number().int().openapi({ example: 2 }),
+};
+
+/** One (command, agent) row of GET /agents/all/cron-runs/recovery. */
+const CronRunRecoveryGroupSchema = z
+  .object({
+    command: z.string().nullable().openapi({ example: "dev-task" }),
+    agentId: z.string(),
+    ...cronRunRecoveryCounts,
+  })
+  .openapi("CronRunRecoveryGroup");
+
+/** Response shape for GET /agents/all/cron-runs/recovery. */
+export const CronRunRecoveryReportSchema = z
+  .object({
+    groups: z.array(CronRunRecoveryGroupSchema),
+    totals: z.object(cronRunRecoveryCounts),
+  })
+  .openapi("CronRunRecoveryReport");
+
 /**
  * Response shape for GET /agents/chat-tokens/daily/stats.
  * Matches the ChatTokenStats interface in admin-metrics-client.ts exactly.

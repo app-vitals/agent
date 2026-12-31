@@ -69,6 +69,7 @@ import type {
   AgentCronJobService,
   AgentCronJobWithRunSummary,
 } from "./agent-cron-jobs.ts";
+import type { AgentCronRunRecoveryService } from "./agent-cron-run-recovery.ts";
 import type { AgentCronRunStatsService } from "./agent-cron-run-stats.ts";
 import type { AgentCronRunService } from "./agent-cron-runs.ts";
 import type { DeleteAgentFullyDeps } from "./agent-deletion.ts";
@@ -215,6 +216,7 @@ import {
   CronIdParamSchema,
   CronRunIdParamSchema,
   CronRunOutcomesSchema,
+  CronRunRecoveryReportSchema,
   CronRunsListSchema,
   CronRunTokenStatsSchema,
   CronsWithSummaryWrapperSchema,
@@ -321,6 +323,11 @@ export interface AdminDeps {
     AgentCronRunStatsService,
     "query" | "outcomes"
   >;
+  /**
+   * Report on the cron runs a restart cut off. Optional (additive); absent,
+   * GET /agents/all/cron-runs/recovery 404s.
+   */
+  agentCronRunRecoveryService?: Pick<AgentCronRunRecoveryService, "report">;
   agentToolService: Pick<
     AgentToolService,
     "list" | "add" | "remove" | "toggle"
@@ -2901,6 +2908,28 @@ const cronRunOutcomesRoute = createRoute({
   },
 });
 
+const cronRunRecoveryRoute = createRoute({
+  method: "get",
+  path: "/agents/all/cron-runs/recovery",
+  summary: "Report what happened to cron runs a restart cut off",
+  description:
+    "Admin or a `platform.read` / `platform.ops` key. A run is cut off when it is not skipped, has no completedAt, and either has outcome `interrupted` or has shown no sign of life (lastHeartbeatAt, else startedAt) for more than 2 hours. Each cut-off run is classified by the next run for the same item and phase on any agent: `resumed` (same session id), `startedOver` (another session id, split by same or other agent) or `notPickedUp` (no later run, or no item to match). `notPickedUp` is not always lost work: a merge run may be cut off after the merge itself succeeded. Counts are grouped by command and agent, with totals. `minutesLost` is start to last sign of life over the runs that started over; `maxInARow` is the most cut-offs in a row for one item. Optional `from` (inclusive) / `to` (exclusive) ISO datetime query params and `accountId` restrict which runs are reported, not where the next run is looked for.",
+  request: {
+    query: cronRunStatsQuerySchema.extend(accountFilterQuerySchema.shape),
+  },
+  responses: {
+    200: {
+      description: "Cut-off run counts by command and agent, with totals",
+      content: {
+        "application/json": { schema: CronRunRecoveryReportSchema },
+      },
+    },
+    401: { description: "Unauthorized", ...jsonError },
+    403: { description: "Forbidden — requires admin scope", ...jsonError },
+    404: { description: "Report not available", ...jsonError },
+  },
+});
+
 const agentCronRunOutcomesRoute = createRoute({
   method: "get",
   path: "/agents/{id}/cron-runs/outcomes",
@@ -3057,6 +3086,7 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
     agentCronJobService,
     agentCronRunService,
     agentCronRunStatsService,
+    agentCronRunRecoveryService,
     agentToolService,
     agentTokenService,
     agentPluginService,
@@ -5102,6 +5132,21 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
     const { from, to } = c.req.valid("query");
     const outcomes = await agentCronRunStatsService.outcomes(from, to);
     return c.json(outcomes, 200);
+  });
+
+  // GET /agents/all/cron-runs/recovery — what happened to cut-off runs
+  app.openapi(cronRunRecoveryRoute, async (c) => {
+    requireAdminOrPlatformReader(c);
+    if (!agentCronRunRecoveryService) {
+      return c.json({ error: "Not found" }, 404);
+    }
+    const { from, to, accountId } = c.req.valid("query");
+    const report = await agentCronRunRecoveryService.report(
+      from,
+      to,
+      accountId,
+    );
+    return c.json(report, 200);
   });
 
   // GET /agents/:id/cron-runs/stats — self-serve stats for one agent. Auth is the

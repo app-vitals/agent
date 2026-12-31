@@ -461,6 +461,12 @@ export const TOOLS_TOKEN_POLICY: readonly ToolsTokenPolicyRule[] = [
   },
   {
     method: "GET",
+    path: "/agents/all/cron-runs/recovery",
+    decision: D,
+    note: "fleet-wide read for admin and platform keys; tools tokens stay denied",
+  },
+  {
+    method: "GET",
     path: "/agents/{id}/cron-runs/stats",
     decision: A,
     note: "read",
