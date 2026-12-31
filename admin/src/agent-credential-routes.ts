@@ -79,6 +79,7 @@ import {
 } from "./errors.ts";
 import {
   assertGoogleServiceAccountAllowed,
+  GOOGLE_SERVICE_ACCOUNT_SOURCE_KIND,
   GoogleServiceAccountTokenError,
   type GoogleServiceAccountTokens,
   isGoogleApisUpstream,
@@ -123,9 +124,6 @@ export type CredentialSourceKind = (typeof CREDENTIAL_SOURCE_KINDS)[number];
  * `agent-env:KEY`, and an update that leaves the source unchanged keeps it.
  */
 const LEGACY_SOURCE_KIND = "agent-env" as const;
-
-/** The stored `sourceKind` of a route that names a Google service account. */
-const GOOGLE_SOURCE_KIND = "google-service-account";
 
 export const CREDENTIAL_ROUTE_METHODS: readonly string[] = [
   "GET",
@@ -795,7 +793,7 @@ export function validateCredentialRouteInput(
 function sourceString(kind: string, ref: string | null): string {
   return kind === "platform" ||
     kind === "secret" ||
-    kind === GOOGLE_SOURCE_KIND ||
+    kind === GOOGLE_SERVICE_ACCOUNT_SOURCE_KIND ||
     kind === LEGACY_SOURCE_KIND
     ? `${kind}:${ref ?? ""}`
     : kind;
@@ -869,7 +867,7 @@ function sourceColumns(v: ValidatedCredentialRoute): {
 } {
   if (v.googleServiceAccount !== undefined) {
     return {
-      sourceKind: GOOGLE_SOURCE_KIND,
+      sourceKind: GOOGLE_SERVICE_ACCOUNT_SOURCE_KIND,
       sourceRef: v.googleServiceAccount,
     };
   }
@@ -1494,7 +1492,9 @@ export class AgentCredentialRouteService {
   private async googleRouteValues(
     rows: readonly AgentCredentialRouteRow[],
   ): Promise<Map<string, string | null>> {
-    const refs = rows.filter((r) => r.sourceKind === GOOGLE_SOURCE_KIND);
+    const refs = rows.filter(
+      (r) => r.sourceKind === GOOGLE_SERVICE_ACCOUNT_SOURCE_KIND,
+    );
     return new Map(
       await Promise.all(
         refs.map(

@@ -23,6 +23,10 @@ import { UnprocessableEntityError } from "./errors.ts";
 export const GOOGLE_SERVICE_ACCOUNT_ALLOWLIST_ENV: string =
   "SHIPWRIGHT_GOOGLE_SERVICE_ACCOUNT_ALLOWLIST";
 
+/** The stored `sourceKind` of a route that names a Google service account. */
+export const GOOGLE_SERVICE_ACCOUNT_SOURCE_KIND: string =
+  "google-service-account";
+
 export const GOOGLE_METADATA_TOKEN_URL: string =
   "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token";
 const IAM_CREDENTIALS_URL =

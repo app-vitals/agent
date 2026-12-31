@@ -116,7 +116,6 @@ import {
   type TemplateProvisioningSettingKey,
   type TemplateSettingKey,
 } from "./agent-template-items.ts";
-import { whereToSetManagedName } from "./managed-env-names.ts";
 import {
   type McpServerRowFields,
   type McpServerRowState,
@@ -162,6 +161,8 @@ import type {
   PhaseMethodologyTemplateEntry,
 } from "./api.ts";
 import { ConflictError, NotFoundError } from "./errors.ts";
+import { GOOGLE_SERVICE_ACCOUNT_SOURCE_KIND } from "./google-service-account-tokens.ts";
+import { whereToSetManagedName } from "./managed-env-names.ts";
 import type { PrismaTransactionClient } from "./prisma-tx.ts";
 import type { ReferencedSecretStore } from "./secret-references.ts";
 import type { EffectiveSecret } from "./secret-store.ts";
@@ -2211,7 +2212,8 @@ export class AgentTemplateReconcileService {
       ...(row.sourceKind === "secret" && row.sourceRef !== null
         ? { secretName: row.sourceRef }
         : {}),
-      ...(row.sourceKind === "google-service-account" && row.sourceRef !== null
+      ...(row.sourceKind === GOOGLE_SERVICE_ACCOUNT_SOURCE_KIND &&
+      row.sourceRef !== null
         ? { googleServiceAccount: row.sourceRef }
         : {}),
       secretApproval: row.secretApproval,
@@ -2230,7 +2232,7 @@ export class AgentTemplateReconcileService {
       kind: want.kind,
       upstream: want.upstream,
       sourceKind: want.googleServiceAccount
-        ? "google-service-account"
+        ? GOOGLE_SERVICE_ACCOUNT_SOURCE_KIND
         : want.secretName
           ? "secret"
           : "literal",
