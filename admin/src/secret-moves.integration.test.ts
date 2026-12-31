@@ -1038,7 +1038,7 @@ describeOrSkip("moving old credential copies into secrets", () => {
           data: { accountId: acct, name: "Doo D", templateDetached: true },
         })
       ).id;
-      const items = [
+      const items: Parameters<typeof templates.replace>[2] = [
         {
           kind: "credentialRoute",
           key: "widgets",
