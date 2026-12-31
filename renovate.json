@@ -7,13 +7,15 @@
   "semanticCommitScope": "deps",
   "labels": ["dependencies"],
   "schedule": ["before 6am on monday"],
+  "minimumReleaseAge": "3 days",
   "prConcurrentLimit": 5,
   "prHourlyLimit": 2,
   "osvVulnerabilityAlerts": true,
   "vulnerabilityAlerts": {
     "enabled": true,
     "schedule": ["at any time"],
-    "labels": ["security"]
+    "labels": ["security"],
+    "minimumReleaseAge": null
   },
   "customManagers": [
     {
@@ -43,13 +45,15 @@
       "description": "effect is only a transitive dep of @prisma/config, which pins effect 3.x and fails to load its config under v4; skip majors until Prisma supports effect 4",
       "matchPackageNames": ["effect"],
       "matchUpdateTypes": ["major"],
-      "enabled": false
+      "enabled": false,
+      "minimumReleaseAge": null
     },
     {
       "description": "cross-spawn is only a transitive dep; v8 drops the default export and _parse that the MCP SDK, execa and foreground-child use, so skip majors until they support it",
       "matchPackageNames": ["cross-spawn"],
       "matchUpdateTypes": ["major"],
-      "enabled": false
+      "enabled": false,
+      "minimumReleaseAge": null
     },
     {
       "description": "Group routine (non-security) minor/patch bumps to cut down PR noise",
@@ -57,10 +61,16 @@
       "groupName": "routine dependency updates"
     },
     {
-      "description": "zod 4 and @hono/zod-openapi 1.x are a coupled pair; keep their updates in one PR",
+      "description": "Only Docker Hub dates its image releases. Without this, updates from ghcr.io and other undated registries, and digest updates of unversioned tags, stay pending forever; dated releases still wait",
+      "matchDatasources": ["docker"],
+      "minimumReleaseAgeBehaviour": "timestamp-optional"
+    },
+    {
+      "description": "zod 4 and @hono/zod-openapi 1.x are a coupled pair; keep their updates in one PR. Waits 7 days: the Semgrep rule rejects a shorter age on a package rule",
       "matchPackageNames": ["zod", "@hono/zod-openapi"],
       "groupName": "zod + zod-openapi",
-      "separateMajorMinor": false
+      "separateMajorMinor": false,
+      "minimumReleaseAge": "7 days"
     }
   ]
 }
