@@ -1384,7 +1384,8 @@ describe("/admin/settings/templates npm credential routes", () => {
   }
 
   for (const routeKind of ["http", "git", "npm"]) {
-    const other = routeKind === "npm" ? {} : { methods: "GET" };
+    const other: Record<string, string> =
+      routeKind === "npm" ? {} : { methods: "GET" };
 
     it(`${routeKind}: takes a new, an existing and a per-agent secret`, async () => {
       const t = npmSetup();

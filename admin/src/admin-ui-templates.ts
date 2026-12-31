@@ -753,7 +753,7 @@ export function registerAdminTemplatesRoutes(
           | undefined;
         const ignored = ignoredRouteSecretInput(form, prior);
         if (ignored) throw new ApiError(422, ignored);
-        if (prior?.policy && item.payload?.kind === prior.kind) {
+        if (prior?.policy && item.payload && item.payload.kind === prior.kind) {
           if (prior.kind === "npm") item.payload.policy = prior.policy;
           else if (prior.policy.rules !== undefined) {
             // The form edits methods and paths only.

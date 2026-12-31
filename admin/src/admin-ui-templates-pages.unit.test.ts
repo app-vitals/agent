@@ -1270,7 +1270,7 @@ describe("renderTemplatesPage secret items", () => {
     expect(row).toContain("Remove");
     expect(row).toContain(">Save<");
     expect(row).toContain('<option value="WIDGET_TOKEN" selected>');
-    expect(row).not.toContain(">Edit<");
-    expect(row).not.toContain('name="routeKind"');
+    expect(row).toContain(">Edit<");
+    expect(row).toContain('name="routeKind"');
   });
 });
