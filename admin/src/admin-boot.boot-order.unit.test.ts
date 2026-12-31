@@ -23,7 +23,7 @@ function assertOrdered(markers: string[]): void {
 }
 
 describe("admin-boot.ts boot sequence", () => {
-  it("keeps the documented boot order: DB, services, routes, sweepers, serve, template conversion, template seed, startup policy reconcile", () => {
+  it("keeps the documented boot order: DB, services, routes, template conversion, sweepers, serve, template seed, startup policy reconcile", () => {
     assertOrdered([
       'initSentry({ service: "admin" })',
       "await runMigrations();",
@@ -39,6 +39,7 @@ describe("admin-boot.ts boot sequence", () => {
       "mountRouteContributions(root, resolvedExtensions.apiRoutes)",
       'root.route("/", adminUIApp)',
       "mountRouteContributions(root, resolvedExtensions.adminUiRoutes)",
+      "await requireAllTypesConverted(",
       "new TrialExpiryWarningSweeper(",
       "new TrialExpirySweeper(",
       "new AuditRetentionSweeper(",
@@ -48,8 +49,7 @@ describe("admin-boot.ts boot sequence", () => {
       "startBackgroundPasses(resolvedExtensions.backgroundPasses)",
       "const server = Bun.serve(",
       "const shutdown = registerGracefulShutdown(",
-      "void convertAllTypesTemplates(",
-      "runTemplateSeed(",
+      "void runTemplateSeed(",
       "void backfillAgentGitHubAppsFromEnv(",
       "void runStartupPolicyReconcile(",
     ]);
@@ -109,18 +109,28 @@ describe("admin-boot.ts boot sequence", () => {
     ]);
   });
 
-  it("converts all-types templates, then applies the template seed, after migrations, through the template service, without blocking serving (TMK-3.2)", () => {
+  it("waits for the all-types templates to be converted before any background work or serving, so a failure stops the boot", () => {
     assertOrdered([
       "await runMigrations();",
       "const templateService = new AgentTemplateService(",
+      "await requireAllTypesConverted(",
+      "startBackgroundPasses(resolvedExtensions.backgroundPasses)",
       "const server = Bun.serve(",
-      "void convertAllTypesTemplates(",
-      "}).then(() =>",
-      "runTemplateSeed(",
     ]);
+    // Nothing may catch it: main.ts exits on the rejection.
+    const start = position("await requireAllTypesConverted(");
+    const before = source.slice(0, start);
+    expect(before.lastIndexOf("setInterval(")).toBe(-1);
+    expect(source.slice(start, source.indexOf(";", start))).not.toContain(
+      ".catch(",
+    );
+    expect(source.slice(start - 40, start)).not.toContain("try {");
+  });
+
+  it("applies the template seed after serving, through the template service, without blocking (TMK-3.2)", () => {
+    assertOrdered(["const server = Bun.serve(", "void runTemplateSeed("]);
     expect(source).toContain("raw: process.env.SHIPWRIGHT_TEMPLATE_SEED");
     expect(source).not.toContain("await runTemplateSeed(");
-    expect(source).not.toContain("await convertAllTypesTemplates(");
   });
 
   it("mounts the console origin check on /admin/* after the audit middleware and before the console routes", () => {

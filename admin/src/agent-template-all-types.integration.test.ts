@@ -1,9 +1,10 @@
 /**
  * admin/src/agent-template-all-types.integration.test.ts
  * Converting an account's all-types template into its per-type templates,
- * against real Postgres. The comparison test puts every item kind on both
- * layers and checks that each agent's Sync preview, stored rows, delivered
- * secrets and creation-time settings are the same before and after.
+ * against real Postgres. The comparison test puts every item kind in both
+ * templates and checks that each agent's Sync preview, stored rows, delivered
+ * secrets and creation-time settings are what the earlier release gave: the
+ * all-types items first, each replaced by the type's own item of that key.
  *
  * Requires DATABASE_URL_ADMIN_TEST to be set; skips otherwise.
  */
@@ -12,7 +13,10 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import type { PrismaClient } from "../prisma/client/client.ts";
 import { AgentCredentialRouteService } from "./agent-credential-routes.ts";
 import { AgentMcpServerService } from "./agent-mcp-servers.ts";
-import { convertAllTypesTemplates } from "./agent-template-all-types.ts";
+import {
+  convertAllTypesTemplates,
+  requireAllTypesConverted,
+} from "./agent-template-all-types.ts";
 import {
   AGENT_TEMPLATE_ITEM_KINDS,
   type AgentTemplateItemKind,
@@ -166,6 +170,17 @@ const SPECIALIST_ITEMS: TemplateItemInput[] = [
   },
 ];
 
+const idOf = (i: TemplateItemInput) => `${i.kind}:${i.key}`;
+/** The all-types items first; a key both set keeps its place, with `own`'s payload. */
+function mergedByHand(
+  shared: TemplateItemInput[],
+  own: TemplateItemInput[],
+): TemplateItemInput[] {
+  const byId = new Map(shared.map((i) => [idOf(i), i]));
+  for (const i of own) byId.set(idOf(i), i);
+  return [...byId.values()];
+}
+
 describeOrSkip("all-types template conversion (integration)", () => {
   let prisma: PrismaClient;
   const crypto = makeStrictTokenCrypto("ab".repeat(32));
@@ -173,6 +188,8 @@ describeOrSkip("all-types template conversion (integration)", () => {
   let store: SecretStoreService;
   let engine: AgentTemplateReconcileService;
   let templates: AgentTemplateService;
+  /** Writes templates without reconciling any agent. */
+  let quiet: AgentTemplateService;
   let account: string;
 
   beforeEach(async () => {
@@ -192,6 +209,7 @@ describeOrSkip("all-types template conversion (integration)", () => {
     );
     engine.setSecretStore(store);
     templates = new AgentTemplateService(prisma, crypto, registry, engine);
+    quiet = new AgentTemplateService(prisma, crypto, registry);
     account = await mkAccount("Doohickey");
   });
 
@@ -206,9 +224,16 @@ describeOrSkip("all-types template conversion (integration)", () => {
       .id;
   /** An all-types template as an earlier release left it, with `items`. */
   async function allTypes(items: TemplateItemInput[], accountId = account) {
-    const { id } = await prisma.agentTemplate.create({ data: { accountId } });
-    await templates.replace(ADMIN, { accountId }, items);
-    return id;
+    const { template } = await quiet.replace(
+      ADMIN,
+      { accountId, specialty: "helper" },
+      items,
+    );
+    await prisma.agentTemplate.update({
+      where: { id: template.id },
+      data: { specialty: null },
+    });
+    return template.id;
   }
 
   function convert(client: PrismaClient = prisma) {
@@ -271,16 +296,14 @@ describeOrSkip("all-types template conversion (integration)", () => {
     ).listResolved(agentId);
     return {
       preview: await engine.preview(agentId),
-      // Items by kind and key; the layer name is the only thing that moves.
+      // In merge order: it decides which repo of a clone folder is used.
       merged: Object.entries(merged ?? {}).map(([kind, items]) => [
         kind,
-        [...items.values()]
-          .map((i) => [
-            i.key,
-            JSON.stringify(i.payload),
-            i.layer === "specialty-default" ? "default" : "template",
-          ])
-          .sort(),
+        [...items.values()].map((i) => [
+          i.key,
+          JSON.stringify(i.payload),
+          i.layer,
+        ]),
       ]),
       secrets: (await store.listEffectiveSecrets(agentId)).map(
         ({ attachmentId: _a, ...rest }) => rest,
@@ -309,8 +332,8 @@ describeOrSkip("all-types template conversion (integration)", () => {
     return {
       settings: await engine.resolveSettings(scope),
       provisioning: await engine.resolveProvisioningSettings(scope),
-      repos: (await engine.resolveRepos(scope)).sort(),
-      members: (await engine.resolveMembers(scope)).sort(),
+      repos: await engine.resolveRepos(scope),
+      members: await engine.resolveMembers(scope),
     };
   }
 
@@ -357,17 +380,32 @@ describeOrSkip("all-types template conversion (integration)", () => {
       value: "made-up-own",
     });
 
-    const allId = await allTypes(ALL_TYPES_ITEMS);
-    await templates.replace(
-      ADMIN,
-      { accountId: account, specialty: "specialist" },
-      SPECIALIST_ITEMS,
-    );
-    // Attached by hand, exposed: no item keeps it.
-    await store.attachAccountSecret(account, hand.id, {
-      templateId: allId,
-      delivery: "exposed",
+    // What the earlier release resolved each type to, written out as one
+    // template per type and applied to the agents.
+    const widget = await prisma.accountSecret.findFirstOrThrow({
+      where: { name: "WIDGET_TOKEN" },
     });
+    await prisma.agentTemplate.create({
+      data: { accountId: account, specialty: RETIRED },
+    });
+    for (const specialty of [...TYPES, RETIRED]) {
+      const own = specialty === "specialist" ? SPECIALIST_ITEMS : [];
+      const { template } = await templates.replace(
+        ADMIN,
+        { accountId: account, specialty },
+        mergedByHand(ALL_TYPES_ITEMS, own),
+      );
+      await store.attachAccountSecret(account, hand.id, {
+        templateId: template.id,
+        delivery: "exposed",
+      });
+      if (specialty === "specialist") {
+        await store.attachAccountSecret(account, widget.id, {
+          templateId: template.id,
+          delivery: "broker",
+        });
+      }
+    }
     await engine.sync(follower);
     // Never reconciled: its preview still has everything to do.
     const fresh = await mkAgent("fresh");
@@ -391,6 +429,20 @@ describeOrSkip("all-types template conversion (integration)", () => {
       ["WIDGET_TOKEN", "broker"],
       ["WIKI_TOKEN", "broker"],
     ]);
+
+    // The same account as the earlier release stored it.
+    await prisma.agentTemplate.deleteMany();
+    const allId = await allTypes(ALL_TYPES_ITEMS);
+    await quiet.replace(
+      ADMIN,
+      { accountId: account, specialty: "specialist" },
+      SPECIALIST_ITEMS,
+    );
+    // Attached by hand, exposed: no item keeps it.
+    await store.attachAccountSecret(account, hand.id, {
+      templateId: allId,
+      delivery: "exposed",
+    });
 
     const { result, lines } = await convert();
     expect(result.skipped).toEqual([]);
@@ -577,38 +629,112 @@ describeOrSkip("all-types template conversion (integration)", () => {
     expect((await templateRows()).map((t) => t.items.length)).toEqual([3, 3]);
   });
 
-  it("leaves the template in place and reports it when repo order would change the result", async () => {
-    const id = await allTypes([
+  it("converts repos that share a clone folder and keeps which one an agent gets", async () => {
+    await allTypes([
+      { kind: "repo", key: "example-org/zeta", payload: {} },
       { kind: "repo", key: "example-org/app", payload: {} },
-      { kind: "env", key: "A", payload: { value: "1" } },
+      { kind: "repo", key: "example-org/both", payload: {} },
+      { kind: "env", key: "SHARED", payload: { value: "all" } },
+      { kind: "env", key: "ALL", payload: { value: "all" } },
     ]);
-    // Same clone folder: only the first of the two reaches an agent.
-    await templates.replace(
+    // other-org/app has the clone folder of example-org/app, which came first.
+    await quiet.replace(
       ADMIN,
       { accountId: account, specialty: "specialist" },
-      [{ kind: "repo", key: "other-org/app", payload: {} }],
+      [
+        { kind: "env", key: "OWN", payload: { value: "type" } },
+        { kind: "env", key: "SHARED", payload: { value: "type" } },
+        { kind: "repo", key: "other-org/app", payload: {} },
+        { kind: "repo", key: "example-org/both", payload: {} },
+        { kind: "repo", key: "aaa-org/last", payload: {} },
+      ],
     );
-    const other = await mkAccount("Other");
-    await allTypes([{ kind: "env", key: "B", payload: { value: "2" } }], other);
-    const before = await templateRows({ accountId: account });
+    const { result } = await convert();
+    expect(result.skipped).toEqual([]);
+    expect(result.converted[0]).toMatchObject({ copied: 8, kept: 2 });
 
-    const { result, lines } = await convert();
-    expect(result.converted.map((c) => c.accountId)).toEqual([other]);
-    expect(result.skipped).toEqual([
-      {
-        accountId: account,
-        templateId: id,
-        reason: expect.stringContaining("example-org/app"),
-      },
+    const order = (specialty: string) =>
+      engine.resolveRepos({ accountId: account, specialty });
+    expect(await order("helper")).toEqual([
+      "example-org/zeta",
+      "example-org/app",
+      "example-org/both",
     ]);
-    expect(lines.join("\n")).toContain(id);
-    expect(await templateRows({ accountId: account })).toEqual(before);
-    // Still read.
+    expect(await order("specialist")).toEqual([
+      "example-org/zeta",
+      "example-org/app",
+      "example-org/both",
+      "other-org/app",
+      "aaa-org/last",
+    ]);
     const merged = await engine.resolveMerged({
       accountId: account,
-      specialty: "helper",
+      specialty: "specialist",
     });
-    expect(merged?.env.get("A")?.layer).toBe("account");
+    expect(
+      [...(merged?.env.values() ?? [])].map((i) => [i.key, i.payload.value]),
+    ).toEqual([
+      ["SHARED", "type"],
+      ["ALL", "all"],
+      ["OWN", "type"],
+    ]);
+
+    const agent = await mkAgent("a");
+    await engine.sync(agent);
+    const { repos } = await prisma.agent.findUniqueOrThrow({
+      where: { id: agent },
+    });
+    expect(repos).toContain("example-org/app");
+    expect(repos).not.toContain("other-org/app");
+  });
+
+  it("converts an item whose stored payload is JSON null", async () => {
+    const id = await allTypes([{ kind: "tool", key: "Glob" }]);
+    await prisma.$executeRaw`UPDATE "AgentTemplateItem" SET "payload" = 'null'::jsonb WHERE "templateId" = ${id}`;
+    const { result } = await convert();
+    expect(result.skipped).toEqual([]);
+    expect(
+      (await templateRows()).map((t) => t.items.map((i) => [i.key, i.payload])),
+    ).toEqual([[["Glob", {}]], [["Glob", {}]]]);
+  });
+
+  it("fails without changing anything when an account cannot be converted, then converts on the next boot", async () => {
+    const id = await allTypes([
+      { kind: "env", key: "A", payload: { value: "1" } },
+    ]);
+    const before = await templateRows();
+    let down = true;
+    const flaky = new Proxy(prisma, {
+      get(target, prop) {
+        if (prop === "$transaction" && down) {
+          return () => Promise.reject(new Error("made-up-stored-value"));
+        }
+        const value = Reflect.get(target, prop);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    const boot = () =>
+      requireAllTypesConverted({
+        prisma: flaky,
+        registry,
+        recorder: new AuditRecorder({ prisma, log: () => {} }),
+        logger: { log: () => {}, error: () => {} },
+        sleep: async () => {},
+      });
+    const failure = await boot().then(
+      () => "",
+      (err: Error) => err.message,
+    );
+    expect(failure).toContain(account);
+    expect(failure).toContain(id);
+    expect(failure).not.toContain("made-up-stored-value");
+    expect(await templateRows()).toEqual(before);
+    down = false;
+    await boot();
+    expect((await templateRows()).map((t) => t.specialty)).toEqual([
+      "helper",
+      "specialist",
+    ]);
   });
 
   it("reports a database error by name and code only, and converts the other accounts", async () => {
