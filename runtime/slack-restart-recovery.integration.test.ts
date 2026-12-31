@@ -5,7 +5,15 @@
  * settled. No mock.module(), no global overrides.
  */
 
-import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  mock,
+  spyOn,
+  test,
+} from "bun:test";
 import {
   mkdirSync,
   mkdtempSync,
@@ -588,11 +596,23 @@ describe("nudging interrupted threads at startup", () => {
     const app = startProcess(
       fakeRunner(() => Promise.reject(new Error("boom"))).run,
     );
-
-    await app.nudge();
+    const log = spyOn(console, "log").mockImplementation(() => {});
+    let results: string[];
+    try {
+      await app.nudge();
+      results = log.mock.calls
+        .map(([line]) => String(line))
+        .filter((line) => line.startsWith("[recovery] source=slack"));
+    } finally {
+      log.mockRestore();
+    }
 
     expect(app.client.chat.postMessage).toHaveBeenCalledWith(
       expect.objectContaining({ channel: "D1", thread_ts: "1.0" }),
+    );
+    // Answered with the error, but the work itself did not finish.
+    expect(results.at(-1)).toBe(
+      "[recovery] source=slack item=D1/1.0 attempt=1 result=interrupted_again",
     );
     expect(records()).toEqual([]);
   });

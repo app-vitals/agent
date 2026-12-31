@@ -141,6 +141,8 @@ interface BootOptions {
   captureErrors?: boolean;
   /** Logs each line written to a hardened child to child-stdin.log. */
   recordChildStdin?: boolean;
+  /** Gives the driver's extension a recovery source with one item. */
+  recoverySource?: boolean;
 }
 
 /** Vars the bundle-env removal tests record on every config-sync tick. */
@@ -250,16 +252,25 @@ let syncs = 0;
       Sentry.withIsolationScope(() => Sentry.captureException(new Error("boot-test after sync " + syncs)));
       `
     : "";
+  const recoverySources = options.recoverySource
+    ? `recoverySources: [{
+      name: "boot-test",
+      interrupted: async () => [{ id: "item-1", attempt: 1 }],
+      resume: async () => "finished" as const,
+    }],
+    `
+    : "";
   writeFileSync(
     driver,
     `${sentryImport}import { appendFileSync } from "node:fs";
 import { buildChildEnv, setChildEnvBrokerRouting } from ${JSON.stringify(childEnvPath)};
 import { startAgent } from ${JSON.stringify(bootPath)};
 import { liveClaudeConfig } from ${JSON.stringify(claudePath)};
-${intervalPatch}${spawnPatch}${fakeMgrPatch}await startAgent([
+${intervalPatch}${spawnPatch}${fakeMgrPatch}console.log("[boot-test] startAgent called at " + Date.now());
+await startAgent([
   (ctx) => {
     ${lateRunPatch}${captureBefore}return {
-    onConfigSync: (bundle: { specialty: string }) => {
+    ${recoverySources}onConfigSync: (bundle: { specialty: string }) => {
       ${captureAfter}appendFileSync(${JSON.stringify(join(tmpRoot, "ext.log"))}, "onConfigSync:" + bundle.specialty + "\\n");
       appendFileSync(${JSON.stringify(join(tmpRoot, "runtime-env.log"))}, "RUNTIME=" + (process.env.SHIPWRIGHT_AGENT_RUNTIME ?? "") + "\\n");
       // Probe the main runner only when codex is selected (claude would spawn).
@@ -1884,6 +1895,109 @@ describe("startAgent — /health plugin fields after install", () => {
       } finally {
         b.proc.kill("SIGKILL");
         await b.exited;
+        admin.stop();
+      }
+    },
+    BOOT_TIMEOUT_MS,
+  );
+});
+
+describe("startAgent — startup recovery", () => {
+  const INTERRUPTED_ROUTE = `POST /agents/${AGENT_ID}/cron-runs/interrupted`;
+  const recoveryLines = (output: string, start: string) =>
+    output
+      .split("\n")
+      .filter((line) => line.includes(start))
+      // Each line has a timestamp in front.
+      .map((line) => line.slice(line.indexOf(start)));
+
+  it(
+    "marks the runs begun before this process and logs one start line",
+    async () => {
+      const stateDir = join(tmpRoot, "agent-home", "workspace", "state");
+      mkdirSync(stateDir, { recursive: true });
+      writeFileSync(
+        join(stateDir, "slack-pending.json"),
+        JSON.stringify([
+          {
+            channel: "D1",
+            ts: "1.1",
+            threadTs: "1.0",
+            isDM: true,
+            sender: "",
+            text: "water the plants",
+            recordedAt: Date.now(),
+            owner: "earlier-process",
+          },
+        ]),
+      );
+      const bodies: Array<{ startedBefore: string }> = [];
+      const admin = startFakeAdmin({
+        [INTERRUPTED_ROUTE]: async (req) => {
+          bodies.push((await req.json()) as { startedBefore: string });
+          return Response.json({ runs: [{ id: "run-1" }] });
+        },
+      });
+      const spawnedAt = Date.now();
+      const b = bootAgent(adminEnv(admin));
+      try {
+        expect(await shutdownAndWait(b)).toBe(0);
+        expect(recoveryLines(b.output(), "[recovery] event=start")).toEqual([
+          "[recovery] event=start interrupted_runs=1 slack_threads=1",
+        ]);
+        expect(bodies).toHaveLength(1);
+        // The process's own start: before boot ran, not when the call was made.
+        const startedBefore = Date.parse(bodies[0].startedBefore);
+        const calledAt = Number(
+          b.output().match(/startAgent called at (\d+)/)?.[1],
+        );
+        expect(startedBefore).toBeLessThan(calledAt);
+        // Some slack: uptime and the wall clock are read separately.
+        expect(startedBefore).toBeGreaterThan(spawnedAt - 1_000);
+      } finally {
+        b.proc.kill("SIGKILL");
+        admin.stop();
+      }
+    },
+    BOOT_TIMEOUT_MS,
+  );
+
+  it(
+    "reaches ready while the interrupted-runs call is still unanswered",
+    async () => {
+      const admin = startFakeAdmin({
+        [INTERRUPTED_ROUTE]: () => new Promise<Response>(() => {}),
+      });
+      const b = bootAgent(adminEnv(admin));
+      try {
+        await b.waitFor("[agent] ready");
+        expect(admin.requests).toContain(INTERRUPTED_ROUTE);
+        // The start line waits for the call, so boot did not wait for the line.
+        const beforeReady = b.output().split("[agent] ready")[0];
+        expect(beforeReady).not.toContain("[recovery] event=");
+      } finally {
+        // Not SIGTERM: shutdown would wait for the call's time limit.
+        b.proc.kill("SIGKILL");
+        await b.exited;
+        admin.stop();
+      }
+    },
+    BOOT_TIMEOUT_MS,
+  );
+
+  it(
+    "recovers the extension's interrupted work once",
+    async () => {
+      const admin = startFakeAdmin();
+      const b = bootAgent(adminEnv(admin), { recoverySource: true });
+      const finished =
+        "[recovery] source=boot-test item=item-1 attempt=1 result=finished";
+      try {
+        await b.waitFor(finished);
+        expect(await shutdownAndWait(b)).toBe(0);
+        expect(recoveryLines(b.output(), finished)).toEqual([finished]);
+      } finally {
+        b.proc.kill("SIGKILL");
         admin.stop();
       }
     },
