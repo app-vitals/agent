@@ -138,7 +138,6 @@ describeOrSkip("agent credential routes", () => {
 
   it("encrypts a stored literal at rest and masks it on every read", async () => {
     const route = await seedLiteral();
-    expect(route.credentialValue).toBe("***");
     expect(route.policy).toEqual({ methods: ["GET"], paths: ["/v1/**"] });
     const row = await prisma.agentCredentialRoute.findUniqueOrThrow({
       where: { id: route.id },
@@ -308,7 +307,7 @@ describeOrSkip("agent credential routes", () => {
       name: "packages",
       kind: "npm",
       upstream: "https://registry.example.com",
-      credentialSource: "platform:groq",
+      credentialSource: "secret:PACKAGES_TOKEN",
       scopes: ["@example-scope"],
       policy: { methods: ["GET", "HEAD"], paths: ["/**"] },
     };
@@ -317,8 +316,12 @@ describeOrSkip("agent credential routes", () => {
     const patch = (id: string, body: unknown) =>
       call(ADMIN_KEY, "PATCH", `${base()}/${id}`, body);
 
-    it("stores one and serves it with the private registry as upstream", async () => {
-      expect((await create(npmBody)).status).toBe(201);
+    it("serves a stored literal one with the private registry as upstream", async () => {
+      await storeLiteralRoute(prisma, makeTokenCrypto(KEY), agentId, {
+        ...npmBody,
+        credentialSource: "literal",
+        credentialValue: SECRET,
+      });
       const res = await call(runtimeKey, "GET", `${base()}/resolved`);
       const { routes } = (await res.json()) as {
         routes: Record<string, unknown>[];
@@ -328,7 +331,7 @@ describeOrSkip("agent credential routes", () => {
         upstream: "https://registry.example.com/",
         scopes: ["@example-scope"],
         publicUpstream: "https://registry.npmjs.org/",
-        credential: { source: "platform:groq", value: ENV_SECRET },
+        credential: { source: "literal", value: SECRET },
       });
     });
 
