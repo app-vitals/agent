@@ -97,6 +97,8 @@ interface CredentialBrokerAuditLine {
   ts: string;
   event: "credential-broker.request";
   route: string | null;
+  /** Present only when the request matched a `git` route. */
+  kind?: "git";
   method: string;
   path: string;
   decision: CredentialBrokerDecision;
@@ -222,6 +224,9 @@ export function createCredentialBrokerHandler(
     const agentRun = sanitizeAgentRun(req.headers.get(AGENT_RUN_HEADER));
     const ua = sanitizeUserAgent(req.headers.get("user-agent"));
 
+    // Set once a route matches; stays false for host and signed-push lines.
+    let isGit = false;
+
     const finish = (
       decision: CredentialBrokerDecision,
       status: number,
@@ -232,6 +237,7 @@ export function createCredentialBrokerHandler(
         ts: new Date(started).toISOString(),
         event: "credential-broker.request",
         route: route === null ? null : redactor.text(route).slice(0, 64),
+        ...(isGit ? { kind: "git" } : {}),
         method: method.slice(0, 16),
         path: redactor.text(path).slice(0, MAX_AUDIT_PATH),
         decision,
@@ -296,7 +302,7 @@ export function createCredentialBrokerHandler(
       finish("unknown-route", 404, routeName || null);
       return jsonError(404, "unknown credential route");
     }
-    const isGit = route.kind === "git";
+    isGit = route.kind === "git";
     const isNpm = route.kind === "npm";
     // npm paths have their own safety rules (an encoded scope separator) and
     // are read-only whatever the policy says.

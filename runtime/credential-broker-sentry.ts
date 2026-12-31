@@ -4,10 +4,13 @@
  * Reports failed broker decisions to Sentry so a policy gap is visible
  * without reading pod logs. Input is the redacted audit line only (the JSON
  * string the broker already writes), never the request: no header, query,
- * body or credential can reach an event. Events are grouped by route, method
- * and path pattern (ids collapsed), and repeats of a group inside a window
- * are counted and attached to the next event instead of re-sent. Allowed
- * requests are never reported.
+ * body or credential can reach an event. Events are grouped by route, method,
+ * path pattern (ids collapsed) and decision. Denied requests on a git route
+ * (`kind: "git"` on the line) leave the path pattern out, because it names the
+ * repo and each repo would open its own issue; the pattern stays as a tag, of
+ * the request that was sent. Repeats of a group inside a window are counted
+ * and attached to the next event instead of re-sent. Allowed requests are
+ * never reported.
  */
 
 import * as Sentry from "@sentry/bun";
@@ -61,6 +64,8 @@ interface ParsedLine {
   decision: string;
   status: number;
   push: boolean;
+  /** The matched route is a git route. */
+  git: boolean;
   /** Failed signed pushes only; one of the broker's fixed reasons. */
   reason: string;
   /** Sanitized caller context (tags only, never the fingerprint). */
@@ -123,6 +128,7 @@ function parseReportable(line: string): ParsedLine | null {
         : decision,
     status: typeof raw.status === "number" ? raw.status : 0,
     push: failedPush,
+    git: raw.kind === "git",
     reason: failedPush
       ? PUSH_REASONS.has(str(raw.reason, 32))
         ? str(raw.reason, 32)
@@ -152,13 +158,17 @@ export function createBrokerAuditReporter(
       const entry = parseReportable(line);
       if (!entry) return;
       const pattern = pathPattern(entry.path);
-      const key = [
+      // A denied git path names the repo, so it must not split the group.
+      const groupPattern =
+        entry.git && entry.decision === "denied" ? [] : [pattern];
+      const group = [
         entry.scope,
         entry.method,
-        pattern,
+        ...groupPattern,
         entry.decision,
         ...(entry.push ? [entry.reason] : []),
-      ].join(" ");
+      ];
+      const key = group.join(" ");
       const t = now();
       const seen = groups.get(key);
       if (seen && t - seen.sentAt < windowMs) {
@@ -173,21 +183,19 @@ export function createBrokerAuditReporter(
       }
       groups.set(key, { sentAt: t, suppressed: 0 });
       client.captureMessage(
-        `credential broker ${entry.decision}: ${entry.method} ${entry.scope} ${pattern}`,
+        [
+          `credential broker ${entry.decision}:`,
+          entry.method,
+          entry.scope,
+          ...groupPattern,
+        ].join(" "),
         {
           level:
             entry.decision === "denied" ||
             (entry.push && WARNING_PUSH_REASONS.has(entry.reason))
               ? "warning"
               : "error",
-          fingerprint: [
-            "credential-broker",
-            entry.scope,
-            entry.method,
-            pattern,
-            entry.decision,
-            ...(entry.push ? [entry.reason] : []),
-          ],
+          fingerprint: ["credential-broker", ...group],
           tags: {
             route: entry.scope,
             method: entry.method,
