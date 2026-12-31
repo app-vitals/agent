@@ -771,6 +771,7 @@ describe("createAdminAuthMiddleware — non-admin session cookie scoping", () =>
     const cases: Array<[string, string]> = [
       ["POST", "/agents/reconcile"],
       ["GET", "/agents/all/cron-runs/stats"],
+      ["GET", "/agents/all/cron-runs/recovery"],
       ["GET", "/agents/chat-tokens/daily/stats"],
     ];
     for (const [method, path] of cases) {

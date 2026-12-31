@@ -7247,12 +7247,27 @@ describe("platform.read / platform.ops keys over the real route table", () => {
     const ROUTES = [
       "/agents/all/cron-runs/stats",
       "/agents/all/cron-runs/outcomes",
+      "/agents/all/cron-runs/recovery",
       "/agents/chat-tokens/daily/stats",
     ];
     const statsApp = () => {
       const base = makeMockDeps();
       return createAdminApp({
         ...base,
+        agentCronRunRecoveryService: {
+          report: async () => ({
+            groups: [],
+            totals: {
+              runs: 0,
+              cutOff: 0,
+              resumed: 0,
+              startedOver: { sameAgent: 0, otherAgent: 0 },
+              notPickedUp: 0,
+              minutesLost: 0,
+              maxInARow: 0,
+            },
+          }),
+        },
         agentTokenService: {
           ...base.agentTokenService,
           validate: async (t: string) =>
