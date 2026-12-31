@@ -2,7 +2,8 @@
  * runtime/slack-restart-recovery.ts
  *
  * Remembers the Slack messages being handled, so that the threads a restart
- * interrupted can be nudged at the next startup (slack.ts).
+ * interrupted can be nudged at the next startup (slack.ts). The nudge is a
+ * source of the startup recovery layer (startup-recovery.ts).
  *
  * One JSON file holds a record per message that has not been answered yet.
  * It contains message text: it is readable by its owner only, and no content
@@ -13,6 +14,11 @@ import { randomUUID } from "node:crypto";
 import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { type Clock, SystemClock } from "./clock.ts";
+import type {
+  RecoveryItem,
+  RecoveryResumeResult,
+  RecoverySource,
+} from "./startup-recovery.ts";
 
 /** The system notice a nudge starts with. */
 export const RESTART_NUDGE_TEXT: string =
@@ -43,6 +49,19 @@ interface SlackPendingStore {
    * them by thread, oldest message first. Only the first call returns any.
    */
   claimInterrupted(): Promise<SlackPendingMessage[][]>;
+  /**
+   * claimInterrupted(), plus the threads an earlier process already nudged
+   * that are still unanswered. Those are marked as given up, so no later
+   * start returns them. Only the first claim of either kind returns any.
+   */
+  claimRecovery?(): Promise<SlackRecoveryClaim>;
+  /** How many threads an earlier process left to recover. Claims nothing. */
+  countInterruptedThreads?(): Promise<number>;
+}
+
+export interface SlackRecoveryClaim {
+  interrupted: SlackPendingMessage[][];
+  gaveUp: SlackPendingMessage[][];
 }
 
 interface SlackPendingStoreOptions {
@@ -65,6 +84,8 @@ interface PendingRecord extends SlackPendingMessage {
   /** The process that recorded it. */
   owner: string;
   nudged?: boolean;
+  /** Nudged, never answered, and reported as such. */
+  gaveUp?: boolean;
 }
 
 /** The prompt for one thread's nudge. */
@@ -90,6 +111,18 @@ function isRecord(value: unknown): value is PendingRecord {
 /** The error code only: a message could quote the file's content. */
 function errorCode(err: unknown): string {
   return (err as NodeJS.ErrnoException | undefined)?.code ?? "unknown";
+}
+
+/** Messages by thread, oldest first. */
+function byThread(records: readonly PendingRecord[]): PendingRecord[][] {
+  const threads = new Map<string, PendingRecord[]>();
+  for (const record of [...records].sort(
+    (a, b) => Number(a.ts) - Number(b.ts),
+  )) {
+    const key = `${record.channel}:${record.threadTs}`;
+    threads.set(key, [...(threads.get(key) ?? []), record]);
+  }
+  return [...threads.values()];
 }
 
 export function createSlackPendingStore(
@@ -151,6 +184,23 @@ export function createSlackPendingStore(
   const isMessage = (r: PendingRecord, channel: string, ts: string) =>
     r.channel === channel && r.ts === ts;
 
+  function claimRecovery(): Promise<SlackRecoveryClaim> {
+    const none: SlackRecoveryClaim = { interrupted: [], gaveUp: [] };
+    if (claimed) return Promise.resolve(none);
+    claimed = true;
+    return enqueue(async () => {
+      const records = await load();
+      const left = records.filter((r) => r.owner !== owner && !r.gaveUp);
+      const gaveUp = left.filter((r) => r.nudged);
+      const interrupted = left.filter((r) => !r.nudged);
+      for (const record of gaveUp) record.gaveUp = true;
+      for (const record of interrupted) record.nudged = true;
+      // Saved before anything runs: a failed write means no nudge at all.
+      await save(records);
+      return { interrupted: byThread(interrupted), gaveUp: byThread(gaveUp) };
+    }, none);
+  }
+
   return {
     add: (message) =>
       enqueue(async () => {
@@ -169,26 +219,75 @@ export function createSlackPendingStore(
         await save(records.filter((r) => !isMessage(r, channel, ts)));
       }, undefined),
 
-    claimInterrupted: () => {
-      if (claimed) return Promise.resolve([]);
-      claimed = true;
-      return enqueue<SlackPendingMessage[][]>(async () => {
+    claimInterrupted: async () => (await claimRecovery()).interrupted,
+
+    claimRecovery,
+
+    countInterruptedThreads: () =>
+      enqueue(async () => {
         const records = await load();
-        const interrupted = records.filter(
-          (r) => r.owner !== owner && !r.nudged,
-        );
-        for (const record of interrupted) record.nudged = true;
-        // Saved before anything runs: a failed write means no nudge at all.
-        await save(records);
-        const threads = new Map<string, PendingRecord[]>();
-        for (const record of interrupted.sort(
-          (a, b) => Number(a.ts) - Number(b.ts),
-        )) {
-          const key = `${record.channel}:${record.threadTs}`;
-          threads.set(key, [...(threads.get(key) ?? []), record]);
+        return byThread(records.filter((r) => r.owner !== owner && !r.gaveUp))
+          .length;
+      }, 0),
+  };
+}
+
+interface SlackRecoveryItem extends RecoveryItem {
+  messages: SlackPendingMessage[];
+}
+
+export interface SlackRecoverySourceOptions {
+  store: SlackPendingStore;
+  isStopping: () => boolean;
+  /** A blocked agent keeps the records unclaimed and starts no run. */
+  isBlocked: () => boolean;
+  /** The sender may have lost access since the message was recorded. */
+  isAllowed: (senderEmail: string | undefined) => boolean;
+  /** Runs one thread's nudge; true when it ran through and was answered. */
+  nudge: (messages: SlackPendingMessage[]) => Promise<boolean>;
+}
+
+/** Interrupted Slack threads as a source of startup recovery: one try each. */
+export function createSlackRecoverySource(
+  options: SlackRecoverySourceOptions,
+): RecoverySource {
+  const { store, isStopping, isBlocked, isAllowed, nudge } = options;
+
+  /** Named by channel and thread ts: nothing from the message itself. */
+  const item = (
+    messages: SlackPendingMessage[],
+    gaveUp: boolean,
+  ): SlackRecoveryItem => ({
+    id: `${messages[0]?.channel}/${messages[0]?.threadTs}`,
+    attempt: 1,
+    gaveUp,
+    messages,
+  });
+
+  const source: RecoverySource<SlackRecoveryItem> = {
+    name: "slack",
+    async interrupted() {
+      if (isStopping() || isBlocked()) return [];
+      const claim = (await store.claimRecovery?.()) ?? {
+        interrupted: await store.claimInterrupted(),
+        gaveUp: [],
+      };
+      const items = claim.gaveUp.map((thread) => item(thread, true));
+      for (const thread of claim.interrupted) {
+        const allowed: SlackPendingMessage[] = [];
+        for (const message of thread) {
+          if (isAllowed(message.senderEmail)) allowed.push(message);
+          else await store.remove(message.channel, message.ts);
         }
-        return [...threads.values()];
-      }, []);
+        items.push(
+          allowed.length > 0 ? item(allowed, false) : item(thread, true),
+        );
+      }
+      return items;
+    },
+    async resume({ messages }): Promise<RecoveryResumeResult> {
+      return (await nudge(messages)) ? "finished" : "interrupted_again";
     },
   };
+  return source;
 }

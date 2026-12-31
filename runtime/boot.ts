@@ -15,8 +15,12 @@
  *  5. reconcileTemplate + reconcileSystemCrons — best-effort, non-fatal
  *  6. Cron sync loop (60s)
  *  7. Slack Bolt Socket Mode app; once it is up, nudge the threads a restart
- *     interrupted (slack-restart-recovery.ts)
+ *     interrupted (slack-restart-recovery.ts), then recover the extension's
+ *     interrupted work
  *  8. Ready
+ *
+ * Right after step 1, startup recovery (startup-recovery.ts) marks the cron
+ * runs the last process left unfinished and logs its start line.
  *
  * Graceful SIGTERM/SIGINT shutdown is registered before Step 3 (Slack can
  * start at Step 4): no new run starts, intake stops, active runs get up to
@@ -208,6 +212,10 @@ import {
 } from "./slack-startup.ts";
 import { sendBackOnlineDm } from "./startup-dm.ts";
 import {
+  createStartupRecovery,
+  markInterruptedCronRuns,
+} from "./startup-recovery.ts";
+import {
   buildProductionDeps as buildSyncConfigCloneDeps,
   syncClonedRepos,
 } from "./sync-config-clone.ts";
@@ -286,6 +294,38 @@ export async function startAgent(
   ensureAgentHome(config.paths.home);
   console.log(`[agent] agent home initialized: ${config.paths.home}`);
 
+  // ─── Startup recovery ─────────────────────────────────────────────────────────
+
+  const { apiUrl, apiKey } = config.shipwright;
+  // Messages not answered yet, so a restart can nudge their threads.
+  const slackPending = createSlackPendingStore({
+    file: join(config.paths.workspace, "state", "slack-pending.json"),
+  });
+  const recovery = createStartupRecovery({
+    startedAt: new Date(Date.now() - process.uptime() * 1000),
+    markInterruptedRuns:
+      apiUrl && apiKey && agentId
+        ? (startedBefore, signal) =>
+            markInterruptedCronRuns({
+              apiUrl,
+              agentId,
+              apiKey,
+              startedBefore,
+              signal,
+            })
+        : undefined,
+    // Read from the records, so it is known even if Slack never starts.
+    counts: [
+      {
+        field: "slack_threads",
+        count: async () =>
+          (await slackPending.countInterruptedThreads?.()) ?? 0,
+      },
+    ],
+  });
+  // Not awaited: startup goes on. shutdown() waits for the line.
+  const recoveryStarted = recovery.start();
+
   // ─── Step 2: Health server ────────────────────────────────────────────────────
   // Bind before mise/plugin install so kubelet liveness probes don't time out
   // during a slow toolchain install (e.g. compiling Python from source).
@@ -337,7 +377,6 @@ export async function startAgent(
   // Login conditions are also announced on Slack (condition-messages.ts). The
   // links to the fix come with each config sync.
   let fixLinks: AgentConfigResponse["fixLinks"];
-  const { apiUrl, apiKey } = config.shipwright;
   const conditionMessages = createConditionMessages({
     clock: conditionsClock,
     restore:
@@ -540,10 +579,6 @@ export async function startAgent(
   // either call site is visible to the other via isAppStarted()/slackClientRef.
   let app: ReturnType<typeof createSlackApp> | undefined;
 
-  // Messages not answered yet, so a restart can nudge their threads.
-  const slackPending = createSlackPendingStore({
-    file: join(config.paths.workspace, "state", "slack-pending.json"),
-  });
   let slackNudge: (() => Promise<void>) | undefined;
   // A no-op until Slack has started; each record is handed out only once.
   function nudgeInterruptedSlackThreads() {
@@ -748,6 +783,8 @@ export async function startAgent(
       ],
     });
 
+    // A stop during boot can get here before the start line is out.
+    await recoveryStarted;
     console.log("[agent] shutdown complete");
     process.exit(0);
   }
@@ -1514,6 +1551,11 @@ export async function startAgent(
 
   // Covers Slack starting here, with no config sync to do it.
   nudgeInterruptedSlackThreads();
+
+  // Once, after the proxy and broker that resumed work may need.
+  if (!runGate.isClosed()) {
+    void recovery.recover(extension.recoverySources ?? []);
+  }
 
   // ─── Step 8: Ready ────────────────────────────────────────────────────────────
 

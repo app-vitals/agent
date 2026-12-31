@@ -188,10 +188,19 @@ Slack messages the agent has accepted are recorded in
 (`slack-restart-recovery.ts`). After a restart, each thread that still has an
 unanswered message gets one system nudge once Slack is connected. The nudge
 tells the agent that a restart may have interrupted the message, so it checks
-what already happened before repeating anything. The file holds message text:
+what already happened before repeating anything. A thread that was nudged and is
+still unanswered at a later start is not nudged again; it is logged once as given
+up. The file holds message text:
 it is readable by its owner only, and records older than 7 days are dropped.
 Reactions, cron runs, chat service messages and attachment content are not
 recorded, so a restart does not nudge them.
+
+The nudge is one source of the startup recovery layer (`startup-recovery.ts`),
+which also marks the cron runs the last process left unfinished as interrupted.
+It runs once per process, never blocks startup, and logs
+[`[recovery]` lines](observability.md#restart-recovery-log-lines). An extension
+can add its own sources through `AgentExtension.recoverySources`; each one lists
+its interrupted items and resumes them, and keeps its own storage.
 
 Slack is optional. With no `SLACK_BOT_TOKEN`/`SLACK_APP_TOKEN` the agent runs
 chat-only, and `slack-startup.ts` (`startSlackIfPossible`) starts Bolt exactly

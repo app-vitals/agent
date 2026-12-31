@@ -55,10 +55,12 @@ import { threadKey as defaultThreadKey } from "./sessions.ts";
 import { SlackProgress } from "./slack-progress.ts";
 import {
   buildNudgePrompt,
+  createSlackRecoverySource,
   type SlackPendingMessage,
   type SlackRestartRecovery,
 } from "./slack-restart-recovery.ts";
 import { ThreadStatusTracker } from "./slack-thread-status-tracker.ts";
+import { recoverFromSource } from "./startup-recovery.ts";
 import type { VoiceConfig } from "./voice.ts";
 import { synthesizeSpeech, transcribeAudio } from "./voice.ts";
 
@@ -750,6 +752,8 @@ interface RunAndReplyOutcome {
   answered: boolean;
   /** The reply was suppressed by a [silent] marker. */
   suppressed: boolean;
+  /** The run failed; `answered` still says whether the error was posted. */
+  failed?: boolean;
 }
 
 export function createSlackApp(
@@ -976,7 +980,7 @@ export function createSlackApp(
       // both errored and failed to notify the user (matches reaction_added).
       progress?.reportError();
       // Cut off by the process stopping: the restart nudge takes it from here.
-      if (isStopping()) return { answered: false, suppressed };
+      if (isStopping()) return { answered: false, suppressed, failed: true };
       // Wrap the error notification in its own try/catch: a failed say()
       // (rate limit, invalid_auth, channel_not_found) must not escape the
       // handler and skip the caller's finishProgress().
@@ -987,8 +991,9 @@ export function createSlackApp(
         });
       } catch (sayErr) {
         console.error("[slack] failed to post error notification:", sayErr);
-        return { answered: false, suppressed };
+        return { answered: false, suppressed, failed: true };
       }
+      return { answered: true, suppressed, failed: true };
     }
     return { answered: true, suppressed };
   }
@@ -1023,51 +1028,38 @@ export function createSlackApp(
    * One system run for a thread a restart interrupted. No progress stream or
    * status: a [silent] reply must leave no trace.
    */
-  async function nudgeThread(messages: SlackPendingMessage[]): Promise<void> {
-    // The sender may have lost access since the message was recorded.
-    const allowed: SlackPendingMessage[] = [];
-    for (const message of messages) {
-      if (isAllowedSlackSender(message.senderEmail, membershipRef)) {
-        allowed.push(message);
-      } else {
-        await forget(message.channel, message.ts);
-      }
-    }
-    const [first] = allowed;
-    if (!first) return;
+  async function nudgeThread(
+    messages: SlackPendingMessage[],
+  ): Promise<boolean> {
+    const [first] = messages;
+    if (!first) return true;
 
     const { channel, threadTs, isDM } = first;
-    const { answered } = await runAndReply({
+    const { answered, failed } = await runAndReply({
       client: app.client,
       channel,
       replyTs: threadTs,
       sessionKey: getThreadKey(channel, threadTs),
-      prompt: buildNudgePrompt(allowed),
+      prompt: buildNudgePrompt(messages),
       isDM,
       say: (reply) => app.client.chat.postMessage({ channel, ...reply }),
       signal: new AbortController().signal,
     });
-    if (!answered) return;
-    for (const message of allowed) await forget(channel, message.ts);
+    if (!answered) return false;
+    for (const message of messages) await forget(channel, message.ts);
+    return !failed;
   }
 
-  async function nudgeInterruptedThreads(): Promise<void> {
-    if (!restartRecovery || isStopping()) return;
-    // A blocked agent keeps the records unclaimed and starts no run.
-    if (gateNotice(trialExpiryRef, accountStatusRef)) return;
-    const threads = await restartRecovery.store.claimInterrupted();
-    if (threads.length === 0) return;
-    console.log(`[slack] nudging ${threads.length} interrupted thread(s)`);
-    await Promise.all(
-      threads.map((messages) =>
-        nudgeThread(messages).catch((err: unknown) => {
-          console.error("[slack] restart nudge failed:", errorMessage(err));
-        }),
-      ),
-    );
+  if (restartRecovery) {
+    const source = createSlackRecoverySource({
+      store: restartRecovery.store,
+      isStopping,
+      isBlocked: () => gateNotice(trialExpiryRef, accountStatusRef) !== null,
+      isAllowed: (email) => isAllowedSlackSender(email, membershipRef),
+      nudge: nudgeThread,
+    });
+    restartRecovery.bindNudge?.(() => recoverFromSource(source));
   }
-
-  restartRecovery?.bindNudge?.(nudgeInterruptedThreads);
 
   // DMs: respond to every message.
   // Channels: respond only if bot has already replied in this thread.
