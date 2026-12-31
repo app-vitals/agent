@@ -841,8 +841,8 @@ describe("sync with template (preview and apply)", () => {
       expect(previews).toEqual([AGENT_ID]);
       expect(syncs).toEqual([AGENT_ID]);
       const logged = spy.mock.calls.map((c) => ({
-        msg: String(c[0]),
-        err: c[1] as Error,
+        msg: c.slice(0, -1).join(" "),
+        err: c.at(-1) as Error,
       }));
       const previewLog = logged.find((l) => l.msg.includes("preview failed"));
       const syncLog = logged.find((l) => l.msg.includes("sync failed"));
