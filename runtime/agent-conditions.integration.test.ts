@@ -3,7 +3,13 @@
  * child process against a fake admin, chat and error-tracking server, with stub
  * `claude` and `codex` CLIs whose login is rejected until it is replaced or
  * accepted. The child's clock for conditions reads an offset file, so an hour
- * passes at once.
+ * passes at once. Jobs come due several times a second in place of node-cron's
+ * timing; the cron sync, the gate and the runs are the real ones.
+ *
+ * To check that nothing was sent, a case waits until the agent has had the
+ * chance to send it: later config and cron syncs, and then a tick of every
+ * scheduled job (`nextTicks`) or passes of the condition-message timer
+ * (`nextMessagePasses`).
  */
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
@@ -24,8 +30,8 @@ import { topLevelPermanent as codexLoginRejected } from "./fixtures/codex-json/e
 const AGENT_ID = "conditions-test-agent";
 const TEST_TIMEOUT_MS = 90_000;
 const HOUR_MS = 60 * 60_000;
-/** Longer than the every-second schedules below need to fire again. */
-const QUIET_MS = 2_500;
+/** How often the child's scheduled jobs, syncs, polls and timers come due. */
+const TICK_MS = 100;
 
 interface Job {
   id: string;
@@ -105,13 +111,23 @@ echo '${JSON.stringify({ type: "turn.completed", usage: { input_tokens: 1, outpu
  * Like the repo's index.ts, with one extension that has a loop job. With
  * FAKE_SLACK set, a stub Slack client logs each message and the 30s condition
  * timers run fast.
+ *
+ * ticks.log records each scheduled task ("add", "stop") and each of its ticks
+ * ("start", and "end" once the gate and any run it admitted are done).
+ * passes.log gets a line after each pass of the condition-message timer.
  */
 function writeDriver() {
   const boot = JSON.stringify(join(import.meta.dir, "boot.ts"));
   const slack = JSON.stringify(join(import.meta.dir, "slack-startup.ts"));
+  const cron = JSON.stringify(Bun.resolveSync("node-cron", import.meta.dir));
+  const sentry = JSON.stringify(
+    Bun.resolveSync("@sentry/bun", import.meta.dir),
+  );
   writeFileSync(
     file("driver.ts"),
     `import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import nodeCron from ${cron};
+import * as Sentry from ${sentry};
 import { startAgent } from ${boot};
 import { slackClientRef } from ${slack};
 const fakeSlack = !!process.env.FAKE_SLACK;
@@ -122,8 +138,43 @@ if (fakeSlack) {
   } } } as never);
 }
 const realSetInterval = globalThis.setInterval;
-globalThis.setInterval = ((fn, ms, ...rest) =>
-  realSetInterval(fn, ms === 60_000 || (fakeSlack && ms === 30_000) ? 200 : ms, ...rest)) as typeof setInterval;
+globalThis.setInterval = ((fn, ms, ...rest) => {
+  // The condition-message timer is told apart by what its callback calls.
+  const run = String(fn).includes("messages.sync")
+    ? () => { fn(); appendFileSync(${JSON.stringify(file("passes.log"))}, "pass\\n"); }
+    : fn;
+  return realSetInterval(run, ms === 60_000 || (fakeSlack && ms === 30_000) ? ${TICK_MS} : ms, ...rest);
+}) as typeof setInterval;
+const tick = (line) => appendFileSync(${JSON.stringify(file("ticks.log"))}, line + "\\n");
+// Metrics are otherwise held for seconds before they are sent.
+realSetInterval(() => void Sentry.flush(), ${TICK_MS});
+let tasks = 0;
+let ticks = 0;
+// Stands in for node-cron's clock: every job is due each TICK_MS, whatever its
+// expression. A job still running is not started again.
+nodeCron.schedule = ((_expression: string, fn: () => Promise<void>) => {
+  const id = ++tasks;
+  let running = false;
+  tick("add " + id);
+  const timer = realSetInterval(async () => {
+    if (running) return;
+    running = true;
+    const seq = ++ticks;
+    tick("start " + id + " " + seq);
+    try {
+      await fn();
+    } finally {
+      running = false;
+      tick("end " + id + " " + seq);
+    }
+  }, ${TICK_MS});
+  return {
+    stop: () => {
+      tick("stop " + id);
+      clearInterval(timer);
+    },
+  };
+}) as unknown as typeof nodeCron.schedule;
 const offset = () => Number(readFileSync(${JSON.stringify(file("offset"))}, "utf8"));
 const ok = async () => ({ verb: "fake", target: "", exitCode: 0, stdout: "" });
 await startAgent([(ctx) => ({
@@ -162,6 +213,8 @@ class Harness {
   rows: RunRow[] = [];
   /** Bodies of the condition reports the admin received, in order. */
   conditionReports: unknown[] = [];
+  configFetches = 0;
+  cronFetches = 0;
   /** Raw error-tracking envelopes. */
   envelopes: string[] = [];
   private out = "";
@@ -189,7 +242,7 @@ class Harness {
       SHIPWRIGHT_AGENT_ID: AGENT_ID,
       SHIPWRIGHT_CHAT_SERVICE_URL: url,
       SHIPWRIGHT_CHAT_SERVICE_TOKEN: "chat-token",
-      SHIPWRIGHT_CHAT_POLL_INTERVAL_MS: "200",
+      SHIPWRIGHT_CHAT_POLL_INTERVAL_MS: String(TICK_MS),
       SENTRY_DSN: `${url.replace("://", "://public@")}/1`,
       CODEX_MODEL: "stub-model",
       ...env,
@@ -198,7 +251,11 @@ class Harness {
   }
 
   private spawn() {
-    const proc = Bun.spawn(["bun", file("driver.ts")], {
+    // Task and tick numbers start over with each process.
+    rmSync(file("ticks.log"), { force: true });
+    // The running Bun itself: a version-manager shim found on PATH can add
+    // seconds to every boot.
+    const proc = Bun.spawn([process.execPath, file("driver.ts")], {
       cwd: join(import.meta.dir, ".."),
       env: this.processEnv,
       stdout: "pipe",
@@ -238,6 +295,7 @@ class Harness {
       return Response.json({});
     }
     if (path === `${agent}/config`) {
+      this.configFetches++;
       return Response.json({
         fixLinks: {
           modelLogin: "https://admin.example/model",
@@ -251,6 +309,7 @@ class Harness {
       });
     }
     if (path === `${agent}/crons`) {
+      this.cronFetches++;
       return Response.json(
         this.jobs.map((job) => ({
           name: job.id,
@@ -316,7 +375,59 @@ class Harness {
       (r) => r.jobId === jobId && r.body.outcome === "completed",
     );
 
-  /** Boots, lets one scheduled run fail, then adds jobs due every second. */
+  /** Waits until the agent has applied a later config and cron list. */
+  private async nextSyncs() {
+    const config = this.configFetches + 2;
+    const crons = this.cronFetches + 2;
+    await until(
+      "later syncs",
+      () => this.configFetches >= config && this.cronFetches >= crons,
+    );
+  }
+
+  /**
+   * After later syncs, waits until every scheduled job has ticked `count` more
+   * times and those ticks, with any runs they started, have finished.
+   */
+  async nextTicks(count = 1) {
+    await this.nextSyncs();
+    const mark = lines("ticks.log").length;
+    await until("later ticks of every job", () => {
+      const all = lines("ticks.log").map((line) => line.split(" "));
+      const live = new Set<string>();
+      for (const [event, id] of all) {
+        if (event === "add") live.add(id as string);
+        if (event === "stop") live.delete(id as string);
+      }
+      if (live.size !== this.jobs.length) return false;
+      const ended = new Set(
+        all.filter(([e]) => e === "end").map(([, , seq]) => Number(seq)),
+      );
+      const later = all.slice(mark).filter(([e]) => e === "start");
+      let last = 0;
+      for (const id of live) {
+        const nth = later.filter(([, of]) => of === id)[count - 1];
+        if (!nth) return false;
+        last = Math.max(last, Number(nth[2]));
+      }
+      return all.every(
+        ([event, , seq]) =>
+          event !== "start" || Number(seq) > last || ended.has(Number(seq)),
+      );
+    });
+  }
+
+  /**
+   * After later syncs, waits for two passes of the condition-message timer:
+   * what the first one queued is sent before the second.
+   */
+  async nextMessagePasses() {
+    await this.nextSyncs();
+    const passes = lines("passes.log").length + 2;
+    await until("message passes", () => lines("passes.log").length >= passes);
+  }
+
+  /** Boots, lets one scheduled run fail, then adds more jobs. */
   async pauseWith(laterJobs: string[]) {
     this.jobs = [{ id: "first", schedule: "*/5 * * * * *" }];
     await until("the first failed run", () => this.failed().length === 1);
@@ -342,7 +453,7 @@ describe("scheduled runs while a model login is rejected", () => {
     async () => {
       const h = start();
       await h.pauseWith(["job-a", "job-b", "loop-a"]);
-      await Bun.sleep(QUIET_MS);
+      await h.nextTicks();
       expect(lines("claude.log")).toHaveLength(1);
       expect(lines("loop.log")).toEqual([]);
       expect(h.failed()).toHaveLength(1);
@@ -361,7 +472,7 @@ describe("scheduled runs while a model login is rejected", () => {
       expect(h.failed()[1]?.jobId).toBe("job-b");
       h.chatQueue.push("hello from chat");
       await until("the chat reply", () => h.chatReplies === 1);
-      await Bun.sleep(QUIET_MS);
+      await h.nextTicks(2);
       expect(lines("claude.log")).toHaveLength(3);
       expect(h.skipped()).toHaveLength(1);
 
@@ -420,12 +531,12 @@ describe("scheduled runs while a model login is rejected", () => {
 
       h.advance(HOUR_MS);
       await until("the hourly try", () => lines("claude.log").length > 1);
-      await Bun.sleep(QUIET_MS);
+      await h.nextTicks();
       expect(lines("claude.log")).toHaveLength(2);
       expect(h.skipped()).toHaveLength(1);
 
       writeFileSync(file("accept"), "");
-      await Bun.sleep(QUIET_MS);
+      await h.nextTicks();
       expect(lines("claude.log")).toHaveLength(2);
       h.advance(2 * HOUR_MS + 60_000);
       await until("all jobs", () =>
@@ -441,7 +552,7 @@ describe("scheduled runs while a model login is rejected", () => {
       const h = start();
       await h.pauseWith(["job-a"]);
       writeFileSync(file("accept"), "");
-      await Bun.sleep(QUIET_MS);
+      await h.nextTicks();
       expect(lines("claude.log")).toHaveLength(1);
 
       h.chatQueue.push("hello from chat");
@@ -469,7 +580,7 @@ describe("scheduled runs while a model login is rejected", () => {
       });
       const loops = lines("loop.log").length;
       const generic = h.completed("job-a").length;
-      await Bun.sleep(QUIET_MS);
+      await h.nextTicks();
       expect(lines("loop.log")).toHaveLength(loops);
       expect(h.completed("job-a").length).toBeGreaterThan(generic);
 
@@ -486,7 +597,7 @@ describe("scheduled runs while a model login is rejected", () => {
       writeFileSync(file("accept"), "");
       const h = start({ SHIPWRIGHT_AGENT_RUNTIME: "codex" });
       await h.pauseWith(["job-a", "job-b"]);
-      await Bun.sleep(QUIET_MS);
+      await h.nextTicks();
       expect(lines("codex.log")).toHaveLength(1);
       expect(lines("claude.log")).toEqual([]);
       expect(h.failed()).toHaveLength(1);
@@ -528,7 +639,7 @@ describe("messages about a rejected login", () => {
           "a report after the restart",
           () => h.conditionReports.length > reported,
         );
-        await Bun.sleep(QUIET_MS);
+        await h.nextMessagePasses();
         expect(h.conditionReports.at(-1)).toMatchObject({
           conditions: [{ type: "model-login-rejected", runtime: "claude" }],
         });
@@ -538,7 +649,7 @@ describe("messages about a rejected login", () => {
       // The login is still rejected: the same outage, so no new message.
       h.chatQueue.push("still broken");
       await until("the failed chat reply", () => h.chatReplies === 1);
-      await Bun.sleep(QUIET_MS);
+      await h.nextMessagePasses();
       expect(h.slackMessages()).toHaveLength(1);
 
       await h.restart();
@@ -549,7 +660,7 @@ describe("messages about a rejected login", () => {
         "the empty report",
         () => JSON.stringify(h.conditionReports.at(-1)) === '{"conditions":[]}',
       );
-      await Bun.sleep(QUIET_MS);
+      await h.nextMessagePasses();
       expect(h.slackMessages().map((m) => m.text)[1]).toBe(
         "The Claude login works again. Scheduled runs have resumed.",
       );
