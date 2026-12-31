@@ -14,6 +14,7 @@
  */
 
 import * as Sentry from "@sentry/bun";
+import { ERROR_CODE_PATTERN } from "./credential-broker-error-code.ts";
 
 export interface BrokerEventClient {
   captureMessage: (
@@ -68,6 +69,8 @@ interface ParsedLine {
   git: boolean;
   /** Failed signed pushes only; one of the broker's fixed reasons. */
   reason: string;
+  /** Failed upstream calls only (a tag, never the fingerprint). */
+  errorCode: string;
   /** Sanitized caller context (tags only, never the fingerprint). */
   agentRun: string;
   ua: string;
@@ -134,6 +137,7 @@ function parseReportable(line: string): ParsedLine | null {
         ? str(raw.reason, 32)
         : "other"
       : "",
+    errorCode: tagValue(raw.errorCode, ERROR_CODE_PATTERN, 64),
     agentRun: tagValue(raw.agent_run, AGENT_RUN_TAG, 64),
     ua: tagValue(raw.ua, UA_TAG, 32),
   };
@@ -203,6 +207,7 @@ export function createBrokerAuditReporter(
             decision: entry.decision,
             status: String(entry.status),
             ...(entry.push ? { reason: entry.reason } : {}),
+            ...(entry.errorCode ? { error_code: entry.errorCode } : {}),
             ...(entry.agentRun ? { agent_run: entry.agentRun } : {}),
             ...(entry.ua ? { ua: entry.ua } : {}),
             ...(suppressed > 0

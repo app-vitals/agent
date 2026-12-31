@@ -15,7 +15,8 @@
  *   headers (credential-broker-redact.ts); upstream errors become a generic
  *   502 whose text never includes the error.
  * - Audit: one JSON line per call (route, method, path without query,
- *   decision, status, duration). Never a header, query, body or credential.
+ *   decision, status, duration, and on an upstream failure the error's code
+ *   or name). Never a header, query, body, credential or error message.
  *
  * Runs inside the non-dumpable broker child (credential-broker-child.ts).
  */
@@ -24,6 +25,7 @@ import {
   type AppTokenStore,
   ownerFromRequest,
 } from "./credential-broker-app-tokens.ts";
+import { safeErrorCode } from "./credential-broker-error-code.ts";
 import { gitBasicAuth, gitRequestAllowed } from "./credential-broker-git.ts";
 import {
   type NpmTarget,
@@ -104,6 +106,8 @@ interface CredentialBrokerAuditLine {
   decision: CredentialBrokerDecision;
   status: number;
   durationMs: number;
+  /** Failed upstream calls only: the error's code, or its name. */
+  errorCode?: string;
   /** Caller run id from `X-Agent-Run-Id`; present only when valid. */
   agent_run?: string;
   /** First `User-Agent` product token, lowercased; present only when valid. */
@@ -226,6 +230,7 @@ export function createCredentialBrokerHandler(
 
     // Set once a route matches; stays false for host and signed-push lines.
     let isGit = false;
+    let errorCode: string | undefined;
 
     const finish = (
       decision: CredentialBrokerDecision,
@@ -243,6 +248,7 @@ export function createCredentialBrokerHandler(
         decision,
         status,
         durationMs: Math.max(0, now() - started),
+        ...(errorCode ? { errorCode } : {}),
         ...(agentRun ? { agent_run: agentRun } : {}),
         ...(ua ? { ua } : {}),
         ...(push
@@ -365,8 +371,9 @@ export function createCredentialBrokerHandler(
         redirect: "manual",
         ...(hasBody ? { duplex: "half" } : {}),
       } as RequestInit);
-    } catch {
+    } catch (err) {
       // The error text may echo the request (and so the credential).
+      errorCode = safeErrorCode(err, (s) => redactor.text(s));
       finish("error", 502, route.name);
       return jsonError(502, "upstream request failed");
     }

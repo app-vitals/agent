@@ -368,4 +368,32 @@ describe("denied git requests", () => {
     );
     expect(JSON.stringify(events)).not.toContain("sekret");
   });
+
+  test("tags the error code without changing message or fingerprint", () => {
+    const failed = { decision: "error", status: 502 };
+    const plain = setup();
+    plain.report(line(failed));
+    const coded = setup();
+    coded.report(line({ ...failed, errorCode: "ECONNRESET" }));
+    const [message, hint] = coded.events[0] as Captured;
+    expect(hint.tags.error_code).toBe("ECONNRESET");
+    expect(message).toBe(plain.events[0]?.[0] as string);
+    expect(hint.fingerprint).toEqual(plain.events[0]?.[1].fingerprint ?? []);
+    expect(plain.events[0]?.[1].tags).not.toHaveProperty("error_code");
+  });
+
+  test("different error codes stay in one group", () => {
+    const { events, report } = setup();
+    report(line({ decision: "error", errorCode: "ECONNRESET" }));
+    report(line({ decision: "error", errorCode: "ETIMEDOUT" }));
+    expect(events).toHaveLength(1);
+  });
+
+  test("drops an error code outside the allowed charset or length", () => {
+    for (const errorCode of ["has space", "a".repeat(65), "", 7]) {
+      const { events, report } = setup();
+      report(line({ decision: "error", errorCode }));
+      expect(events[0]?.[1].tags).not.toHaveProperty("error_code");
+    }
+  });
 });
