@@ -59,8 +59,8 @@ export class AccountTrialExpirySweeper {
           if (await this.deps.accounts.expireTrial(id, now)) expired++;
         } catch (err) {
           console.error(
-            "[account-trial-expiry-sweeper] expire account %s failed:",
-            id,
+            "[account-trial-expiry-sweeper]",
+            `expire account ${id} failed:`,
             err,
           );
         }

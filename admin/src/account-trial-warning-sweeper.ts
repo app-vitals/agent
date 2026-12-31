@@ -147,8 +147,8 @@ export class AccountTrialWarningSweeper {
         await this.sweepAccount(account, now, result);
       } catch (err) {
         console.error(
-          "[account-trial-warning-sweeper] account %s failed:",
-          account.id,
+          "[account-trial-warning-sweeper]",
+          `account ${account.id} failed:`,
           err,
         );
       }

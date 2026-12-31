@@ -102,8 +102,8 @@ export class StallReaper {
         if (result !== null) reaped++;
       } catch (err) {
         console.error(
-          "[stall-reaper] failed to reap message %s:",
-          candidate.id,
+          "[stall-reaper]",
+          `failed to reap message ${candidate.id}:`,
           err,
         );
       }

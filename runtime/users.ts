@@ -62,8 +62,8 @@ async function resolveUser(
     return resolved;
   } catch (err) {
     console.warn(
-      "[users] failed to resolve user %s:",
-      userId,
+      "[users]",
+      `failed to resolve user ${userId}:`,
       errorMessage(err),
     );
     return { name: userId, email: undefined };

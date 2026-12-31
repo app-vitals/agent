@@ -79,8 +79,8 @@ describe("runPeriodicPasses", () => {
     await runPeriodicPasses([pass("one"), pass("two", true), pass("three")]);
     expect(order).toEqual(["one", "two", "three"]);
     expect(errors).toHaveBeenCalledWith(
-      "%s tick failed (non-fatal):",
       "[two]",
+      "tick failed (non-fatal):",
       "boom",
     );
     errors.mockRestore();

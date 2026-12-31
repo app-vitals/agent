@@ -1,4 +1,5 @@
 import { describe, expect, it, mock, spyOn } from "bun:test";
+import { format, inspect } from "node:util";
 import { Hono } from "hono";
 import {
   ADMIN_EXTENSION_HOOK_ORDER,
@@ -535,7 +536,7 @@ describe("renderAgentDetailCards", () => {
       );
       expect(html).toEqual(["<div>ok</div>"]);
       expect(errors).toHaveBeenCalledTimes(1);
-      expect(errors.mock.calls[0]?.[1]).toBe("bad");
+      expect(errors.mock.calls[0]?.join(" ")).toContain("bad");
     } finally {
       errors.mockRestore();
     }
@@ -549,13 +550,12 @@ describe("renderAgentDetailCards", () => {
         [{ name: "card %s", render: () => Promise.reject(failure) }],
         cardCtx,
       );
-      expect(errors.mock.calls).toEqual([
-        [
-          '[admin] agent detail card "%s" failed to render:',
-          "card %s",
-          failure,
-        ],
-      ]);
+      // format() applies console's %-substitution, so this is the printed line.
+      const call = errors.mock.calls[0] ?? [];
+      expect(format(...call)).toBe(
+        `[admin] agent detail card "card %s" failed to render: ${inspect(failure)}`,
+      );
+      expect(call.at(-1)).toBe(failure);
     } finally {
       errors.mockRestore();
     }

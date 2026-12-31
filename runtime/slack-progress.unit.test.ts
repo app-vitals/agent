@@ -537,8 +537,8 @@ describe("SlackProgress — errors swallowed", () => {
       "undefined is not an object (evaluating 'this.client.chat.startStream')",
     ]);
     expect(warnCalls).toContainEqual([
-      "[slack-progress] %s failed:",
-      "appendStream(Thinking…)",
+      "[slack-progress]",
+      "appendStream(Thinking…) failed:",
       "undefined is not an object (evaluating 'this.client.chat.appendStream')",
     ]);
   });
@@ -600,8 +600,8 @@ describe("SlackProgress — errors swallowed", () => {
     });
     expect(() => progress.onProgress({}, "reading")).not.toThrow();
     expect(warnCalls).toContainEqual([
-      "[slack-progress] %s failed:",
-      "appendStream(Reading files…)",
+      "[slack-progress]",
+      "appendStream(Reading files…) failed:",
       "undefined is not an object (evaluating 'this.client.chat.appendStream')",
     ]);
   });
@@ -617,8 +617,8 @@ describe("SlackProgress — errors swallowed", () => {
     await Promise.resolve();
     await Promise.resolve();
     expect(warnCalls).toContainEqual([
-      "[slack-progress] %s failed:",
-      "appendStream(Reading files…)",
+      "[slack-progress]",
+      "appendStream(Reading files…) failed:",
       "append down",
     ]);
   });

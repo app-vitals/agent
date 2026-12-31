@@ -309,8 +309,8 @@ export function createScheduledRunGate(
       admission = conditions.admit({ dispatch, runtime: resolveRuntime() });
     } catch (err) {
       console.error(
-        "[conditions] check failed, starting job %s:",
-        jobId,
+        "[conditions]",
+        `check failed, starting job ${jobId}:`,
         errorMessage(err),
       );
     }

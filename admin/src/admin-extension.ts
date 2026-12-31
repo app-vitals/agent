@@ -395,8 +395,8 @@ export function resolveAdminExtensions(
       return ext.settingsNavItems?.(ctx) ?? [];
     } catch (err) {
       console.error(
-        '[admin] extension "%s" settingsNavItems failed:',
-        ext.name ?? "unnamed",
+        "[admin]",
+        `extension "${ext.name ?? "unnamed"}" settingsNavItems failed:`,
         err,
       );
       return [];
@@ -408,8 +408,8 @@ export function resolveAdminExtensions(
       return r ? [{ name: ext.name ?? "unnamed", resolve: r }] : [];
     } catch (err) {
       console.error(
-        '[admin] extension "%s" toolbarSlot failed:',
-        ext.name ?? "unnamed",
+        "[admin]",
+        `extension "${ext.name ?? "unnamed"}" toolbarSlot failed:`,
         err,
       );
       return [];
@@ -426,8 +426,8 @@ export function resolveAdminExtensions(
               if (html) parts.push(html);
             } catch (err) {
               console.error(
-                '[admin] extension "%s" toolbarSlot threw:',
-                name,
+                "[admin]",
+                `extension "${name}" toolbarSlot threw:`,
                 err,
               );
             }
@@ -723,8 +723,8 @@ export async function renderAgentDetailCards(
     slots.map((slot) =>
       slot.render(ctx).catch((err) => {
         console.error(
-          '[admin] agent detail card "%s" failed to render:',
-          slot.name,
+          "[admin]",
+          `agent detail card "${slot.name}" failed to render:`,
           err,
         );
         return undefined;

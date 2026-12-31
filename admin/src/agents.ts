@@ -2115,8 +2115,8 @@ export async function createAgent(
       await deps.toolsTokenService.ensureToolsToken(agent.id);
     } catch (err) {
       console.error(
-        "[agents] createAgent: failed to mint tools token for agent %s (non-fatal):",
-        agent.id,
+        "[agents]",
+        `createAgent: failed to mint tools token for agent ${agent.id} (non-fatal):`,
         errorMessage(err),
       );
     }

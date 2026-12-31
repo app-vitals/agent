@@ -3040,8 +3040,8 @@ export function createAdminApiHono(
     }
     captureUnhandled(err);
     console.error(
-      "[agents-api] unhandled error (caller: %s):",
-      callerLabel(c.get("caller"), c.get("scope")?.kind),
+      "[agents-api]",
+      `unhandled error (caller: ${callerLabel(c.get("caller"), c.get("scope")?.kind)}):`,
       err,
     );
     return c.json({ error: "Internal server error" }, 500);
