@@ -3,7 +3,7 @@
  * CFGUX-10.5 smoke: a `credentialRoute` template item's literal never appears
  * in a /templates API response, the templates settings page or an audit event
  * (reads show "***"), including 422 responses for rejected sources, platform
- * names and invalid routes; a rotation is audited by key name only. Wires the
+ * names, invalid routes and new literals. Wires the
  * real AgentTemplateService, real crypto and the real audit middleware over
  * an in-memory Prisma double, via app.request(). No DB, no network.
  */
@@ -21,6 +21,7 @@ import { AUDIT_ACTIONS } from "./audit-actions.ts";
 import { auditContextMiddleware } from "./audit-context.ts";
 import { auditMiddleware } from "./audit-middleware.ts";
 import { AuditRecorder } from "./audit-recorder.ts";
+import { storeLiteralRouteItem } from "./credential-routes.fixtures.ts";
 import { makeStrictTokenCrypto } from "./token-crypto.ts";
 
 const SECRET = "smoke-route-literal-7f3a";
@@ -195,7 +196,13 @@ function setup(viewer: "admin" | "owner" | "member" = "admin") {
         headers: { "Content-Type": "text/html" },
       }),
   });
-  return { api, ui, items, crypto, rows, logs };
+  /** The template as an earlier version left it, with a stored literal. */
+  const storeLiteral = () =>
+    storeLiteralRouteItem(prisma, crypto, "t1", ROUTE_ITEM.key, {
+      ...ROUTE_ITEM.payload,
+      enabled: true,
+    });
+  return { api, ui, items, crypto, rows, logs, storeLiteral };
 }
 
 const admin = {
@@ -232,12 +239,8 @@ const ROUTE_ITEM = {
 
 describe("credentialRoute template literal smoke", () => {
   it("never returns the literal from the /templates API or an audit event", async () => {
-    const { api, items, crypto, rows, logs } = setup();
-    const put = await api.request("/templates/t1/items", putItem(ROUTE_ITEM));
-    expect(put.status).toBe(200);
-    const putText = await put.text();
-    expect(putText).not.toContain(SECRET);
-    expect(putText).toContain('"credentialValue":"***"');
+    const { api, items, crypto, rows, logs, storeLiteral } = setup();
+    await storeLiteral();
 
     // Stored sealed, with the same crypto as secret env values.
     const stored = items[0]?.payload as { credentialValue: string };
@@ -268,68 +271,29 @@ describe("credentialRoute template literal smoke", () => {
       ),
     ).toBe(SECRET);
 
-    // A new literal is a rotation: audited by key name, never a value.
-    const rotated = await api.request(
-      "/templates/t1/items",
-      putItem({
-        ...ROUTE_ITEM,
-        payload: { ...ROUTE_ITEM.payload, credentialValue: OTHER },
-      }),
-    );
-    expect(rotated.status).toBe(200);
-    const rotatedText = await rotated.text();
-    expect(rotatedText).not.toContain(SECRET);
-    expect(rotatedText).not.toContain(OTHER);
+    // A new literal is refused, on the item and on the whole template.
+    const changed = {
+      ...ROUTE_ITEM,
+      payload: { ...ROUTE_ITEM.payload, credentialValue: OTHER },
+    };
+    for (const [path, body] of [
+      ["/templates/t1/items", changed],
+      [
+        "/templates",
+        { accountId: "acct-1", specialty: "specialist", items: [changed] },
+      ],
+    ] as const) {
+      const refused = await api.request(path, putItem(body));
+      expect(refused.status).toBe(422);
+      const text = await refused.text();
+      expect(text).toContain("secret:NAME");
+      expect(text).not.toContain(SECRET);
+      expect(text).not.toContain(OTHER);
+    }
+    const after = items[0]?.payload as { credentialValue: string } | undefined;
+    expect(crypto.decrypt(after?.credentialValue ?? "")).toBe(SECRET);
 
-    expect(rows).toHaveLength(3);
-    const details = rows.map((r) => r.detail as Record<string, unknown>);
-    expect(details[0]?.rotated).toBeUndefined();
-    expect(details[1]?.rotated).toBeUndefined();
-    expect(details[2]).toMatchObject({
-      keys: ["credentialRoute"],
-      ids: ["widgets"],
-      rotated: ["widgets"],
-    });
-    const everything = JSON.stringify(rows) + logs.join("\n");
-    expect(everything).not.toContain(SECRET);
-    expect(everything).not.toContain(OTHER);
-  });
-
-  it("audits a rotation through PUT /templates by key name only", async () => {
-    const { api, crypto, items, rows, logs } = setup();
-    const replace = (credentialValue: string) => ({
-      method: "PUT",
-      headers: admin,
-      body: JSON.stringify({
-        accountId: "acct-1",
-        specialty: "specialist",
-        items: [
-          {
-            ...ROUTE_ITEM,
-            payload: { ...ROUTE_ITEM.payload, credentialValue },
-          },
-        ],
-      }),
-    });
-    const first = await api.request("/templates", replace(SECRET));
-    expect(first.status).toBe(200);
-    const masked = await api.request("/templates", replace("***"));
-    expect(masked.status).toBe(200);
-    const res = await api.request("/templates", replace(OTHER));
-    expect(res.status).toBe(200);
-    expect(await res.text()).not.toContain(OTHER);
-    const stored = items[0]?.payload as { credentialValue: string } | undefined;
-    expect(crypto.decrypt(stored?.credentialValue ?? "")).toBe(OTHER);
-
-    expect(rows).toHaveLength(3);
-    const details = rows.map((r) => r.detail as Record<string, unknown>);
-    expect(details[0]?.rotated).toBeUndefined();
-    expect(details[1]?.rotated).toBeUndefined();
-    expect(details[2]).toMatchObject({
-      keys: ["credentialRoute"],
-      ids: ["widgets"],
-      rotated: ["widgets"],
-    });
+    expect(rows.length).toBeGreaterThan(0);
     const everything = JSON.stringify(rows) + logs.join("\n");
     expect(everything).not.toContain(SECRET);
     expect(everything).not.toContain(OTHER);
@@ -371,9 +335,8 @@ describe("credentialRoute template literal smoke", () => {
   });
 
   it("never renders the literal on the templates page", async () => {
-    const { api, ui } = setup();
-    const put = await api.request("/templates/t1/items", putItem(ROUTE_ITEM));
-    expect(put.status).toBe(200);
+    const { ui, storeLiteral } = setup();
+    await storeLiteral();
     const base = "/admin/settings/templates";
     const page = await ui.request(
       `${base}?account=acct-1&specialty=specialist&section=connections`,
@@ -423,14 +386,18 @@ describe("credential route editor routes per viewer (CFGUX-10.6)", () => {
   });
 
   for (const viewer of ["admin", "owner"] as const) {
-    it(`${viewer}: saves, keeps and rotates a route, no credential in any HTML or JSON`, async () => {
-      const { ui, api, items, crypto } = setup(viewer);
+    it(`${viewer}: keeps a stored literal and is refused a new one, no credential in any HTML or JSON`, async () => {
+      const { ui, api, items, crypto, storeLiteral } = setup(viewer);
       const save = await ui.request(
         `${base}/items`,
         form(fields({ credentialValue: SECRET })),
       );
-      expect(save.status).toBe(302);
-      const pageUrl = save.headers.get("location") as string;
+      expect(save.status).toBe(422);
+      expect(await save.text()).not.toContain(SECRET);
+      expect(items).toHaveLength(0);
+
+      await storeLiteral();
+      const pageUrl = `${base}?account=acct-1&specialty=specialist&section=connections`;
       let html = await (await ui.request(pageUrl)).text();
       expect(html).toContain('id="template-route-credential-notice"');
       expect(html).toContain("every agent in this account");
@@ -453,16 +420,17 @@ describe("credential route editor routes per viewer (CFGUX-10.6)", () => {
       html = await (await ui.request(pageUrl)).text();
       expect(html).not.toContain(SECRET);
 
-      // Typed text replaces it; neither value is ever rendered.
+      // Typed text is refused; neither value is ever rendered.
       const replace = await ui.request(
         `${base}/items`,
         keepForm({ credentialValue: OTHER }),
       );
-      expect(replace.status).toBe(302);
+      expect(replace.status).toBe(422);
+      expect(await replace.text()).not.toContain(OTHER);
       const replaced = items.find((i) => i.key === "widgets")?.payload as {
         credentialValue: string;
       };
-      expect(crypto.decrypt(replaced.credentialValue)).toBe(OTHER);
+      expect(crypto.decrypt(replaced.credentialValue)).toBe(SECRET);
       html = await (await ui.request(pageUrl)).text();
       expect(html).not.toContain(OTHER);
       expect(html).not.toContain(SECRET);
