@@ -25,7 +25,7 @@ import type {
   ChatThread,
   ThreadStats,
 } from "./http-chat-client.ts";
-import { MessageTooLongError } from "./http-chat-client.ts";
+import { HttpChatClient, MessageTooLongError } from "./http-chat-client.ts";
 import type { PushService } from "./push-service.ts";
 
 // ─── Constants ────────────────────────────────────────────────────────────────
@@ -1800,6 +1800,60 @@ describe("GET /admin/chat/:agentId/threads/:threadId/messages/:messageId/attachm
       { headers: { Cookie: `admin_session=${sessionCookie}` } },
     );
     expect(res.status).toBe(503);
+  });
+});
+
+describe("attachment route — ids that are not plain ids", () => {
+  /** The real HTTP client over a fetchFn that records every request. */
+  function recordingDeps() {
+    const paths: string[] = [];
+    const fetchFn = (async (input: RequestInfo | URL) => {
+      const { pathname } = new URL(String(input));
+      paths.push(pathname);
+      return pathname.endsWith("/attachment")
+        ? new Response(new Uint8Array([1]))
+        : new Response(JSON.stringify(MOCK_THREAD), {
+            headers: { "Content-Type": "application/json" },
+          });
+    }) as typeof fetch;
+    const chatClient = new HttpChatClient(
+      "https://chat.example.com",
+      "admin-token",
+      { fetchFn },
+    );
+    return { app: createAdminUIApp(makeBaseDeps({ chatClient })), paths };
+  }
+
+  async function get(threadId: string, messageId: string) {
+    const { app, paths } = recordingDeps();
+    const res = await app.request(
+      `/admin/chat/${AGENT_ID}/threads/${threadId}/messages/${messageId}/attachment`,
+      { headers: { Cookie: `admin_session=${await makeSessionCookie()}` } },
+    );
+    return { res, paths };
+  }
+
+  const HOSTILE = encodeURIComponent("../../../tokens#");
+
+  it("requests only the thread and its attachment for plain ids", async () => {
+    const { res, paths } = await get(THREAD_ID, "msg-1");
+    expect(res.status).toBe(200);
+    expect(paths).toEqual([
+      `/threads/${THREAD_ID}`,
+      `/threads/${THREAD_ID}/messages/msg-1/attachment`,
+    ]);
+  });
+
+  it("returns 400 and requests nothing for a messageId with ../ and #", async () => {
+    const { res, paths } = await get(THREAD_ID, HOSTILE);
+    expect(res.status).toBe(400);
+    expect(paths).toEqual([]);
+  });
+
+  it("returns 400 and requests nothing for a threadId with ../ and #", async () => {
+    const { res, paths } = await get(HOSTILE, "msg-1");
+    expect(res.status).toBe(400);
+    expect(paths).toEqual([]);
   });
 });
 

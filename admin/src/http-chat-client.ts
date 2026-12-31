@@ -457,6 +457,17 @@ function messageCursor(m: ChatMessage): string {
   ).toString("base64url");
 }
 
+/** False for a value that URL parsing would not keep as one path segment. */
+function isSegment(value: string): boolean {
+  return value !== "" && value !== "." && value !== "..";
+}
+
+/** Encode a value taken from input for use as one URL path segment. */
+function segment(value: string): string {
+  if (!isSegment(value)) throw new Error("invalid chat id");
+  return encodeURIComponent(value);
+}
+
 function attachmentPayload(
   attachment: ChatMessageAttachment | undefined,
 ): Record<string, unknown> {
@@ -522,7 +533,7 @@ export class HttpChatClient implements ChatClient {
   }
 
   async getThread(id: string): Promise<ChatThread> {
-    const res = await this.fetchFn(`${this.baseUrl}/threads/${id}`, {
+    const res = await this.fetchFn(`${this.baseUrl}/threads/${segment(id)}`, {
       headers: this.authHeaders(),
     });
     if (!res.ok) {
@@ -567,7 +578,7 @@ export class HttpChatClient implements ChatClient {
     id: string,
     data: UpdateThreadOptions,
   ): Promise<ChatThread> {
-    const res = await this.fetchFn(`${this.baseUrl}/threads/${id}`, {
+    const res = await this.fetchFn(`${this.baseUrl}/threads/${segment(id)}`, {
       method: "PATCH",
       headers: this.authHeaders(),
       body: JSON.stringify(data),
@@ -581,7 +592,7 @@ export class HttpChatClient implements ChatClient {
   }
 
   async deleteThread(id: string): Promise<void> {
-    const res = await this.fetchFn(`${this.baseUrl}/threads/${id}`, {
+    const res = await this.fetchFn(`${this.baseUrl}/threads/${segment(id)}`, {
       method: "DELETE",
       headers: this.authHeaders(),
     });
@@ -604,7 +615,7 @@ export class HttpChatClient implements ChatClient {
     if (opts?.after) params.set("after", opts.after);
     const qs = params.size > 0 ? `?${params}` : "";
     const res = await this.fetchFn(
-      `${this.baseUrl}/threads/${threadId}/messages${qs}`,
+      `${this.baseUrl}/threads/${segment(threadId)}/messages${qs}`,
       {
         headers: this.authHeaders(),
       },
@@ -663,7 +674,7 @@ export class HttpChatClient implements ChatClient {
     payload: Record<string, unknown>,
   ): Promise<Response> {
     const res = await this.fetchFn(
-      `${this.baseUrl}/threads/${threadId}/messages`,
+      `${this.baseUrl}/threads/${segment(threadId)}/messages`,
       {
         method: "POST",
         headers: this.authHeaders(),
@@ -724,8 +735,9 @@ export class HttpChatClient implements ChatClient {
     threadId: string,
     messageId: string,
   ): Promise<ChatMessage | null> {
+    if (!isSegment(threadId) || !isSegment(messageId)) return null;
     const res = await this.fetchFn(
-      `${this.baseUrl}/threads/${threadId}/messages/${messageId}`,
+      `${this.baseUrl}/threads/${segment(threadId)}/messages/${segment(messageId)}`,
       { headers: this.authHeaders() },
     );
     if (res.status === 404) return null;
@@ -741,8 +753,9 @@ export class HttpChatClient implements ChatClient {
     threadId: string,
     messageId: string,
   ): Promise<ChatMessage | null> {
+    if (!isSegment(threadId) || !isSegment(messageId)) return null;
     const res = await this.fetchFn(
-      `${this.baseUrl}/threads/${threadId}/messages/${messageId}/cancel`,
+      `${this.baseUrl}/threads/${segment(threadId)}/messages/${segment(messageId)}/cancel`,
       { method: "POST", headers: this.authHeaders() },
     );
     if (res.status === 404) return null;
@@ -793,7 +806,7 @@ export class HttpChatClient implements ChatClient {
 
   async getThreadStats(threadId: string): Promise<ThreadStats> {
     const res = await this.fetchFn(
-      `${this.baseUrl}/threads/${threadId}/stats`,
+      `${this.baseUrl}/threads/${segment(threadId)}/stats`,
       {
         headers: this.authHeaders(),
       },
@@ -810,8 +823,9 @@ export class HttpChatClient implements ChatClient {
     threadId: string,
     messageId: string,
   ): Promise<{ bytes: Uint8Array; filename: string } | null> {
+    if (!isSegment(threadId) || !isSegment(messageId)) return null;
     const res = await this.fetchFn(
-      `${this.baseUrl}/threads/${threadId}/messages/${messageId}/attachment`,
+      `${this.baseUrl}/threads/${segment(threadId)}/messages/${segment(messageId)}/attachment`,
       { headers: { Authorization: `Bearer ${this.adminToken}` } },
     );
     if (res.status === 404) return null;
