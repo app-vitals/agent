@@ -17,6 +17,7 @@ import { AgentRuntimeCredentialService } from "./agent-runtime-credentials.ts";
 import { AgentTokenService } from "./agent-tokens.ts";
 import { AgentService } from "./agents.ts";
 import { createAdminApp, parseAdminApiKeys } from "./agents-api.ts";
+import { storeLiteralRoute } from "./credential-routes.fixtures.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
 import { defaultAccountId } from "./test-support/fixture-account.ts";
 import { makeTokenCrypto } from "./token-crypto.ts";
@@ -136,7 +137,7 @@ describeOrSkip("platform credential routes (real DB)", () => {
       },
     } as never);
     // A custom route, stored as before.
-    const res = await call(ADMIN_KEY, "POST", base(), {
+    await storeLiteralRoute(prisma, crypto, agentId, {
       name: "widgets-api",
       kind: "http",
       upstream: "https://widgets.example.com",
@@ -144,7 +145,6 @@ describeOrSkip("platform credential routes (real DB)", () => {
       credentialValue: "widgets-literal-secret",
       policy: { methods: ["GET"], paths: ["/v1/**"] },
     });
-    expect(res.status).toBe(201);
   });
 
   afterEach(async () => {
@@ -302,17 +302,19 @@ describeOrSkip("platform credential routes (real DB)", () => {
   });
 
   it("collision: the generated route hides a stored one of the same name", async () => {
-    const created = await call(ADMIN_KEY, "POST", base(), {
-      name: "chat",
-      kind: "http",
-      upstream: "https://stale-chat.example.com",
-      credentialSource: "literal",
-      credentialValue: "stale-chat-literal",
-      policy: { methods: ["*"], paths: ["/**"] },
-    });
-    expect(created.status).toBe(201);
-    const storedId = ((await created.json()) as { route: { id: string } }).route
-      .id;
+    const { id: storedId } = await storeLiteralRoute(
+      prisma,
+      makeTokenCrypto(KEY),
+      agentId,
+      {
+        name: "chat",
+        kind: "http",
+        upstream: "https://stale-chat.example.com",
+        credentialSource: "literal",
+        credentialValue: "stale-chat-literal",
+        policy: { methods: ["*"], paths: ["/**"] },
+      },
+    );
 
     const chats = (await masked()).filter((r) => r.name === "chat");
     expect(chats.map((r) => [r.id, r.upstream])).toEqual([
