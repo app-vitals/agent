@@ -42,6 +42,7 @@ import {
   maskCredentialRoutePayload,
   normalizeTemplateCredentialRoute,
   sealCredentialRouteLiteralKeepingMasked,
+  templateGoogleServiceAccount,
 } from "./agent-template-credential-routes.ts";
 import { getTemplateField } from "./agent-template-fields.ts";
 import {
@@ -73,6 +74,10 @@ import {
   NotFoundError,
   UnprocessableEntityError,
 } from "./errors.ts";
+import {
+  assertGoogleServiceAccountAllowed,
+  type GoogleServiceAccountTokens,
+} from "./google-service-account-tokens.ts";
 import type { PrismaTransactionClient } from "./prisma-tx.ts";
 import { envStaysReason, stripAuthScheme } from "./secret-moves.ts";
 import { SECRET_SOURCE_PREFIX } from "./secret-references.ts";
@@ -521,6 +526,7 @@ type TemplateRow = {
 
 export class AgentTemplateService {
   private secretStore?: TemplateSecretMoveStore;
+  private googleTokens?: Pick<GoogleServiceAccountTokens, "isAllowed">;
 
   constructor(
     private prisma: PrismaClient,
@@ -698,6 +704,16 @@ export class AgentTemplateService {
     assertTemplateEnvKeyAllowed(item.key);
   }
 
+  /** 422 for a credential route naming a Google account not in the allowlist. */
+  private assertRouteAccountAllowed(
+    item: TemplateItemInput & { payload: Record<string, unknown> },
+  ): void {
+    if (item.kind !== "credentialRoute") return;
+    const email = templateGoogleServiceAccount(item.payload);
+    if (email === null) return;
+    assertGoogleServiceAccountAllowed(this.googleTokens, item.key, email);
+  }
+
   /**
    * 422 for a credential route literal, unless it is the stored one sent
    * unchanged or as the mask: a template that holds one must still be savable.
@@ -734,7 +750,7 @@ export class AgentTemplateService {
       item.kind === "credentialRoute" &&
       item.payload.credentialValue === undefined
     ) {
-      // A secret reference: names only, nothing to seal or keep.
+      // A secret or Google account reference: nothing to seal or keep.
       return keepCredentialRouteEnvVars(
         item.key,
         item.payload,
@@ -929,6 +945,7 @@ export class AgentTemplateService {
           const prior = stored.get(`${item.kind}:${item.key}`);
           this.assertEnvItemAllowed(item, prior?.payload);
           this.assertRouteLiteralAllowed(item, prior?.payload);
+          this.assertRouteAccountAllowed(item);
           return {
             kind: item.kind,
             key: item.key,
@@ -973,6 +990,16 @@ export class AgentTemplateService {
       return { ...outcome, template: { ...outcome.template, rotated } };
     }
     return outcome;
+  }
+
+  /**
+   * Wires the allowlist of Google service accounts a credential route may
+   * name. Absent: no item may name one.
+   */
+  setGoogleServiceAccounts(
+    tokens: Pick<GoogleServiceAccountTokens, "isAllowed">,
+  ): void {
+    this.googleTokens = tokens;
   }
 
   /** Wires the secret store a template credential can be moved into. */
@@ -1282,6 +1309,7 @@ export class AgentTemplateService {
     );
     this.assertEnvItemAllowed(item, prior?.payload);
     this.assertRouteLiteralAllowed(item, prior?.payload);
+    this.assertRouteAccountAllowed(item);
     await assertTemplateImagesInAccount(
       [item],
       existing.accountId,

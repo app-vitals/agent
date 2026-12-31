@@ -2211,6 +2211,9 @@ export class AgentTemplateReconcileService {
       ...(row.sourceKind === "secret" && row.sourceRef !== null
         ? { secretName: row.sourceRef }
         : {}),
+      ...(row.sourceKind === "google-service-account" && row.sourceRef !== null
+        ? { googleServiceAccount: row.sourceRef }
+        : {}),
       secretApproval: row.secretApproval,
       ...(row.kind === "npm"
         ? {
@@ -2226,8 +2229,12 @@ export class AgentTemplateReconcileService {
     return {
       kind: want.kind,
       upstream: want.upstream,
-      sourceKind: want.secretName ? "secret" : "literal",
-      sourceRef: want.secretName ?? null,
+      sourceKind: want.googleServiceAccount
+        ? "google-service-account"
+        : want.secretName
+          ? "secret"
+          : "literal",
+      sourceRef: want.googleServiceAccount ?? want.secretName ?? null,
       secretApproval: want.secretApproval ?? null,
       urlEnvVar: want.urlEnvVar ?? null,
       tokenEnvVar: want.tokenEnvVar ?? null,

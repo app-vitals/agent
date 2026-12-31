@@ -18,6 +18,7 @@
 import {
   CUSTOM_PLATFORM_SOURCE_NAMES,
   credentialSourceTokenVar,
+  googleServiceAccountOf,
   NPM_PUBLIC_REGISTRY_URL,
   PLATFORM_SOURCE_PREFIX,
   platformCredentialSource,
@@ -58,7 +59,10 @@ export interface CredentialRouteItem {
   name: string;
   kind: CredentialRouteKind;
   upstream: string;
-  /** `platform:NAME`, `github-app`, `secret:NAME` or `literal`. */
+  /**
+   * `platform:NAME`, `github-app`, `secret:NAME`,
+   * `google-service-account:EMAIL` or `literal`.
+   */
   credentialSource: string;
   /** Generated from code (a platform group) rather than stored. */
   generated: boolean;
@@ -86,6 +90,8 @@ export interface CredentialAvailabilityInput {
   hasGithubApp: boolean;
   /** Ids of `secret:NAME` routes whose secret would be sent. Optional. */
   availableSecretRouteIds?: ReadonlySet<string>;
+  /** Whether a Google service account is in the allowlist; absent: none is. */
+  googleServiceAccountAllowed?: (email: string) => boolean;
 }
 
 export function toCredentialRouteItem(
@@ -93,6 +99,7 @@ export function toCredentialRouteItem(
   input: CredentialAvailabilityInput,
 ): CredentialRouteItem {
   const source = view.credentialSource;
+  const google = googleServiceAccountOf(source);
   let available: boolean;
   // The broker holds a token for an App agent and for a PAT agent alike; the
   // PAT counts only when the runtime credential record holds it.
@@ -101,6 +108,8 @@ export function toCredentialRouteItem(
       input.hasGithubApp ||
       input.runtimeCredentialNames?.has("GH_TOKEN") === true;
   else if (source === "literal") available = view.hasLiteral;
+  else if (google !== null)
+    available = input.googleServiceAccountAllowed?.(google) === true;
   else if (source.startsWith(SECRET_SOURCE_PREFIX))
     // The service decides: the agent receives the secret and, for a shared
     // account secret, its destination is approved.
@@ -152,6 +161,8 @@ export interface CredentialRoutesCardOptions {
   secrets?: AgentSecretsView;
   /** Names of the agent's env vars. */
   envKeys?: ReadonlySet<string>;
+  /** Offer a Google service account as a route's credential. */
+  googleServiceAccounts?: boolean;
 }
 
 const BTN = 'style="font-size:11px;padding:3px 8px"';
@@ -373,23 +384,30 @@ function editSecretFields(secrets: AgentSecretsView): string {
         ${secretInputs(secrets)}`;
 }
 
+/** Typed, not picked: the page never lists the operator's allowlist. */
+export function googleServiceAccountInput(value = ""): string {
+  return `<input name="googleServiceAccount" data-not-npm type="text" class="form-input mono" title="Google service account from the operator's allowlist (http routes to googleapis.com)" placeholder="NAME@PROJECT.iam.gserviceaccount.com" value="${escapeHtml(value)}" />`;
+}
+
 /** Secret fields of the add form: a new value, or an existing secret. */
-function addSecretFields(secrets: AgentSecretsView): string {
+function addSecretFields(secrets: AgentSecretsView, google: boolean): string {
   return `<select name="secretMode" class="form-input" title="Credential">
           <option value="new">new secret</option>
           <option value="existing">existing secret</option>
-          <option value="platform" data-not-npm>platform-held credential</option>
+          <option value="platform" data-not-npm>platform-held credential</option>${google ? '\n          <option value="google" data-not-npm>Google service account (no key)</option>' : ""}
         </select>
         ${secretInputs(secrets)}
         ${platformSelect("platform credential (none)")}
+        ${google ? googleServiceAccountInput() : ""}
         ${envVarFields()}`;
 }
 
 function renderAddForm(opts: CredentialRoutesCardOptions): string {
   const action = `/admin/agents/${escapeHtml(opts.agentId)}/credential-routes`;
+  const google = opts.googleServiceAccounts === true;
   const credential = opts.secrets
-    ? addSecretFields(opts.secrets)
-    : platformSelect("choose a platform credential");
+    ? addSecretFields(opts.secrets, google)
+    : `${platformSelect("choose a platform credential")}${google ? googleServiceAccountInput() : ""}`;
   return `${NPM_FORM_STYLE}
       <form method="POST" action="${action}" id="add-credential-route-form"${opts.secrets ? " data-suggest-names" : ""} style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;align-items:flex-start">
         ${routeFields()}
@@ -458,7 +476,9 @@ export interface CredentialRouteFormFields {
   /** Platform-held credential name chosen in the add form. */
   platformCredential?: string;
   /** Where the add form's credential comes from; absent on older posts. */
-  secretMode?: "new" | "existing" | "platform";
+  secretMode?: "new" | "existing" | "platform" | "google";
+  /** The Google service account typed in the add form. */
+  googleServiceAccount?: string;
   /** The secret a `new` or `existing` mode names. */
   secretName?: string;
   /** Present only when the form carried the field; "" clears the variable. */
@@ -485,7 +505,13 @@ export function readCredentialRouteForm(
   const platform = text("platformCredential").trim();
   const mode = text("secretMode");
   const secretMode =
-    mode === "new" || mode === "existing" || mode === "platform" ? mode : null;
+    mode === "new" ||
+    mode === "existing" ||
+    mode === "platform" ||
+    mode === "google"
+      ? mode
+      : null;
+  const google = text("googleServiceAccount").trim();
   const secretName = text(
     secretMode === "existing" ? "existingSecret" : "secretName",
   ).trim();
@@ -499,6 +525,7 @@ export function readCredentialRouteForm(
     },
     ...(value === "" ? {} : { credentialValue: value }),
     ...(platform === "" ? {} : { platformCredential: platform }),
+    ...(google === "" ? {} : { googleServiceAccount: google }),
     ...(secretMode ? { secretMode, secretName } : {}),
     ...(form.has("urlEnvVar") ? { urlEnvVar: text("urlEnvVar").trim() } : {}),
     ...(form.has("tokenEnvVar")

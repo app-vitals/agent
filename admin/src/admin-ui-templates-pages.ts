@@ -14,6 +14,7 @@
 
 import { NPM_PUBLIC_REGISTRY_URL } from "@app-vitals/agent-lib/credential-source";
 import {
+  googleServiceAccountInput,
   NPM_BROKER_NOTE,
   NPM_FORM_STYLE,
 } from "./admin-ui-credential-routes.ts";
@@ -51,6 +52,7 @@ import {
   TEMPLATE_PROVISIONING_SETTING_KEYS,
   type TemplateSettingKey,
 } from "./agent-template-items.ts";
+import { templateGoogleServiceAccount } from "./agent-template-credential-routes.ts";
 import {
   type SpecialtyDefaultSet,
   specialtyDefaultLayer,
@@ -124,6 +126,8 @@ export interface TemplatesPageOpts {
    * offers a stored value only.
    */
   accountSecretNames?: readonly string[];
+  /** Offer a Google service account as a route's credential. */
+  googleServiceAccounts?: boolean;
   /**
    * The selected agent type's specialist defaults, shown as read-only
    * "Default" rows (crons, tools, plugins). Absent with no type selected.
@@ -283,6 +287,7 @@ function credentialRouteFields(
   p: Record<string, unknown>,
   isNew: boolean,
   secretNames?: readonly string[],
+  googleServiceAccounts = false,
 ): string {
   const policy =
     p.policy && typeof p.policy === "object"
@@ -311,7 +316,7 @@ function credentialRouteFields(
         <label data-not-npm>Methods (comma separated, or *) <input name="methods" class="form-input mono" value="${escapeHtml(methods)}" placeholder="GET,POST" /></label>
         <label data-not-npm>Paths (one per line) <textarea name="paths" class="form-input mono" rows="2" placeholder="/v1/**">${escapeHtml(paths)}</textarea></label>
         ${savedNote}
-        ${routeSecretFields(p, saved, secretNames)}
+        ${routeSecretFields(p, saved, secretNames, googleServiceAccounts)}
         <label><input type="checkbox" name="enabled" value="1"${checked(p.enabled)} /> Enabled</label>`;
 }
 
@@ -324,17 +329,24 @@ function routeSecretFields(
   p: Record<string, unknown>,
   saved: boolean,
   accountNames?: readonly string[],
+  googleServiceAccounts = false,
 ): string {
   const [ref] = templateSecretRefs("credentialRoute", p);
-  const mode = ref
-    ? ref.scope === "shared"
-      ? "existing"
-      : "agent"
-    : saved
-      ? "keep"
-      : accountNames
-        ? "new"
-        : "agent";
+  const google = templateGoogleServiceAccount(p);
+  // A saved one stays selected even when the source is now off.
+  const offerGoogle = googleServiceAccounts || google !== null;
+  const mode =
+    google !== null
+      ? "google"
+      : ref
+        ? ref.scope === "shared"
+          ? "existing"
+          : "agent"
+        : saved
+          ? "keep"
+          : accountNames
+            ? "new"
+            : "agent";
   const option = (value: string, label: string, selected: string) =>
     `<option value="${escapeHtml(value)}"${value === selected ? " selected" : ""}>${escapeHtml(label)}</option>`;
   const modes = [
@@ -348,6 +360,9 @@ function routeSecretFields(
         ]
       : []),
     option("agent", "each agent supplies its own", mode),
+    ...(offerGoogle
+      ? [option("google", "Google service account (no key)", mode)]
+      : []),
   ].join("");
   const current = ref?.scope === "shared" ? ref.name : "";
   const names =
@@ -366,7 +381,8 @@ function routeSecretFields(
   return `<label>Secret <select name="secretMode" class="form-input">${modes}</select></label>
         ${accountFields}
         <label>Secret name (new, or each agent's own) <input name="secretName" class="form-input mono" value="${escapeHtml(ref?.scope === "agent" ? ref.name : "")}" /></label>
-        ${valueField}`;
+        ${valueField}
+        ${offerGoogle ? `<label data-not-npm>Google service account, from the operator's allowlist (http routes to googleapis.com) ${googleServiceAccountInput(google ?? "")}</label>` : ""}`;
 }
 
 /** Kinds edited through the generic row, edit form and add form. */
@@ -983,11 +999,20 @@ function credentialRoutesCard(o: TemplatesPageOpts): string {
           escapeHtml(str(p.credentialSource) || "literal"),
           secret
             ? secretItemNote(i, editable)
-            : stored
-              ? "available"
-              : "missing",
+            : templateGoogleServiceAccount(p) !== null
+              ? "tokens minted by the platform"
+              : stored
+                ? "available"
+                : "missing",
         ],
-        editable ? credentialRouteFields(p, false, o.accountSecretNames) : "",
+        editable
+          ? credentialRouteFields(
+              p,
+              false,
+              o.accountSecretNames,
+              o.googleServiceAccounts,
+            )
+          : "",
       );
     })
     .join("");
@@ -999,7 +1024,7 @@ function credentialRoutesCard(o: TemplatesPageOpts): string {
       <form method="POST" action="${BASE}/items" class="template-add" style="display:grid;gap:6px;margin-top:12px;max-width:480px">
         ${scopeFields(o)}<input type="hidden" name="kind" value="credentialRoute" />
         <label>Name <input name="key" class="form-input" required placeholder="widgets-api" /></label>
-        ${credentialRouteFields({ kind: "http", enabled: true }, true, o.accountSecretNames)}
+        ${credentialRouteFields({ kind: "http", enabled: true }, true, o.accountSecretNames, o.googleServiceAccounts)}
         <div><button type="submit" class="btn btn-primary">Add credential route</button></div>
       </form>
     </div>`;

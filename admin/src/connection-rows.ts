@@ -7,6 +7,7 @@
  */
 
 import {
+  googleServiceAccountOf,
   PLATFORM_SOURCE_PREFIX,
   RECORD_ONLY_CREDENTIAL_NAMES,
 } from "@app-vitals/agent-lib/credential-source";
@@ -144,6 +145,7 @@ export function routeAccess(input: RouteAccessInput): ConnectionAccess {
   const name = cs.startsWith(SECRET_SOURCE_PREFIX)
     ? cs.slice(SECRET_SOURCE_PREFIX.length)
     : null;
+  const google = googleServiceAccountOf(cs);
   const secret = name === null ? undefined : input.secrets.get(name);
   const delivery: ConnectionDelivery = reachesAgent(
     secret,
@@ -156,6 +158,9 @@ export function routeAccess(input: RouteAccessInput): ConnectionAccess {
   if (name !== null) {
     origin = secret ? secretOrigin(secret) : `Secret ${name} (not set)`;
     missing = secret?.source === "account" ? NEEDS_OWNER : noValue(name);
+  } else if (google !== null) {
+    origin = `Google service account ${google}, short-lived read-only tokens`;
+    missing = "The Google service account is not in the operator's allowlist";
   } else if (cs === "literal") {
     origin = "Stored on this route";
   } else if (cs === "github-app") {

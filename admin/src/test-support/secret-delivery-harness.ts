@@ -24,6 +24,7 @@ import {
   createCallerScopeResolver,
 } from "../caller-scope.ts";
 import { createExposedSecretKeyLister } from "../config-env.ts";
+import type { GoogleServiceAccountTokens } from "../google-service-account-tokens.ts";
 import { SecretStoreService } from "../secret-store.ts";
 import { makeStrictTokenCrypto, makeTokenCrypto } from "../token-crypto.ts";
 
@@ -49,6 +50,8 @@ export interface SecretDeliveryHarnessOptions {
   storeKey?: string | null;
   /** Anthropic federation is on. Defaults to false. */
   anthropicFederationEnabled?: boolean;
+  /** Tokens for Google service account routes. Defaults to none allowed. */
+  googleTokens?: GoogleServiceAccountTokens;
 }
 
 export interface SecretDeliveryHarness {
@@ -160,6 +163,7 @@ export async function createSecretDeliveryHarness(
           undefined,
           undefined,
           secrets,
+          options.googleTokens,
         ),
         agentMcpServerService: new AgentMcpServerService(
           prisma,

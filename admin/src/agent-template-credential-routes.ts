@@ -16,7 +16,9 @@
  *
  * A route may instead name a secret: `credentialSource: secret:NAME` with
  * `secretScope` `shared` or `agent` and no `credentialValue` (see
- * agent-template-secrets.ts).
+ * agent-template-secrets.ts), or a Google service account:
+ * `credentialSource: google-service-account:EMAIL`, with neither (see
+ * google-service-account-tokens.ts; the template service checks the allowlist).
  *
  * Otherwise validation is the agent API's (validateCredentialRouteInput),
  * restricted to a literal source: `credentialSource` may be omitted or `literal`; the
@@ -39,6 +41,7 @@
  * name only.
  */
 
+import { googleServiceAccountOf } from "@app-vitals/agent-lib/credential-source";
 import {
   type CredentialRouteKind,
   type CredentialRoutePolicy,
@@ -101,6 +104,24 @@ export interface SecretCredentialRouteTemplatePayload {
   /** `npm` items only. */
   scopes?: string[];
   publicUpstream?: string;
+}
+
+/** A validated `credentialRoute` payload that names a Google service account. */
+export interface GoogleCredentialRouteTemplatePayload {
+  kind: CredentialRouteKind;
+  upstream: string;
+  policy: CredentialRoutePolicy;
+  enabled: boolean;
+  /** `google-service-account:EMAIL`. */
+  credentialSource: string;
+  urlEnvVar?: string | null;
+  tokenEnvVar?: string | null;
+}
+
+/** The Google service account a stored or posted item names, else null. */
+export function templateGoogleServiceAccount(payload: unknown): string | null {
+  const source = isRecord(payload) ? payload.credentialSource : undefined;
+  return typeof source === "string" ? googleServiceAccountOf(source) : null;
 }
 
 function fail(message: string): never {
@@ -212,24 +233,34 @@ export function normalizeCredentialRouteTemplateItem(
 }
 
 /**
- * Validates a `credentialRoute` item of either form: a `secret:NAME`
- * reference, or a literal (normalizeCredentialRouteTemplateItem). Throws
+ * Validates a `credentialRoute` item of any form: a `secret:NAME` or
+ * `google-service-account:EMAIL` reference, or a literal
+ * (normalizeCredentialRouteTemplateItem). Throws
  * UnprocessableEntityError (422).
  */
 export function normalizeTemplateCredentialRoute(
   key: string,
   payload: Record<string, unknown>,
-): CredentialRouteTemplatePayload | SecretCredentialRouteTemplatePayload {
+):
+  | CredentialRouteTemplatePayload
+  | SecretCredentialRouteTemplatePayload
+  | GoogleCredentialRouteTemplatePayload {
   const source = payload.credentialSource;
+  const google = templateGoogleServiceAccount(payload) !== null;
   if (
     typeof source !== "string" ||
-    !source.startsWith(SECRET_SOURCE_PREFIX) ||
+    !(google || source.startsWith(SECRET_SOURCE_PREFIX)) ||
     isPlatformCredentialRouteName(key)
   ) {
     return normalizeCredentialRouteTemplateItem(key, payload);
   }
   const { secretScope, ...rest } = payload;
-  if (!isTemplateSecretScope(secretScope)) {
+  if (google && secretScope !== undefined) {
+    fail(
+      `credentialRoute ${key}: secretScope is only allowed with a secret reference`,
+    );
+  }
+  if (!google && !isTemplateSecretScope(secretScope)) {
     fail(
       `credentialRoute ${key}: a secret reference needs secretScope shared or agent`,
     );
@@ -241,7 +272,7 @@ export function normalizeTemplateCredentialRoute(
     policy: v.policy,
     enabled: v.enabled,
     credentialSource: source,
-    secretScope,
+    ...(isTemplateSecretScope(secretScope) ? { secretScope } : {}),
     ...npmPayloadFields(v),
     ...(payload.urlEnvVar !== undefined
       ? { urlEnvVar: v.urlEnvVar ?? null }
@@ -325,6 +356,8 @@ export interface CredentialRouteRowFields {
   tokenEnvVar?: string | null;
   /** Set for a `secret:NAME` route: the referenced secret. */
   secretName?: string;
+  /** Set for a `google-service-account:EMAIL` route: the account. */
+  googleServiceAccount?: string;
   /** The owner's approval of a shared reference's destination. */
   secretApproval?: string | null;
   /** `npm` items only. */
@@ -348,7 +381,9 @@ export function credentialRouteRowFieldsOf(
 ): CredentialRouteRowFields {
   const p = payload as unknown as CredentialRouteTemplatePayload;
   const source = payload.credentialSource;
+  const googleServiceAccount = templateGoogleServiceAccount(payload);
   return {
+    ...(googleServiceAccount !== null ? { googleServiceAccount } : {}),
     ...(typeof source === "string" && source.startsWith(SECRET_SOURCE_PREFIX)
       ? { secretName: source.slice(SECRET_SOURCE_PREFIX.length) }
       : {}),
@@ -385,9 +420,11 @@ function sameDefinition(
   row: CredentialRouteRowState,
   want: CredentialRouteRowFields,
 ): boolean {
-  const sameSource = want.secretName
-    ? row.sourceKind === "secret" && row.secretName === want.secretName
-    : row.sourceKind === "literal";
+  const sameSource = want.googleServiceAccount
+    ? row.googleServiceAccount === want.googleServiceAccount
+    : want.secretName
+      ? row.sourceKind === "secret" && row.secretName === want.secretName
+      : row.sourceKind === "literal";
   return (
     sameSource &&
     row.kind === want.kind &&
@@ -490,7 +527,10 @@ export function planTemplateCredentialRoutes(
     if (!row) {
       plan.create.push({ name, want });
     } else if (row.source === "template") {
-      const literalSame = !!want.secretName || sameLiteral(row, want);
+      const literalSame =
+        !!want.secretName ||
+        !!want.googleServiceAccount ||
+        sameLiteral(row, want);
       if (
         row.enabled !== want.enabled ||
         !sameDefinition(row, want) ||
@@ -501,9 +541,10 @@ export function planTemplateCredentialRoutes(
         if (!literalSame) plan.rotated.push(name);
       }
     } else if (
-      // A row naming a secret is never adopted: an adopted row follows later
-      // template edits, which would move where the secret is sent.
+      // A row naming a secret or a Google account is never adopted: an adopted
+      // row follows later template edits, which would move where it is sent.
       !want.secretName &&
+      !want.googleServiceAccount &&
       row.enabled &&
       want.enabled &&
       sameDefinition(row, want) &&

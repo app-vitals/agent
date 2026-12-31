@@ -23,6 +23,7 @@
  */
 
 import { join } from "node:path";
+import { GOOGLE_SERVICE_ACCOUNT_SOURCE_PREFIX } from "@app-vitals/agent-lib/credential-source";
 import { isGithubLogin } from "@app-vitals/agent-lib/github-login";
 import { isOrgRepo } from "@app-vitals/agent-lib/org-repo";
 import { allSecretEnvVars } from "@app-vitals/agent-lib/secret-env-vars";
@@ -1415,7 +1416,12 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         Partial<
           Pick<
             AgentCredentialRouteService,
-            "create" | "update" | "delete" | "secretRouteAvailability"
+            | "create"
+            | "update"
+            | "delete"
+            | "secretRouteAvailability"
+            | "googleServiceAccountsEnabled"
+            | "isGoogleServiceAccountAllowed"
           >
         >)
     | undefined;
@@ -1736,6 +1742,8 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       hasGithubApp,
       availableSecretRouteIds:
         (await service.secretRouteAvailability?.(agentId)) ?? new Set(),
+      googleServiceAccountAllowed: (email: string) =>
+        service.isGoogleServiceAccountAllowed?.(email) === true,
     };
     const routes = (await service.list(agentId)).map((v) =>
       toCredentialRouteItem(v, input),
@@ -4267,6 +4275,9 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
               !!agentCredentialRouteService?.create &&
               !!agentCredentialRouteService.update &&
               !!agentCredentialRouteService.delete,
+            googleServiceAccounts:
+              agentCredentialRouteService?.googleServiceAccountsEnabled ===
+              true,
             ...(c.req.query("routeError")
               ? { error: c.req.query("routeError") as string }
               : {}),
@@ -5864,7 +5875,24 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         (f.secretMode === "new" || f.secretMode === "existing")
           ? (f.secretName ?? "")
           : null;
-      if (secretName === null && f.platformCredential === undefined) {
+      // Likewise for a Google service account.
+      const googleSource =
+        secretName === null &&
+        f.googleServiceAccount !== undefined &&
+        (f.secretMode === "google" ||
+          (f.secretMode === undefined && f.platformCredential === undefined))
+          ? `${GOOGLE_SERVICE_ACCOUNT_SOURCE_PREFIX}${f.googleServiceAccount}`
+          : null;
+      if (f.secretMode === "google" && googleSource === null) {
+        throw new UnprocessableEntityError(
+          "enter the Google service account the route uses",
+        );
+      }
+      if (
+        secretName === null &&
+        googleSource === null &&
+        f.platformCredential === undefined
+      ) {
         throw new UnprocessableEntityError(
           f.secretMode === "platform" || !agentSecretStore
             ? "choose a platform credential"
@@ -5879,7 +5907,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
             credentialSource:
               secretName !== null
                 ? `secret:${secretName}`
-                : `platform:${f.platformCredential}`,
+                : (googleSource ?? `platform:${f.platformCredential}`),
           },
           scope,
         ) ?? Promise.resolve(undefined);
@@ -7263,6 +7291,8 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       specialtyDefaults,
       ...(accountImageService ? { accountImages: accountImageService } : {}),
       ...(deps.secretStore ? { secretStore: deps.secretStore } : {}),
+      googleServiceAccounts:
+        agentCredentialRouteService?.googleServiceAccountsEnabled === true,
       html,
     });
   }

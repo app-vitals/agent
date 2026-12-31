@@ -46,15 +46,33 @@ export const PLATFORM_SOURCE_PREFIX: string = "platform:";
 export const SECRET_SOURCE_PREFIX: string = "secret:";
 
 /**
+ * Prefix of a source that names a Google service account
+ * (`google-service-account:EMAIL`, `http` routes only). The admin mints
+ * short-lived read-only tokens for it and resolves the route as a `literal`,
+ * like a secret; the runtime sees this source only in the masked list.
+ */
+export const GOOGLE_SERVICE_ACCOUNT_SOURCE_PREFIX: string =
+  "google-service-account:";
+
+/** The account named by a `google-service-account:EMAIL` source, else null. */
+export function googleServiceAccountOf(source: string): string | null {
+  return source.startsWith(GOOGLE_SERVICE_ACCOUNT_SOURCE_PREFIX)
+    ? source.slice(GOOGLE_SERVICE_ACCOUNT_SOURCE_PREFIX.length)
+    : null;
+}
+
+/**
  * Whether the broker serves a route of `kind` with this credential source. Any
  * source not listed here is not served, whatever its name: `literal`,
- * `secret:NAME` and `platform:NAME`, plus `github-app` for `git` and `gh`.
+ * `secret:NAME` and `platform:NAME`, plus `github-app` for `git` and `gh`, and
+ * `google-service-account:EMAIL` for `http`.
  */
 export function isServedCredentialSource(
   kind: string,
   source: string,
 ): boolean {
   if (source === "github-app") return kind === "git" || kind === "gh";
+  if (googleServiceAccountOf(source) !== null) return kind === "http";
   return (
     source === "literal" ||
     source.startsWith(SECRET_SOURCE_PREFIX) ||

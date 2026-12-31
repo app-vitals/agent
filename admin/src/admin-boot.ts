@@ -175,6 +175,10 @@ import {
   resolveRefreshConfig,
 } from "./github-repo-refresher.ts";
 import { HttpGoogleAuthClient } from "./google-auth-client.ts";
+import {
+  GoogleServiceAccountTokenService,
+  parseGoogleServiceAccountAllowlist,
+} from "./google-service-account-tokens.ts";
 import { HttpChatClient } from "./http-chat-client.ts";
 import {
   PrismaInstallationAgents,
@@ -411,6 +415,12 @@ export async function startAdmin(
   // Credential routes. Platform routes (task-store, admin, chat) are generated
   // per agent while its group is switched on, pointing at the same URLs the
   // provisioner gives the agent pods.
+  // Off unless the operator lists accounts; an invalid entry fails the boot.
+  const googleServiceAccountTokens = new GoogleServiceAccountTokenService({
+    allowlist: parseGoogleServiceAccountAllowlist(
+      process.env.SHIPWRIGHT_GOOGLE_SERVICE_ACCOUNT_ALLOWLIST,
+    ),
+  });
   const agentCredentialRouteService = new AgentCredentialRouteService(
     prisma,
     crypto,
@@ -419,6 +429,7 @@ export async function startAdmin(
     { urls: platformCredentialRouteUrls(process.env, serviceIntegrations) },
     agentRuntimeCredentialService,
     secretStore,
+    googleServiceAccountTokens,
   );
 
   // Real K8s provisioner when SHIPWRIGHT_K8S_PROVISIONING=enabled, else Noop.
@@ -763,6 +774,7 @@ export async function startAdmin(
     templateServicesPreparer,
   );
   templateService.setSecretStore(secretStore);
+  templateService.setGoogleServiceAccounts(googleServiceAccountTokens);
   // CFGUX-8.5: Sync assigns a template image through the agent image service.
   templateReconcileService.setImageApplier(
     agentImageApplier({ agentService, provisioner }),
