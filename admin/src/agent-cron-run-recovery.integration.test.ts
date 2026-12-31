@@ -113,7 +113,12 @@ describeOrSkip("AgentCronRunRecoveryService (integration)", () => {
 
   it("classifies a later run with the same session id as resumed", async () => {
     const a = await createAgent();
-    await run(a, { startedAt: at("09:00"), sessionId: "s1", ...cut });
+    await run(a, {
+      startedAt: at("09:00"),
+      lastHeartbeatAt: at("09:45"),
+      sessionId: "s1",
+      ...cut,
+    });
     await run(a, { startedAt: at("10:00"), sessionId: "s1", ...done("10:30") });
 
     const report = await service.report();
@@ -182,7 +187,12 @@ describeOrSkip("AgentCronRunRecoveryService (integration)", () => {
   it("classifies a cut-off run with no later run for that item and phase as not picked up", async () => {
     const a = await createAgent();
     await run(a, { startedAt: at("08:00"), sessionId: "s0", ...done("08:30") });
-    await run(a, { startedAt: at("09:00"), sessionId: "s1", ...cut });
+    await run(a, {
+      startedAt: at("09:00"),
+      lastHeartbeatAt: at("09:45"),
+      sessionId: "s1",
+      ...cut,
+    });
     // None of these is a next run: other phase, other item, other item type, skipped.
     await run(a, { startedAt: at("10:00"), phase: "review", ...done("10:30") });
     await run(a, { startedAt: at("10:00"), itemId: "T-2", ...done("10:30") });
@@ -195,6 +205,7 @@ describeOrSkip("AgentCronRunRecoveryService (integration)", () => {
     expect(totals.cutOff).toBe(1);
     expect(totals.notPickedUp).toBe(1);
     expect(totals.startedOver).toEqual({ sameAgent: 0, otherAgent: 0 });
+    expect(totals.minutesLost).toBe(0);
   });
 
   it("uses the earliest later run, not a later one", async () => {
