@@ -237,6 +237,7 @@ The runtime calls an `AgentExtension` at fixed points; every hook is optional.
 | `onCronJobs(jobs)` | Each cron sync, before classification. |
 | `classifyCronJobs(jobs)` | Chooses which jobs are scheduled, and whether each dispatches as `loop` or `generic`. |
 | `dispatchLoop(loopCronId)` | Fires a job classified as `loop`. |
+| `recoverySources` | Once at startup, after the Slack start and the proxy and broker are up (`startup-recovery.ts`). Concatenated in order by `composeExtensions()`. |
 
 The factory also receives an `AgentExtensionContext`. Its optional `conditions`
 field lets an extension start, end, list and observe conditions (see
