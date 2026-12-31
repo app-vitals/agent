@@ -273,7 +273,7 @@ import type { SpecialtyTypeResolver } from "./specialty-types.ts";
 import { managedReconcileTargets } from "./startup-policy-reconcile.ts";
 import {
   assertToolsTokenPreCheck,
-  resolveMintKind,
+  resolveAgentMintKind,
   type ToolsTokenPolicyRule,
 } from "./tools-token-policy.ts";
 
@@ -1214,7 +1214,7 @@ const patchAgentRoute = createRoute({
   path: "/agents/{id}",
   summary: "Update an agent",
   description:
-    "Updates `services` (platform admins, agent members and the account owner — a `platform.ops` key gets 403; a compose-style YAML document, or `null` to clear; every image must be on the account allowlist and is stored pinned to its approved digest), `selfHosted` (platform admin only to change — 403 otherwise; sending the current value is a no-op), `repos`, `reviewAuthorAllowlist`, `patchAuthorAllowlist`, `restrictSlackToMembers`, `slackId`, `trialExpiresAt`, `githubUsername` (platform admin only — 403 otherwise; `null` clears it; lower-cased on save; 422 for invalid GitHub login syntax; no GitHub call), `accountId` (platform admin only — 403 for session members; reassigns the agent, it cannot be cleared; reconciles the workload of in-cluster agents; does not move historical task-store rows), `imageId` (platform admins, agent members and the account owner — a `platform.ops` key gets 403; an image of the agent's effective account or `null` to clear; 422 otherwise), and/or `podServiceAccountName` (platform admin only — 403 otherwise; `null` clears it; 409 unless SHIPWRIGHT_K8S_AGENT_POD_SERVICE_ACCOUNT_ENABLED is on; 422 for agents with a per-agent federated identity; reconciles the workload so the pod is recreated under the new ServiceAccount). `specialty` (platform admin only — 403 otherwise; 422 when the type is unknown; a no-op when unchanged; otherwise persists the new type, reconciles the agent's system crons against it — system crons the new type does not declare are deleted, user crons survive — and reconciles the workload of in-cluster agents so the pod runs the image mapped to the new specialty). `trialExpiryWarnedAt` is not updatable via this route. `repos` here REPLACES the whole list; for incremental changes use `POST /agents/{id}/repos` (add) and `DELETE /agents/{id}/repos/{owner}/{name}` (remove). Returns the updated agent, including a `warning` field when `restrictSlackToMembers` is set true on an agent with zero members.",
+    "Updates `services` (platform admins, agent members and the account owner — a `platform.ops` key gets 403; a compose-style YAML document, or `null` to clear; every image must be on the account allowlist and is stored pinned to its approved digest), `selfHosted` (platform admin only to change — 403 otherwise; sending the current value is a no-op), `repos`, `reviewAuthorAllowlist`, `patchAuthorAllowlist`, `restrictSlackToMembers`, `slackId`, `trialExpiresAt` (platform admin only to change — 403 otherwise; sending the current value is a no-op; `null` clears it), `githubUsername` (platform admin only — 403 otherwise; `null` clears it; lower-cased on save; 422 for invalid GitHub login syntax; no GitHub call), `accountId` (platform admin only — 403 for session members; reassigns the agent, it cannot be cleared; reconciles the workload of in-cluster agents; does not move historical task-store rows), `imageId` (platform admins, agent members and the account owner — a `platform.ops` key gets 403; an image of the agent's effective account or `null` to clear; 422 otherwise), and/or `podServiceAccountName` (platform admin only — 403 otherwise; `null` clears it; 409 unless SHIPWRIGHT_K8S_AGENT_POD_SERVICE_ACCOUNT_ENABLED is on; 422 for agents with a per-agent federated identity; reconciles the workload so the pod is recreated under the new ServiceAccount). `specialty` (platform admin only — 403 otherwise; 422 when the type is unknown; a no-op when unchanged; otherwise persists the new type, reconciles the agent's system crons against it — system crons the new type does not declare are deleted, user crons survive — and reconciles the workload of in-cluster agents so the pod runs the image mapped to the new specialty). `trialExpiryWarnedAt` is not updatable via this route. `repos` here REPLACES the whole list; for incremental changes use `POST /agents/{id}/repos` (add) and `DELETE /agents/{id}/repos/{owner}/{name}` (remove). Returns the updated agent, including a `warning` field when `restrictSlackToMembers` is set true on an agent with zero members.",
   request: {
     params: AgentIdParamSchema,
     body: {
@@ -3468,6 +3468,23 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
         throw new ForbiddenError("Admin access required to change selfHosted");
       }
     }
+    // trialExpiresAt — platform-admin only to change. Echoing the current
+    // value stays allowed.
+    if (body.trialExpiresAt !== undefined && c.get("isAdmin") !== true) {
+      const current = await agentService.getDetail(agentId);
+      if (!current) {
+        throw new NotFoundError(`agent ${agentId} not found`);
+      }
+      const requested =
+        body.trialExpiresAt === null
+          ? null
+          : new Date(body.trialExpiresAt).getTime();
+      if ((current.trialExpiresAt?.getTime() ?? null) !== requested) {
+        throw new ForbiddenError(
+          "Admin access required to change trialExpiresAt",
+        );
+      }
+    }
     // GHE-2.1: githubUsername — platform-admin only; syntax check only (no
     // GitHub call). Stored lower-cased.
     let githubUsername: string | null | undefined;
@@ -4494,21 +4511,12 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
     const { id: agentId } = c.req.valid("param");
     const body = c.req.valid("json");
     const agent = await agentService.getDetail(agentId);
-    // Runtime tokens read decrypted env and GitHub App credentials and outlive
-    // a membership, so on a self-hosted agent a non-admin session caller gets
-    // one only if they administer it (account owner). Members get tools tokens.
-    const email = c.get("callerEmail");
-    const isAdmin = c.get("isAdmin") === true;
-    const sessionCanMintRuntime =
-      isAdmin ||
-      email === undefined ||
-      scopeCanAdministerAgent(
-        await callerScopeResolver(email, false),
-        agent?.accountId,
-      );
-    const kind = resolveMintKind({
-      isAdmin,
-      selfHosted: agent?.selfHosted === true && sessionCanMintRuntime,
+    const kind = await resolveAgentMintKind({
+      isAdmin: c.get("isAdmin") === true,
+      callerEmail: c.get("callerEmail"),
+      selfHosted: agent?.selfHosted === true,
+      agentAccountId: agent?.accountId,
+      callerScopeResolver,
       requested: body?.kind,
     });
     const { token, rawToken } = await agentTokenService.create(

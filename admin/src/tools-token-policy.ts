@@ -39,6 +39,10 @@ import {
 import type { MiddlewareHandler } from "hono";
 import { type AgentTokenKind, lookupAdminApiKey } from "./agent-tokens.ts";
 import type { AdminApiKey, AdminScope } from "./api-auth.ts";
+import {
+  type CallerScopeResolver,
+  scopeCanAdministerAgent,
+} from "./caller-scope.ts";
 import { ForbiddenError } from "./errors.ts";
 
 // Public surface preserved: these were exported from this module before moving
@@ -913,6 +917,38 @@ export function resolveMintKind(opts: ResolveMintKindOptions): AgentTokenKind {
     );
   }
   return "tools";
+}
+
+export interface ResolveAgentMintKindOptions {
+  isAdmin: boolean;
+  /** Session email; undefined for bearer callers. */
+  callerEmail: string | undefined;
+  selfHosted: boolean;
+  agentAccountId: string | null | undefined;
+  callerScopeResolver: CallerScopeResolver;
+  requested?: AgentTokenKind;
+}
+
+/**
+ * The token kind a mint on one agent produces; every mint route calls this.
+ * Runtime tokens read decrypted env and GitHub App credentials and outlive a
+ * membership, so on a self-hosted agent a non-admin session caller counts as
+ * self-hosted only if they administer the agent (account owner). Members get
+ * tools tokens. Callers with no session email are not narrowed.
+ */
+export async function resolveAgentMintKind(
+  opts: ResolveAgentMintKindOptions,
+): Promise<AgentTokenKind> {
+  const { isAdmin, callerEmail, requested } = opts;
+  const selfHosted =
+    opts.selfHosted &&
+    (isAdmin ||
+      callerEmail === undefined ||
+      scopeCanAdministerAgent(
+        await opts.callerScopeResolver(callerEmail, false),
+        opts.agentAccountId,
+      ));
+  return resolveMintKind({ isAdmin, selfHosted, requested });
 }
 
 /** Short caller label for the withheld-secrets warning (never a value). */

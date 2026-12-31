@@ -6,22 +6,27 @@
 import { describe, expect, it } from "bun:test";
 import { sign } from "hono/jwt";
 import { createAdminApp } from "./agents-api.ts";
+import { parseAdminApiKeys } from "./api-auth.ts";
 import type { CallerScope } from "./caller-scope.ts";
 
 const SECRET = "test-session-secret-exactly-32-bytes!";
 const AGENT = "agent-1";
-const cookie = async (email: string) =>
+const cookie = async (email: string, isAdmin = false) =>
   `admin_session=${await sign(
     {
       userId: `u-${email}`,
       email,
-      isAdmin: false,
+      isAdmin,
       iat: Math.floor(Date.now() / 1000),
       exp: Math.floor(Date.now() / 1000) + 3600,
     },
     SECRET,
     "HS256",
   )}`;
+
+const ADMIN_EMAIL = "admin@example.com";
+const ADMIN_KEY = "admin-key-token";
+const AGENT_KEY = "agent-key-token";
 
 const SCOPES: Record<string, CallerScope> = {
   "member@example.com": {
@@ -72,6 +77,9 @@ function build(opts: { selfHosted?: boolean; minted?: string[] } = {}) {
       },
     },
     sessionSecret: SECRET,
+    adminApiKeys: parseAdminApiKeys(
+      `root:${ADMIN_KEY}:*,own:${AGENT_KEY}:${AGENT}`,
+    ),
     agentMemberService: {
       exists: async () => false,
       listByEmail: async () => [],
@@ -93,7 +101,7 @@ const send = async (
     body: JSON.stringify(body),
     headers: {
       "Content-Type": "application/json",
-      Cookie: await cookie(email),
+      Cookie: await cookie(email, email === ADMIN_EMAIL),
     },
   });
 
@@ -104,6 +112,7 @@ describe("PATCH /agents/{id} admin-only fields", () => {
     ["selfHosted", true],
     ["podServiceAccountName", "sa"],
     ["githubUsername", "someone"],
+    ["trialExpiresAt", "2030-01-01T00:00:00Z"],
   ];
   for (const email of ["member@example.com", "owner@example.com"]) {
     for (const [field, value] of fields) {
@@ -167,5 +176,28 @@ describe("POST /agents/{id}/tokens on a self-hosted agent", () => {
       status: 201,
       minted: ["runtime"],
     });
+  });
+
+  it("a platform admin session gets a runtime token", async () => {
+    for (const kind of ["runtime", undefined] as const) {
+      expect(await mint("admin@example.com", kind)).toEqual({
+        status: 201,
+        minted: ["runtime"],
+      });
+    }
+  });
+
+  it("bearer callers without a session email get a runtime token", async () => {
+    for (const key of [ADMIN_KEY, AGENT_KEY]) {
+      const minted: string[] = [];
+      const res = await build({ selfHosted: true, minted }).request(
+        `/agents/${AGENT}/tokens`,
+        { method: "POST", headers: { Authorization: `Bearer ${key}` } },
+      );
+      expect({ status: res.status, minted }).toEqual({
+        status: 201,
+        minted: ["runtime"],
+      });
+    }
   });
 });
