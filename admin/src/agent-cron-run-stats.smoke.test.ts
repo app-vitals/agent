@@ -985,3 +985,78 @@ describe("admin API — GET /agents/all/cron-runs/outcomes", () => {
     expect(res.status).toBe(403);
   });
 });
+
+describe("admin API — GET /agents/all/cron-runs/recovery", () => {
+  const PATH = "/agents/all/cron-runs/recovery";
+  const counts = {
+    runs: 3,
+    cutOff: 2,
+    resumed: 1,
+    startedOver: { sameAgent: 0, otherAgent: 1 },
+    notPickedUp: 0,
+    minutesLost: 12.5,
+    maxInARow: 2,
+  };
+  const report = {
+    groups: [
+      { command: "dev-task", agentId: AGENT_ID, ...counts },
+      { command: null, agentId: AGENT_ID, ...counts },
+    ],
+    totals: counts,
+  };
+
+  function deps(calls: Array<Array<string | undefined>> = []): AdminDeps {
+    return {
+      ...makeMockDeps(),
+      agentCronRunRecoveryService: {
+        report: async (from?: string, to?: string, accountId?: string) => {
+          calls.push([from, to, accountId]);
+          return report;
+        },
+      },
+    };
+  }
+
+  it("returns the report to an admin and passes the filters through", async () => {
+    const calls: Array<Array<string | undefined>> = [];
+    const res = await createAdminApp(deps(calls)).request(
+      `${PATH}?from=2026-01-01T00:00:00Z&to=2026-02-01T00:00:00Z&accountId=acct_1`,
+      { headers: { Cookie: `admin_session=${await makeSessionCookie()}` } },
+    );
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual(report);
+    expect(calls).toEqual([
+      ["2026-01-01T00:00:00Z", "2026-02-01T00:00:00Z", "acct_1"],
+    ]);
+  });
+
+  it("returns 401 without credentials", async () => {
+    const res = await createAdminApp(deps()).request(PATH);
+    expect(res.status).toBe(401);
+  });
+
+  it("returns 403 to an agent's bearer token without querying", async () => {
+    const calls: Array<Array<string | undefined>> = [];
+    const app = createAdminApp({
+      ...deps(calls),
+      agentTokenService: {
+        ...makeMockDeps().agentTokenService,
+        validate: async () => ({ agentId: AGENT_ID, kind: "runtime" as const }),
+      },
+    });
+    const res = await app.request(PATH, {
+      headers: { Authorization: `Bearer ${VALID_BEARER_TOKEN}` },
+    });
+
+    expect(res.status).toBe(403);
+    expect(calls).toEqual([]);
+  });
+
+  it("returns 404 when no recovery service is wired", async () => {
+    const res = await createAdminApp(makeMockDeps()).request(PATH, {
+      headers: { Cookie: `admin_session=${await makeSessionCookie()}` },
+    });
+    expect(res.status).toBe(404);
+  });
+});

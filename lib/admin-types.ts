@@ -4382,6 +4382,76 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agents/all/cron-runs/recovery": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Report what happened to cron runs a restart cut off
+         * @description Admin or a `platform.read` / `platform.ops` key. A run is cut off when it is not skipped, has no completedAt, and either has outcome `interrupted` or has shown no sign of life (lastHeartbeatAt, else startedAt) for more than 2 hours. Each cut-off run is classified by the next run for the same item and phase on any agent: `resumed` (same session id), `startedOver` (another session id, split by same or other agent) or `notPickedUp` (no later run, or no item to match). `notPickedUp` is not always lost work: a merge run may be cut off after the merge itself succeeded. Counts are grouped by command and agent, with totals. `minutesLost` is start to last sign of life over the runs that started over; `maxInARow` is the most cut-offs in a row for one item. Optional `from` (inclusive) / `to` (exclusive) ISO datetime query params and `accountId` restrict which runs are reported, not where the next run is looked for.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    from?: string;
+                    to?: string;
+                    accountId?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Cut-off run counts by command and agent, with totals */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["CronRunRecoveryReport"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Forbidden — requires admin scope */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Report not available */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/agents/{id}/cron-runs/stats": {
         parameters: {
             query?: never;
@@ -11875,6 +11945,52 @@ export interface components {
             avgTurns: number | null;
             avgToolCalls: number | null;
             avgContextTokens: number | null;
+        };
+        CronRunRecoveryReport: {
+            groups: components["schemas"]["CronRunRecoveryGroup"][];
+            totals: {
+                /** @example 40 */
+                runs: number;
+                /** @example 5 */
+                cutOff: number;
+                /** @example 2 */
+                resumed: number;
+                startedOver: {
+                    /** @example 1 */
+                    sameAgent: number;
+                    /** @example 1 */
+                    otherAgent: number;
+                };
+                /** @example 1 */
+                notPickedUp: number;
+                /** @example 37.5 */
+                minutesLost: number;
+                /** @example 2 */
+                maxInARow: number;
+            };
+        };
+        CronRunRecoveryGroup: {
+            /** @example dev-task */
+            command: string | null;
+            agentId: string;
+            /** @example 40 */
+            runs: number;
+            /** @example 5 */
+            cutOff: number;
+            /** @example 2 */
+            resumed: number;
+            startedOver: {
+                /** @example 1 */
+                sameAgent: number;
+                /** @example 1 */
+                otherAgent: number;
+            };
+            /** @example 1 */
+            notPickedUp: number;
+            /** @example 37.5 */
+            minutesLost: number;
+            /** @example 2 */
+            maxInARow: number;
         };
         ChatTokenStats: {
             totals: components["schemas"]["TokenAggregate"];
