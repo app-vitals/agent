@@ -3246,6 +3246,20 @@ describe("renderChatThreadPage", () => {
     expect(html.toLowerCase()).toMatch(/not configured|unavailable|degraded/);
   });
 
+  test("ids cannot close the inline script element", () => {
+    const hostile = "</script><script>alert(1)</script>";
+    const html = renderChatThreadPage(
+      hostile,
+      { ...THREAD, id: hostile },
+      [USER_MSG],
+      "alice",
+    );
+    expect(html).not.toContain("<script>alert(1)");
+    const escaped = JSON.stringify(hostile).replaceAll("<", "\\u003c");
+    expect(html).toContain(`var agentId = ${escaped};`);
+    expect(html).toContain(`var threadId = ${escaped};`);
+  });
+
   test("renders thread title in page", () => {
     const html = renderChatThreadPage("agent-xyz", THREAD, [USER_MSG], "alice");
     expect(html).toContain("My Test Thread");
