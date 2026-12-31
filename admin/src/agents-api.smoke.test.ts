@@ -2961,8 +2961,7 @@ describe("admin API — POST /agents/:id/cron-runs/interrupted", () => {
     }));
     const deps: AdminDeps = {
       ...base,
-      agentCronRunService: {
-        ...base.agentCronRunService,
+      agentCronRunInterruptionService: {
         markInterrupted: async (agentId, startedBefore) => {
           calls.push({ agentId, startedBefore });
           return [
@@ -3035,6 +3034,16 @@ describe("admin API — POST /agents/:id/cron-runs/interrupted", () => {
     const res = await post(deps, AGENT_ID, BODY, null);
     expect(res.status).toBe(401);
     expect(calls).toEqual([]);
+  });
+
+  it("returns 503 when the service is not wired", async () => {
+    const { deps } = makeDeps();
+    const res = await post(
+      { ...deps, agentCronRunInterruptionService: undefined },
+      AGENT_ID,
+      BODY,
+    );
+    expect(res.status).toBe(503);
   });
 
   it("returns 400 when startedBefore is missing or not a datetime", async () => {

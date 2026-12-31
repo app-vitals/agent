@@ -318,10 +318,7 @@ export interface AdminDeps {
     | "setEnabled"
     | "updatePreCheck"
   >;
-  agentCronRunService: Pick<AgentCronRunService, "create" | "list" | "patch"> &
-    // Optional so existing AdminDeps consumers stay valid; POST
-    // /agents/:id/cron-runs/interrupted answers 503 when it is not wired.
-    Partial<Pick<AgentCronRunService, "markInterrupted">>;
+  agentCronRunService: Pick<AgentCronRunService, "create" | "list" | "patch">;
   agentCronRunStatsService: Pick<
     AgentCronRunStatsService,
     "query" | "outcomes"
@@ -369,6 +366,14 @@ export interface AdminDeps {
    * (additive); absent means PUT /agents/{id}/mcp-servers/status answers 503.
    */
   agentMcpServerStatusService?: Pick<AgentMcpServerService, "reportStatus">;
+  /**
+   * Marks runs cut off by a restart. Optional (additive); absent means
+   * POST /agents/{id}/cron-runs/interrupted answers 503.
+   */
+  agentCronRunInterruptionService?: Pick<
+    AgentCronRunService,
+    "markInterrupted"
+  >;
   /**
    * Per-agent credential routes. Optional (additive); absent means the
    * /agents/{id}/credential-routes routes answer 503.
@@ -4307,13 +4312,11 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
   app.openapi(markInterruptedCronRunsRoute, async (c) => {
     const { id: agentId } = c.req.valid("param");
     const { startedBefore } = c.req.valid("json");
-    if (!agentCronRunService.markInterrupted) {
+    const svc = deps.agentCronRunInterruptionService;
+    if (!svc) {
       throw new ApiError(503, "marking interrupted runs is not available");
     }
-    const runs = await agentCronRunService.markInterrupted(
-      agentId,
-      new Date(startedBefore),
-    );
+    const runs = await svc.markInterrupted(agentId, new Date(startedBefore));
     return c.json(
       {
         runs: runs.map((run) => ({
