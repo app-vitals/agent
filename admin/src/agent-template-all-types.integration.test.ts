@@ -28,6 +28,7 @@ import {
 } from "./agent-templates.ts";
 import { AuditRecorder } from "./audit-recorder.ts";
 import { SystemClock } from "./clock.ts";
+import { storeTemplateLiteralRoutes } from "./credential-routes.fixtures.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
 import { SecretStoreService } from "./secret-store.ts";
 import type { SpecialtyDefaultsResolver } from "./specialty-defaults.ts";
@@ -222,8 +223,17 @@ describeOrSkip("all-types template conversion (integration)", () => {
   const mkAgent = async (name: string, data: Record<string, unknown> = {}) =>
     (await prisma.agent.create({ data: { accountId: account, name, ...data } }))
       .id;
+  /** Stores `items`' route literals, as before new ones were refused. */
+  const storeLiterals = (
+    specialty: string,
+    items: TemplateItemInput[],
+    accountId = account,
+  ) =>
+    storeTemplateLiteralRoutes(prisma, crypto, { accountId, specialty }, items);
+
   /** An all-types template as an earlier release left it, with `items`. */
   async function allTypes(items: TemplateItemInput[], accountId = account) {
+    await storeLiterals("helper", items, accountId);
     const { template } = await quiet.replace(
       ADMIN,
       { accountId, specialty: "helper" },
@@ -390,10 +400,12 @@ describeOrSkip("all-types template conversion (integration)", () => {
     });
     for (const specialty of [...TYPES, RETIRED]) {
       const own = specialty === "specialist" ? SPECIALIST_ITEMS : [];
+      const items = mergedByHand(ALL_TYPES_ITEMS, own);
+      await storeLiterals(specialty, items);
       const { template } = await templates.replace(
         ADMIN,
         { accountId: account, specialty },
-        mergedByHand(ALL_TYPES_ITEMS, own),
+        items,
       );
       await store.attachAccountSecret(account, hand.id, {
         templateId: template.id,
@@ -433,6 +445,7 @@ describeOrSkip("all-types template conversion (integration)", () => {
     // The same account as the earlier release stored it.
     await prisma.agentTemplate.deleteMany();
     const allId = await allTypes(ALL_TYPES_ITEMS);
+    await storeLiterals("specialist", SPECIALIST_ITEMS);
     await quiet.replace(
       ADMIN,
       { accountId: account, specialty: "specialist" },
@@ -514,16 +527,18 @@ describeOrSkip("all-types template conversion (integration)", () => {
         payload: secretRoute("WIDGET_TOKEN", "shared"),
       },
     ]);
+    const own: TemplateItemInput[] = [
+      {
+        kind: "credentialRoute",
+        key: "widgets",
+        payload: route({ credentialValue: "made-up" }),
+      },
+    ];
+    await storeLiterals("specialist", own);
     await templates.replace(
       ADMIN,
       { accountId: account, specialty: "specialist" },
-      [
-        {
-          kind: "credentialRoute",
-          key: "widgets",
-          payload: route({ credentialValue: "made-up" }),
-        },
-      ],
+      own,
     );
     await convert();
     const managed = Object.fromEntries(
