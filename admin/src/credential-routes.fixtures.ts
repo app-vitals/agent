@@ -67,3 +67,34 @@ export async function storeLiteralRouteItem(
     update: { payload: sealed },
   });
 }
+
+/**
+ * Stores the literal route items among `items` on the account's template of
+ * `specialty` (created when missing), so a save of those same items passes:
+ * only a new literal is refused.
+ */
+export async function storeTemplateLiteralRoutes(
+  prisma: Pick<PrismaClient, "agentTemplate" | "agentTemplateItem">,
+  crypto: TokenCrypto,
+  scope: { accountId: string; specialty: string },
+  items: {
+    kind: string;
+    key: string;
+    payload?: Record<string, unknown>;
+  }[],
+): Promise<void> {
+  const template =
+    (await prisma.agentTemplate.findFirst({ where: scope })) ??
+    (await prisma.agentTemplate.create({ data: scope }));
+  for (const item of items) {
+    if (item.kind !== "credentialRoute") continue;
+    if (typeof item.payload?.credentialValue !== "string") continue;
+    await storeLiteralRouteItem(
+      prisma,
+      crypto,
+      template.id,
+      item.key,
+      item.payload as TemplateItemPayload,
+    );
+  }
+}
