@@ -28,7 +28,10 @@ import { z } from "zod";
 import type { PrismaClient } from "../prisma/client/client.ts";
 import type { AccountImageService } from "./account-images.ts";
 import { requireSettingAccount } from "./account-scoped-settings.ts";
-import { CREDENTIAL_ROUTE_KINDS } from "./agent-credential-routes.ts";
+import {
+  CREDENTIAL_ROUTE_KINDS,
+  refuseNewLiteralCredential,
+} from "./agent-credential-routes.ts";
 import { isCredentialLikeKey } from "./agent-envs.ts";
 import { MCP_TRANSPORTS } from "./agent-mcp-server-contract.ts";
 import type { AgentServicesPreparer } from "./agent-services-preparer.ts";
@@ -696,6 +699,28 @@ export class AgentTemplateService {
   }
 
   /**
+   * 422 for a credential route literal, unless it is the stored one sent
+   * unchanged or as the mask: a template that holds one must still be savable.
+   */
+  private assertRouteLiteralAllowed(
+    item: TemplateItemInput & { payload: Record<string, unknown> },
+    prior: unknown,
+  ): void {
+    if (item.kind !== "credentialRoute") return;
+    const value = item.payload.credentialValue;
+    if (value === undefined) return;
+    const stored = (prior as Record<string, unknown> | null | undefined)
+      ?.credentialValue;
+    if (
+      typeof stored === "string" &&
+      (value === SECRET_MASK || value === this.tryOpen(stored))
+    ) {
+      return;
+    }
+    refuseNewLiteralCredential(item.key, "/templates/{id}/secret-moves");
+  }
+
+  /**
    * The payload to store for `item`. A secret env item sent as the mask keeps
    * `prior` (the stored payload of the same key); with nothing to keep it is a
    * 422.
@@ -903,6 +928,7 @@ export class AgentTemplateService {
         const data = items.map((item) => {
           const prior = stored.get(`${item.kind}:${item.key}`);
           this.assertEnvItemAllowed(item, prior?.payload);
+          this.assertRouteLiteralAllowed(item, prior?.payload);
           return {
             kind: item.kind,
             key: item.key,
@@ -1255,6 +1281,7 @@ export class AgentTemplateService {
       (it) => it.kind === item.kind && it.key === item.key,
     );
     this.assertEnvItemAllowed(item, prior?.payload);
+    this.assertRouteLiteralAllowed(item, prior?.payload);
     await assertTemplateImagesInAccount(
       [item],
       existing.accountId,

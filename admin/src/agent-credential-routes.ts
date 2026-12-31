@@ -464,6 +464,21 @@ export interface ParseCredentialSourceOptions {
 }
 
 /**
+ * 422 for a write that would store a new literal credential value. Called by
+ * the request paths only (the service below and the template service): stored
+ * literals still pass validateCredentialRouteInput, e.g. in the reconcile.
+ * The message never holds the value.
+ */
+export function refuseNewLiteralCredential(
+  routeName: string,
+  secretMovesPath: string,
+): never {
+  return fail(
+    `credential route ${routeName}: a new literal credentialValue is not accepted. Create a secret and set credentialSource to secret:NAME; to move an already stored value into a secret, use POST ${secretMovesPath}`,
+  );
+}
+
+/**
  * Parses `github-app`, `literal` or `platform:NAME`; throws
  * 422. Request input may name only the runtime-held platform credentials
  * (slack-bot, groq, elevenlabs); the generated names (task-store, admin, chat)
@@ -1024,7 +1039,7 @@ export class AgentCredentialRouteService {
 
   /**
    * Create a route. 409 when the agent already has this name, 403 when `scope`
-   * may not point it at the shared secret it names.
+   * may not point it at the shared secret it names, 422 for a literal.
    */
   async create(
     agentId: string,
@@ -1032,6 +1047,9 @@ export class AgentCredentialRouteService {
     scope: SecretReferenceScope = NO_ACCOUNT_SECRET_SCOPE,
   ): Promise<AgentCredentialRouteView> {
     const v = validateCredentialRouteInput(input);
+    if (v.literal !== null) {
+      refuseNewLiteralCredential(v.name, "/agents/{id}/secret-moves");
+    }
     const agent = await this.prisma.agent.findUnique({
       where: { id: agentId },
       select: { id: true, accountId: true },
@@ -1063,8 +1081,7 @@ export class AgentCredentialRouteService {
           upstream: v.upstream,
           ...sourceColumns(v),
           secretApproval,
-          literalEncrypted:
-            v.literal === null ? null : this.crypto.encrypt(v.literal),
+          literalEncrypted: null,
           policy: policyJson(v.policy),
           enabled: v.enabled,
           urlEnvVar: v.urlEnvVar ?? null,
@@ -1105,7 +1122,9 @@ export class AgentCredentialRouteService {
 
   /**
    * Partial update. 404 when the route does not exist for this agent, 403 when
-   * `scope` may not send a shared secret where the result would.
+   * `scope` may not send a shared secret where the result would. A stored
+   * literal is kept when `credentialValue` is omitted or the mask "***"; a new
+   * value, or a switch to `literal`, is a 422.
    */
   async update(
     agentId: string,
@@ -1123,6 +1142,12 @@ export class AgentCredentialRouteService {
       input.credentialSource !== undefined &&
       input.credentialSource !==
         sourceString(existing.sourceKind, existing.sourceRef);
+    const servesLiteral =
+      existing.sourceKind === "literal" && existing.literalEncrypted !== null;
+    const keepsMasked =
+      servesLiteral &&
+      !sourceChanged &&
+      input.credentialValue === MASKED_CREDENTIAL;
     // The npm fields carry over only while the route stays an npm route.
     const staysNpm = (input.kind ?? existing.kind) === "npm";
     const wasNpm = existing.kind === "npm";
@@ -1141,7 +1166,7 @@ export class AgentCredentialRouteService {
         credentialSource:
           input.credentialSource ??
           sourceString(existing.sourceKind, existing.sourceRef),
-        ...(input.credentialValue !== undefined
+        ...(input.credentialValue !== undefined && !keepsMasked
           ? { credentialValue: input.credentialValue }
           : {}),
         policy: input.policy ?? storedPolicy(existing.policy),
@@ -1166,6 +1191,12 @@ export class AgentCredentialRouteService {
           : {}),
       },
     );
+    if (
+      merged.literal !== null ||
+      (sourceChanged && input.credentialSource === "literal")
+    ) {
+      refuseNewLiteralCredential(merged.name, "/agents/{id}/secret-moves");
+    }
     // Only a change that claims a name is checked, so a clash a template
     // wrote does not block unrelated edits.
     if (
@@ -1235,8 +1266,6 @@ export class AgentCredentialRouteService {
       merged.secretName !== undefined
     ) {
       data.literalEncrypted = null;
-    } else if (merged.literal !== null) {
-      data.literalEncrypted = this.crypto.encrypt(merged.literal);
     }
     const apply = (db: Prisma.TransactionClient) =>
       db.agentCredentialRoute.updateMany({ where: { id, agentId }, data });
