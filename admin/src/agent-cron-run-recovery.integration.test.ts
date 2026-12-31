@@ -157,18 +157,34 @@ describeOrSkip("AgentCronRunRecoveryService (integration)", () => {
   it("matches the next run on another agent by phase cron name", async () => {
     const a = await createAgent();
     const b = await createAgent();
-    await run(a, { startedAt: at("09:00"), sessionId: "s1", ...cut });
-    await run(b, { startedAt: at("10:00"), sessionId: "s2", ...done("10:30") });
+    await run(a, {
+      startedAt: at("09:00"),
+      lastHeartbeatAt: at("09:45"),
+      sessionId: "s1",
+      ...cut,
+    });
+    // Finished, so its own 20 minutes are not lost.
+    await run(b, {
+      startedAt: at("10:00"),
+      lastHeartbeatAt: at("10:20"),
+      sessionId: "s2",
+      ...done("10:30"),
+    });
 
     const report = await service.report();
 
     expect(report.totals.startedOver).toEqual({ sameAgent: 0, otherAgent: 1 });
     expect(report.totals.notPickedUp).toBe(0);
-    expect(report.groups.find((g) => g.agentId === a.agentId)?.cutOff).toBe(1);
+    expect(report.totals.minutesLost).toBe(45);
+    expect(report.groups.find((g) => g.agentId === a.agentId)).toMatchObject({
+      cutOff: 1,
+      minutesLost: 45,
+    });
     expect(report.groups.find((g) => g.agentId === b.agentId)).toMatchObject({
       command: "dev-task",
       runs: 1,
       cutOff: 0,
+      minutesLost: 0,
       maxInARow: 0,
     });
   });
