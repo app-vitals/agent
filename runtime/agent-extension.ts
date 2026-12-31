@@ -12,6 +12,7 @@
  *   onCronJobs(jobs)          — every cron-sync tick, BEFORE classifyCronJobs
  *   classifyCronJobs(jobs)    — which jobs get a schedule + dispatch kind
  *   dispatchLoop(loopCronId)  — fire of a job classified as dispatch "loop"
+ *   recoverySources           — once at startup (startup-recovery.ts)
  *
  * Every hook is optional; the defaults reproduce an agent with no extension
  * (all jobs generic, no periodic passes). This file must not import any
@@ -27,6 +28,7 @@ import type { createConfig } from "./config.ts";
 import type { createContextStampReader } from "./context-stamp.ts";
 import type { CronRunReporter } from "./cron-run-reporter.ts";
 import type { createFileSessionStore } from "./sessions.ts";
+import type { RecoverySource } from "./startup-recovery.ts";
 
 export type {
   AgentCondition,
@@ -35,6 +37,11 @@ export type {
   ConditionsListener,
   StartConditionInput,
 } from "./agent-conditions.ts";
+export type {
+  RecoveryItem,
+  RecoveryResumeResult,
+  RecoverySource,
+} from "./startup-recovery.ts";
 
 /** Minimal structural view of a cron job, as the seam needs it. */
 export interface ExtensionCronJob {
@@ -85,6 +92,8 @@ export interface AgentExtension<TBundle = unknown> {
   ): ScheduledCronJob<T>[];
   /** Runs one loop tick; the orchestrator behind it is built once, lazily. */
   dispatchLoop?(loopCronId: string): Promise<void>;
+  /** Work of this extension that a restart can interrupt. */
+  recoverySources?: RecoverySource[];
 }
 
 /** Default classification: every enabled job is independently scheduled, generic. */
@@ -138,9 +147,10 @@ export type AgentExtensionFactory = (
  * Folds the extensions a consumer passed to startAgent into the single
  * extension the runtime talks to. No extensions reproduces an agent with no
  * specialty behavior; one extension is returned as-is. With several, notify
- * hooks (onConfigSync, onCronJobs) fan out to all, periodic passes concatenate
- * in order, and the first extension defining classifyCronJobs / dispatchLoop
- * owns it — those two decide a single outcome, so they cannot be merged.
+ * hooks (onConfigSync, onCronJobs) fan out to all, periodic passes and recovery
+ * sources concatenate in order, and the first extension defining
+ * classifyCronJobs / dispatchLoop owns it — those two decide a single outcome,
+ * so they cannot be merged.
  */
 export function composeExtensions(
   extensions: readonly AgentExtension[],
@@ -158,5 +168,6 @@ export function composeExtensions(
     },
     classifyCronJobs: classifier?.classifyCronJobs?.bind(classifier),
     dispatchLoop: dispatcher?.dispatchLoop?.bind(dispatcher),
+    recoverySources: extensions.flatMap((ext) => ext.recoverySources ?? []),
   };
 }

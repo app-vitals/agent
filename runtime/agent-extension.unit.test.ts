@@ -130,6 +130,20 @@ describe("composeExtensions", () => {
     ]);
   });
 
+  it("concatenates recovery sources in order", () => {
+    const source = (name: string) => ({
+      name,
+      interrupted: async () => [],
+      resume: async () => "finished" as const,
+    });
+    const composed = composeExtensions([
+      { recoverySources: [source("a")] },
+      {},
+      { recoverySources: [source("b")] },
+    ]);
+    expect(composed.recoverySources?.map((s) => s.name)).toEqual(["a", "b"]);
+  });
+
   it("lets the first extension defining classify / dispatchLoop own it", async () => {
     const dispatched: string[] = [];
     const owner: AgentExtension = {
