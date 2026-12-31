@@ -1,5 +1,5 @@
 /**
- * Unit: the proxy child entry (mcp-proxy-main.ts). It wires real stdio, so
+ * Integration: the proxy child entry (mcp-proxy-main.ts). It wires real stdio, so
  * each case runs it as a process against a stub admin API: handoff read from
  * stdin, `locked` then `ready` on stdout, and a non-zero exit on failure.
  */
@@ -9,8 +9,8 @@ import { join } from "node:path";
 import { encodeHandoff, parseChildEvent } from "./mcp-proxy-protocol.ts";
 
 const MAIN = join(import.meta.dir, "mcp-proxy-main.ts");
-const AGENT_ID = "main-unit-agent";
-const KEY = "unit-fake-runtime-key-31d9";
+const AGENT_ID = "main-test-agent";
+const KEY = "test-fake-runtime-key-31d9";
 
 let stopAdmin: (() => void) | undefined;
 afterEach(() => {

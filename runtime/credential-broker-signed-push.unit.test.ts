@@ -57,6 +57,8 @@ function deps(run: SignedPushRunner, store = new AppTokenStore()) {
     run,
     isRepo: async () => true,
     remoteOwner: async () => "acme",
+    // Stubbed so no case runs git for the audit line.
+    remoteTarget: async () => null,
     redact: (s: string) => s.split("tok-acme").join("[REDACTED]"),
   };
 }
@@ -187,70 +189,6 @@ describe("createCredentialBrokerHandler signed-push wiring", () => {
       ...extra,
     });
 
-  test("serves the endpoint when configured", async () => {
-    const res = await make()(
-      new Request(`http://127.0.0.1:1${SIGNED_PUSH_PATH}`, {
-        method: "POST",
-        headers: { host: "127.0.0.1:1" },
-        body: JSON.stringify({ cwd: "/", args: [] }),
-      }),
-    );
-    // "/" is not a git repo in the sandbox of this test: 400, not 404.
-    expect([200, 400]).toContain(res.status);
-  });
-
-  test("passes only the GitHub App git routes and the broker origin", async () => {
-    const seen: Parameters<SignedPushRunner>[0][] = [];
-    const repo = mkdtempSync(join(tmpdir(), "signed-push-wiring-"));
-    for (const args of [
-      ["init", "-q"],
-      ["remote", "add", "origin", "https://github.com/acme/widgets"],
-    ]) {
-      Bun.spawnSync(["git", ...args], { cwd: repo });
-    }
-    const policy = { methods: ["*"], paths: ["/acme/**"] };
-    const res = await make({
-      routes: () => [
-        {
-          name: "gh",
-          kind: "git",
-          upstream: "https://github.com",
-          policy,
-          credential: null,
-          credentialSource: "github-app",
-        },
-        {
-          name: "pat",
-          kind: "git",
-          upstream: "https://github.com",
-          policy,
-          credential: "pat-secret",
-        },
-        {
-          name: "api",
-          upstream: "https://api.example",
-          policy,
-          credential: "api-secret",
-        },
-      ],
-      signedPush: async (r: Parameters<SignedPushRunner>[0]) => {
-        seen.push(r);
-        return { message: "ok" };
-      },
-    })(
-      new Request(`http://127.0.0.1:1${SIGNED_PUSH_PATH}`, {
-        method: "POST",
-        headers: { host: "127.0.0.1:1" },
-        body: JSON.stringify({ cwd: repo, args: [] }),
-      }),
-    );
-    expect(res.status).toBe(200);
-    expect(seen).toHaveLength(1);
-    expect(seen[0]?.routes).toEqual([{ name: "gh", policy }]);
-    expect(seen[0]?.brokerOrigin).toBe("http://127.0.0.1:1");
-    rmSync(repo, { recursive: true, force: true });
-  });
-
   test("404s as an unknown route when not configured", async () => {
     const res = await make({ signedPush: undefined })(
       new Request(`http://127.0.0.1:1${SIGNED_PUSH_PATH}`, {
@@ -308,7 +246,7 @@ describe("createWorkerSignedPushRunner", () => {
   test("refuses pushes beyond the concurrency cap", async () => {
     const run = createWorkerSignedPushRunner({
       workerPath: hang,
-      timeoutMs: 200,
+      timeoutMs: 50,
       maxConcurrent: 1,
     });
     const first = run(request);

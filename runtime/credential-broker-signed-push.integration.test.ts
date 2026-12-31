@@ -17,11 +17,13 @@ import { signedPush } from "../scripts/signed-push.ts";
 import { brokerPush } from "../scripts/signed-push-client.ts";
 import {
   type BrokerRoute,
+  createCredentialBrokerHandler,
   serveCredentialBroker,
 } from "./credential-broker.ts";
 import { AppTokenStore } from "./credential-broker-app-tokens.ts";
 import {
   createWorkerSignedPushRunner,
+  SIGNED_PUSH_PATH,
   type SignedPushRunner,
 } from "./credential-broker-signed-push.ts";
 
@@ -436,5 +438,83 @@ describe("signed push via the broker — several orgs", () => {
     expect(r.stderr).toContain(
       "no GitHub App installation token for org 'gamma'",
     );
+  });
+});
+
+// The handler wiring cases that run real git.
+describe("createCredentialBrokerHandler signed-push wiring", () => {
+  const run: SignedPushRunner = async () => ({ message: "ok" });
+  const make = (extra: object = {}) =>
+    createCredentialBrokerHandler({
+      routes: () => [],
+      appTokens: new AppTokenStore({ ownerTokens: { acme: "tok-acme" } }),
+      signedPush: run,
+      allowedHosts: () => ["127.0.0.1:1"],
+      write: () => {},
+      ...extra,
+    });
+
+  test("serves the endpoint when configured", async () => {
+    const res = await make()(
+      new Request(`http://127.0.0.1:1${SIGNED_PUSH_PATH}`, {
+        method: "POST",
+        headers: { host: "127.0.0.1:1" },
+        body: JSON.stringify({ cwd: "/", args: [] }),
+      }),
+    );
+    // "/" is not a git repo in the sandbox of this test: 400, not 404.
+    expect([200, 400]).toContain(res.status);
+  });
+
+  test("passes only the GitHub App git routes and the broker origin", async () => {
+    const seen: Parameters<SignedPushRunner>[0][] = [];
+    const repo = mkdtempSync(join(tmpdir(), "signed-push-wiring-"));
+    for (const args of [
+      ["init", "-q"],
+      ["remote", "add", "origin", "https://github.com/acme/widgets"],
+    ]) {
+      Bun.spawnSync(["git", ...args], { cwd: repo });
+    }
+    const policy = { methods: ["*"], paths: ["/acme/**"] };
+    const res = await make({
+      routes: () => [
+        {
+          name: "gh",
+          kind: "git",
+          upstream: "https://github.com",
+          policy,
+          credential: null,
+          credentialSource: "github-app",
+        },
+        {
+          name: "pat",
+          kind: "git",
+          upstream: "https://github.com",
+          policy,
+          credential: "pat-secret",
+        },
+        {
+          name: "api",
+          upstream: "https://api.example",
+          policy,
+          credential: "api-secret",
+        },
+      ],
+      signedPush: async (r: Parameters<SignedPushRunner>[0]) => {
+        seen.push(r);
+        return { message: "ok" };
+      },
+    })(
+      new Request(`http://127.0.0.1:1${SIGNED_PUSH_PATH}`, {
+        method: "POST",
+        headers: { host: "127.0.0.1:1" },
+        body: JSON.stringify({ cwd: repo, args: [] }),
+      }),
+    );
+    expect(res.status).toBe(200);
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.routes).toEqual([{ name: "gh", policy }]);
+    expect(seen[0]?.brokerOrigin).toBe("http://127.0.0.1:1");
+    rmSync(repo, { recursive: true, force: true });
   });
 });
