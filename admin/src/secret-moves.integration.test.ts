@@ -682,6 +682,32 @@ describeOrSkip("moving old credential copies into secrets", () => {
     });
   });
 
+  describe("upgrade from old route rows", () => {
+    it("keeps serving a stored literal and reports it and a retired agent-env route", async () => {
+      await storeRoute(agentA, route("widgets"));
+      await prisma.agentCredentialRoute.create({
+        data: {
+          agentId: agentA,
+          name: "legacy",
+          kind: "http",
+          upstream: "https://api.example.com",
+          sourceKind: "agent-env",
+          sourceRef: "WIDGET_TOKEN",
+          policy: { methods: ["GET"], paths: ["/v1/**"] },
+          updatedAt: new Date(),
+        },
+      });
+
+      expect(await routeCredential(agentA, "widgets")).toBe(VALUE);
+      expect(await routeCredential(agentA, "legacy")).toBeNull();
+      expect(await stateOf(agentA, "widgets")).toBe("to_move");
+      const legacy = (await inventory(agentA)).find((i) => i.key === "legacy");
+      expect(legacy?.state).toBe("stays");
+      expect(legacy?.reason).toContain("secret:WIDGET_TOKEN");
+      expect(JSON.stringify(await inventory(agentA))).not.toContain(VALUE);
+    });
+  });
+
   describe("credential route literals", () => {
     let routeId: string;
 
