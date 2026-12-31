@@ -14,7 +14,11 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ErrorCapturingClient } from "@app-vitals/agent-lib/sentry";
-import { ClaudeTimeoutError, createRunClaude } from "./claude.ts";
+import {
+  ClaudeAbortedError,
+  ClaudeTimeoutError,
+  createRunClaude,
+} from "./claude.ts";
 import { TEST_AGENT_HOME } from "./test-support/test-env.ts";
 
 const MODEL = "claude-opus-4-6";
@@ -173,7 +177,6 @@ describe.if(canSpawnRealProcs)("process-tree kill on timeout", () => {
       while (!existsSync(pidFile) && Date.now() < deadline) await Bun.sleep(10);
       ctl.abort();
 
-      const { ClaudeAbortedError } = await import("./claude.ts");
       const err = await runPromise.catch((e) => e);
       expect(err).toBeInstanceOf(ClaudeAbortedError);
 
