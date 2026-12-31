@@ -112,6 +112,8 @@ Exported consts carry a declared type, since a const's declared type is its cont
 
 The `gates` CI job runs a Semgrep SAST scan with the public `p/default` ruleset. Registry rules are fetched at run time, so they are not version-pinned (the Semgrep version is). The full report, every finding at every severity, is uploaded as the SARIF artifact `semgrep-sarif`.
 
+Test code is not scanned: `.semgrepignore` lists the skipped paths, for both the full scan and the pull-request comparison. It replaces Semgrep's default ignore list, so dependency and build-output paths are listed there too. The gitleaks secret scan does not read it.
+
 A pull request fails when:
 
 - it adds a high-severity finding (compared against its base with `--baseline-commit`), or
