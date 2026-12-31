@@ -109,7 +109,7 @@ describeOrSkip("agent credential routes", () => {
   const base = () => `/agents/${agentId}/credential-routes`;
   const literalBody = {
     name: "widgets-api",
-    kind: "http",
+    kind: "http" as const,
     upstream: "https://api.example.com",
     credentialSource: "literal",
     credentialValue: SECRET,
@@ -305,7 +305,7 @@ describeOrSkip("agent credential routes", () => {
   describe("npm routes", () => {
     const npmBody = {
       name: "packages",
-      kind: "npm",
+      kind: "npm" as const,
       upstream: "https://registry.example.com",
       credentialSource: "secret:PACKAGES_TOKEN",
       scopes: ["@example-scope"],
