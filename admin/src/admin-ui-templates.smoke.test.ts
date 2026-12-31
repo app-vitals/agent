@@ -67,9 +67,7 @@ function fakeService() {
         actor.kind === "account" ? actor.accountId : (scope.accountId ?? null);
       const specialty = scope.specialty ?? null;
       if (specialty === null) {
-        throw new UnprocessableEntityError(
-          "a template needs an agent type: templates for all types can no longer be created",
-        );
+        throw new UnprocessableEntityError("a template needs an agent type");
       }
       if (!SPECIALTIES.includes(specialty)) {
         throw new UnprocessableEntityError(`unknown specialty ${specialty}`);
@@ -1222,15 +1220,6 @@ describe("/admin/settings/templates tabs", () => {
 });
 
 describe("/admin/settings/templates: no template for all types", () => {
-  const leftover = (rows: TemplateView[]) =>
-    rows.push({
-      id: "t-all",
-      accountId: "acct-1",
-      specialty: null,
-      createdAt: now,
-      updatedAt: now,
-      items: [{ kind: "tool", key: "SharedTool", payload: {}, updatedAt: now }],
-    });
   const save = (specialty: string) =>
     form({ accountId: "acct-1", specialty, kind: "tool", key: "Bash" });
 
@@ -1243,7 +1232,6 @@ describe("/admin/settings/templates: no template for all types", () => {
       const html = await (await app.request(`${BASE}?specialty=`)).text();
       expect(html).not.toContain("All agent types");
       expect(html).not.toContain('<option value=""');
-      expect(html).not.toContain("template-all-types-notice");
       expect(html).toContain('<option value="specialist" selected>');
       expect(html).toContain('name="specialty" value="specialist"');
     });
@@ -1254,57 +1242,21 @@ describe("/admin/settings/templates: no template for all types", () => {
       expect(res.status).toBe(422);
       const html = await res.text();
       expect(html).toContain("alert-error");
-      expect(html).toContain("can no longer be created");
+      expect(html).toContain("a template needs an agent type");
       expect(rows).toEqual([]);
     });
   }
 
-  it("shows a leftover one with a notice, lets it be edited and deleted, then drops it", async () => {
-    const { app, rows } = setup();
-    leftover(rows);
-    // A type's page still opens by default and links to it.
-    const typed = await tab(app, "tools", "accountId=acct-1");
-    expect(typed).toContain('id="template-all-types-notice"');
-    expect(typed).not.toContain("SharedTool");
-    expect(typed).toContain('<option value="">All agent types (being removed)');
-
-    const own = await tab(app, "tools", "accountId=acct-1&specialty=");
-    expect(own).toContain('data-key="SharedTool"');
-    expect(own).toContain("applies to every agent type");
-
-    const removed = await app.request(
-      `${BASE}/items/delete`,
-      form({
-        accountId: "acct-1",
-        specialty: "",
-        kind: "tool",
-        key: "SharedTool",
-      }),
-    );
-    expect(removed.status).toBe(302);
-    expect(rows[0]?.items).toEqual([]);
-    const del = await app.request(
-      `${BASE}/delete`,
-      form({ accountId: "acct-1", specialty: "" }),
-    );
-    expect(del.status).toBe(302);
-    expect(rows).toEqual([]);
-    const after = await app.request(del.headers.get("location") as string);
-    expect(await after.text()).not.toContain("All agent types");
-  });
-
-  it("does not show another account's leftover", async () => {
-    const { app, rows } = setup();
-    leftover(rows);
-    const html = await tab(app, "tools", "accountId=acct-2");
-    expect(html).not.toContain("template-all-types-notice");
-    expect(html).not.toContain("All agent types");
-  });
-
   it("offers a type the account has a template for that is no longer registered", async () => {
     const { app, rows } = setup();
-    leftover(rows);
-    (rows[0] as TemplateView).specialty = "retired";
+    rows.push({
+      id: "t-old",
+      accountId: "acct-1",
+      specialty: "retired",
+      createdAt: now,
+      updatedAt: now,
+      items: [{ kind: "tool", key: "SharedTool", payload: {}, updatedAt: now }],
+    });
     const html = await tab(app, "tools", "accountId=acct-1&specialty=retired");
     expect(html).toContain('<option value="retired" selected>retired</option>');
     expect(html).toContain('data-key="SharedTool"');

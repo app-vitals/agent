@@ -482,7 +482,7 @@ const listAgentSecretsRoute = createRoute({
   tags: ["secrets"],
   summary: "List an agent's secrets",
   description:
-    "Anyone admitted to the agent. `secrets` are the agent's own; `effective` is what the agent receives (own secrets override account secrets of the same name; then direct attachments, the type template, the all-types template). `templateSecrets` lists what the items of the agent's template need (empty for a detached agent) and `incomplete` is true when one is missing. Never a value.",
+    "Anyone admitted to the agent. `secrets` are the agent's own; `effective` is what the agent receives (own secrets override account secrets of the same name; then direct attachments, the type template). `templateSecrets` lists what the items of the agent's template need (empty for a detached agent) and `incomplete` is true when one is missing. Never a value.",
   request: { params: AgentParamSchema },
   responses: {
     200: json(

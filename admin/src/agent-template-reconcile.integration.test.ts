@@ -270,23 +270,21 @@ describeOrSkip("AgentTemplateReconcileService (integration)", () => {
 
   // ─── precedence ───────────────────────────────────────────────────────────
 
-  it("the account's most specific layer wins; nothing is inherited from another scope", async () => {
+  it("the account's template for the type wins over the default; nothing is inherited from another scope", async () => {
     const acct = await account();
     const other = await account("Other");
     const agentId = await agent({ accountId: acct });
     // "fx@m" is a built-in default of FIXTURE (layer 0, version null).
-    const layerIds = {
-      account: await template(acct, null, [
-        { kind: "plugin", key: "fx@m", payload: { version: "3" } },
-        { kind: "env", key: "LEVEL", payload: { value: "account" } },
-      ]),
-      accountType: await template(acct, FIXTURE, [
-        { kind: "plugin", key: "fx@m", payload: { version: "4" } },
-        { kind: "env", key: "LEVEL", payload: { value: "account-type" } },
-      ]),
-    };
-    // Templates outside the agent's scope never apply: another account's
-    // (any specialty or the agent's) and the agent's account for another type.
+    const typeTemplate = await template(acct, FIXTURE, [
+      { kind: "plugin", key: "fx@m", payload: { version: "4" } },
+      { kind: "env", key: "LEVEL", payload: { value: "account-type" } },
+    ]);
+    // Templates outside the agent's scope never apply: one without a type,
+    // another account's and the agent's account for another type.
+    await template(acct, null, [
+      { kind: "plugin", key: "fx@m", payload: { version: "3" } },
+      { kind: "env", key: "UNTYPED", payload: { value: "x" } },
+    ]);
     await template(other, null, [
       { kind: "plugin", key: "fx@m", payload: { version: "other-account" } },
       { kind: "env", key: "OTHER", payload: { value: "x" } },
@@ -302,16 +300,12 @@ describeOrSkip("AgentTemplateReconcileService (integration)", () => {
     expect((await plugin(agentId, "fx@m"))?.version).toBe("4");
     expect((await env(agentId)).LEVEL).toBe("account-type|template");
     expect((await env(agentId)).OTHER).toBeUndefined();
-
-    await prisma.agentTemplate.delete({ where: { id: layerIds.accountType } });
-    await service.reconcile(agentId);
-    expect((await plugin(agentId, "fx@m"))?.version).toBe("3");
-    expect((await env(agentId)).LEVEL).toBe("account|template");
+    expect((await env(agentId)).UNTYPED).toBeUndefined();
 
     // Only the specialty default is left: another account's templates are not
     // a fallback, so the plugin stays (version null) and the env key, defined
     // by no layer of this account any more, is removed.
-    await prisma.agentTemplate.delete({ where: { id: layerIds.account } });
+    await prisma.agentTemplate.delete({ where: { id: typeTemplate } });
     await service.reconcile(agentId);
     expect((await plugin(agentId, "fx@m"))?.version).toBeNull();
     expect((await env(agentId)).LEVEL).toBeUndefined();
@@ -323,14 +317,14 @@ describeOrSkip("AgentTemplateReconcileService (integration)", () => {
   it("resolveMerged reports each item's winning layer, scoped to the account and specialty", async () => {
     const acct = await account();
     const other = await account("Other");
-    await template(acct, null, [
+    await template(acct, FIXTURE, [
       {
         kind: "cron",
         key: "digest",
         payload: { schedule: "0 9 * * *", prompt: "/digest" },
       },
+      { kind: "tool", key: "Write" },
     ]);
-    await template(acct, FIXTURE, [{ kind: "tool", key: "Write" }]);
     // Out of scope: another account's template and this account's template
     // for another specialty.
     await template(other, null, [{ kind: "tool", key: "Bash" }]);
@@ -344,7 +338,7 @@ describeOrSkip("AgentTemplateReconcileService (integration)", () => {
     expect(merged.tool.get("Read")?.layer).toBe("specialty-default");
     expect(merged.plugin.get("fx@m")?.layer).toBe("specialty-default");
     expect(merged.cron.get("fx-loop")?.layer).toBe("specialty-default");
-    expect(merged.cron.get("digest")?.layer).toBe("account");
+    expect(merged.cron.get("digest")?.layer).toBe("account-specialty");
     expect(merged.tool.get("Write")?.layer).toBe("account-specialty");
     expect(merged.tool.has("Bash")).toBe(false);
     expect(merged.tool.has("Grep")).toBe(false);

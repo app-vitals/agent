@@ -207,7 +207,7 @@ describeOrSkip("secret store service", () => {
     expect(await names(agentA)).toEqual([]);
   });
 
-  it("precedence: direct attachment, then the type template, then the all-types template", async () => {
+  it("precedence: direct attachment, then the type template; a template without a type gives nothing", async () => {
     const one = await store.createAccountSecret(acct, {
       name: "PREC_TOKEN",
       value: "made-up-one",
@@ -220,6 +220,8 @@ describeOrSkip("secret store service", () => {
       templateId: anyTemplate,
       delivery: "broker",
     });
+    expect(await store.listEffectiveSecrets(agentA)).toEqual([]);
+    expect(await store.resolveAgentSecrets(agentA)).toEqual([]);
     await store.attachAccountSecret(acct, one.id, {
       templateId: typeTemplate,
       delivery: "exposed",

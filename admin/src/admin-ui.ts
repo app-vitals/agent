@@ -2552,7 +2552,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
           : { kind: "account", accountId },
       );
       return templates.flatMap((t) => {
-        const scope = `${t.accountId ? "account" : "all accounts"}, ${t.specialty ?? "all types"}`;
+        const scope = `account, ${t.specialty}`;
         return t.items.map((i): NewAgentTemplateItem => {
           const secret = i.payload.secret === true;
           return {

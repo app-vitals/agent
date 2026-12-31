@@ -526,28 +526,6 @@ describe("the editor uses the agent page's tabs and rows", () => {
   });
 });
 
-describe("a leftover template for all agent types", () => {
-  it("shows no notice without one", () => {
-    expect(renderTemplatesPage(base)).not.toContain(
-      "template-all-types-notice",
-    );
-  });
-
-  it("each type's page links to it, and its own page says what to do", () => {
-    const typed = renderTemplatesPage({ ...base, allTypesLeftover: true });
-    expect(typed).toContain('id="template-all-types-notice"');
-    expect(typed).toContain("specialty=&amp;section=general");
-    const own = renderTemplatesPage({
-      ...base,
-      specialty: "",
-      allTypesLeftover: true,
-      templateExists: true,
-    });
-    expect(own).toContain("applies to every agent type");
-    expect(own).toContain("Delete this template");
-  });
-});
-
 describe("renderTemplatesPage phaseMethodology kind", () => {
   const html = renderAllTabs({
     ...base,

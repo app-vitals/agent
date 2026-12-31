@@ -108,10 +108,7 @@ export interface TemplatesPageOpts {
   /** Accounts known to the caller; names the selected one (picked in the navbar). */
   accountOptions: TemplateScopeOption[];
   specialtyOptions: TemplateScopeOption[];
-  /**
-   * The account being edited. `specialty` is "" only for a leftover template
-   * for all types, which can be edited and deleted but not created.
-   */
+  /** The account being edited. `specialty` is "" only when no type exists. */
   accountId: string;
   specialty: string;
   /** Items of the template at the selected scope (empty when none exists yet). */
@@ -141,11 +138,6 @@ export interface TemplatesPageOpts {
   notice?: string;
   /** The tab to render; Overview when absent. */
   section?: AgentSection;
-  /**
-   * The account still has a template for all agent types, which could not be
-   * converted: a notice says so and links to it.
-   */
-  allTypesLeftover?: boolean;
 }
 
 const str = (v: unknown): string => (typeof v === "string" ? v : "");
@@ -1187,16 +1179,6 @@ ${TEMPLATE_SECTIONS[active](o).join("\n")}
 </section>`;
 }
 
-/** Tells an owner about a template for all types that could not be converted. */
-function allTypesNotice(o: TemplatesPageOpts): string {
-  if (!o.allTypesLeftover) return "";
-  const text =
-    o.specialty === ""
-      ? "This template applies to every agent type in the account, under each type's own template. It could not be split up automatically: a repo here has the same folder name as a different repo in a type's template. Move its items to the type templates and delete it, or remove the clashing repo and it is split at the next restart."
-      : `A template for all agent types is still in use in this account and applies under this one. <a href="${pageHref({ ...o, specialty: "" }, activeSection(o))}">Open it</a> to move its items to the type templates.`;
-  return `<div class="alert alert-warning" id="template-all-types-notice">${text}</div>`;
-}
-
 /**
  * CFGUX-8.2: the collapsed "Not in templates, and why" note, built from the
  * coverage manifest: excluded entries only, grouped by agent tab, each with
@@ -1248,7 +1230,7 @@ export function renderTemplatesPage(o: TemplatesPageOpts): string {
       active: BASE,
       isAdmin: o.isAdmin ?? false,
       isOwner: true,
-      body: `${error}${notice}${allTypesNotice(o)}
+      body: `${error}${notice}
     <div class="card">
       <p class="help-text">Default env vars, tools, plugins, crons, plugin marketplaces and agent settings for agents of one type. Rows marked Default come with the type; saving a row here makes it Template. Secret values are masked after saving; leave <code>***</code> to keep the stored value.</p>
       <p class="help-text">Items marked "from Helm values"${renderHelpTip("badge-from-helm-values", "from Helm values")} are set by the deployment.</p>

@@ -59,11 +59,11 @@ describe("member item kind", () => {
   it("merges by key, the more specific layer winning", () => {
     const merged = mergeTemplateLayers([
       {
-        layer: "account",
+        layer: "account-specialty",
         items: [{ kind: "member", key: "a@example.com", payload: {} }],
       },
       {
-        layer: "deployment",
+        layer: "specialty-default",
         items: [
           { kind: "member", key: "a@example.com", payload: {} },
           { kind: "member", key: "b@example.com", payload: {} },
@@ -74,7 +74,9 @@ describe("member item kind", () => {
       "a@example.com",
       "b@example.com",
     ]);
-    expect(merged.member?.get("a@example.com")?.layer).toBe("account");
+    expect(merged.member?.get("a@example.com")?.layer).toBe(
+      "account-specialty",
+    );
   });
 });
 

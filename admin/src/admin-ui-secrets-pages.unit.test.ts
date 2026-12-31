@@ -100,14 +100,14 @@ describe("renderSecretDeletePage", () => {
           {
             attachmentId: "a2",
             templateId: "t1",
-            specialty: null,
+            specialty: "specialist",
             delivery: "broker",
             agents: [],
           },
         ],
       }),
     });
-    expect(html).toContain("All agent types");
+    expect(html).toContain("Type specialist");
     expect(html).toContain("no agents follow it yet");
   });
 });

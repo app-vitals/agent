@@ -2457,7 +2457,7 @@ export const PutTemplateBodySchema = z
     }),
     specialty: z.string().nullable().optional().openapi({
       description:
-        "Agent type (specialty) the template applies to. Required to create a template: null or omitted (every type) is a 422 unless the account still has an unconverted template for every type, which it then updates.",
+        "Agent type (specialty) the template applies to. Required: null or omitted is a 422.",
     }),
     items: z.array(TemplateItemInputSchema),
   })

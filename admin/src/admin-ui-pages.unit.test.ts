@@ -5969,7 +5969,7 @@ describe("renderAgentDetailSection — source labels", () => {
       "automation",
       (kind, key) =>
         (kind === "cron" && key === "tpl-cron"
-          ? "account"
+          ? "account-specialty"
           : undefined) as never,
     );
     expect(html).toContain('data-source="built-in">Default<');
@@ -6003,7 +6003,9 @@ describe("renderAgentDetailSection — source labels", () => {
         template: {
           detached: false,
           layerOf: (kind, key) =>
-            kind === "cron" && key === "dflt" ? "specialty-default" : "account",
+            kind === "cron" && key === "dflt"
+              ? "specialty-default"
+              : "account-specialty",
         },
       },
     );

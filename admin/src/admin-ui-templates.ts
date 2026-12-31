@@ -275,7 +275,7 @@ const isKind = (v: string): v is AgentTemplateItemKind =>
 interface Scope {
   /** The account being edited. */
   accountId: string;
-  /** "" = the account's leftover template for all types, or none named. */
+  /** "" = none named. */
   specialty: string;
 }
 
@@ -324,7 +324,7 @@ export function registerAdminTemplatesRoutes(
     return templates.find(
       (t) =>
         (t.accountId ?? "") === scope.accountId &&
-        (t.specialty ?? "") === scope.specialty,
+        t.specialty === scope.specialty,
     );
   }
 
@@ -367,9 +367,8 @@ export function registerAdminTemplatesRoutes(
   }
 
   /**
-   * The types to pick from: the registered ones, the selected one, any other
-   * type the account already has a template for, and the leftover template for all types while
-   * it exists.
+   * The types to pick from: the registered ones, the selected one and any
+   * other type the account already has a template for.
    */
   function specialtyOptions(
     templates: readonly TemplateView[],
@@ -387,9 +386,6 @@ export function registerAdminTemplatesRoutes(
         value: name,
         label: deps.specialtyRegistry.tryGetType(name)?.displayName ?? name,
       })),
-      ...(templates.some((t) => t.specialty === null)
-        ? [{ value: "", label: "All agent types (being removed)" }]
-        : []),
     ];
   }
 
@@ -417,14 +413,11 @@ export function registerAdminTemplatesRoutes(
         requested.accountId !== "" ? { accountId: requested.accountId } : {},
       )
     ).filter((t) => (t.accountId ?? "") === requested.accountId);
-    const leftover = templates.some((t) => t.specialty === null);
     const scope: Scope =
-      requested.specialty === "" && !leftover
+      requested.specialty === ""
         ? { ...requested, specialty: defaultType() }
         : requested;
-    const template = templates.find(
-      (t) => (t.specialty ?? "") === scope.specialty,
-    );
+    const template = templates.find((t) => t.specialty === scope.specialty);
     const builtinDefaults =
       scope.specialty === ""
         ? undefined
@@ -465,7 +458,6 @@ export function registerAdminTemplatesRoutes(
         ...(flash.error ? { error: flash.error } : {}),
         ...(flash.notice ? { notice: flash.notice } : {}),
         ...(flash.section ? { section: flash.section } : {}),
-        ...(leftover ? { allTypesLeftover: true } : {}),
       }),
       { status: flash.status ?? 200 },
     );

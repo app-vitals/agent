@@ -252,12 +252,16 @@ const post = (fields: Record<string, string>) => ({
 const confirmOf = (html: string): string =>
   /name="confirm" value="([^"]*)"/.exec(html)?.[1] ?? "";
 
-/** A secret used by one agent directly and by the all-types template. */
+/** A secret used by one agent directly and by its type's template. */
 function inUse(ctx: ReturnType<typeof setup>) {
   ctx.addSecret("s9", "WIDGET_TOKEN");
   ctx.addAgent("g1", "Direct Agent", { templateDetached: true });
   ctx.addAgent("g2", "Follower Agent");
-  ctx.templates.push({ id: "t1", accountId: "acct-1", specialty: null });
+  ctx.templates.push({
+    id: "t1",
+    accountId: "acct-1",
+    specialty: "specialist",
+  });
   ctx.attachments.push(
     { id: "a1", secretId: "s9", agentId: "g1" },
     { id: "a2", secretId: "s9", templateId: "t1" },
@@ -554,7 +558,7 @@ describe("deleting secrets", () => {
     const ctx = setup();
     inUse(ctx);
     const confirm = confirmOf(await confirmPage(ctx, "s9"));
-    ctx.addAgent("g3", "Late Agent"); // follows the all-types template
+    ctx.addAgent("g3", "Late Agent"); // follows the template
     const res = await ctx.app.request(
       `${BASE}/s9/delete`,
       post({ accountId: "acct-1", confirm }),

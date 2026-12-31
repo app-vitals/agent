@@ -5991,7 +5991,7 @@ export interface paths {
         };
         /**
          * List an agent's secrets
-         * @description Anyone admitted to the agent. `secrets` are the agent's own; `effective` is what the agent receives (own secrets override account secrets of the same name; then direct attachments, the type template, the all-types template). `templateSecrets` lists what the items of the agent's template need (empty for a detached agent) and `incomplete` is true when one is missing. Never a value.
+         * @description Anyone admitted to the agent. `secrets` are the agent's own; `effective` is what the agent receives (own secrets override account secrets of the same name; then direct attachments, the type template). `templateSecrets` lists what the items of the agent's template need (empty for a detached agent) and `incomplete` is true when one is missing. Never a value.
          */
         get: {
             parameters: {
@@ -12580,7 +12580,7 @@ export interface components {
         PutTemplateBody: {
             /** @description Owning account. Templates are per account with no deployment-wide scope: platform admins must name one (422 when null or omitted). Account callers may omit it or send their own account. */
             accountId?: string | null;
-            /** @description Agent type (specialty) the template applies to. Required to create a template: null or omitted (every type) is a 422 unless the account still has an unconverted template for every type, which it then updates. */
+            /** @description Agent type (specialty) the template applies to. Required: null or omitted is a 422. */
             specialty?: string | null;
             items: components["schemas"]["TemplateItemInput"][];
         };
