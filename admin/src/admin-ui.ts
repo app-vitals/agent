@@ -7789,6 +7789,15 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     "/admin/chat/:agentId/threads/:threadId/messages/:messageId/attachment",
     requireAuth,
     async (c) => {
+      // Both ids go into a chat-service request (the access check included).
+      const plainId = /^[A-Za-z0-9_-]+$/;
+      if (
+        !plainId.test(c.req.param("threadId") ?? "") ||
+        !plainId.test(c.req.param("messageId") ?? "")
+      ) {
+        return c.json({ error: "invalid id" }, 400);
+      }
+
       if (
         !(await canAccessChat(
           c.var.userEmail,

@@ -504,3 +504,103 @@ describe("HttpChatClient chat API calls", () => {
     expect(cursor).toEqual({ t: "2024-01-01T00:00:00.000Z", id: "m1" });
   });
 });
+
+describe("request path segments taken from input", () => {
+  const BASE = "https://chat.example.com";
+  const HOSTILE = "../../other?x=1#frag";
+  const ENC = encodeURIComponent(HOSTILE);
+
+  function recorder() {
+    const urls: string[] = [];
+    const fetchFn = (async (input: RequestInfo | URL) => {
+      urls.push(String(input));
+      return new Response("{}", {
+        headers: { "Content-Type": "application/json" },
+      });
+    }) as typeof fetch;
+    return {
+      client: new HttpChatClient(BASE, "admin-token", { fetchFn }),
+      urls,
+    };
+  }
+
+  type Call = (c: HttpChatClient, t: string, m: string) => Promise<unknown>;
+
+  const threadCalls: [string, Call, (t: string) => string][] = [
+    ["getThread", (c, t) => c.getThread(t), (t) => `/threads/${t}`],
+    ["updateThread", (c, t) => c.updateThread(t, {}), (t) => `/threads/${t}`],
+    ["deleteThread", (c, t) => c.deleteThread(t), (t) => `/threads/${t}`],
+    [
+      "listMessages",
+      (c, t) => c.listMessages(t),
+      (t) => `/threads/${t}/messages`,
+    ],
+    [
+      "createMessage",
+      (c, t) => c.createMessage(t, "user", "hi"),
+      (t) => `/threads/${t}/messages`,
+    ],
+    [
+      "sendUserMessage",
+      (c, t) => c.sendUserMessage({ threadId: t, body: "hi" }),
+      (t) => `/threads/${t}/messages`,
+    ],
+    [
+      "listMessagesAfter",
+      (c, t) => c.listMessagesAfter(t, msg("m1"), 5),
+      (t) => `/threads/${t}/messages`,
+    ],
+    [
+      "getThreadStats",
+      (c, t) => c.getThreadStats(t),
+      (t) => `/threads/${t}/stats`,
+    ],
+  ];
+
+  const messageCalls: [string, Call, string][] = [
+    ["getMessage", (c, t, m) => c.getMessage(t, m), ""],
+    ["cancelMessage", (c, t, m) => c.cancelMessage(t, m), "/cancel"],
+    ["getAttachment", (c, t, m) => c.getAttachment(t, m), "/attachment"],
+  ];
+
+  for (const [name, call, path] of threadCalls) {
+    test(`${name} encodes the thread id`, async () => {
+      const { client, urls } = recorder();
+      await call(client, HOSTILE, "m1");
+      expect(urls).toHaveLength(1);
+      const url = new URL(urls[0] ?? "");
+      expect(url.pathname).toBe(path(ENC));
+      expect(url.hash).toBe("");
+    });
+
+    test(`${name} refuses a dot or empty thread id without a request`, async () => {
+      const { client, urls } = recorder();
+      for (const bad of [".", "..", ""]) {
+        await expect(call(client, bad, "m1")).rejects.toThrow(
+          "invalid chat id",
+        );
+      }
+      expect(urls).toEqual([]);
+    });
+  }
+
+  for (const [name, call, suffix] of messageCalls) {
+    test(`${name} encodes the thread and message ids`, async () => {
+      const { client, urls } = recorder();
+      await call(client, HOSTILE, HOSTILE);
+      expect(urls).toHaveLength(1);
+      expect(new URL(urls[0] ?? "").pathname).toBe(
+        `/threads/${ENC}/messages/${ENC}${suffix}`,
+      );
+    });
+
+    test(`${name} answers not found for a dot or empty id without a request`, async () => {
+      const { client, urls } = recorder();
+      for (const bad of [".", "..", ""]) {
+        expect(await call(client, bad, "m1")).toBeNull();
+        expect(await call(client, "t1", bad)).toBeNull();
+      }
+      expect(urls).toEqual([]);
+    });
+  }
+});
