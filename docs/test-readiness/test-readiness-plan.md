@@ -11,7 +11,7 @@ The headline machine-checkable verdict — computed by `check-coverage-gate.ts`,
 | Field | Value |
 |---|---|
 | Feature coverage | 100% (target 90%) — source: docs/test-readiness/test-inventory.md |
-| Line coverage | 96.26% (target 90%) — source: CI run https://github.com/app-vitals/agent/actions/runs/52968556280 @ 67a5043939254ab15485123fe7432049e79a5b96 |
+| Line coverage | 96.29% (target 90%) — source: CI run https://github.com/app-vitals/agent/actions/runs/53082155043 @ e7904e5523b549f9d9f2c30e5aa972506eebcbdf |
 | Branch coverage | not measured (target 80%) — source: not measured |
 | **Verdict** | **READY** |
 
@@ -23,9 +23,9 @@ The report is complete (unit, integration and smoke) and clears both the 90% tar
 
 | Layer | Existing tests | Inventory items | Coverage gap |
 |---|---|---|---|
-| Unit | 468 files (incl. 18 content tests) | ~15 logic families | a handful of modules without a direct test, including the new Codex and Claude runtime adapter helpers (see test-migration.md Promote / deepen) |
-| Integration | 231 files | ~18 boundary families | the shared hardened-child and credential-broker entry modules without a same-named test (exercised through other suites) |
-| Smoke | 121 files | 2 apps (admin, chat) plus runtime container contract | none identified (the chat composition root is booted by the `chat docker build` CI job) |
+| Unit | 472 files (incl. 18 content tests) | ~15 logic families | a handful of modules without a direct test, including the new Codex and Claude runtime adapter helpers (see test-migration.md Promote / deepen) |
+| Integration | 236 files | ~18 boundary families | the shared hardened-child and credential-broker entry modules without a same-named test (exercised through other suites) |
+| Smoke | 122 files | 2 apps (admin, chat) plus runtime container contract | none identified (the chat composition root is booted by the `chat docker build` CI job) |
 | E2E | 24 Playwright files | 2 journey groups (mocked, real-stack) | none identified |
 
 ### Local-runnable status
@@ -45,25 +45,25 @@ The report is complete (unit, integration and smoke) and clears both the 90% tar
 
 | Aggregate wall-clock | Budget | Ratio |
 |---|---|---|
-| about 8.5 min | <15 min (Full PR pipeline) | 0.57 |
+| about 7.8 min | <15 min (Full PR pipeline) | 0.52 |
 
 **Tier 2 triggered:** yes (over 50% of the budget on consecutive runs)
 
 | Layer | Test step | Suite target | Per-test p95 | Over hard cap |
 |---|---|---|---|---|
-| Unit | 10 to 11 s | <30 s | about 2 ms | 5 cases |
-| Integration | 239 to 278 s | <3 min | 102 to 136 ms | 3 cases per run |
-| Smoke | 6 to 8 s | <60 s | under 5 ms | none |
-| E2E | 96 to 108 s | <10 min | not extracted | none seen |
+| Unit | 8 to 9 s | <30 s | about 2 ms | none |
+| Integration | 210 to 228 s | <3 min | 146 to 155 ms | none |
+| Smoke | 8 to 9 s | <60 s | about 4 ms | none |
+| E2E | about 119 s | <10 min | not extracted | none seen |
 
 ### Migration debt
 
 | Bucket | Count | Effort |
 |---|---|---|
-| Rebuild | 4 (specific cases) | small to medium |
+| Rebuild | 0 | n/a |
 | Delete (redundant) | 0 | n/a |
 | Net-new | 0 | n/a |
-| Promote | 2 actionable items (slow integration files); the other promote rows are confirm-only checks on indirectly tested modules | medium |
+| Promote | 2 actionable items (slow integration files, in PR); the other promote rows are confirm-only checks on indirectly tested modules | medium |
 
 ## 2. Where we want to be
 
@@ -75,7 +75,7 @@ The report is complete (unit, integration and smoke) and clears both the 90% tar
 
 ## 3. The gap
 
-The suite matches the blueprint: naming convention, per-layer runner configs, canary entry point, real-Postgres integration jobs, per-layer lcov with a complete report on every main run, chart checks inside `CI`, consolidated test-support, the MCP proxy lockdown, credential broker and main-entry unit tests, the clean-checkout environment scrub and deterministic thread listing are all in place. The remaining gap is speed: the integration layer is over its 3 min suite target and a few cases exceed their layer's per-test hard cap.
+The suite matches the blueprint: naming convention, per-layer runner configs, canary entry point, real-Postgres integration jobs, per-layer lcov with a complete report on every main run, chart checks inside `CI`, consolidated test-support, the MCP proxy lockdown, credential broker and main-entry unit tests, the clean-checkout environment scrub and deterministic thread listing are all in place. The remaining gap is speed: the integration layer is over its 3 min suite target. No case exceeds its layer's per-test hard cap.
 
 ### Speed delta
 
@@ -83,15 +83,13 @@ The suite matches the blueprint: naming convention, per-layer runner configs, ca
 
 | Aggregate wall-clock | Budget | Ratio / time-to-close |
 |---|---|---|
-| about 8.5 min | <15 min (Full PR pipeline) | 0.57; about 6.5 min of headroom |
+| about 7.8 min | <15 min (Full PR pipeline) | 0.52; about 7 min of headroom |
 
 **Tier 2 triggered:** yes
 
 | Layer | Current | Target | Closed by |
 |---|---|---|---|
-| Integration suite | 239 to 278 s | <180 s | T-029, T-031 (in part: about 190 to 230 s projected) |
-| Integration per-test cap | 13.7 s worst | <10 s | T-029 |
-| Unit per-test cap | 306 ms worst | <200 ms | T-030 |
+| Integration suite | 210 to 228 s | <180 s | T-031 (in part) |
 
 ## 4. Roadmap (five milestones)
 
@@ -116,7 +114,7 @@ No open tasks.
 ### Milestone 5 — Cleanup
 **DOD:** Zero tests in `rebuild` or `delete (redundant)` buckets, every layer within its suite target. CI green.
 
-T-029, T-030 and T-031. The trim audit (T-023) and the unit-test DB audit (T-020) are released.
+T-031 (in review). The trim audit (T-023) and the unit-test DB audit (T-020) are released.
 
 ## 5. Task list
 
@@ -124,15 +122,13 @@ Flat, ordered, agent-executable. Format: `T-NNN | M# | files | layer | bucket | 
 
 | T-NNN | M# | files | layer | bucket | outcome | verify |
 |---|---|---|---|---|---|---|
-| T-029 | M5 | `runtime/agent-conditions.integration.test.ts` | integration | rebuild | Fixed quiet sleeps are replaced by waits on an observable signal or the injected clock; every case is under 10 s, the file under 50 s (the quiet sleeps are 27.5 s of its 72 to 75 s; a faster first-failure schedule than `*/5` is in scope for more headroom), and each "nothing was sent" assertion still fails if a message is sent | `bun test --config=bunfig.integration.toml runtime/agent-conditions.integration.test.ts` |
-| T-030 | M5 | `runtime/claude.unit.test.ts`, `runtime/mcp-proxy-main.unit.test.ts`, `runtime/credential-broker-signed-push.unit.test.ts` (plus the integration files receiving moved cases) | unit / integration | rebuild | Process-spawning cases live in integration files and the signed-push case uses a shorter timeout; no unit case exceeds 200 ms and no case is lost | `bun run test`; `bun test --config=bunfig.integration.toml runtime/claude.integration.test.ts runtime/mcp-proxy-main.integration.test.ts` |
 | T-031 | M5 | `runtime/boot.integration.test.ts`, `scripts/check-breaking-change-exports.integration.test.ts` | integration | promote | Both files run at least 30 s faster in total with the same cases | `bun test --config=bunfig.integration.toml runtime/boot.integration.test.ts scripts/check-breaking-change-exports.integration.test.ts` |
 
 ## 6. Open risks
 
-- The merged coverage (96.26%) sits about 1.3 points above the 94.9 minimum, so a PR that adds code without tests may turn `CI` red; consider a minimum with a small tolerance or round-down policy in `scripts/check-coverage-min.ts`.
-- CI wall time (typically 8 to 9 min) is past the 7.5 min point that triggers per-layer speed measurement. The integration test step has a 5 min `timeout-minutes` and reached 278 s.
-- T-029 and T-031 together save at least about 50 s, which at that minimum saving is likely to leave the integration test step over its 180 s target; re-measure after both land and add a further speed task if so.
+- The merged coverage (96.29%) sits about 1.4 points above the 94.9 minimum, so a PR that adds code without tests may turn `CI` red; consider a minimum with a small tolerance or round-down policy in `scripts/check-coverage-min.ts`.
+- CI wall time (about 7.8 min) is past the 7.5 min point that triggers per-layer speed measurement. The integration test step has a 5 min `timeout-minutes` and reached 228 s.
+- The integration test step is 30 to 48 s over its 180 s target. T-031 (at least 30 s) may not close all of it; re-measure after it lands and add a further speed task if so.
 - The integration job's Playwright browser install is normally 11 to 13 s but took 403 s in run 52968556280, pushing that run to 15.5 min, over the 15 min budget; one occurrence, so no task, but cache the browser if it recurs.
 - Branch coverage is not measured (lcov from bun carries no branch data), so the 80% branch target cannot be checked.
 - Canary: deploy_model is undeclared, so Milestone 3 is skipped. Declare `## Deploy model` in CLAUDE.md to enable.

@@ -31,6 +31,7 @@ Every external dependency from the inventory, with its local substitute. No test
 | Chat reply attachments (`chat-reply-files.ts`) | A temp workspace with real files and symlinks that escape it; an in-process fake chat service that records the upload | `runtime/chat-reply-files.ts` |
 | Google / Okta OIDC | Local fake OIDC token issuer (signed JWTs from a test key) | `admin/test-support/fake-oidc.ts` |
 | Anthropic identity/federation API | Recorded fixtures (OpenAPI-derived) | `admin/src/fixtures/anthropic-openapi/` |
+| Google metadata server and IAM Credentials API (keyless service account tokens) | Injected `fetch` returning scripted token responses and an injected clock; no cloud identity in any layer | `admin/src/google-service-account-tokens.ts` (injection seam), `admin/src/google-service-account.fixtures.ts` |
 | Kubernetes API | Fake `KubernetesClient` interface implementation that records applied manifests | `admin/test-support/fake-kube.ts` |
 | Web push / email | Capture-only fake senders | `admin/test-support/capture-senders.ts` |
 | Internal HTTP services (admin <-> runtime <-> chat) | In-process app instances on ephemeral ports; client interfaces faked for unit | `lib/test-support/serve.ts` |
