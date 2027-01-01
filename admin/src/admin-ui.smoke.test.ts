@@ -9016,6 +9016,7 @@ describe("admin UI — token form mint kind", () => {
   async function mintKind(opts: {
     isAdmin: boolean;
     selfHosted: boolean;
+    role?: "owner" | "member";
   }): Promise<{ status: number; kinds: string[] }> {
     const tokenService = makeInMemoryAgentTokenService();
     const kinds: string[] = [];
@@ -9037,7 +9038,7 @@ describe("admin UI — token form mint kind", () => {
           kind: "scoped" as const,
           accountId: "acct-a",
           agentIds: [AGENT_ID],
-          role: "owner" as const,
+          role: opts.role ?? ("owner" as const),
         }),
         agentService: {
           ...base.agentService,
@@ -9086,10 +9087,20 @@ describe("admin UI — token form mint kind", () => {
   });
 
   it("an admin gets a runtime token", async () => {
-    expect(await mintKind({ isAdmin: true, selfHosted: false })).toEqual({
-      status: 200,
-      kinds: ["runtime"],
-    });
+    for (const selfHosted of [false, true]) {
+      expect(await mintKind({ isAdmin: true, selfHosted })).toEqual({
+        status: 200,
+        kinds: ["runtime"],
+      });
+    }
+  });
+
+  it("a member gets a tools token on normal and self-hosted agents", async () => {
+    for (const selfHosted of [false, true]) {
+      expect(
+        await mintKind({ isAdmin: false, selfHosted, role: "member" }),
+      ).toEqual({ status: 200, kinds: ["tools"] });
+    }
   });
 });
 

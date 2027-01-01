@@ -6481,6 +6481,114 @@ describe("admin API — PATCH /agents/:id selfHosted is admin-only to change", (
   });
 });
 
+describe("admin API — PATCH /agents/:id trialExpiresAt is admin-only to change", () => {
+  const CURRENT = "2030-01-01T00:00:00.000Z";
+  const OPS = "trial-ops-token";
+
+  function makeApp(current: string | null) {
+    const base = makeMockDeps();
+    const updates: unknown[] = [];
+    const app = createAdminApp({
+      ...base,
+      adminApiKeys: parseAdminApiKeys(`operator:${OPS}:platform.ops`),
+      callerScopeResolver: async (email) => ({
+        kind: "scoped",
+        accountId: "acct-a",
+        agentIds: [AGENT_ID],
+        role: email.startsWith("owner") ? "owner" : "member",
+      }),
+      agentService: {
+        ...base.agentService,
+        getDetail: async (id: string) => {
+          const detail = await base.agentService.getDetail(id);
+          return (
+            detail && {
+              ...detail,
+              accountId: "acct-a",
+              trialExpiresAt: current === null ? null : new Date(current),
+            }
+          );
+        },
+        updateSelfHosted: async (...args) => {
+          updates.push(args[1]);
+          return base.agentService.updateSelfHosted(...args);
+        },
+      },
+    });
+    return { app, updates };
+  }
+
+  const sessionHeaders = async (
+    email: string,
+  ): Promise<Record<string, string>> => ({
+    Cookie: `admin_session=${await sign(
+      {
+        isAdmin: false,
+        userId: `u-${email}`,
+        email,
+        iat: Math.floor(Date.now() / 1000),
+        exp: Math.floor(Date.now() / 1000) + 3600,
+      },
+      SESSION_SECRET,
+      "HS256",
+    )}`,
+  });
+  const callers: [string, () => Promise<Record<string, string>>][] = [
+    ["account owner", () => sessionHeaders("owner@acct-a.example.com")],
+    ["agent member", () => sessionHeaders("member@acct-a.example.com")],
+    ["platform.ops key", async () => ({ Authorization: `Bearer ${OPS}` })],
+  ];
+  const patch = (
+    app: ReturnType<typeof createAdminApp>,
+    trialExpiresAt: string | null,
+    headers: Record<string, string>,
+  ) =>
+    app.request(`/agents/${AGENT_ID}`, {
+      method: "PATCH",
+      body: JSON.stringify({ trialExpiresAt }),
+      headers: { "Content-Type": "application/json", ...headers },
+    });
+
+  for (const [name, headers] of callers) {
+    it(`${name} gets 403 when changing, clearing or setting it`, async () => {
+      for (const [current, next] of [
+        [CURRENT, "2031-01-01T00:00:00Z"],
+        [CURRENT, null],
+        [null, CURRENT],
+      ] as const) {
+        const { app, updates } = makeApp(current);
+        const res = await patch(app, next, await headers());
+        expect(res.status).toBe(403);
+        expect(((await res.json()) as { error: string }).error).toContain(
+          "trialExpiresAt",
+        );
+        expect(updates).toEqual([]);
+      }
+    });
+
+    it(`${name} may echo the current value`, async () => {
+      for (const [current, next] of [
+        [CURRENT, "2030-01-01T00:00:00Z"],
+        [null, null],
+      ] as const) {
+        const { app } = makeApp(current);
+        expect((await patch(app, next, await headers())).status).toBe(200);
+      }
+    });
+  }
+
+  it("a platform admin may change and clear it", async () => {
+    for (const next of ["2031-01-01T00:00:00Z", null]) {
+      const { app, updates } = makeApp(CURRENT);
+      const res = await patch(app, next, {
+        Cookie: `admin_session=${await makeSessionCookie()}`,
+      });
+      expect(res.status).toBe(200);
+      expect(updates.length).toBe(1);
+    }
+  });
+});
+
 // ─── COS-49.1: PATCH /agents/:id podServiceAccountName ───────────────────────
 
 describe("admin API — PATCH /agents/:id podServiceAccountName (COS-49.1)", () => {

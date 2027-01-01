@@ -380,7 +380,7 @@ import {
   DEFAULT_TIMEZONE,
   TIMEZONE_COOKIE,
 } from "./timezone-resolver.ts";
-import { resolveMintKind } from "./tools-token-policy.ts";
+import { resolveAgentMintKind } from "./tools-token-policy.ts";
 import type { UserPrefsService } from "./user-prefs.ts";
 
 /** Threads per page in the console chat lists (list page and sidebar). */
@@ -6329,9 +6329,12 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       const { token: created, rawToken } = await agentTokenService.create(
         agentId,
         label,
-        resolveMintKind({
+        await resolveAgentMintKind({
           isAdmin: c.var.isAdmin,
+          callerEmail: c.var.userEmail,
           selfHosted: agent.selfHosted,
+          agentAccountId: agent.accountId,
+          callerScopeResolver,
         }),
       );
       auditDetail(c, {
