@@ -20,8 +20,9 @@
  *   bodies and headers (credential-broker-redact.ts); upstream errors become
  *   a generic 502.
  * - Audit: one JSON line per request (host, method, path without query,
- *   whether a credential was added, decision, status, duration). Never a
- *   header, query, body or credential.
+ *   whether a credential was added, decision, status, duration, and on a
+ *   failed lookup or upstream call the error's code or name). Never a header,
+ *   query, body, credential or error message.
  * - Socket: created in a directory owned by this uid with no group/other
  *   access, and itself mode 0600, so only the agent's user can connect.
  *
@@ -47,6 +48,7 @@ import {
   BROKER_DROP_RESPONSE_HEADERS,
 } from "./credential-broker.ts";
 import type { AppTokenStore } from "./credential-broker-app-tokens.ts";
+import { safeErrorCode } from "./credential-broker-error-code.ts";
 import {
   GH_OVERRIDE_HINT,
   GhNodeOwnerResolver,
@@ -116,6 +118,8 @@ interface GhSocketAuditLine {
   decision: GhSocketDecision;
   status: number;
   durationMs: number;
+  /** Failed credential lookups and upstream calls only: code, or name. */
+  errorCode?: string;
 }
 
 interface CreateGhSocketHandlerOptions {
@@ -223,6 +227,7 @@ export function createGhSocketHandler(
     const method = req.method.toUpperCase();
     const host = parseGhSocketHost(req.headers.get("host"));
     let credentialed = false;
+    let errorCode: string | undefined;
 
     const finish = (decision: GhSocketDecision, status: number) => {
       const line: GhSocketAuditLine = {
@@ -235,6 +240,7 @@ export function createGhSocketHandler(
         decision,
         status,
         durationMs: Math.max(0, now() - started),
+        ...(errorCode ? { errorCode } : {}),
       };
       try {
         write(JSON.stringify(line));
@@ -297,8 +303,9 @@ export function createGhSocketHandler(
             ? { override: placeholder.org }
             : {}),
         });
-      } catch {
+      } catch (err) {
         // The error text may hold a credential.
+        errorCode = safeErrorCode(err, (s) => redactor.text(s));
         finish("error", 502);
         return message(502, "credential broker: credential lookup failed");
       }
@@ -337,8 +344,9 @@ export function createGhSocketHandler(
         redirect: "manual",
         ...(hasBody ? { duplex: "half" } : {}),
       } as RequestInit);
-    } catch {
+    } catch (err) {
       // The error text may echo the request (and so the credential).
+      errorCode = safeErrorCode(err, (s) => redactor.text(s));
       finish("error", 502);
       return message(502, "credential broker: upstream request failed");
     }

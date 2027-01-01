@@ -387,7 +387,8 @@ class Harness {
 
   /**
    * After later syncs, waits until every scheduled job has ticked `count` more
-   * times and those ticks, with any runs they started, have finished.
+   * times and those ticks, with any runs they started, have finished. Every
+   * tick of a job no longer scheduled has finished too.
    */
   async nextTicks(count = 1) {
     await this.nextSyncs();
@@ -411,8 +412,10 @@ class Harness {
         last = Math.max(last, Number(nth[2]));
       }
       return all.every(
-        ([event, , seq]) =>
-          event !== "start" || Number(seq) > last || ended.has(Number(seq)),
+        ([event, id, seq]) =>
+          event !== "start" ||
+          (live.has(id as string) && Number(seq) > last) ||
+          ended.has(Number(seq)),
       );
     });
   }
@@ -433,6 +436,16 @@ class Harness {
     await until("the first failed run", () => this.failed().length === 1);
     this.jobs = laterJobs.map((id) => ({ id, schedule: "* * * * * *" }));
     await until("the skipped run", () => this.skipped().length === 1);
+  }
+
+  /**
+   * Unschedules every job and waits for their runs to finish. A login or runtime
+   * change comes from config sync, which does not wait for cron sync: a job
+   * still scheduled could run on the new one, fail and start the condition again.
+   */
+  async removeJobs() {
+    this.jobs = [];
+    await this.nextTicks();
   }
 
   async stop() {
@@ -676,7 +689,7 @@ describe("messages about a rejected login", () => {
       await h.pauseWith(["job-a"]);
       await until("the first message", () => h.slackMessages().length === 1);
 
-      h.jobs = [];
+      await h.removeJobs();
       h.env = { ...h.env, ANTHROPIC_API_KEY: "new-key" };
       await until("the end message", () => h.slackMessages().length === 2);
       expect(h.slackMessages()[1]?.text).toBe(
@@ -697,7 +710,7 @@ describe("messages about a rejected login", () => {
       await until("the first message", () => h.slackMessages().length === 1);
       await until("the report", () => h.conditionReports.length > 0);
 
-      h.jobs = [];
+      await h.removeJobs();
       h.env = { ...h.env, SHIPWRIGHT_AGENT_RUNTIME: "codex" };
       if (restart) await h.restart();
       await until("the end message", () => h.slackMessages().length === 2);

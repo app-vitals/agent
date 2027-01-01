@@ -11,6 +11,7 @@ import {
   parseGhSocketHost,
 } from "./credential-broker-gh-socket.ts";
 import { CREDENTIAL_REDACTED } from "./credential-broker-redact.ts";
+import { createBrokerAuditReporter } from "./credential-broker-sentry.ts";
 import { GH_NO_TOKEN_MARKER } from "./gh-helpers.ts";
 
 const TOKEN = "unit-fake-gh-socket-token-91ab";
@@ -78,6 +79,22 @@ function harness(
     );
   };
   return { seen, audit, call };
+}
+
+/** The one audit line, and the event built from it, carry only `code`. */
+function expectReportedCode(audit: Record<string, unknown>[], code: string) {
+  expect(audit).toHaveLength(1);
+  expect(audit[0]).toMatchObject({ errorCode: code });
+  const events: unknown[] = [];
+  createBrokerAuditReporter({
+    client: { captureMessage: (...a) => void events.push(a) },
+  })(JSON.stringify(audit[0]));
+  expect(events).toMatchObject([
+    [expect.any(String), { tags: { error_code: code } }],
+  ]);
+  const out = JSON.stringify([audit, events]);
+  expect(out).not.toContain(TOKEN);
+  expect(out).not.toContain("failed");
 }
 
 describe("host selection", () => {
@@ -468,6 +485,27 @@ describe("gh socket handler: redaction and audit", () => {
     expect(res.status).toBe(502);
     expect(await res.text()).not.toContain(TOKEN);
     expect(h.audit[0]).toMatchObject({ decision: "error", status: 502 });
+  });
+
+  it("audits and reports the upstream error name, never its message", async () => {
+    const h = harness({ fetchThrows: `connect failed token ${TOKEN}` });
+    await h.call("api.github.com", "/user");
+    expectReportedCode(h.audit, "Error");
+  });
+
+  it("audits and reports the credential lookup error code, never its message", async () => {
+    const h = harness({
+      source: {
+        tokenFor() {
+          throw Object.assign(new Error(`lookup failed ${TOKEN}`), {
+            code: "ETIMEDOUT",
+          });
+        },
+        secrets: () => [TOKEN],
+      },
+    });
+    await h.call("api.github.com", "/user");
+    expectReportedCode(h.audit, "ETIMEDOUT");
   });
 
   it("writes one audit line per request with no query, header or secret", async () => {

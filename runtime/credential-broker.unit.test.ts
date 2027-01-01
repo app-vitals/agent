@@ -8,6 +8,7 @@ import {
   serveCredentialBroker,
 } from "./credential-broker.ts";
 import { CREDENTIAL_REDACTED } from "./credential-broker-redact.ts";
+import { createBrokerAuditReporter } from "./credential-broker-sentry.ts";
 
 const SECRET = "unit-fake-route-secret-4f2a";
 const HOST = "127.0.0.1:4300";
@@ -234,6 +235,28 @@ describe("credential broker: redaction and audit", () => {
     const body = await res.text();
     expect(body).not.toContain(SECRET);
     expect(h.audit[0]).toMatchObject({ decision: "error", status: 502 });
+  });
+
+  it("audits and reports the upstream error code, never its message", async () => {
+    const h = harness({
+      upstream: () => {
+        throw Object.assign(new Error(`connect failed with ${SECRET}`), {
+          code: "ECONNRESET",
+        });
+      },
+    });
+    await h.call("/tasks/tasks");
+    expect(h.audit[0]).toMatchObject({ errorCode: "ECONNRESET" });
+    const events: unknown[] = [];
+    createBrokerAuditReporter({
+      client: { captureMessage: (...a) => void events.push(a) },
+    })(JSON.stringify(h.audit[0]));
+    expect(events).toMatchObject([
+      [expect.any(String), { tags: { error_code: "ECONNRESET" } }],
+    ]);
+    const out = JSON.stringify([h.audit, events]);
+    expect(out).not.toContain(SECRET);
+    expect(out).not.toContain("connect failed");
   });
 
   it("writes one audit line per call, without the secret or the query", async () => {
