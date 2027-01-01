@@ -1,0 +1,8 @@
+rules:
+  adhoc-packages:
+    ignore:
+      # The npm route test step installs the exact npm version under test, with
+      # --ignore-scripts, into a temp prefix; testing that version is its purpose.
+      # Pinned to line:column so it covers only that command. If the line moves,
+      # update it here.
+      - ci.yml:451:28
