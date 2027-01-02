@@ -26,6 +26,8 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
+  BREAK_CHECK_PACKAGE,
+  type Classification,
   classifyExportedTs,
   realExportsDeps,
 } from "./check-breaking-change-exports.ts";
@@ -218,14 +220,49 @@ afterAll(() => {
   if (repo) rmSync(repo, { recursive: true, force: true });
 });
 
-const classify = async (head: string) =>
-  classifyExportedTs(base, head, {
-    ...(await realExportsDeps(repo, {
-      ...process.env,
-      // Prove the child never sees a key: this one must be scrubbed.
-      ANTHROPIC_API_KEY: "must-not-reach-the-child",
-    })),
-  });
+/** `classifyExportedTs` over the real tools, for a run in its own process. */
+const CLASSIFY_SCRIPT = `
+const [modulePath, repo, mb, head] = process.argv.slice(1);
+const { classifyExportedTs, realExportsDeps } = await import(modulePath);
+const deps = await realExportsDeps(repo, { ...process.env });
+process.stdout.write(classifyExportedTs(mb, head, deps));
+`;
+
+interface ClassifyRun {
+  status: number;
+  stdout: string;
+  stderr: string;
+}
+
+async function classifyInChild(
+  mb: string,
+  head: string,
+  env: Record<string, string | undefined>,
+): Promise<ClassifyRun> {
+  const modulePath = join(import.meta.dir, "check-breaking-change-exports.ts");
+  const proc = Bun.spawn(
+    ["bun", "-e", CLASSIFY_SCRIPT, "--", modulePath, repo, mb, head],
+    { env, stdout: "pipe", stderr: "pipe" },
+  );
+  const [stdout, stderr, status] = await Promise.all([
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+    proc.exited,
+  ]);
+  return { status, stdout, stderr };
+}
+
+/** The verdict of a finished run; throws if the run did not produce one. */
+function verdictOf(run: ClassifyRun | undefined): Classification {
+  const verdict = run?.stdout;
+  if (
+    run?.status === 0 &&
+    (verdict === "clean" || verdict === "breaking" || verdict === "failed")
+  ) {
+    return verdict;
+  }
+  throw new Error(`classification did not run: ${run?.stderr}`);
+}
 
 describe("base dependency detection with real git", () => {
   test("a bun.lock that differs between revisions is detected", async () => {
@@ -360,56 +397,86 @@ describe("installing base dependencies with real bun", () => {
 describe.skipIf(!nodeOk)(
   "exported TS classification with the real tools",
   () => {
-    test("an added required parameter is breaking", async () => {
-      expect(await classify(breaking)).toBe("breaking");
-    }, 240_000);
+    let runs: Record<string, ClassifyRun> = {};
+    let generateStatus: number | null = null;
 
-    test("a new export and a new optional member are clean", async () => {
-      expect(await classify(additive)).toBe("clean");
-    }, 240_000);
+    // Each classification spends seconds in break-check and they are
+    // independent, so they all run here at once; each case reads its verdict.
+    beforeAll(async () => {
+      // Fill the npx cache first: concurrent first installs can corrupt it.
+      spawnSync("npx", ["--yes", BREAK_CHECK_PACKAGE, "--version"]);
 
-    test("a PR that only adds a new file and subpath is clean", async () => {
-      expect(await classify(newFile)).toBe("clean");
-    }, 240_000);
-
-    test("a removed subpath is breaking", async () => {
-      expect(await classify(removed)).toBe("breaking");
-    }, 240_000);
-
-    test("a nullable -> required Prisma column classifies instead of crashing on a stale client", async () => {
-      const deps = await realExportsDeps(repo, { ...process.env });
       // Generate the working tree's client from the head (required) schema.
       git("checkout", "-q", prismaRequired);
-      const gen = spawnSync(
+      generateStatus = spawnSync(
         join(repoRoot, "node_modules/.bin/prisma"),
         ["generate", "--schema=prisma/schema"],
         { cwd: join(repo, "admin"), encoding: "utf8" },
+      ).status;
+
+      // Prove the child never sees a key: this one must be scrubbed.
+      const keyed = {
+        ...process.env,
+        ANTHROPIC_API_KEY: "must-not-reach-the-child",
+      };
+      const jobs = {
+        breaking: classifyInChild(base, breaking, keyed),
+        additive: classifyInChild(base, additive, keyed),
+        newFile: classifyInChild(base, newFile, keyed),
+        removed: classifyInChild(base, removed, keyed),
+        unchanged: classifyInChild(base, base, keyed),
+        prisma: classifyInChild(prismaBase, prismaRequired, process.env),
+      };
+      // One runs in this process, which is what coverage measures. It blocks
+      // here while the children above keep running.
+      const generated: ClassifyRun = {
+        status: 0,
+        stdout: classifyExportedTs(
+          generatedBase,
+          generatedRemoved,
+          await realExportsDeps(repo, { ...process.env }),
+        ),
+        stderr: "",
+      };
+      runs = Object.fromEntries(
+        await Promise.all(
+          Object.entries(jobs).map(async ([name, job]) => [name, await job]),
+        ),
       );
-      expect(gen.status).toBe(0);
-      const verdict = await classifyExportedTs(
-        prismaBase,
-        prismaRequired,
-        deps,
-      );
+      runs.generated = generated;
+    }, 240_000);
+
+    test("an added required parameter is breaking", () => {
+      expect(verdictOf(runs.breaking)).toBe("breaking");
+    });
+
+    test("a new export and a new optional member are clean", () => {
+      expect(verdictOf(runs.additive)).toBe("clean");
+    });
+
+    test("a PR that only adds a new file and subpath is clean", () => {
+      expect(verdictOf(runs.newFile)).toBe("clean");
+    });
+
+    test("a removed subpath is breaking", () => {
+      expect(verdictOf(runs.removed)).toBe("breaking");
+    });
+
+    test("a nullable -> required Prisma column classifies instead of crashing on a stale client", () => {
+      expect(generateStatus).toBe(0);
       // Never "failed": base type-checks against its own generated client.
-      expect(verdict).not.toBe("failed");
-    }, 240_000);
+      expect(verdictOf(runs.prisma)).not.toBe("failed");
+    });
 
-    test("removing a generated subpath and a field another package reads classifies instead of failing the base emit", async () => {
-      const deps = await realExportsDeps(repo, { ...process.env });
-      const verdict = await classifyExportedTs(
-        generatedBase,
-        generatedRemoved,
-        deps,
-      );
+    test("removing a generated subpath and a field another package reads classifies instead of failing the base emit", () => {
       // Never "failed": the base emit resolves ./admin-types to its own copy.
-      expect(verdict).not.toBe("failed");
+      expect(verdictOf(runs.generated)).not.toBe("failed");
       // Removing a generated export is breaking.
-      expect(verdict).toBe("breaking");
-    }, 240_000);
+      expect(verdictOf(runs.generated)).toBe("breaking");
+    });
 
-    test("no change is clean", async () => {
-      expect(await classify(base)).toBe("clean");
-    }, 240_000);
+    test("no change is clean", () => {
+      expect(verdictOf(runs.unchanged)).toBe("clean");
+    });
   },
 );

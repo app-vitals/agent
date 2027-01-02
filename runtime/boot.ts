@@ -241,6 +241,8 @@ export interface StartAgentOptions {
   pluginManagerFactory?: PluginManagerFactory;
   /** Test seam: clock for the pause conditions (agent-conditions.ts). */
   clock?: Clock;
+  /** Test seam: the shutdown drain's settle window (shutdown.ts). */
+  shutdownSettleMs?: number;
 }
 
 export async function startAgent(
@@ -775,6 +777,7 @@ export async function startAgent(
     await runShutdownSequence({
       stopIntake,
       activeCount: () => sessionActivity.activeCount(),
+      settleMs: options.shutdownSettleMs,
       // Active runs call tools through these, so they stop after the drain.
       // Each child would also exit once our end of its stdin closes.
       stopServices: [
