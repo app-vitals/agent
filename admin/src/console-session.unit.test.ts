@@ -12,6 +12,7 @@ import { createUIAuthMiddleware } from "./admin-ui.ts";
 import {
   type EndedSessionStore,
   endedSessionCheck,
+  newSessionId,
   sessionIdFor,
 } from "./console-session.ts";
 
@@ -90,6 +91,14 @@ describe("sessionIdFor", () => {
     expect(a).toBe(sessionIdFor({ email: "pat@example.com" }));
     expect(a).not.toBe(sessionIdFor({ email: "sam@example.com" }));
     expect(a).not.toContain("pat");
+  });
+});
+
+describe("newSessionId", () => {
+  it("issues a fresh id every time, distinct from any derived id", () => {
+    const first = newSessionId();
+    expect(first).not.toBe(newSessionId());
+    expect(first.startsWith("email-")).toBe(false);
   });
 });
 

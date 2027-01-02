@@ -35,7 +35,12 @@ const describeOrSkip = TEST_DB ? describe : describe.skip;
 
 const EMAIL = "admin@example.com";
 const DAY_MS = 24 * 60 * 60 * 1000;
-const PAGES = ["/admin/session.json", "/agents-probe", "/admin/ext"];
+const PAGES = [
+  "/admin/session.json",
+  "/admin/agents",
+  "/agents-probe",
+  "/admin/ext",
+];
 
 /** A cookie old enough that any accepted request would renew it. */
 async function cookie(sid?: string): Promise<string> {
