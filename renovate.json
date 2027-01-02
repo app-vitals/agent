@@ -33,6 +33,15 @@
       "matchStrings": [
         "# renovate: datasource=(?<datasource>[a-z-]+) depName=(?<depName>[^\\s]+)\\s*\\nARG CODEX_VERSION=(?<currentValue>[\\d.]+)"
       ]
+    },
+    {
+      "customType": "regex",
+      "description": "Track the pinned Betterleaks release in runtime/Dockerfile (release tags are v-prefixed)",
+      "managerFilePatterns": ["/(^|/)Dockerfile$/"],
+      "matchStrings": [
+        "# renovate: datasource=(?<datasource>[a-z-]+) depName=(?<depName>[^\\s]+)\\s*\\nARG BETTERLEAKS_VERSION=(?<currentValue>[\\d.]+)"
+      ],
+      "extractVersionTemplate": "^v(?<version>.*)$"
     }
   ],
   "packageRules": [
@@ -59,6 +68,11 @@
       "description": "Group routine (non-security) minor/patch bumps to cut down PR noise",
       "matchUpdateTypes": ["minor", "patch"],
       "groupName": "routine dependency updates"
+    },
+    {
+      "description": "A Betterleaks bump also needs both checksums in runtime/Dockerfile updated by hand, so it gets its own PR instead of failing the routine group. Must stay after the routine rule",
+      "matchPackageNames": ["betterleaks/betterleaks"],
+      "groupName": "betterleaks"
     },
     {
       "description": "Only Docker Hub dates its image releases. Without this, updates from ghcr.io and other undated registries, and digest updates of unversioned tags, stay pending forever; dated releases still wait",

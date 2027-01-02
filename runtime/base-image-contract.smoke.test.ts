@@ -187,7 +187,7 @@ describe.skipIf(!BASE_IMAGE)("agent base-image contract", () => {
     );
   }, 60_000);
 
-  test("image ships the base tools (python3 pip/venv/uv, pnpm, yarn, ripgrep, yq, wget, zip, procps, file, bc, xxd, psql, redis-cli, gitleaks)", () => {
+  test("image ships the base tools (python3 pip/venv/uv, pnpm, yarn, ripgrep, yq, wget, zip, procps, file, bc, xxd, psql, redis-cli, gitleaks, betterleaks)", () => {
     const checks = [
       "python3 --version",
       "python3 -m pip --version",
@@ -207,6 +207,7 @@ describe.skipIf(!BASE_IMAGE)("agent base-image contract", () => {
       "psql --version",
       "redis-cli --version",
       "gitleaks version",
+      "betterleaks version",
       "claude --version",
       "codex --version",
     ];
@@ -421,5 +422,69 @@ describe("runtime Dockerfile gitleaks download", () => {
     const bad = sh("riscv64");
     expect(bad.exitCode).toBe(1);
     expect(bad.stderr.toString()).toContain("Unsupported architecture");
+  });
+});
+
+describe("runtime Dockerfile betterleaks download", () => {
+  const dockerfile = readFileSync(join(import.meta.dir, "Dockerfile"), "utf8");
+
+  test("verifies the sha256 checksum before extracting the archive", () => {
+    expect(dockerfile).toMatch(/^ARG BETTERLEAKS_VERSION=\S+$/m);
+    expect(dockerfile).toMatch(/^ARG BETTERLEAKS_SHA256_AMD64=[0-9a-f]{64}$/m);
+    expect(dockerfile).toMatch(/^ARG BETTERLEAKS_SHA256_ARM64=[0-9a-f]{64}$/m);
+    const verify = dockerfile.indexOf(
+      'echo "${BL_SHA256}  /tmp/${archive}" | sha256sum -c -',
+    );
+    const extract = dockerfile.indexOf(
+      'tar -xzf "/tmp/${archive}" -C /usr/local/bin betterleaks',
+    );
+    expect(verify).toBeGreaterThan(-1);
+    expect(extract).toBeGreaterThan(verify);
+  });
+
+  test("shell mapping selects the right archive and checksum and rejects others", () => {
+    const case_ = [...dockerfile.matchAll(/RUN (case [\s\S]*?esac)/g)]
+      .map((m) => m[1])
+      .find((block) => block.includes("BL_ARCH")) as string;
+    const sh = (arch: string) =>
+      Bun.spawnSync(
+        [
+          "sh",
+          "-c",
+          `BETTERLEAKS_SHA256_AMD64=sha-amd64; BETTERLEAKS_SHA256_ARM64=sha-arm64; dpkg() { echo ${arch}; }; ${case_.replace(/\\\n/g, "\n")}; echo "$BL_ARCH $BL_SHA256"`,
+        ],
+        { stdout: "pipe", stderr: "pipe" },
+      );
+    expect(sh("amd64").stdout.toString().trim()).toBe("x64 sha-amd64");
+    expect(sh("arm64").stdout.toString().trim()).toBe("arm64 sha-arm64");
+    const bad = sh("riscv64");
+    expect(bad.exitCode).toBe(1);
+    expect(bad.stderr.toString()).toContain("Unsupported architecture");
+  });
+
+  test("Renovate tracks BETTERLEAKS_VERSION", () => {
+    const renovate = readFileSync(
+      join(import.meta.dir, "..", "renovate.json"),
+      "utf8",
+    );
+    expect(renovate).toContain("ARG BETTERLEAKS_VERSION=");
+  });
+
+  test("Renovate keeps Betterleaks out of the routine update group", () => {
+    const { packageRules } = JSON.parse(
+      readFileSync(join(import.meta.dir, "..", "renovate.json"), "utf8"),
+    ) as {
+      packageRules: { matchPackageNames?: string[]; groupName?: string }[];
+    };
+    const routine = packageRules.findIndex(
+      (rule) => rule.groupName === "routine dependency updates",
+    );
+    const own = packageRules.findIndex((rule) =>
+      rule.matchPackageNames?.includes("betterleaks/betterleaks"),
+    );
+    // Later rules win, so the override only works after the routine rule.
+    expect(routine).toBeGreaterThan(-1);
+    expect(own).toBeGreaterThan(routine);
+    expect(packageRules[own]?.groupName).toBe("betterleaks");
   });
 });
