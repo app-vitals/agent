@@ -49,3 +49,29 @@ Approach: four small, independent tasks; the two `agent` tasks share one PR beca
 - 1.1 changes what `/config` returns to non-admin, non-runtime callers (env and credentials become empty); no consumer in these repositories reads them that way. 1.2 changes the default token kind for non-admin callers on non-self-hosted agents (runtime to tools) and adds a 403 for an explicit runtime request.
 - 2.2 changes boot behavior of the task store only when the seed variable is set and differs from earlier boots.
 - Safe to deploy standalone: yes for every task; 1.1 and 1.2 should merge together.
+
+## Pass 2 — 2027-01-02 — specs none
+
+### Design
+
+`ChatTokenService.seed` (`chat/src/token-service.ts`) upserts the current `CHAT_SEED_ADMIN_TOKEN`
+and never revokes an earlier seed row, so a replaced value stays valid as an admin token. Copy the
+task store's seed behaviour into the chat service: in one transaction, upsert the current value
+with `revokedAt` cleared and revoke every other unrevoked row labelled `seed`.
+
+### Task
+
+| Task | Title | Repo | Hours | Complexity | Model | HITL |
+|---|---|---|---|---|---|---|
+| 3.1 | fix: revoke the old chat seed token when it is replaced | app-vitals/agent | 2 | 3 | sonnet | |
+
+### Dependency Map
+
+3.1 has no dependencies and blocks nothing.
+
+### Breaking Change Safety
+
+Behaviour change: an earlier seed value stops working at the first start with this fix. Anything
+holding a copy of the seed token needs the current value. Safe to deploy standalone: yes, once
+every holder has the current value. Agent tokens minted by the service are not labelled `seed`
+unless a caller chose that label.
