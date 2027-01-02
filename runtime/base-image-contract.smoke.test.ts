@@ -469,4 +469,22 @@ describe("runtime Dockerfile betterleaks download", () => {
     );
     expect(renovate).toContain("ARG BETTERLEAKS_VERSION=");
   });
+
+  test("Renovate keeps Betterleaks out of the routine update group", () => {
+    const { packageRules } = JSON.parse(
+      readFileSync(join(import.meta.dir, "..", "renovate.json"), "utf8"),
+    ) as {
+      packageRules: { matchPackageNames?: string[]; groupName?: string }[];
+    };
+    const routine = packageRules.findIndex(
+      (rule) => rule.groupName === "routine dependency updates",
+    );
+    const own = packageRules.findIndex((rule) =>
+      rule.matchPackageNames?.includes("betterleaks/betterleaks"),
+    );
+    // Later rules win, so the override only works after the routine rule.
+    expect(routine).toBeGreaterThan(-1);
+    expect(own).toBeGreaterThan(routine);
+    expect(packageRules[own]?.groupName).toBe("betterleaks");
+  });
 });
