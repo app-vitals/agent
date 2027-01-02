@@ -12,3 +12,24 @@ suppressions:
     proof: { workflow: .github/workflows/ci.yml, job: admin-e2e }
     addedBy: dmcaulay
     date: 2026-12-29
+  - rule: grype
+    match: { cve: CVE-2025-68121, package: stdlib }
+    status: accepted_risk
+    reason: CVE is in the gitleaks binary; gitleaks is being replaced by Betterleaks
+    addedBy: dmcaulay
+    date: 2027-01-01
+    expires: 2027-02-15
+  - rule: grype
+    match: { cve: CVE-2026-78663, package: stdlib }
+    status: accepted_risk
+    reason: CVE is in the gitleaks binary; gitleaks is being replaced by Betterleaks
+    addedBy: dmcaulay
+    date: 2027-01-01
+    expires: 2027-02-15
+  - rule: grype
+    match: { cve: CVE-2026-111497, package: github.com/andybalholm/brotli }
+    status: accepted_risk
+    reason: CVE is in the gitleaks binary; gitleaks is being replaced by Betterleaks
+    addedBy: dmcaulay
+    date: 2027-01-01
+    expires: 2027-02-15
