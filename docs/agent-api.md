@@ -109,6 +109,12 @@ account is the agent's own account
 own account (`scopeCanAdministerAgent`). Anyone else gets 403.
 Cookies do not set `scope`.
 
+Each sign-in puts a session id (`sid`) in the cookie, and renewal keeps it.
+`POST /admin/logout` records that id as ended for 7 days; the admin service then
+treats the cookie as absent on every route and clears it. Other browsers stay
+signed in. Cookies issued without a `sid` share one derived id per person. If
+the record cannot be read or written, the request gets 503 and keeps its cookie.
+
 Sessions are a 7-day idle timeout: the admin UI auth middleware re-issues the cookie (fresh 7-day `exp`) when the token is more than 1 hour old, re-deriving `isAdmin` from the current admin allowlist, so removing an email from the allowlist takes effect at the next renewal. Expired or invalid tokens are never renewed.
 
 

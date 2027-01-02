@@ -11,7 +11,7 @@ export const AUDIT_EXEMPT_ROUTES: readonly AuditExemptRoute[] = [
   {
     method: "POST",
     path: "/admin/logout",
-    reason: "clears the caller's own session cookie; changes no admin state",
+    reason: "ends the caller's own session; changes no admin state",
   },
   {
     method: "POST",

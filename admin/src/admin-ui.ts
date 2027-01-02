@@ -8,7 +8,7 @@
  *   GET  /admin/auth/callback         — Google OAuth callback → set session cookie
  *   GET  /admin/auth/okta             — redirect to Okta OIDC consent
  *   GET  /admin/auth/okta/callback    — Okta OAuth callback → set session cookie
- *   POST /admin/logout                — clear cookie → redirect to login
+ *   POST /admin/logout                — end the session, clear cookie → login
  *   GET  /admin/agents                — list all agents (auth required)
  *   GET  /admin/agents/:id            — agent detail (auth required)
  *   POST /admin/agents/:id/envs       — add/update env var (auth required)
@@ -24,6 +24,7 @@
 
 import { join } from "node:path";
 import { GOOGLE_SERVICE_ACCOUNT_SOURCE_PREFIX } from "@app-vitals/agent-lib/credential-source";
+import { errorMessage } from "@app-vitals/agent-lib/error-message";
 import { isGithubLogin } from "@app-vitals/agent-lib/github-login";
 import { isOrgRepo } from "@app-vitals/agent-lib/org-repo";
 import { allSecretEnvVars } from "@app-vitals/agent-lib/secret-env-vars";
@@ -265,6 +266,13 @@ import {
   type ViewerRole,
 } from "./caller-scope.ts";
 import { createChatAccess } from "./chat-access.ts";
+import {
+  ENDED_SESSION_RETENTION_MS,
+  type EndedSessionStore,
+  newSessionId,
+  SESSION_COOKIE,
+  sessionIdFor,
+} from "./console-session.ts";
 import { buildCronHelpLookup } from "./cron-help.ts";
 import { PLATFORM_CREDENTIAL_ROUTE_ID_PREFIX } from "./default-credential-routes.ts";
 import {
@@ -302,8 +310,8 @@ import {
 import { parseByteRange } from "./http-range.ts";
 import {
   assertManagedEnvWrite,
-  RouteEnvNameError,
   ManagedEnvNameError,
+  RouteEnvNameError,
 } from "./managed-env-names.ts";
 import { SLACK_BUILTIN_NAME } from "./mcp-builtin-slack.ts";
 import { CIMD_CALLBACK_PATH, parseCimdState } from "./mcp-oauth-cimd.ts";
@@ -940,11 +948,16 @@ export interface AdminUIDeps {
   vapidPublicKey?: string;
   /** Shared token the chat service presents to the push-notify webhook. */
   pushWebhookToken?: string;
+  /**
+   * Record of signed-out sessions; POST /admin/logout writes to it. admin-boot
+   * wires it together with the root `endedSessionCheck`. Unset, sign-out only
+   * clears the browser's cookie.
+   */
+  endedSessions?: EndedSessionStore;
 }
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
-const SESSION_COOKIE = "admin_session";
 const OAUTH_STATE_COOKIE = "oauth_state";
 const GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 // Sliding idle timeout: every session (Google, Okta, dev-login) lives 7 days
@@ -961,6 +974,7 @@ async function createSessionToken(
   userId: string,
   email: string,
   isAdmin: boolean,
+  sid: string,
   nowSeconds?: number,
 ): Promise<string> {
   const now = nowSeconds ?? Math.floor(Date.now() / 1000);
@@ -969,6 +983,7 @@ async function createSessionToken(
       userId,
       email,
       isAdmin,
+      sid,
       iat: now,
       exp: now + SESSION_TTL_SECONDS,
     },
@@ -984,6 +999,7 @@ async function getSessionUser(
   userId: string;
   email: string;
   isAdmin: boolean;
+  sid: string;
   iat: number | undefined;
 } | null> {
   try {
@@ -1001,6 +1017,7 @@ async function getSessionUser(
         userId: payload.userId,
         email: payload.email,
         isAdmin: payload.isAdmin === true,
+        sid: sessionIdFor({ sid: payload.sid, email: payload.email }),
         iat: typeof payload.iat === "number" ? payload.iat : undefined,
       };
     }
@@ -1101,6 +1118,7 @@ export function createUIAuthMiddleware(
         user.userId,
         user.email,
         isAdmin,
+        user.sid,
         nowSec,
       );
       setCookie(c, SESSION_COOKIE, renewed, {
@@ -1407,6 +1425,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     pushService,
     vapidPublicKey = "",
     pushWebhookToken,
+    endedSessions,
   } = deps;
 
   // admin-boot passes the full service; the exported dep type only requires `list`,
@@ -1866,6 +1885,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       userInfo.sub,
       userInfo.email,
       isAdmin,
+      newSessionId(),
     );
     setCookie(c, SESSION_COOKIE, token, {
       httpOnly: true,
@@ -2264,7 +2284,21 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     return completeLogin(c, userInfo, returnTo);
   });
 
-  app.post("/admin/logout", (c) => {
+  app.post("/admin/logout", async (c) => {
+    const token = getCookie(c, SESSION_COOKIE);
+    const user = token ? await getSessionUser(token, sessionSecret) : null;
+    if (endedSessions && user) {
+      try {
+        await endedSessions.end(
+          user.sid,
+          new Date(Date.now() + ENDED_SESSION_RETENTION_MS),
+        );
+      } catch (err) {
+        // Keep the cookie so the person can try signing out again.
+        console.error(`[admin-ui] sign-out failed: ${errorMessage(err)}`);
+        return c.json({ error: "sign_out_unavailable" }, 503);
+      }
+    }
     deleteCookie(c, SESSION_COOKIE, { path: "/" });
     return c.redirect("/admin/login", 302);
   });
@@ -2283,6 +2317,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       "dev",
       "dev@localhost",
       true,
+      newSessionId(),
     );
     await ensureAdminMemberRecord("dev@localhost");
     setCookie(c, SESSION_COOKIE, token, {
