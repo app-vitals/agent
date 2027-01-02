@@ -1202,3 +1202,12 @@ model GitHubRepoAccess {
   @@unique([accountId, org, repo, username])
   @@index([accountId, org, username, nextAttemptAt])
 }
+
+// Console sessions that were signed out (see admin/src/console-session.ts).
+// Rows past expiresAt are pruned at the next sign-out.
+model EndedConsoleSession {
+  sid       String   @id
+  expiresAt DateTime
+
+  @@index([expiresAt])
+}

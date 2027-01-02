@@ -94,6 +94,7 @@ import { createAdminUIApp } from "./admin-ui.ts";
 import { AgentAskService } from "./agent-ask.ts";
 import { parseAgentAskConfig } from "./agent-ask-config.ts";
 import { AgentChatTokenService } from "./agent-chat-tokens.ts";
+import { AgentConditionsService } from "./agent-conditions.ts";
 import { AgentCredentialRouteService } from "./agent-credential-routes.ts";
 import { AgentCronJobService } from "./agent-cron-jobs.ts";
 import { AgentCronRunRecoveryService } from "./agent-cron-run-recovery.ts";
@@ -105,7 +106,6 @@ import {
   backfillAgentGitHubAppsFromEnv,
   dropCoveredLegacyGitHubAppEnv,
 } from "./agent-github-apps.ts";
-import { AgentConditionsService } from "./agent-conditions.ts";
 import { AgentGitHubInstallationsService } from "./agent-github-installations.ts";
 import { agentImageApplier } from "./agent-image-assignment.ts";
 import { AgentMarketplaceService } from "./agent-marketplaces.ts";
@@ -153,6 +153,10 @@ import {
   parseConsoleOriginMode,
   warnRetiredSecurityModes,
 } from "./console-origin-check.ts";
+import {
+  endedSessionCheck,
+  PrismaEndedSessionStore,
+} from "./console-session.ts";
 import { CronRunNowService } from "./cron-run-now.ts";
 import { parseCronRunNowConfig } from "./cron-run-now-config.ts";
 import { isDevAuthAllowed } from "./dev-auth-guard.ts";
@@ -701,6 +705,11 @@ export async function startAdmin(
     }),
   );
 
+  // Signed-out console sessions: an ended cookie is treated as absent on every
+  // route (platform and extension), with or without an Authorization header.
+  const endedSessions = new PrismaEndedSessionStore(prisma);
+  root.use("*", endedSessionCheck({ store: endedSessions, sessionSecret }));
+
   // Only mounted when SENTRY_DSN is set — a complete no-op otherwise, matching
   // the app's behavior with Sentry absent. `@sentry/hono`'s `sentry()`
   // middleware performs its own `Sentry.init` call internally, so this stays
@@ -1135,6 +1144,7 @@ export async function startAdmin(
     slackConfigTokens,
     agentSlackAppService: slackApps,
     sessionSecret,
+    endedSessions,
     googleClientId,
     googleClientSecret,
     adminAllowedEmails,

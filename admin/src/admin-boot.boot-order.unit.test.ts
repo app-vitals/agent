@@ -157,6 +157,26 @@ describe("admin-boot.ts boot sequence", () => {
     );
   });
 
+  it("mounts the ended-session check on every route, before any is registered, and gives sign-out the same store", () => {
+    assertOrdered([
+      "auditMiddleware(",
+      "const endedSessions = new PrismaEndedSessionStore(prisma);",
+      "endedSessionCheck({",
+      'root.get("/health"',
+      "mountPlatformApis(root,",
+      "mountRouteContributions(root, resolvedExtensions.apiRoutes)",
+      'root.route("/", adminUIApp)',
+      "mountRouteContributions(root, resolvedExtensions.adminUiRoutes)",
+    ]);
+    expect(source.split("endedSessionCheck({").length).toBe(2);
+    expect(source.replace(/\s+/g, "")).toContain(
+      'root.use("*",endedSessionCheck({store:endedSessions,sessionSecret}));',
+    );
+    const start = position("createAdminUIApp({");
+    const call = source.slice(start, position('root.route("/", adminUIApp)'));
+    expect(call).toContain("    endedSessions,\n");
+  });
+
   it("serves the CIMD client document on the root, ahead of every authenticated app", () => {
     assertOrdered([
       "const root = new Hono();",
