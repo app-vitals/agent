@@ -59,7 +59,9 @@ export function fakeAdminTokenService(
     async update() {
       return null;
     },
-    async seed() {},
+    async seed() {
+      return 0;
+    },
   };
 }
 
@@ -93,7 +95,9 @@ export function fakeAgentTokenService(
     async update() {
       return null;
     },
-    async seed() {},
+    async seed() {
+      return 0;
+    },
   };
 }
 

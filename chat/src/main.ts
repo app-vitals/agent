@@ -184,8 +184,8 @@ async function startServer(): Promise<void> {
 
   const seedToken = process.env.CHAT_SEED_ADMIN_TOKEN;
   if (seedToken) {
-    await tokenService.seed(seedToken);
-    console.log("[chat] admin seed token upserted");
+    const revoked = await tokenService.seed(seedToken);
+    console.log(`[chat] admin seed token upserted; ${revoked} revoked`);
   }
 
   // Build scope resolver when agents service URL is configured.
