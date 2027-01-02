@@ -11,7 +11,7 @@ The headline machine-checkable verdict — computed by `check-coverage-gate.ts`,
 | Field | Value |
 |---|---|
 | Feature coverage | 100% (target 90%) — source: docs/test-readiness/test-inventory.md |
-| Line coverage | 96.29% (target 90%) — source: CI run https://github.com/app-vitals/agent/actions/runs/53082155043 @ e7904e5523b549f9d9f2c30e5aa972506eebcbdf |
+| Line coverage | 96.3% (target 90%) — source: CI run https://github.com/app-vitals/agent/actions/runs/53298466592 @ 1b428c47a20e64d39a34ad01c74416df5d11ea0f |
 | Branch coverage | not measured (target 80%) — source: not measured |
 | **Verdict** | **READY** |
 
@@ -45,16 +45,16 @@ The report is complete (unit, integration and smoke) and clears both the 90% tar
 
 | Aggregate wall-clock | Budget | Ratio |
 |---|---|---|
-| about 7.8 min | <15 min (Full PR pipeline) | 0.52 |
+| about 7.4 min | <15 min (Full PR pipeline) | 0.49 |
 
-**Tier 2 triggered:** yes (over 50% of the budget on consecutive runs)
+**Tier 2 triggered:** yes (kept: the integration step is over its suite target)
 
 | Layer | Test step | Suite target | Per-test p95 | Over hard cap |
 |---|---|---|---|---|
-| Unit | 8 to 9 s | <30 s | about 2 ms | none |
-| Integration | 210 to 228 s | <3 min | 146 to 155 ms | none |
-| Smoke | 8 to 9 s | <60 s | about 4 ms | none |
-| E2E | about 119 s | <10 min | not extracted | none seen |
+| Unit | 8 to 10 s | <30 s | about 2 ms | none |
+| Integration | 234 s | <3 min | 153 to 154 ms | none |
+| Smoke | 6 to 8 s | <60 s | 3 to 4 ms | none |
+| E2E | 110 to 123 s | <10 min | not extracted | none seen |
 
 ### Migration debt
 
@@ -83,13 +83,13 @@ The suite matches the blueprint: naming convention, per-layer runner configs, ca
 
 | Aggregate wall-clock | Budget | Ratio / time-to-close |
 |---|---|---|
-| about 7.8 min | <15 min (Full PR pipeline) | 0.52; about 7 min of headroom |
+| about 7.4 min | <15 min (Full PR pipeline) | 0.49; about 7.5 min of headroom |
 
 **Tier 2 triggered:** yes
 
 | Layer | Current | Target | Closed by |
 |---|---|---|---|
-| Integration suite | 210 to 228 s | <180 s | T-031 (in part) |
+| Integration suite | 234 s | <180 s | T-031 (in part) |
 
 ## 4. Roadmap (five milestones)
 
@@ -126,9 +126,9 @@ Flat, ordered, agent-executable. Format: `T-NNN | M# | files | layer | bucket | 
 
 ## 6. Open risks
 
-- The merged coverage (96.29%) sits about 1.4 points above the 94.9 minimum, so a PR that adds code without tests may turn `CI` red; consider a minimum with a small tolerance or round-down policy in `scripts/check-coverage-min.ts`.
-- CI wall time (about 7.8 min) is past the 7.5 min point that triggers per-layer speed measurement. The integration test step has a 5 min `timeout-minutes` and reached 228 s.
-- The integration test step is 30 to 48 s over its 180 s target. T-031 (at least 30 s) may not close all of it; re-measure after it lands and add a further speed task if so.
+- The merged coverage (96.3%) sits about 1.4 points above the 94.9 minimum, so a PR that adds code without tests may turn `CI` red; consider a minimum with a small tolerance or round-down policy in `scripts/check-coverage-min.ts`.
+- The integration test step has a 5 min `timeout-minutes` and reached 234 s, leaving about a minute before it fails `CI`. CI wall time (about 7.4 min) is close to the 7.5 min point that triggers per-layer speed measurement.
+- The integration test step is about 54 s over its 180 s target. T-031 (at least 30 s) may not close all of it; re-measure after it lands and add a further speed task if so.
 - The integration job's Playwright browser install is normally 11 to 13 s but took 403 s in run 52968556280, pushing that run to 15.5 min, over the 15 min budget; one occurrence, so no task, but cache the browser if it recurs.
 - Branch coverage is not measured (lcov from bun carries no branch data), so the 80% branch target cannot be checked.
 - Canary: deploy_model is undeclared, so Milestone 3 is skipped. Declare `## Deploy model` in CLAUDE.md to enable.

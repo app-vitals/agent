@@ -72,7 +72,7 @@ The suite is large (830 `*.test.ts` files: 472 unit incl. 18 content tests, 236 
 
 ### Rebuild
 
-None. No case in CI runs 53081317170 and 53082155043 exceeds its layer's per-test hard cap.
+None. No case in CI runs 53292574030 and 53298466592 exceeds its layer's per-test hard cap.
 
 ### Trim (redundant assertions)
 
@@ -122,28 +122,28 @@ No passing test is recommended for deletion. Risk items:
 
 ### Tier 1 — aggregate (always measured)
 
-- **Aggregate wall-clock:** about 7.8 min (green `CI` run https://github.com/app-vitals/agent/actions/runs/53082155043 on main).
-- **Pass / fail / skip counts (same run):** unit 8989 pass, integration 3192 pass / 9 skip, smoke 3062 pass / 12 skip; no failures.
+- **Aggregate wall-clock:** about 7.4 min (green `CI` runs https://github.com/app-vitals/agent/actions/runs/53292574030 and https://github.com/app-vitals/agent/actions/runs/53298466592 on main).
+- **Pass / fail / skip counts (same run):** unit 8989 pass, integration 3198 pass / 9 skip, smoke 3066 pass / 12 skip (run 53298466592); no failures.
 
 ### Tier 2 — per-layer breakdown (conditional)
 
-- **Tier 2 triggered:** yes (over 7.5 min, 50% of the budget, on consecutive runs)
+- **Tier 2 triggered:** yes (kept: the integration step is over its suite target, although the aggregate is just under 7.5 min, 50% of the budget)
 
-Test-step wall-clock and per-test timings from runs 53081317170 and 53082155043.
+Test-step wall-clock and per-test timings from runs 53292574030 and 53298466592.
 
 | Layer | Test step | Suite target | Per-test p95 (target) | Over hard cap |
 |---|---|---|---|---|
-| Unit | 8 to 9 s | <30 s | about 2 ms (<50 ms) | none |
-| Integration | 210 to 228 s | <3 min (over) | 146 to 155 ms (<2 s) | none |
-| Smoke | 8 to 9 s | <60 s | about 4 ms (<5 s) | none |
-| E2E | about 119 s | <10 min | not extracted | none seen |
+| Unit | 8 to 10 s | <30 s | about 2 ms (<50 ms) | none |
+| Integration | 234 s | <3 min (over) | 153 to 154 ms (<2 s) | none |
+| Smoke | 6 to 8 s | <60 s | 3 to 4 ms (<5 s) | none |
+| E2E | 110 to 123 s | <10 min | not extracted | none seen |
 
 Integration files run one after another (per-test times add up to the layer's wall time), so time saved in a slow file comes straight off the step.
 
 ### Coverage
 
-- **line coverage:** 96.29% (81119 of 84241 lines, all layers), commit `e7904e5`, https://github.com/app-vitals/agent/actions/runs/53082155043.
-- **function coverage:** 74.12% (11322 of 15276 functions), same commit and run.
+- **line coverage:** 96.30% (81137 of 84260 lines, all layers), commit `1b428c4`, https://github.com/app-vitals/agent/actions/runs/53298466592.
+- **function coverage:** 74.14% (11326 of 15277 functions), same commit and run.
 - **branch coverage:** not measured (lcov carries no branch data)
 - **feature_coverage_pct:** 100, carried forward from `docs/test-readiness/test-inventory.md`.
 - The line figure clears the 90% target.
