@@ -94,6 +94,16 @@ describe("sessionIdFor", () => {
   });
 });
 
+describe("cookies without a sid", () => {
+  it("share one id per person, apart from that person's cookies with a sid", () => {
+    const email = "pat@example.com";
+    expect(sessionIdFor({ email })).toBe(sessionIdFor({ email }));
+    expect(sessionIdFor({ sid: "own", email })).not.toBe(
+      sessionIdFor({ email }),
+    );
+  });
+});
+
 describe("newSessionId", () => {
   it("issues a fresh id every time, distinct from any derived id", () => {
     const first = newSessionId();

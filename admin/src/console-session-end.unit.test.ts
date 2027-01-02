@@ -1,5 +1,5 @@
 /**
- * admin/src/console-session-end.smoke.test.ts
+ * admin/src/console-session-end.unit.test.ts
  * Every sign-in path puts a fresh session id in the console cookie, and
  * sign-out without an ended-session store still clears the cookie.
  */
