@@ -55,14 +55,20 @@ async function callbackSid(path: string): Promise<unknown> {
 }
 
 describe("console session ids", () => {
-  it("Google sign-in issues a sid", async () => {
-    expect(typeof (await callbackSid("/admin/auth/callback"))).toBe("string");
+  it("Google sign-in issues a different sid each time", async () => {
+    const first = await callbackSid("/admin/auth/callback");
+    const second = await callbackSid("/admin/auth/callback");
+    expect(typeof first).toBe("string");
+    expect(typeof second).toBe("string");
+    expect(first).not.toBe(second);
   });
 
-  it("Okta sign-in issues a sid", async () => {
-    expect(typeof (await callbackSid("/admin/auth/okta/callback"))).toBe(
-      "string",
-    );
+  it("Okta sign-in issues a different sid each time", async () => {
+    const first = await callbackSid("/admin/auth/okta/callback");
+    const second = await callbackSid("/admin/auth/okta/callback");
+    expect(typeof first).toBe("string");
+    expect(typeof second).toBe("string");
+    expect(first).not.toBe(second);
   });
 
   it("dev-login issues a different sid each time", async () => {
