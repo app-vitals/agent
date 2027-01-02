@@ -28,6 +28,7 @@ import {
   scopeCanConfigureAgent,
   scopeIncludesAgent,
 } from "./caller-scope.ts";
+import { SESSION_COOKIE } from "./console-session.ts";
 import { ForbiddenError } from "./errors.ts";
 import {
   runtimeTokenDenied,
@@ -94,8 +95,6 @@ export const publicNoAuthMiddleware: MiddlewareHandler<AdminAuthEnv> = async (
 };
 
 // ─── Constants ────────────────────────────────────────────────────────────────
-
-const SESSION_COOKIE = "admin_session";
 
 // Matches /agents/{agentId}/... routes — used for per-agent scope enforcement.
 const AGENT_ROUTE_RE = /^\/agents\/([^/]+)/;

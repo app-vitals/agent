@@ -14,7 +14,8 @@ import { deleteCookie, getCookie } from "hono/cookie";
 import { verify } from "hono/jwt";
 import type { PrismaClient } from "../prisma/client/client.ts";
 
-const SESSION_COOKIE = "admin_session";
+/** Name of the console session cookie. */
+export const SESSION_COOKIE: string = "admin_session";
 
 /** How long an ended id is kept; no console cookie lives longer than this. */
 export const ENDED_SESSION_RETENTION_MS: number = 7 * 24 * 60 * 60 * 1000;

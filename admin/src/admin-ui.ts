@@ -270,6 +270,7 @@ import {
   ENDED_SESSION_RETENTION_MS,
   type EndedSessionStore,
   newSessionId,
+  SESSION_COOKIE,
   sessionIdFor,
 } from "./console-session.ts";
 import { buildCronHelpLookup } from "./cron-help.ts";
@@ -957,7 +958,6 @@ export interface AdminUIDeps {
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
-const SESSION_COOKIE = "admin_session";
 const OAUTH_STATE_COOKIE = "oauth_state";
 const GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 // Sliding idle timeout: every session (Google, Okta, dev-login) lives 7 days
