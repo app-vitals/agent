@@ -6,7 +6,7 @@ name: image-scan
 # uploaded as the `image-scan-report` artifact, one `grype-<image>.json` each.
 on:
   schedule:
-    - cron: "0 6 * * 1" # weekly, Monday 06:00 UTC
+    - cron: "0 5 * * *" # daily, 05:00 UTC
   workflow_dispatch:
 
 permissions:
