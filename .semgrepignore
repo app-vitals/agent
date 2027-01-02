@@ -1,6 +1,6 @@
 # Read by both Semgrep scans in CI. This file replaces Semgrep's default ignore
 # list, so the defaults that still matter are repeated here. The secret scan
-# (gitleaks) does not read it and still covers test code.
+# (Betterleaks) does not read it and still covers test code.
 
 # Dependencies and build output
 node_modules/

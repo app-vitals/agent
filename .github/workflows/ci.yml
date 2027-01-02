@@ -82,33 +82,37 @@ jobs:
           fi
           bun run check:private-terms
 
-      # Secret scan: the same gitleaks + .gitleaks.toml the pre-commit hook
-      # runs, over the PR commit range (or the pushed range on main), so a
-      # skipped or bypassed hook cannot let a credential in. Pinned release
-      # binary, sha256-verified; no third-party action, secret or other
-      # network call. Findings are redacted in the log.
-      - name: Secret scan (gitleaks)
+      # Secret scan: the same Betterleaks config (.betterleaks.toml) the
+      # pre-commit hook uses, over the PR commit range (or the pushed range on
+      # main), so a skipped or bypassed hook cannot let a credential in. Pinned
+      # release binary, sha256-verified, with the same version and amd64
+      # checksum as runtime/Dockerfile (keep them in step). No third-party
+      # action, secret or other network call: credential validation and
+      # analysis are off. Findings are redacted in the log.
+      - name: Secret scan (betterleaks)
         env:
-          GITLEAKS_VERSION: "8.30.1"
-          GITLEAKS_SHA256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+          BETTERLEAKS_VERSION: "2.0.3"
+          BETTERLEAKS_SHA256: "08300905d9c526a19712779ba05084a734ed9fdcc633da72a8ec4a708a6ba2ac"
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PUSH_BEFORE_SHA: ${{ github.event.before }}
           PUSH_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          archive="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
-          curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/${archive}" -o "$RUNNER_TEMP/${archive}"
-          echo "${GITLEAKS_SHA256}  $RUNNER_TEMP/${archive}" | sha256sum -c
-          tar -xzf "$RUNNER_TEMP/${archive}" -C "$RUNNER_TEMP" gitleaks
+          archive="betterleaks_${BETTERLEAKS_VERSION}_linux_x64.tar.gz"
+          curl -sSfL "https://github.com/betterleaks/betterleaks/releases/download/v${BETTERLEAKS_VERSION}/${archive}" -o "$RUNNER_TEMP/${archive}"
+          echo "${BETTERLEAKS_SHA256}  $RUNNER_TEMP/${archive}" | sha256sum -c
+          tar -xzf "$RUNNER_TEMP/${archive}" -C "$RUNNER_TEMP" betterleaks
           if [ -n "$PR_BASE_SHA" ]; then
-            range="${PR_BASE_SHA}..${PR_HEAD_SHA}"
+            selection="--revision=${PR_BASE_SHA}..${PR_HEAD_SHA}"
           elif [ -n "$PUSH_BEFORE_SHA" ] && [ "$PUSH_BEFORE_SHA" != "0000000000000000000000000000000000000000" ]; then
-            range="${PUSH_BEFORE_SHA}..${PUSH_SHA}"
+            selection="--revision=${PUSH_BEFORE_SHA}..${PUSH_SHA}"
           else
-            range="-1 ${PUSH_SHA}"
+            # No base to bound a range: scan just the pushed commit.
+            printf '%s\n' "$PUSH_SHA" > "$RUNNER_TEMP/betterleaks-commits.txt"
+            selection="--commit-list-file=$RUNNER_TEMP/betterleaks-commits.txt"
           fi
-          "$RUNNER_TEMP/gitleaks" git --redact --no-banner --config .gitleaks.toml --log-opts="$range" .
+          "$RUNNER_TEMP/betterleaks" git --config .betterleaks.toml --redact --no-banner --validate=false --analyze=false "$selection" .
 
       # break-check classifies the exported TypeScript surface of lib, runtime
       # and admin in the breaking-change gate. It needs Node >= 22.13 and is

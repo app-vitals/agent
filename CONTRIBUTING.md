@@ -112,7 +112,7 @@ Exported consts carry a declared type, since a const's declared type is its cont
 
 The `gates` CI job runs a Semgrep SAST scan with the public `p/default` ruleset. Registry rules are fetched at run time, so they are not version-pinned (the Semgrep version is). The full report, every finding at every severity, is uploaded as the SARIF artifact `semgrep-sarif`.
 
-Test code is not scanned: `.semgrepignore` lists the skipped paths, for both the full scan and the pull-request comparison. It replaces Semgrep's default ignore list, so dependency and build-output paths are listed there too. The gitleaks secret scan does not read it.
+Test code is not scanned: `.semgrepignore` lists the skipped paths, for both the full scan and the pull-request comparison. It replaces Semgrep's default ignore list, so dependency and build-output paths are listed there too. The Betterleaks secret scan does not read it.
 
 A pull request fails when:
 
@@ -137,9 +137,9 @@ uvx semgrep@1.190.0 scan --config p/default --metrics=off
 2. Run `bun run lint`, `bun run typecheck`, `bun run check:boundary` and `bun run test` (unit layer; also `test:integration` and `test:smoke` when your change touches them) before pushing. CI runs the layers as separate `unit`, `integration` and `smoke` jobs.
 3. Open a PR with a Conventional Commit title.
 
-A pre-commit hook (`.githooks/pre-commit`, enabled automatically by `bun install` via `core.hooksPath`) runs `biome lint` and `biome format` on staged files, then a `gitleaks` secret scan of the staged changes (using `.gitleaks.toml`; skipped with a notice if `gitleaks` is not installed). Bypass it in an emergency with `git commit --no-verify`; the `gates` CI job runs the same pinned, checksum-verified `gitleaks` scan with `.gitleaks.toml` over each pull request's commit range, so a bypassed or skipped hook is still caught.
+A pre-commit hook (`.githooks/pre-commit`, enabled automatically by `bun install` via `core.hooksPath`) runs `biome lint` and `biome format` on staged files, then a Betterleaks (v2) secret scan of the staged changes (using `.betterleaks.toml`; skipped with a notice if `betterleaks` is not installed). Bypass it in an emergency with `git commit --no-verify`; the `gates` CI job runs a pinned, checksum-verified Betterleaks scan with `.betterleaks.toml` over each pull request's commit range, so a bypassed or skipped hook is still caught.
 
-Hook/CI parity: a pre-commit hook is a fast local subset of CI. Every check a hook runs must also run in CI (except the local-only gitleaks secret scan), so hooks fail only on a contributor's own change. For example, CI runs `bun run format:check` in the `gates` job to match the hook's `biome format`.
+Hook/CI parity: a pre-commit hook is a fast local subset of CI. Every check a hook runs must also run in CI, so hooks fail only on a contributor's own change. For example, CI runs `bun run format:check` in the `gates` job to match the hook's `biome format`.
 
 ## Release process
 
