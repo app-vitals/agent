@@ -38,7 +38,9 @@ const stubChatTokenService: ChatTokenServiceLike = {
   async update() {
     return null;
   },
-  async seed() {},
+  async seed() {
+    return 0;
+  },
 };
 
 const stubThreadService: ThreadServiceLike = {

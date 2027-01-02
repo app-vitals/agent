@@ -33,8 +33,11 @@ export interface ChatTokenServiceLike {
     tokenId: string,
     data: { label?: string; agentId?: string },
   ): Promise<ChatToken | null>;
-  seed(rawToken: string): Promise<void>;
+  seed(rawToken: string): Promise<number>;
 }
+
+/** Label of the bootstrap token rows that seed() owns and revokes. */
+const SEED_LABEL = "seed";
 
 function hashToken(raw: string): string {
   return createHash("sha256").update(raw).digest("hex");
@@ -165,17 +168,44 @@ export class ChatTokenService implements ChatTokenServiceLike {
   }
 
   /**
-   * Seed a bootstrap admin token. Hashes `rawToken` and upserts it as an admin
-   * token (agentId: null) if not already present. Idempotent — safe to call on
-   * every startup. No-ops when `rawToken` is empty.
+   * Seed the bootstrap admin token; `rawToken` is authoritative. In one
+   * transaction: upserts its hash as an admin token labelled "seed" with
+   * revokedAt cleared, and revokes every other unrevoked row labelled "seed",
+   * so replacing the value invalidates the previous one and switching back
+   * revives it. Rows with other labels are untouched. Throws, writing nothing,
+   * if the hash already belongs to a row with another label or an agentId.
+   * Returns the number of rows revoked. No-ops (returns 0) when `rawToken` is
+   * empty.
    */
-  async seed(rawToken: string): Promise<void> {
-    if (!rawToken) return;
+  async seed(rawToken: string): Promise<number> {
+    if (!rawToken) return 0;
     const hashed = hashToken(rawToken);
-    await this.prisma.chatToken.upsert({
-      where: { token: hashed },
-      update: {},
-      create: { token: hashed, agentId: null, label: "seed" },
+    return this.prisma.$transaction(async (tx) => {
+      // The upsert only clears revokedAt, so a row of another kind with this
+      // hash would keep its label and scope. Fail instead.
+      const existing = await tx.chatToken.findUnique({
+        where: { token: hashed },
+        select: { label: true, agentId: true },
+      });
+      if (
+        existing &&
+        (existing.label !== SEED_LABEL || existing.agentId !== null)
+      ) {
+        // The message must never carry the token, its hash or a row id.
+        throw new Error(
+          "CHAT_SEED_ADMIN_TOKEN matches an existing token that is not an admin seed token; use a distinct value",
+        );
+      }
+      await tx.chatToken.upsert({
+        where: { token: hashed },
+        update: { revokedAt: null },
+        create: { token: hashed, agentId: null, label: SEED_LABEL },
+      });
+      const { count } = await tx.chatToken.updateMany({
+        where: { label: SEED_LABEL, revokedAt: null, NOT: { token: hashed } },
+        data: { revokedAt: this.clock.now() },
+      });
+      return count;
     });
   }
 }

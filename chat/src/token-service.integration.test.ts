@@ -7,8 +7,11 @@
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import type { PrismaClient } from "../prisma/client/client.ts";
+import { createChatServiceApp } from "./app.ts";
 import { FixedClock } from "./clock.ts";
+import { MessageService } from "./message-service.ts";
 import { createPrismaClient } from "./prisma-client.ts";
+import { ThreadService } from "./thread-service.ts";
 import { ChatTokenService } from "./token-service.ts";
 
 const TEST_DB = process.env.DATABASE_URL_SHIPWRIGHT_CHAT;
@@ -241,6 +244,118 @@ describeOrSkip("ChatTokenService (integration)", () => {
 
       const tokens = await service.list();
       expect(tokens.length).toBe(0);
+    });
+
+    const NOW = new Date("2026-05-01T10:00:00Z");
+
+    function clockedService(): ChatTokenService {
+      return new ChatTokenService(prisma, FixedClock(NOW));
+    }
+
+    async function rows() {
+      return prisma.chatToken.findMany({ orderBy: { token: "asc" } });
+    }
+
+    it("revokes the previous seed token when the value is replaced", async () => {
+      const svc = clockedService();
+      expect(await svc.seed("seed-a")).toBe(0);
+
+      expect(await svc.seed("seed-b")).toBe(1);
+
+      expect(await svc.validate("seed-a")).toBeNull();
+      expect(await svc.validate("seed-b")).not.toBeNull();
+      const revoked = (await svc.list()).filter((t) => t.revokedAt !== null);
+      expect(revoked.map((t) => t.revokedAt)).toEqual([NOW]);
+    });
+
+    it("revives an earlier value when switched back to it", async () => {
+      await service.seed("seed-a");
+      await service.seed("seed-b");
+
+      expect(await service.seed("seed-a")).toBe(1);
+
+      expect(await service.validate("seed-a")).not.toBeNull();
+      expect(await service.validate("seed-b")).toBeNull();
+      expect(await prisma.chatToken.count()).toBe(2);
+    });
+
+    it("revokes nothing when the value is empty or unset", async () => {
+      await service.seed("seed-a");
+
+      expect(await service.seed("")).toBe(0);
+      expect(await service.seed(undefined as unknown as string)).toBe(0);
+
+      expect(await service.validate("seed-a")).not.toBeNull();
+    });
+
+    it("leaves other labels and already-revoked rows untouched", async () => {
+      const earlier = new Date("2026-01-01T00:00:00Z");
+      const labelled = await service.create("ci token");
+      const unlabelled = await service.create(undefined, "agent-1");
+      const old = await prisma.chatToken.create({
+        data: { token: "old-hash", label: "seed", revokedAt: earlier },
+      });
+      const otherRevoked = await prisma.chatToken.create({
+        data: { token: "other-hash", label: "ci", revokedAt: earlier },
+      });
+
+      expect(await clockedService().seed("seed-a")).toBe(0);
+
+      expect(await service.validate(labelled.rawToken)).not.toBeNull();
+      expect(await service.validate(unlabelled.rawToken)).not.toBeNull();
+      for (const { id } of [old, otherRevoked]) {
+        const read = await prisma.chatToken.findUnique({ where: { id } });
+        expect(read?.revokedAt).toEqual(earlier);
+      }
+    });
+
+    it("throws and writes nothing when the value belongs to another label or an agent", async () => {
+      await service.seed("seed-a");
+      const conflicts = [
+        await service.create("ci token"),
+        await service.create(),
+        await service.create("seed", "agent-1"),
+      ];
+      // A revoked conflicting row must not be revived either.
+      const revoked = await service.create("old ci");
+      await service.revoke(revoked.token.id);
+      conflicts.push(revoked);
+      const before = await rows();
+
+      for (const { rawToken, token } of conflicts) {
+        const err = await service.seed(rawToken).then(
+          () => null,
+          (e: Error) => e,
+        );
+        expect(err?.message).toContain("CHAT_SEED_ADMIN_TOKEN");
+        for (const secret of [rawToken, token.token, token.id]) {
+          expect(err?.message).not.toContain(secret);
+        }
+      }
+
+      expect(await rows()).toEqual(before);
+    });
+
+    it("gets HTTP 401 for the old token and 200 for the new one after replacement", async () => {
+      const app = createChatServiceApp({
+        tokenService: service,
+        threadService: new ThreadService(prisma),
+        messageService: new MessageService(prisma),
+      });
+      const status = async (raw: string) =>
+        (
+          await app.request("/tokens", {
+            headers: { Authorization: `Bearer ${raw}` },
+          })
+        ).status;
+
+      await service.seed("seed-a");
+      expect(await status("seed-a")).toBe(200);
+
+      await service.seed("seed-b");
+
+      expect(await status("seed-a")).toBe(401);
+      expect(await status("seed-b")).toBe(200);
     });
   });
 });

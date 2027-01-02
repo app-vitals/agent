@@ -92,7 +92,9 @@ function fakeAdminTokenService(): ChatTokenServiceLike {
         revokedAt: null,
       };
     },
-    async seed() {},
+    async seed() {
+      return 0;
+    },
   };
 }
 
