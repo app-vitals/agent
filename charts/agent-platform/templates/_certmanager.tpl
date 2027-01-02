@@ -318,6 +318,9 @@ spec:
           args:
             - delete
             - --ignore-not-found
+            # Waiting would list and watch anything still present, which the
+            # ClusterRole does not grant.
+            - --wait=false
             {{- if $gateway }}
             - certificate.cert-manager.io/{{ $fullname }}-tls
             {{- end }}
@@ -344,7 +347,8 @@ agent-platform.certManagerBootstrapRbac — RBAC for the bootstrap hook Jobs,
 rendered only when viaHook. REGULAR (non-hook) resources, so the
 ServiceAccount's UID — and its bound tokens — survive `helm upgrade`. The
 namespaced Role always renders; the ClusterRole/Binding only when the chart
-creates a ClusterIssuer.
+creates a ClusterIssuer. The ClusterRole reaches only that issuer (plus
+create), with no list or watch.
 */}}
 {{- define "agent-platform.certManagerBootstrapRbac" -}}
 {{- if include "agent-platform.certManager.viaHook" . }}
@@ -403,7 +407,12 @@ metadata:
 rules:
   - apiGroups: ["cert-manager.io"]
     resources: ["clusterissuers"]
-    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+    resourceNames: [{{ include "agent-platform.certManager.issuerName" . | quote }}]
+    verbs: ["get", "patch", "update", "delete"]
+  # Its own rule, without resourceNames: a plain create request carries no name.
+  - apiGroups: ["cert-manager.io"]
+    resources: ["clusterissuers"]
+    verbs: ["create"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding

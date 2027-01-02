@@ -332,12 +332,38 @@ tests:
       - equal:
           path: metadata.name
           value: r-shipwright-cert-manager-bootstrap
-      - contains:
+      # Exact match: get/patch/update/delete only on the chart's own issuer;
+      # create is its own rule; no list or watch.
+      - equal:
           path: rules
-          content:
-            apiGroups: ["cert-manager.io"]
-            resources: ["clusterissuers"]
-            verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+          value:
+            - apiGroups: ["cert-manager.io"]
+              resources: ["clusterissuers"]
+              resourceNames: ["r-shipwright-issuer"]
+              verbs: ["get", "patch", "update", "delete"]
+            - apiGroups: ["cert-manager.io"]
+              resources: ["clusterissuers"]
+              verbs: ["create"]
+
+  - it: names the ClusterRole's issuer from a custom fullname
+    template: templates/cert-manager-bootstrap-rbac.yaml
+    documentSelector:
+      path: kind
+      value: ClusterRole
+    release:
+      name: other
+    set:
+      fullnameOverride: acme
+      cert-manager.enabled: true
+      tls.certManager.enabled: true
+      networking.type: ingress
+      tls.certManager.issuer.create: true
+      tls.certManager.issuer.kind: ClusterIssuer
+      tls.certManager.issuer.type: selfsigned
+    asserts:
+      - equal:
+          path: rules[0].resourceNames
+          value: ["acme-issuer"]
 
   - it: renders NO ClusterRole when the chart-managed issuer.kind is Issuer (namespaced)
     template: templates/cert-manager-bootstrap-rbac.yaml
@@ -378,6 +404,30 @@ tests:
       - contains:
           path: spec.template.spec.containers[0].args
           content: delete
+
+  # The default --wait=true lists and watches anything still present after the
+  # delete, which the ClusterRole does not grant.
+  - it: deletes without waiting, so the cleanup Job never needs list or watch
+    template: templates/cert-manager-bootstrap-job.yaml
+    documentSelector:
+      path: metadata.annotations["helm.sh/hook"]
+      value: pre-delete
+    set:
+      cert-manager.enabled: true
+      tls.certManager.enabled: true
+      networking.type: gateway
+      tls.certManager.issuer.create: true
+      tls.certManager.issuer.kind: ClusterIssuer
+      tls.certManager.issuer.type: selfsigned
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].args
+          value:
+            - delete
+            - --ignore-not-found
+            - --wait=false
+            - certificate.cert-manager.io/r-shipwright-tls
+            - clusterissuer.cert-manager.io/r-shipwright-issuer
 
   - it: renders NO cleanup Job when cleanupOnDelete=false
     template: templates/cert-manager-bootstrap-job.yaml
