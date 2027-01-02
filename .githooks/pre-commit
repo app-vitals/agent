@@ -1,17 +1,21 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # Pre-commit: run the same biome checks as `bun run lint` / `bun run format`,
 # scoped to staged files, then scan staged changes for secrets. Installed via
 # `core.hooksPath` by `bun install` (`prepare` script in package.json).
 # Bypass with `git commit --no-verify`.
 set -e
+# A failed `git diff` must fail the hook, not feed the scanner an empty patch.
+set -o pipefail
 bunx biome lint --staged --no-errors-on-unmatched
 bunx biome format --staged --no-errors-on-unmatched
-# Secret scan uses the repo's .gitleaks.toml. Local only (no network). This is a
-# local convenience, not a guarantee: it is skipped with a notice when gitleaks
-# is not installed, and bypassed by --no-verify. CI (the gates job) runs the same
-# scan over each PR's commit range, so a skipped or bypassed hook is still caught.
-if command -v gitleaks >/dev/null 2>&1; then
-  gitleaks protect --staged --redact --config .gitleaks.toml
+# Secret scan uses the repo's .betterleaks.toml, with credential validation and
+# analysis off (no network). This is a local convenience, not a guarantee: it is
+# skipped with a notice when betterleaks is not installed, and bypassed by
+# --no-verify. CI (the gates job) scans each PR's commit range with the same
+# config, so a skipped or bypassed hook is still caught.
+if command -v betterleaks >/dev/null 2>&1; then
+  git diff --cached --no-ext-diff --no-textconv --no-color --src-prefix=a/ --dst-prefix=b/ |
+    betterleaks stdin --git-diff --config .betterleaks.toml --redact --no-banner --validate=false --analyze=false
 else
-  echo "pre-commit: gitleaks not installed, skipping secret scan (https://github.com/gitleaks/gitleaks)" >&2
+  echo "pre-commit: betterleaks not installed, skipping secret scan (https://github.com/betterleaks/betterleaks)" >&2
 fi

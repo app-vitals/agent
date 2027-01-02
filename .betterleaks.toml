@@ -1,0 +1,29 @@
+title = "Agent Betterleaks configuration"
+minVersion = "2.0.0"
+
+# Known-safe test fixtures: files whose path matches are not scanned.
+prefilter = '''
+matchesAny(attributes["path"], [
+    // Fake PEM stubs and placeholder app credentials in provisioning tests.
+    `admin/src/admin-local-agent\.smoke\.test\.ts`,
+    `admin/src/admin-ui\.smoke\.test\.ts`,
+    // RFC 8291 spec test vectors + synthetic P-256 VAPID keypairs generated
+    // solely for unit tests — not real credentials.
+    `admin/src/push-crypto\.unit\.test\.ts`,
+    `admin/src/push-sender\.unit\.test\.ts`,
+    `admin/src/push-service\.unit\.test\.ts`,
+    // Obvious fakes: placeholder PEM stubs (MIIfakeKey*), web-push test
+    // keypairs, redaction-logic inputs (AKIA...EXAMPLE, jwt.io sample JWT),
+    // a literal sk-live-* sentinel, and a `permission_429` enum string.
+    // Flagged only by full-history scans; none are real credentials.
+    `admin/src/agent-github-apps\.integration\.test\.ts`,
+    `admin/src/audit-detail\.unit\.test\.ts`,
+    `admin/src/github-access-backfill\.integration\.test\.ts`,
+    `admin/src/push-service\.integration\.test\.ts`,
+    `lib/redact\.unit\.test\.ts`,
+])
+'''
+
+# Extend the default ruleset; the prefilter above is applied on top.
+[extend]
+useDefault = true
