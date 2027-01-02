@@ -207,7 +207,7 @@ RUN ln -s /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
 # pnpm and yarn (classic) system-wide, pinned. Their stores and caches are
 # pinned to the persistent volume at startup (runtime/tool-cache-env.ts).
 # renovate: datasource=npm depName=pnpm
-ARG PNPM_VERSION=10.18.0
+ARG PNPM_VERSION=10.34.11
 # renovate: datasource=npm depName=yarn
 ARG YARN_VERSION=1.22.22
 RUN npm install -g pnpm@${PNPM_VERSION} yarn@${YARN_VERSION} \
