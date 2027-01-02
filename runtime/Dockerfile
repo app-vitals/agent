@@ -150,6 +150,27 @@ RUN case "$(dpkg --print-architecture)" in \
     && rm "/tmp/${archive}" \
     && gitleaks version
 
+# Install betterleaks (secret scanner, successor to gitleaks) from a pinned
+# release, sha256-verified per architecture. Same install pattern as gitleaks.
+# gitleaks stays until every caller has moved to betterleaks. A version bump
+# must update both checksums.
+# renovate: datasource=github-releases depName=betterleaks/betterleaks
+ARG BETTERLEAKS_VERSION=2.0.3
+ARG BETTERLEAKS_SHA256_AMD64=08300905d9c526a19712779ba05084a734ed9fdcc633da72a8ec4a708a6ba2ac
+ARG BETTERLEAKS_SHA256_ARM64=8790663ed57553f56aa8b750773c745fc900a5bf88055a224317fea37f096927
+RUN case "$(dpkg --print-architecture)" in \
+      amd64) BL_ARCH=x64; BL_SHA256="${BETTERLEAKS_SHA256_AMD64}" ;; \
+      arm64) BL_ARCH=arm64; BL_SHA256="${BETTERLEAKS_SHA256_ARM64}" ;; \
+      *) echo "Unsupported architecture for betterleaks: $(dpkg --print-architecture) (supported: amd64, arm64)" >&2; exit 1 ;; \
+    esac \
+    && archive="betterleaks_${BETTERLEAKS_VERSION}_linux_${BL_ARCH}.tar.gz" \
+    && curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 --connect-timeout 15 -o "/tmp/${archive}" \
+      "https://github.com/betterleaks/betterleaks/releases/download/v${BETTERLEAKS_VERSION}/${archive}" \
+    && echo "${BL_SHA256}  /tmp/${archive}" | sha256sum -c - \
+    && tar -xzf "/tmp/${archive}" -C /usr/local/bin betterleaks \
+    && rm "/tmp/${archive}" \
+    && betterleaks version
+
 # Install the mise binary to a world-executable location (NOT /root, so the
 # non-root runtime user can invoke it). Downloaded to a file first (rather than
 # piped straight into sh) so curl's own exit code gates the step — dash (this

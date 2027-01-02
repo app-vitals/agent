@@ -33,6 +33,15 @@
       "matchStrings": [
         "# renovate: datasource=(?<datasource>[a-z-]+) depName=(?<depName>[^\\s]+)\\s*\\nARG CODEX_VERSION=(?<currentValue>[\\d.]+)"
       ]
+    },
+    {
+      "customType": "regex",
+      "description": "Track the pinned Betterleaks release in runtime/Dockerfile (release tags are v-prefixed)",
+      "managerFilePatterns": ["/(^|/)Dockerfile$/"],
+      "matchStrings": [
+        "# renovate: datasource=(?<datasource>[a-z-]+) depName=(?<depName>[^\\s]+)\\s*\\nARG BETTERLEAKS_VERSION=(?<currentValue>[\\d.]+)"
+      ],
+      "extractVersionTemplate": "^v(?<version>.*)$"
     }
   ],
   "packageRules": [
